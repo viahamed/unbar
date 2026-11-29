@@ -179,3 +179,110 @@ func TestResolveCachedServeStale(t *testing.T) {
 		t.Fatal("stale answer ID not stamped")
 	}
 }
+
+// (1.0.4, H3) A DNS answer is only genuine when its transaction ID
+// matches the query, QR is set, and its question section echoes the
+// query's (case-insensitively — resolvers may apply 0x20 case
+// randomisation).
+func TestValidDNSReply(t *testing.T) {
+	if !validDNSReply(testQuery, testResp) {
+		t.Fatal("the matching test response must be valid")
+	}
+	// Upper-cased question in the answer still echoes the query.
+	upper := append([]byte(nil), testResp...)
+	for i := 13; i <= 19; i++ { // "example" in the question
+		upper[i] -= 'a' - 'A'
+	}
+	if !validDNSReply(testQuery, upper) {
+		t.Fatal("an upper-case question echo must still be valid")
+	}
+	wrongID := append([]byte(nil), testResp...)
+	wrongID[0], wrongID[1] = 0x99, 0x99
+	if validDNSReply(testQuery, wrongID) {
+		t.Fatal("an answer with a forged transaction ID must be invalid")
+	}
+	noQR := append([]byte(nil), testResp...)
+	noQR[2] &^= 0x80
+	if validDNSReply(testQuery, noQR) {
+		t.Fatal("a message without QR set must be invalid")
+	}
+	wrongQ := append([]byte(nil), testResp...)
+	wrongQ[13] = 'o' // "example" -> "oxample": same length, other name
+	if validDNSReply(testQuery, wrongQ) {
+		t.Fatal("an answer echoing a different question must be invalid")
+	}
+	if validDNSReply(testQuery, testResp[:11]) {
+		t.Fatal("a truncated answer must be invalid")
+	}
+}
+
+func TestDNSQuestionEcho(t *testing.T) {
+	if !dnsQuestionEcho(testQuery, testResp) {
+		t.Fatal("the matching test response must echo the question")
+	}
+	wrongQ := append([]byte(nil), testResp...)
+	wrongQ[13] = 'o'
+	if dnsQuestionEcho(testQuery, wrongQ) {
+		t.Fatal("an answer for another name must not echo the question")
+	}
+	qd0 := append([]byte(nil), testResp...)
+	qd0[4], qd0[5] = 0, 0 // QDCOUNT 0: not our question
+	if dnsQuestionEcho(testQuery, qd0) {
+		t.Fatal("a response with a different QDCOUNT must not echo")
+	}
+}
+
+// (1.0.4, H3) Defence in depth: Put must not cache an answer whose
+// question does not echo the query, even if it reaches Put directly.
+func TestDNSCachePutRejectsQuestionMismatch(t *testing.T) {
+	c, _ := newTestCache(16)
+	wrongQ := append([]byte(nil), testResp...)
+	wrongQ[13] = 'o' // "example" -> "oxample"
+	c.Put("r", testQuery, wrongQ)
+	if c.Len() != 0 {
+		t.Fatalf("an answer echoing another question must not be cached, len=%d", c.Len())
+	}
+	c.Put("r", testQuery, testResp)
+	if c.Len() != 1 {
+		t.Fatalf("the matching answer must be cached, len=%d", c.Len())
+	}
+}
+
+// (1.0.4, H3) A forged upstream answer must be dropped by
+// resolveCached — neither served nor cached — and the next upstream
+// (or serve-stale) used instead.
+func TestResolveCachedDropsForgedAnswer(t *testing.T) {
+	c, _ := newTestCache(16)
+	calls := 0
+	forged := func(string, []byte) []byte {
+		calls++
+		resp := append([]byte(nil), testResp...)
+		resp[0], resp[1] = 0x99, 0x99 // forged transaction ID
+		return resp
+	}
+	good := func(string, []byte) []byte {
+		calls++
+		return append([]byte(nil), testResp...)
+	}
+	got := c.resolveCached("r", testQuery, forged, good)
+	if got == nil {
+		t.Fatal("the good upstream must answer after the forged one is dropped")
+	}
+	if got[0] != 0x12 || got[1] != 0x34 {
+		t.Fatal("the served answer must carry the query transaction ID")
+	}
+	if calls != 2 {
+		t.Fatalf("both upstreams must have been tried (calls=%d)", calls)
+	}
+	if c.Len() != 1 {
+		t.Fatalf("the good answer must be cached, len=%d", c.Len())
+	}
+
+	c2, _ := newTestCache(16)
+	if got := c2.resolveCached("r", testQuery, forged); got != nil {
+		t.Fatal("a lone forged answer must be dropped, not served")
+	}
+	if c2.Len() != 0 {
+		t.Fatal("a forged answer must not poison the cache")
+	}
+}

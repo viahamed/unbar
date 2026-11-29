@@ -78,7 +78,7 @@ public struct AppSettingsSnapshot: Codable {
         socksUsername: "",
         bandwidthUpKBps: 0,
         bandwidthDownKBps: 0,
-        geoBypass: true,
+        geoBypass: false,
         bypassDomains: "",
         onDemandEnabled: false,
         autoSelectFastest: true,
@@ -137,7 +137,7 @@ public struct AppSettingsSnapshot: Codable {
         socksUsername = try c.decodeIfPresent(String.self, forKey: .socksUsername) ?? ""
         bandwidthUpKBps = try c.decodeIfPresent(Int.self, forKey: .bandwidthUpKBps) ?? 0
         bandwidthDownKBps = try c.decodeIfPresent(Int.self, forKey: .bandwidthDownKBps) ?? 0
-        geoBypass = try c.decodeIfPresent(Bool.self, forKey: .geoBypass) ?? true
+        geoBypass = try c.decodeIfPresent(Bool.self, forKey: .geoBypass) ?? false
         bypassDomains = try c.decodeIfPresent(String.self, forKey: .bypassDomains) ?? ""
         onDemandEnabled = try c.decodeIfPresent(Bool.self, forKey: .onDemandEnabled) ?? false
         autoSelectFastest = try c.decodeIfPresent(Bool.self, forKey: .autoSelectFastest) ?? true
@@ -155,6 +155,11 @@ public final class AppSettings: ObservableObject {
 
     @Published public var servers: [Server] = []
     @Published public var activeServerId: UUID?
+    /// (1.0.4) A server parsed from an `unbar://` link, waiting for
+    /// the user to confirm it in ContentView. In-memory only, never
+    /// saved: nothing from a link is added — or activated — until the
+    /// user confirms it in the dialog. Set by SceneDelegate.
+    @Published public var pendingImport: Server?
     @Published public var connectionMode: ConnectionMode = .vpn { didSet { save() } }
     @Published public var resolverMode: ResolverMode = .builtIn { didSet { save() } }
     @Published public var customResolvers: String = "" { didSet { save() } }
@@ -173,7 +178,11 @@ public final class AppSettings: ObservableObject {
     @Published public var socksUsername: String = "" { didSet { save() } }
     @Published public var bandwidthUpKBps: Int = 0 { didSet { save() } }
     @Published public var bandwidthDownKBps: Int = 0 { didSet { save() } }
-    @Published public var geoBypass: Bool = true { didSet { save() } }
+    // (1.0.4, M6) Off by default: when on, .ir traffic goes direct
+    // with the real IP visible (see the warning under the toggle in
+    // SettingsView). A stored true from an earlier version is kept —
+    // only the default for fresh installs changed.
+    @Published public var geoBypass: Bool = false { didSet { save() } }
     @Published public var bypassDomains: String = "" { didSet { save() } }
     @Published public var onDemandEnabled: Bool = false { didSet { save() } }
     @Published public var autoSelectFastest: Bool = true { didSet { save() } }
@@ -447,9 +456,9 @@ public final class AppSettings: ObservableObject {
 
     // MARK: - Servers
 
-    public func addServer(_ server: Server) {
+    public func addServer(_ server: Server, activate: Bool = true) {
         servers.append(server)
-        if activeServerId == nil {
+        if activate, activeServerId == nil {
             activeServerId = server.id
         }
         save()

@@ -96,6 +96,20 @@ func (t *Tunnel) fetchDoH(resolver string, query []byte) []byte {
 	if err != nil || len(body) < 12 {
 		return nil
 	}
+	// (1.0.4, H3) Validate before trusting the answer: the DoH server
+	// must answer the transaction ID we sent (0, per RFC 8484 §4.1 —
+	// anything else is not an answer to our query), and once the
+	// original ID is restored the reply must match the query's ID,
+	// carry QR=1 and echo our question section (validDNSReply). A
+	// forged or mismatched answer is dropped here, never served and
+	// never cached. This reuses dnsQuestionEqual, the same check the
+	// resolver probe (probeReplyVerdict) applies.
+	if body[0] != 0 || body[1] != 0 {
+		return nil
+	}
 	body[0], body[1] = id0, id1
+	if !validDNSReply(query, body) {
+		return nil
+	}
 	return body
 }

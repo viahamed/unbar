@@ -149,9 +149,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingUri(intent: Intent?) {
-        val dataString = intent?.dataString ?: return
+        // (1.0.4, H1): only an explicit ACTION_VIEW deep link is an
+        // import — any other intent carrying an unbar:// string
+        // (e.g. a VIEW-less intent another app fires at us) is
+        // ignored, so a link cannot silently import a server.
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val dataString = intent.dataString ?: return
         if (dataString.startsWith("unbar://", ignoreCase = true)) {
-            viewModel.importConfigString(dataString)
+            viewModel.requestDeepLinkImport(dataString)
         }
     }
 

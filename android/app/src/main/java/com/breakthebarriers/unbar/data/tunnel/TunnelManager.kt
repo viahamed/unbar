@@ -385,6 +385,10 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
         logStore.info("ServerTest", "Testing ${server.name} (${server.zone})")
 
         try {
+            // (1.0.4, H7): the probe tunnel follows the Diagnostic
+            // logs setting too, so its dial errors carry no
+            // destinations while the switch is off.
+            probeBridge.setDiagnosticLogging(settings.diagnosticLogsEnabled)
             probeBridge.setMaxAnswer(settings.maxAnswer)
             probeBridge.start(
                 zone = server.zone,

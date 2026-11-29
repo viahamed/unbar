@@ -38,7 +38,10 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -64,6 +67,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -117,6 +121,12 @@ fun UnbarApp(
     // (or the single field) it needs inside itself, so a toggle only
     // recomposes the screen that shows it.
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    // (1.0.4, H1): a config import staged for confirmation (deep
+    // link, QR scan or pasted link). The dialog below is the only
+    // place it is accepted — nothing is inserted before the user
+    // taps Add, and the server is never auto-activated.
+    val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
+    val importError by viewModel.importError.collectAsStateWithLifecycle()
     // (1.0.16): the Compose splash (SplashScreen) is shown until the app data is ready (showHome) AND 1000ms have elapsed since the splash was first drawn — the minimum is measured from the first drawn frame, inside SplashScreen. The 5s timeout inside showHome is the safety net. splashFinished is one-way: once the main UI appears the splash never comes back (e.g. on a later recomposition).
     val showHome by viewModel.showHome.collectAsStateWithLifecycle()
     var splashFinished by remember { mutableStateOf(false) }
@@ -528,6 +538,66 @@ UnbarTheme(themeMode = themeMode) {
                                 launchSingleTop = true
                                 restoreState = true
                             }
+                        }
+                    }
+                )
+            }
+
+            // (1.0.4, H1): import confirmation. Shown wherever the
+            // app is — a deep link can arrive on any screen — and
+            // only here is the staged server added, never
+            // auto-activated. Dismissing (or Cancel) adds nothing.
+            pendingImport?.let { pending ->
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissPendingImport() },
+                    title = { Text(stringResource(R.string.import_confirm_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.import_confirm_server, pending.name))
+                            Text(stringResource(R.string.import_confirm_zone, pending.zone))
+                            Text(
+                                text = stringResource(
+                                    R.string.import_confirm_key_fingerprint,
+                                    pending.keyFingerprint
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            )
+                            Text(
+                                if (pending.willChangeResolvers) {
+                                    stringResource(R.string.import_confirm_resolvers_change)
+                                } else {
+                                    stringResource(R.string.import_confirm_resolvers_unchanged)
+                                }
+                            )
+                            Text(stringResource(R.string.import_confirm_not_activated))
+                        }
+                    },
+                    confirmButton = {
+                        Button(onClick = { viewModel.confirmPendingImport() }) {
+                            Text(stringResource(R.string.import_confirm_add))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { viewModel.dismissPendingImport() }) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    }
+                )
+            }
+
+            // An import rejected after staging (e.g. a duplicate
+            // found against Room at confirm time, or a bad deep
+            // link): show the reason once, then clear it.
+            importError?.let { error ->
+                AlertDialog(
+                    onDismissRequest = { viewModel.consumeImportError() },
+                    title = { Text(stringResource(R.string.import_error_title)) },
+                    text = { Text(error) },
+                    confirmButton = {
+                        TextButton(onClick = { viewModel.consumeImportError() }) {
+                            Text(stringResource(R.string.close))
                         }
                     }
                 )
