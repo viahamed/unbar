@@ -96,11 +96,13 @@
 
 **اندروید**
 
+آنبار در [F-Droid](https://f-droid.org/packages/com.breakthebarriers.unbar/) منتشر شده است. می‌توانید از آنجا نصب کنید و به‌روزرسانی‌ها را خودکار بگیرید، یا APK را از گیت‌هاب بگیرید:
+
 1. از صفحهٔ [Releases](https://github.com/viahamed/unbar/releases) آخرین فایل APK را دانلود کنید. فایل مناسب گوشی‌تان را بگیرید: `arm64-v8a` برای بیشتر گوشی‌های جدید، `armeabi-v7a` برای گوشی‌های قدیمی‌تر ۳۲ بیتی، `x86_64` برای دستگاه‌های اینتلی، یا `universal` که روی همه کار می‌کند ولی بزرگ‌تر است.
 2. آن را روی گوشی نصب کنید. آنبار به اندروید ۵٫۰ یا جدیدتر نیاز دارد.
 3. یک سرور اضافه کنید (بخش بعد) و وصل شوید.
 
-نسخه‌های منتشرشده با کلید ریلیز پروژه امضا می‌شوند.
+نسخه‌های منتشرشده با کلید ریلیز پروژه امضا می‌شوند. نسخهٔ F-Droid با کلید F-Droid امضا می‌شود، پس نسخهٔ گیت‌هاب و F-Droid روی هم نصب نمی‌شوند؛ یکی را انتخاب کنید و به‌روزرسانی را از همان منبع بگیرید.
 
 **iOS**
 
@@ -341,11 +343,13 @@ The iOS version uses the same shared Go core and Soar tunnel, and most features 
 
 **Android**
 
+Unbar is available on [F-Droid](https://f-droid.org/packages/com.breakthebarriers.unbar/). Install it from there to get updates automatically, or download the APK from GitHub:
+
 1. Download the latest APK from the [Releases](https://github.com/viahamed/unbar/releases) page. Pick the APK for your device: `arm64-v8a` for most modern phones, `armeabi-v7a` for older 32-bit phones, `x86_64` for Intel-based devices, or `universal`, which works everywhere but is larger.
 2. Install it on your phone. Unbar requires Android 5.0 or newer.
 3. Add a server (next section) and connect.
 
-Published releases are signed with the project's release key.
+Published releases are signed with the project's release key. The F-Droid build is signed with F-Droid's key, so GitHub and F-Droid installs can't update each other; pick one and keep updating from the same source.
 
 **iOS**
 
