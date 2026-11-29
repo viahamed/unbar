@@ -30,8 +30,12 @@ class LogStore {
     // (and the work that fills it) costs no battery or resources.
     // ERROR entries are always kept — they are rare and needed to see
     // that something failed at all.
+    // (1.0.4, H7): off by default, matching the stored setting's
+    // default (false) — the app applies the saved value on start
+    // (UnbarApplication) and on every toggle, so a fresh install
+    // never records diagnostic logs before the first settings read.
     @Volatile
-    var enabled: Boolean = true
+    var enabled: Boolean = false
 
     fun info(tag: String, message: String) = append(LogLevel.INFO, tag, message)
     fun warn(tag: String, message: String) = append(LogLevel.WARN, tag, message)

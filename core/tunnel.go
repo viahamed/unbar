@@ -336,8 +336,15 @@ type Tunnel struct {
 	down      atomic.Int64
 	rttMs     atomic.Int64
 	// dialErrMu guards dialErrSeq and dialErrs.
-	dialErrMu  sync.Mutex
-	dialErrSeq int64
+	// (1.0.4, H7): diagnostic logging switch, off by default.
+	// When off, recordDialError stores only the error text —
+	// never the destination — so Stats() (and the in-app log
+	// fed from it) cannot leak visited destinations. The
+	// app sets this from its Diagnostic logs setting via
+	// SetDiagnosticLogging before connecting.
+	diagnosticLogs atomic.Bool
+	dialErrMu      sync.Mutex
+	dialErrSeq     int64
 	// dialErrs is the last dialErrCap failed SOCKS dials (oldest
 	// first), each with a sequence number. DIAGNOSTIC (1.0.7): the
 	// SOCKS handler logs nothing, so without this the reason a dial
@@ -471,8 +478,10 @@ type Tunnel struct {
 }
 
 // NewTunnel creates a Tunnel. It is not started; call Start.
+// (1.0.4, M6): geo bypass defaults OFF — .ir traffic goes
+// through the tunnel unless the user explicitly opts in.
 func NewTunnel() *Tunnel {
-	t := &Tunnel{geoOn: true, mtu: 1400, stopCh: make(chan struct{}), startupSem: make(chan struct{}, maxStartupStreams)}
+	t := &Tunnel{geoOn: false, mtu: 1400, stopCh: make(chan struct{}), startupSem: make(chan struct{}, maxStartupStreams)}
 	t.state.Store("stopped")
 	t.geo = newGeoBypass()
 	return t
@@ -1996,7 +2005,7 @@ func (t *Tunnel) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 		if derr == nil {
 			return conn, nil
 		}
-		log.Printf("event=bypass_fallback dst=%s direct_err=%v", addr, derr)
+		log.Printf("event=bypass_fallback direct_err=%v", derr)
 		// Fall through to the tunnel dial below.
 	}
 	// Bound concurrent stream starts (1.0.11): acquire a startup
@@ -2015,16 +2024,16 @@ func (t *Tunnel) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 	release := t.acquireStartupSlot()
 	dialID := streamAllocSeq.Add(1)
 	dialStart := time.Now()
-	log.Printf("event=stream_allocated dial_id=%d dst=%s phase=dial_start", dialID, addr)
+	log.Printf("event=stream_allocated dial_id=%d phase=dial_start", dialID)
 	conn, err := client.DialContext(ctx, network, addr)
 	dialMs := time.Since(dialStart).Milliseconds()
 	if err != nil {
 		release()
-		log.Printf("event=stream_allocated dial_id=%d dst=%s phase=dial_return dial_ms=%d err=%v", dialID, addr, dialMs, err)
+		log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=%v", dialID, dialMs, err)
 		return nil, err
 	}
-	log.Printf("event=stream_allocated dial_id=%d dst=%s phase=dial_return dial_ms=%d err=<nil>", dialID, addr, dialMs)
-	timed := newDialTimingConn(conn, addr, dialID, dialStart)
+	log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=<nil>", dialID, dialMs)
+	timed := newDialTimingConn(conn, dialID, dialStart)
 	return &countingConn{Conn: newStartupConn(timed, release), dialID: dialID, up: &t.up, down: &t.down, limiter: t.limiter}, nil
 }
 
@@ -2042,18 +2051,18 @@ const dialTimingSlowMs = 250
 // dialTimingConn wraps a tunnel connection and logs D4 timing: the
 // time of the first Read()/Write() (relative to the DialContext
 // start) and the block duration of each first/slow Read/Write.
-// It sits directly under countingConn.
+// It sits directly under countingConn. (1.0.4, H7): it deliberately
+// keeps no destination — the timing logs must never name one.
 type dialTimingConn struct {
 	net.Conn
-	dst       string
 	dialID    int64
 	dialStart time.Time
 	readOnce  sync.Once
 	writeOnce sync.Once
 }
 
-func newDialTimingConn(c net.Conn, dst string, dialID int64, dialStart time.Time) *dialTimingConn {
-	return &dialTimingConn{Conn: c, dst: dst, dialID: dialID, dialStart: dialStart}
+func newDialTimingConn(c net.Conn, dialID int64, dialStart time.Time) *dialTimingConn {
+	return &dialTimingConn{Conn: c, dialID: dialID, dialStart: dialStart}
 }
 
 func (c *dialTimingConn) Read(b []byte) (int, error) {
@@ -2063,10 +2072,10 @@ func (c *dialTimingConn) Read(b []byte) (int, error) {
 	first := false
 	c.readOnce.Do(func() {
 		first = true
-		log.Printf("event=stream_allocated dial_id=%d dst=%s phase=first_read first_read_ms=%d read_block_ms=%d n=%d err=%v", c.dialID, c.dst, start.Sub(c.dialStart).Milliseconds(), blockMs, n, err)
+		log.Printf("event=stream_allocated dial_id=%d phase=first_read first_read_ms=%d read_block_ms=%d n=%d err=%v", c.dialID, start.Sub(c.dialStart).Milliseconds(), blockMs, n, err)
 	})
 	if !first && blockMs > dialTimingSlowMs {
-		log.Printf("event=stream_allocated dial_id=%d dst=%s phase=read_slow read_block_ms=%d n=%d err=%v", c.dialID, c.dst, blockMs, n, err)
+		log.Printf("event=stream_allocated dial_id=%d phase=read_slow read_block_ms=%d n=%d err=%v", c.dialID, blockMs, n, err)
 	}
 	return n, err
 }
@@ -2078,10 +2087,10 @@ func (c *dialTimingConn) Write(b []byte) (int, error) {
 	first := false
 	c.writeOnce.Do(func() {
 		first = true
-		log.Printf("event=stream_allocated dial_id=%d dst=%s phase=first_write first_write_ms=%d write_block_ms=%d n=%d err=%v", c.dialID, c.dst, start.Sub(c.dialStart).Milliseconds(), blockMs, n, err)
+		log.Printf("event=stream_allocated dial_id=%d phase=first_write first_write_ms=%d write_block_ms=%d n=%d err=%v", c.dialID, start.Sub(c.dialStart).Milliseconds(), blockMs, n, err)
 	})
 	if !first && blockMs > dialTimingSlowMs {
-		log.Printf("event=stream_allocated dial_id=%d dst=%s phase=write_slow write_block_ms=%d n=%d err=%v", c.dialID, c.dst, blockMs, n, err)
+		log.Printf("event=stream_allocated dial_id=%d phase=write_slow write_block_ms=%d n=%d err=%v", c.dialID, blockMs, n, err)
 	}
 	return n, err
 }
@@ -2212,7 +2221,14 @@ func (t *Tunnel) DetachTun() error {
 // StartSocks starts a local SOCKS5 proxy on 127.0.0.1:port that dials
 // through the tunnel. username/password protect the LOCAL proxy; empty
 // means no authentication.
+// (1.0.4, M1): a password without a username is rejected — with no
+// username the SOCKS handshake offers no-auth and the password would
+// silently never be checked, so a user who set only a password would
+// believe the proxy is protected when it is open to any local app.
 func (t *Tunnel) StartSocks(port int, username, password string) error {
+	if password != "" && username == "" {
+		return errors.New("SOCKS password requires a username")
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.client == nil {
@@ -2257,6 +2273,16 @@ func (t *Tunnel) SetBandwidthLimit(upBytesPerSec, downBytesPerSec int64) {
 	// (1.0.14 A2) wire the tunnel stop signal into the limiter so a
 	// wait() stuck on a refill returns promptly on Stop().
 	t.limiter.stopCh = t.stopCh
+}
+
+// SetDiagnosticLogging enables or disables diagnostic logging that
+// names destinations (1.0.4, H7). Off by default: the unconditional
+// Go log lines never carry a destination, and recordDialError keeps
+// only the error text. The app calls this from its Diagnostic logs
+// setting before connecting; turning it on is what makes dial-error
+// entries in Stats() carry the destination again.
+func (t *Tunnel) SetDiagnosticLogging(enabled bool) {
+	t.diagnosticLogs.Store(enabled)
 }
 
 // SetGeoBypass enables or disables bypassing Iranian domains and IPs.
@@ -2380,11 +2406,18 @@ type dialError struct {
 // a dial failed (timeout/DNS/refused) is invisible. One entry per
 // failed dial; Stats() exposes the last dialErrCap and the app logs
 // each one exactly once in View logs.
+// (1.0.4, H7): when diagnostic logging is off (the default) the
+// destination is NOT stored — only the error text — so the Stats()
+// path can never leak visited destinations into the in-app log.
 func (t *Tunnel) recordDialError(addr string, err error) {
 	t.dialErrMu.Lock()
 	defer t.dialErrMu.Unlock()
 	t.dialErrSeq++
-	t.dialErrs = append(t.dialErrs, dialError{Seq: t.dialErrSeq, Msg: addr + ": " + err.Error()})
+	msg := err.Error()
+	if t.diagnosticLogs.Load() {
+		msg = addr + ": " + err.Error()
+	}
+	t.dialErrs = append(t.dialErrs, dialError{Seq: t.dialErrSeq, Msg: msg})
 	if len(t.dialErrs) > dialErrCap {
 		t.dialErrs = t.dialErrs[len(t.dialErrs)-dialErrCap:]
 	}
@@ -2569,6 +2602,9 @@ func (t *Tunnel) Stats() string {
 	respondingResolvers := int(t.respondingResolvers.Load())
 	// Snapshot the dial-error ring (DIAGNOSTIC 1.0.7). Copy under the
 	// lock so a concurrent recordDialError cannot race the marshal.
+	// (1.0.4, H7): entries carry a destination only when diagnostic
+	// logging is on — recordDialError strips it otherwise — so
+	// Stats() never leaks destinations while it is off.
 	t.dialErrMu.Lock()
 	dialErrs := make([]dialError, len(t.dialErrs))
 	copy(dialErrs, t.dialErrs)

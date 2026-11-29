@@ -159,6 +159,8 @@
     <string name="dns_answer_size_auto">خودکار</string>
     <string name="applies_on_reconnect">تغییرات اتصال با اتصال بعدی اعمال می‌شوند.</string>
     <string name="iran_geo_bypass">عبور مستقیم ایران (‎.ir و IPهای ایران)</string>
+    <string name="iran_geo_bypass_warning">اگر این را روشن کنید، سایت‌های ‎.ir و IPهای ایران مستقیم وصل می‌شوند و از تونل نمی‌گذرند — IP واقعی شما برای آن سایت‌ها دیده می‌شود.</string>
+    <string name="socks_password_needs_username">رمز فقط با نام کاربری کار می‌کند — یک نام کاربری وارد کنید یا رمز را پاک کنید. رمزی که بدون نام کاربری ذخیره شده باشد نادیده گرفته می‌شود و پراکسی بدون احراز هویت کار می‌کند.</string>
     <string name="custom_bypass_list">لیست عبور سفارشی</string>
     <string name="per_app_routing">مسیریابی به‌ازای هر برنامه</string>
     <string name="battery_optimization">غیرفعال‌سازی بهینه‌سازی باتری</string>
@@ -184,6 +186,19 @@
     <string name="update_downloading">در حال دانلود به‌روزرسانی…</string>
     <string name="update_download_failed">دانلود ناموفق بود. دوباره تلاش کنید.</string>
     <string name="update_allow_install">برای نصب به‌روزرسانی، اجازهٔ نصب برنامه‌های ناشناس را به Unbar بدهید.</string>
+    <string name="update_no_hash">این نسخه چکسام منتشرشده ندارد، پس به‌روزرسانی قابل تأیید نیست.</string>
+    <string name="update_hash_mismatch">به‌روزرسانی دانلودشده در بررسی چکسام رد شد و حذف شد. دوباره تلاش کنید.</string>
+
+    <!-- Import confirmation (1.0.4, H1) -->
+    <string name="import_confirm_title">این سرور اضافه شود؟</string>
+    <string name="import_confirm_server">سرور: %1$s</string>
+    <string name="import_confirm_zone">زون: %1$s</string>
+    <string name="import_confirm_key_fingerprint">اثر انگشت کلید (SHA-256): %1$s</string>
+    <string name="import_confirm_resolvers_change">این لینک ریزالورهای شما را هم به فهرستی که دارد تغییر می‌دهد.</string>
+    <string name="import_confirm_resolvers_unchanged">تنظیمات ریزالور شما تغییر نمی‌کند.</string>
+    <string name="import_confirm_not_activated">سرور اضافه می‌شود ولی فعال نمی‌شود — هر وقت آماده بودید خودتان به آن وصل شوید.</string>
+    <string name="import_confirm_add">افزودن سرور</string>
+    <string name="import_error_title">سرور اضافه نشد</string>
 
     <!-- About (Formal Persian) -->
     <string name="about_title">درباره‌ی آنبار</string>

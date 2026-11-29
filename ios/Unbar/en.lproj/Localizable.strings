@@ -78,8 +78,8 @@
 "servers.import_invalid" = "This is not a valid Unbar config link.";
 "servers.import_placeholder" = "Paste an unbar:// link here";
 "servers.import_title" = "Import server";
-"servers.imported_message" = "“%@” was added to your servers.";
-"servers.imported_title" = "Server imported";
+"servers.import_confirm_message" = "Add this server to Unbar?\n\nName: %@\nZone: %@\nKey fingerprint: %@\n\nYour DNS resolver settings will not change, and the server will not be activated — connect to it yourself when you are ready.";
+"servers.import_confirm_title" = "Add server?";
 "servers.latency" = "Latency: %d ms";
 "servers.section" = "Servers";
 "servers.title" = "Servers";
@@ -115,7 +115,7 @@
 "settings.resolvers" = "Resolvers";
 "settings.resolvers_footer" = "Resolvers carry the tunnel. Built-in uses the bundled Iranian resolvers; Custom uses only the resolvers you type. Only Soar-verified resolvers count as healthy.";
 "settings.routing" = "Routing";
-"settings.routing_footer" = "Iranian domains and IPs bypass the tunnel, so local traffic stays fast and tunnel capacity is not wasted.";
+"settings.routing_footer" = "When on, .ir domains and Iranian IPs go direct, outside the tunnel, with your real IP visible — only turn it on if you understand that. When off, they go through the tunnel.";
 "settings.socks_note" = "SOCKS mode only offers a local proxy on 127.0.0.1. iOS limits what other apps can do with it, so VPN is recommended.";
 "settings.system" = "System";
 "settings.system_footer" = "On-demand VPN brings the tunnel up whenever network is available — the iOS equivalent of always-on. Per-app VPN needs enterprise management.";
@@ -255,7 +255,7 @@
 "tutorial.settings.bandwidth.title" = "Bandwidth limit";
 "tutorial.settings.bandwidth.body" = "Limits the maximum upload and download speed of the tunnel, in KB/s. 0 means no limit.";
 "tutorial.settings.geo_bypass.title" = "Iran geo bypass (.ir & IR IPs)";
-"tutorial.settings.geo_bypass.body" = "Connects Iranian domains and IPs directly, without sending them through the tunnel, so domestic sites open faster. If the direct connection fails within 5 seconds, it falls back to the tunnel.";
+"tutorial.settings.geo_bypass.body" = "Connects Iranian domains and IPs directly, without sending them through the tunnel, so domestic sites open faster. If the direct connection fails within 5 seconds, it falls back to the tunnel. Your real IP is visible to those sites.";
 "tutorial.settings.bypass_list.title" = "Custom bypass list";
 "tutorial.settings.bypass_list.body" = "Write the domains or IPs you want to keep out of the tunnel here, one per line.";
 "tutorial.settings.update.title" = "Check for update";

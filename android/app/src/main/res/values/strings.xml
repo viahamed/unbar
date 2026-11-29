@@ -159,6 +159,8 @@
     <string name="dns_answer_size_auto">Auto</string>
     <string name="applies_on_reconnect">Connection changes apply on the next connect.</string>
     <string name="iran_geo_bypass">Iran geo bypass (.ir &amp; IR IPs)</string>
+    <string name="iran_geo_bypass_warning">If you turn this on, .ir sites and Iranian IPs connect directly, bypassing the tunnel — your real IP is visible to those sites.</string>
+    <string name="socks_password_needs_username">A password only works with a username — enter a username above, or clear the password. A password saved without a username is ignored and the proxy runs without authentication.</string>
     <string name="custom_bypass_list">Custom bypass list</string>
     <string name="per_app_routing">Per-app routing</string>
     <string name="battery_optimization">Disable battery optimization</string>
@@ -184,6 +186,19 @@
     <string name="update_downloading">Downloading update…</string>
     <string name="update_download_failed">Download failed. Try again.</string>
     <string name="update_allow_install">To install updates, allow Unbar to install unknown apps.</string>
+    <string name="update_no_hash">This release has no published checksum, so the update can\'t be verified.</string>
+    <string name="update_hash_mismatch">The downloaded update failed its checksum check and was deleted. Try again.</string>
+
+    <!-- Import confirmation (1.0.4, H1) -->
+    <string name="import_confirm_title">Add this server?</string>
+    <string name="import_confirm_server">Server: %1$s</string>
+    <string name="import_confirm_zone">Zone: %1$s</string>
+    <string name="import_confirm_key_fingerprint">Key fingerprint (SHA-256): %1$s</string>
+    <string name="import_confirm_resolvers_change">This link also changes your resolvers to the list it carries.</string>
+    <string name="import_confirm_resolvers_unchanged">Your resolver settings will not change.</string>
+    <string name="import_confirm_not_activated">The server will be added but not activated — connect to it yourself when you are ready.</string>
+    <string name="import_confirm_add">Add server</string>
+    <string name="import_error_title">Couldn\'t add server</string>
 
     <!-- About (Exact Approved Texts) -->
     <string name="about_title">About Unbar</string>

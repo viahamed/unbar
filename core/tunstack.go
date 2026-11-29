@@ -13,8 +13,8 @@
 // local TUN and is the standard simplification for a userspace VPN.
 //
 // Supported: IPv4 TCP (proxied through the DNS tunnel, or direct when
-// geo-bypassed) and IPv4 UDP port 53 (DNS: direct UDP first with a DoH
-// fallback through the tunnel, answers cached 60s). Other UDP is
+// geo-bypassed) and IPv4 UDP port 53 (DNS: DoH only, through the tunnel,
+// answers cached). Other UDP is
 // answered ICMP Port Unreachable so apps fall back to TCP at once.
 // IPv6 is dropped.
 package core
@@ -525,32 +525,29 @@ func (d *tunDevice) handleUDP(pkt []byte, ihl int) {
 // with it every connection, since apps must resolve first — silently
 // dies while the tunnel itself (Test, port 443) still answers.
 //
-// The query goes to the resolver over direct UDP FIRST (the app process
-// is excluded from the TUN, so this goes out the normal interface): one
-// round trip, no TLS, and proven to work on the user's network (the
-// resolver probe answers over direct UDP). The original order was
-// DoH-first, but a DoH request needs a TLS handshake plus HTTP through
-// the slow DNS tunnel for every query, so answers arrived too late or
-// not at all and apps saw "no internet" while the tunnel itself showed
-// traffic (the DoH attempts). DoH is now only the fallback, for networks
-// where direct UDP to the resolver is blocked.
-//
-// Answers are cached for 60s: apps
-// re-query the same names constantly, and without a cache every one of
-// those queries is another slow round trip through the tunnel. A cache
-// hit answers instantly from memory.
+// The query goes to the resolver over DoH through the tunnel ONLY
+// (1.0.4, H2): no plain UDP DNS is ever sent on the physical network,
+// so an on-path observer sees no domains, resolver IPs or query timing
+// in the clear. Plain UDP used to go first here — one round trip, no
+// TLS — but that leaked every uncached domain to the network operator
+// before DoH was even tried, so the direct-UDP upstream was removed
+// outright (there is no fallback and no setting to re-enable it).
+// DoH is slower (a TLS handshake plus HTTP through the DNS tunnel),
+// which is why answers are cached: apps re-query the same names
+// constantly, and a cache hit answers instantly from memory.
 func (d *tunDevice) answerDNS(srcIP [4]byte, srcPort uint16, dstIP [4]byte, resolver string, query []byte) {
 	if len(query) < 12 {
 		return // malformed: a DNS header alone is 12 bytes
 	}
 	// Shared DNS cache (dnscache.go): a fresh hit answers from memory;
-	// otherwise plain UDP to the resolver, then DoH through the tunnel
-	// (shared with the SOCKS5 data plane), then a stale cached answer.
+	// otherwise DoH through the tunnel (shared with the SOCKS5 data
+	// plane), then a stale cached answer. There is deliberately no
+	// plain-UDP upstream here (1.0.4, H2).
 	var doh func(string, []byte) []byte
 	if d.tunnel != nil {
 		doh = d.tunnel.fetchDoH
 	}
-	resp := sharedDNSCache.resolveCached(resolver, query, d.resolveDirectUDP, doh)
+	resp := sharedDNSCache.resolveCached(resolver, query, doh)
 	if resp == nil {
 		return
 	}
@@ -607,29 +604,6 @@ func (d *tunDevice) sendICMPUnreachable(pkt []byte, ihl int) {
 	copy(icmp[8+ihl:], pkt[ihl:ihl+8])
 	putICMPChecksum(icmp)
 	_, _ = d.tun.Write(out)
-}
-
-// resolveDirectUDP sends the raw DNS query straight to the resolver over
-// UDP on the normal interface (the app process is excluded from the TUN).
-// The deadline is short (3s): a UDP query that will answer does so fast,
-// and a blocked one must fail over to DoH quickly instead of stalling
-// the app's DNS for 10s.
-func (d *tunDevice) resolveDirectUDP(resolver string, query []byte) []byte {
-	conn, err := net.DialTimeout("udp", resolver, 3*time.Second)
-	if err != nil {
-		return nil
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-	if _, err := conn.Write(query); err != nil {
-		return nil
-	}
-	buf := make([]byte, 65535)
-	n, err := conn.Read(buf)
-	if err != nil || n < 12 {
-		return nil
-	}
-	return append([]byte(nil), buf[:n]...)
 }
 
 func readFull(c net.Conn, b []byte) (int, error) {

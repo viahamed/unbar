@@ -13,6 +13,7 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.breakthebarriers.unbar.MainActivity
@@ -33,6 +34,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -47,11 +49,14 @@ class UnbarVpnService : VpnService() {
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "UnbarVpnService"
 
-        // Loopback port for the internal Go SOCKS5 that the tunnel bridge
-        // forwards VPN traffic to. Deliberately NOT the user's SOCKS-mode
-        // port (settings.socksPort, default 1080): the VPN backend must
-        // never clash with the port the user exposes to other apps.
-        private const val HEV_INTERNAL_SOCKS_PORT = 18080
+        // Internal SOCKS bridge credentials (1.0.4, H6): the bridge
+        // is only reachable on loopback, but any local app can reach
+        // loopback — so each session gets a fresh random 128-bit
+        // username AND password and a random ephemeral port (never
+        // the old fixed 18080), passed to the Go core and the bridge
+        // in-process only, never stored and never logged. A fixed
+        // username is a known quantity, so it adds nothing; a random
+        // one means an attacker must guess both halves.
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -289,6 +294,10 @@ class UnbarVpnService : VpnService() {
                 // reason. Custom mode has no pool: empty.
                 bridge.setDiscoveryCandidates(container.tunnelManager.candidateListForSettings(settings))
 
+                // (1.0.4, H7): the Go core follows the Diagnostic
+                // logs setting — off means no dial destinations in
+                // Stats() (see Tunnel.SetDiagnosticLogging).
+                bridge.setDiagnosticLogging(settings.diagnosticLogsEnabled)
                 // 1. Start the tunnel core
                 bridge.start(
                     zone = server.zone,
@@ -321,12 +330,21 @@ class UnbarVpnService : VpnService() {
                     // is the iOS data plane (see core/tunstack.go).
                     // MTU: the TUN interface (Builder.setMtu below)
                     // and the bridge (mtu below) both use settings.mtu.
-                    val hevPort = findFreePort(HEV_INTERNAL_SOCKS_PORT)
-                    bridge.startSocks(hevPort, "", "")
+                    // (1.0.4, H6): the internal bridge gets a fresh
+                    // random 128-bit username and password and a
+                    // random ephemeral port every session — never the
+                    // old fixed 18080 with no credentials, which any
+                    // local app could use as an open proxy through
+                    // the tunnel. The credentials live only in this
+                    // call's locals (passed in-process to the Go core
+                    // and the bridge below); they are never stored or
+                    // logged.
+                    val (hevPort, hevUser, hevPass) = newInternalSocksSession()
+                    bridge.startSocks(hevPort, hevUser, hevPass)
                     // (1.0.38, g): fail fast — verify the loopback
                     // SOCKS listener is actually accepting before
                     // the bridge is started on top of it.
-                    // findFreePort only proves the port was free a
+                    // ServerSocket(0) only proves the port was free a
                     // moment ago (TOCTOU), and startSocks() throws
                     // on a Go listen error but cannot prove the
                     // listener accepts. Without this probe a dead
@@ -340,6 +358,8 @@ class UnbarVpnService : VpnService() {
                         tunFd = pfd,
                         socksAddress = "127.0.0.1",
                         socksPort = hevPort,
+                        socksUsername = hevUser,
+                        socksPassword = hevPass,
                         mtu = settings.mtu,
                         ipv4Address = "10.0.0.2",
                         // Bridge C-log file (1.0.14): the bridge writes its own
@@ -1110,18 +1130,33 @@ class UnbarVpnService : VpnService() {
         }
     }
 
-    // Find a free loopback port for the bridge's internal Go SOCKS5 backend,
-    // starting at the preferred port and scanning upward. (The port is
-    // only used between the bridge and the Go core on 127.0.0.1.)
-    private fun findFreePort(preferred: Int): Int {
-        for (port in preferred..(preferred + 100)) {
-            try {
-                java.net.ServerSocket(port).use { return port }
-            } catch (_: java.io.IOException) {
-                // in use — try the next one
-            }
-        }
-        return preferred
+    // (1.0.4, H6): a fresh internal SOCKS session — an OS-assigned
+    // ephemeral port (never a fixed port another app can guess) and
+    // a fresh random 128-bit username AND password from SecureRandom,
+    // Base64url-encoded (22 chars, no padding). The fallback
+    // (ServerSocket(0) failing) picks a random port in the ephemeral
+    // range instead of a fixed one. Replaces findFreePort's fixed
+    // 18080 scan. The port is only used between the bridge and the
+    // Go core on 127.0.0.1.
+    private fun newInternalSocksSession(): Triple<Int, String, String> {
+        val port = runCatching {
+            java.net.ServerSocket(0).use { it.localPort }
+        }.getOrNull()?.takeIf { it > 0 }
+            ?: (49152 + SecureRandom().nextInt(16384))
+        return Triple(port, randomBase64Url(16), randomBase64Url(16))
+    }
+
+    // Random bytes, Base64url-encoded (22 chars for 16 bytes, no
+    // padding) — safe in a SOCKS5 username/password (RFC 1929
+    // allows 1-255 bytes each; Base64url uses only letters, digits,
+    // '-' and '_').
+    private fun randomBase64Url(bytes: Int): String {
+        val raw = ByteArray(bytes)
+        SecureRandom().nextBytes(raw)
+        return Base64.encodeToString(
+            raw,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
     }
 
     private fun createNotificationChannel() {

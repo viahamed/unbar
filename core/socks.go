@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -26,7 +27,10 @@ import (
 type socksServer struct {
 	ln       net.Listener
 	username string
-	password string
+	// password is the RFC 1929 password as bytes (not a string) so
+	// close() can zero it in place when the server stops (1.0.4,
+	// M1). A string's bytes cannot be overwritten.
+	password []byte
 	tunnel   *Tunnel
 	// dohResolve answers a DNS query via DoH; nil means use
 	// tunnel.resolveViaDoH. Tests set it to a stub so the FWD_UDP
@@ -65,11 +69,18 @@ type socksServer struct {
 }
 
 func newSocksServer(port int, username, password string, t *Tunnel) (*socksServer, error) {
+	// (1.0.4, M1): a password without a username is rejected here
+	// too (StartSocks rejects it as well) — with no username the
+	// handshake offers no-auth and the password would never be
+	// checked, so the proxy would be open while looking protected.
+	if password != "" && username == "" {
+		return nil, errors.New("SOCKS password requires a username")
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
 		return nil, err
 	}
-	s := &socksServer{ln: ln, username: username, password: password, tunnel: t, closed: make(chan struct{}), acceptDone: make(chan struct{}), sessions: make(map[uint64]*socksSession)}
+	s := &socksServer{ln: ln, username: username, password: []byte(password), tunnel: t, closed: make(chan struct{}), acceptDone: make(chan struct{}), sessions: make(map[uint64]*socksSession)}
 	go s.accept()
 	return s, nil
 }
@@ -190,6 +201,11 @@ func (s *socksServer) close() error {
 		s.connsMu.Unlock()
 		log.Printf("socks close timed out after %s; sessions still open: %v", socksCloseWaitTimeout, ids)
 	}
+	// (1.0.4, M1): zero the password bytes now that no handler can
+	// still be authenticating against them.
+	for i := range s.password {
+		s.password[i] = 0
+	}
 	return err
 }
 
@@ -263,7 +279,7 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 		reason = "request_error"
 		return
 	}
-	socksLog(sess.id, "socks_request", fmt.Sprintf("cmd=%d dst=%s", cmd, addr))
+	socksLog(sess.id, "socks_request", fmt.Sprintf("cmd=%d", cmd))
 	_ = c.SetDeadline(time.Time{})
 	if cmd == 0x03 {
 		// UDP ASSOCIATE: SOCKS-mode clients keep this TCP connection
@@ -291,7 +307,7 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 	// cancel a Dial in progress instead of waiting up to 60s for it.
 	sess.setCancel(cancel)
 	dialStart := time.Now()
-	socksLog(sess.id, "soar_dial_start", fmt.Sprintf("dst=%s", addr))
+	socksLog(sess.id, "soar_dial_start", "")
 	remote, err := s.tunnel.Dial(ctx, "tcp", addr)
 	socksLog(sess.id, "soar_dial_return", fmt.Sprintf("elapsed_ms=%d err=%v", time.Since(dialStart).Milliseconds(), err))
 	if err != nil {
@@ -701,7 +717,11 @@ func (s *socksServer) authUserPass(c net.Conn) error {
 	if _, err := io.ReadFull(c, pass); err != nil {
 		return err
 	}
-	ok := string(user) == s.username && string(pass) == s.password
+	// (1.0.4, M1): constant-time credential comparison, so a
+	// timing side channel cannot leak how much of a guessed
+	// username/password is right.
+	ok := subtle.ConstantTimeCompare(user, []byte(s.username)) == 1 &&
+		subtle.ConstantTimeCompare(pass, s.password) == 1
 	status := byte(0x00)
 	if !ok {
 		status = 0x01

@@ -684,6 +684,12 @@ private fun ProxySection(
     LaunchedEffect(socksPortText, socksUserText, socksPassText) {
         delay(5000)
         val port = socksPortText.toIntOrNull()?.coerceIn(1024, 65535) ?: 1080
+        // (1.0.4, M1): a password with an empty username is never
+        // saved — the Go core rejects it and the proxy would
+        // otherwise run with no authentication while looking
+        // protected. The warning below tells the user how to fix
+        // it (add a username, or clear the password).
+        if (socksPassText.isNotBlank() && socksUserText.isBlank()) return@LaunchedEffect
         if (port != socksPort ||
             socksUserText != socksUsername ||
             socksPassText != initialSocksPassword
@@ -729,6 +735,15 @@ private fun ProxySection(
                 .fillMaxWidth()
                 .onFocusChanged { socksFocused = it.isFocused }
         )
+        // (1.0.4, M1): a password without a username is ignored —
+        // the proxy would run unauthenticated.
+        if (socksPassText.isNotBlank() && socksUserText.isBlank()) {
+            Text(
+                text = stringResource(R.string.socks_password_needs_username),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
     }
 }
 
@@ -815,6 +830,13 @@ private fun RoutingSection(
             label = stringResource(R.string.iran_geo_bypass),
             checked = iranGeoBypass,
             onCheckedChange = onSetIranGeoBypass
+        )
+        // (1.0.4, M6): the cost of turning this on, in plain words,
+        // shown with the switch — not buried in a doc.
+        Text(
+            text = stringResource(R.string.iran_geo_bypass_warning),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         OutlinedTextField(
@@ -1305,12 +1327,15 @@ private fun SystemDiagnosticsSection(
     // Check-for-update state: whether a check is running, the release
     // an available update offers (shown in the dialog), a release whose
     // download waits for the install permission, and the DownloadManager
-    // id + APK name of a download in progress.
+    // id + expected release of a download in progress. The id is bound
+    // to that release: the completion receiver only installs after
+    // verifying the file against the same release (hash + package +
+    // version), never a stale file that happens to share the name.
     var updateChecking by remember { mutableStateOf(false) }
     var updateDialog by remember { mutableStateOf<ReleaseInfo?>(null) }
     var pendingUpdateDownload by remember { mutableStateOf<ReleaseInfo?>(null) }
     var pendingDownloadId by remember { mutableStateOf(-1L) }
-    var pendingApkName by remember { mutableStateOf<String?>(null) }
+    var pendingRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
     val updateScope = rememberCoroutineScope()
 
     fun showUpdateToast(resId: Int, long: Boolean = false) {
@@ -1334,6 +1359,7 @@ private fun SystemDiagnosticsSection(
                 is UpdateCheckResult.Failed -> showUpdateToast(
                     when (result.kind) {
                         UpdateFailureKind.NO_APK -> R.string.update_no_apk
+                        UpdateFailureKind.NO_HASH -> R.string.update_no_hash
                         else -> R.string.update_check_failed
                     },
                     long = true
@@ -1343,11 +1369,13 @@ private fun SystemDiagnosticsSection(
         }
     }
 
-    // Download (or install, when the APK is already on disk). The
-    // install permission comes first: without it the installer cannot
-    // open, so the release is remembered and the download starts when
-    // the user comes back from system settings (see the ON_RESUME
-    // observer below).
+    // Download (or install, when the APK is already on disk — but
+    // only after it verifies against this release's hash, package
+    // and version; a stale or tampered file is deleted, never
+    // installed). The install permission comes first: without it the
+    // installer cannot open, so the release is remembered and the
+    // download starts when the user comes back from system settings
+    // (see the ON_RESUME observer below).
     fun startUpdateDownload(release: ReleaseInfo) {
         if (!AppUpdateChecker.canInstallUnknownApps(context)) {
             pendingUpdateDownload = release
@@ -1355,14 +1383,14 @@ private fun SystemDiagnosticsSection(
             AppUpdateChecker.openInstallUnknownAppsSettings(context)
             return
         }
-        if (AppUpdateChecker.installDownloadedApk(context, release.apkName)) return
+        if (AppUpdateChecker.installDownloadedApk(context, release)) return
         val id = AppUpdateChecker.enqueueDownload(context, release)
         if (id == -1L) {
             showUpdateToast(R.string.update_download_failed, long = true)
             return
         }
         pendingDownloadId = id
-        pendingApkName = release.apkName
+        pendingRelease = release
         showUpdateToast(R.string.update_downloading)
     }
 
@@ -1389,17 +1417,27 @@ DisposableEffect(lifecycleOwner) {
     // it — or say so when the download itself failed. (If the user
     // left Settings meanwhile, the section is gone and so is this
     // receiver; the finished APK stays on disk and the next Download
-    // tap installs it instead of downloading again.)
+    // tap verifies it against the release before installing it.)
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
                 if (id == -1L || id != pendingDownloadId) return
                 pendingDownloadId = -1L
-                val apkName = pendingApkName
-                pendingApkName = null
-                if (apkName != null && AppUpdateChecker.isDownloadSuccessful(c, id)) {
-                    AppUpdateChecker.installDownloadedApk(c, apkName)
+                // (1.0.4, M7): bound to the expected release — the
+                // install verifies the file's SHA-256, package and
+                // version against it first, and deletes the file
+                // instead of installing it when the check fails.
+                val release = pendingRelease
+                pendingRelease = null
+                if (release != null && AppUpdateChecker.isDownloadSuccessful(c, id)) {
+                    if (!AppUpdateChecker.installDownloadedApk(c, release)) {
+                        Toast.makeText(
+                            c,
+                            c.getString(R.string.update_hash_mismatch),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 } else {
                     Toast.makeText(
                         c,

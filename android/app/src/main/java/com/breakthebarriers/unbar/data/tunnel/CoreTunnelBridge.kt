@@ -118,6 +118,19 @@ class CoreTunnelBridge {
         runCatching { t.setMaxAnswer(value.toLong()) }
     }
 
+    // (1.0.4, H7): diagnostic logging in the Go core — whether
+    // recordDialError keeps failed-dial destinations in Stats().
+    // Off by default (Go zero value); the app sets it from its
+    // Diagnostic logs setting before connecting and on every
+    // toggle. ensureCreated() so it sticks before the first
+    // connect, like setMaxAnswer. runCatching: a no-op against an
+    // older .aar without the symbol (the Go default is off).
+    @Synchronized
+    fun setDiagnosticLogging(enabled: Boolean) {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return
+        runCatching { t.setDiagnosticLogging(enabled) }
+    }
+
     @Synchronized
     fun setBypassDomains(domains: List<String>) {
         val csv = domains.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")

@@ -9,8 +9,8 @@ public struct ContentView: View {
     @EnvironmentObject private var loc: LocalizationManager
     @EnvironmentObject private var router: TabRouter
 
-@State private var importedName: String?
-@State private var showImportAlert = false
+@State private var pendingServer: Server?
+@State private var showImportConfirm = false
 @State private var showSplash = true
 @State private var didAutoUpdate = false
 
@@ -58,18 +58,58 @@ public var body: some View {
     .onReceive(settings.$appearance) { appearance in
         ThemeManager.shared.appearance = appearance
     }
-    .onReceive(NotificationCenter.default.publisher(
-        for: Notification.Name("UnbarDidImportServer"))) { note in
-        if let name = note.object as? String {
-            importedName = name
-            showImportAlert = true
+    .onReceive(settings.$pendingImport) { server in
+        // @Published replays its current value on subscribe, so a
+        // link that opened the app cold still shows its dialog once
+        // this view appears. The server is NOT added here — only the
+        // confirmation dialog is shown (1.0.4, H1).
+        if let server = server {
+            pendingServer = server
+            showImportConfirm = true
         }
     }
-    .alert(isPresented: $showImportAlert) {
-        Alert(title: Text(loc.tr("servers.imported_title")),
-              message: Text(loc.tr("servers.imported_message",
-                                   importedName ?? "")),
-              dismissButton: .default(Text(loc.tr("common.ok"))))
+    .alert(isPresented: $showImportConfirm) {
+        // Confirm BEFORE adding: name, zone, short SHA-256 key
+        // fingerprint, and the resolver effect. Imports never touch
+        // resolvers on iOS (the link's list is discarded), and the
+        // server is never auto-activated — the user connects by hand.
+        let server = pendingServer
+        return Alert(
+            title: Text(loc.tr("servers.import_confirm_title")),
+            message: Text(loc.tr("servers.import_confirm_message",
+                                 server?.name ?? "",
+                                 server?.zone ?? "",
+                                 server?.keyFingerprint ?? "")),
+            primaryButton: .default(Text(loc.tr("servers.add_action"))) {
+                confirmImport()
+            },
+            secondaryButton: .cancel(Text(loc.tr("common.cancel"))) {
+                discardImport()
+            })
+    }
+
+    /// Adds the pending link import, without activating it — unless
+    /// the same server (zone + key) is already there, in which case
+    /// nothing is added and the active server is left alone.
+    private func confirmImport() {
+        guard let server = pendingServer else { return }
+        pendingServer = nil
+        settings.pendingImport = nil
+        let alreadyAdded = settings.servers.contains {
+            $0.zone.trimmingCharacters(in: .whitespaces).lowercased()
+                == server.zone.trimmingCharacters(in: .whitespaces).lowercased()
+                && $0.serverKeyB64.trimmingCharacters(in: .whitespaces)
+                == server.serverKeyB64.trimmingCharacters(in: .whitespaces)
+        }
+        guard !alreadyAdded else { return }
+        settings.addServer(server, activate: false)
+        SharedLog.append("Imported server \"\(server.name)\" from a link")
+    }
+
+    /// Drops the pending link import without adding anything.
+    private func discardImport() {
+        pendingServer = nil
+        settings.pendingImport = nil
     }
 }
 

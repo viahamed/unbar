@@ -223,13 +223,13 @@ data class AppSettings(
     // notification itself has no toggle — its permission is a
     // navigation row; only showing live speeds in it is a switch.
     val showSpeedsInNotification: Boolean = true,
-    val diagnosticLogsEnabled: Boolean = true,
+    val diagnosticLogsEnabled: Boolean = false,
     val socksPort: Int = 1080,
     val socksUsername: String = "",
     val hasSocksPassword: Boolean = false,
     val uploadLimitBps: Long = 0L,
     val downloadLimitBps: Long = 0L,
-    val iranGeoBypass: Boolean = true,
+    val iranGeoBypass: Boolean = false,
     val customBypassList: List<String> = emptyList(),
     val perAppMode: PerAppRoutingMode = PerAppRoutingMode.ALLOW_ALL_EXCEPT,
     val perAppPackages: Set<String> = emptySet(),

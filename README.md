@@ -55,6 +55,8 @@
 
 آنبار یک VPN معمولی نیست. به‌جای اتصال مستقیم به یک سرور VPN، تونل Soar ترافیک را به‌صورت کوئری‌های DNS به یک zone (دامنهٔ) اختصاصی روی سرور شما می‌فرستد و داده‌ها در پاسخ‌های DNS برمی‌گردند. در گوشی، ترافیک از طریق پل hev-socks5-tunnel وارد تونل می‌شود. به همین دلیل آنبار در شرایطی کار می‌کند که VPNهای معمولی کاملاً از کار می‌افتند: قطعی کامل اینترنت، وقتی فقط DNS باز است.
 
+مثل هر VPN، سروری که به آن وصل می‌شوید مقصدهای ترافیک شما را می‌بیند، و شبکه zone شما و حجم و زمان کوئری‌ها را می‌بیند — جزئیات در بخش «حریم خصوصی» پایین است.
+
 برای استفاده از آنبار به یک سرور نیاز دارید. سرور را می‌توانید خودتان راه بیندازید یا از کسی که سرور دارد، کانفیگ بگیرید.
 
 آنبار یک کلاینت VPN تونل DNS بر پایهٔ Soar است، از Break The Barriers. صفحهٔ «درباره»ٔ برنامه نسخهٔ برنامه و نسخهٔ هستهٔ Soar ‏(v0.2.5) را نشان می‌دهد.
@@ -68,9 +70,9 @@
 - **لیست داخلی ریزالورهای ایرانی:** در حالت داخلی، از لیست داخلی ریزالورهای ایران استفاده می‌شود؛ در حالت سفارشی فقط ریزالورهایی که خودتان وارد کرده‌اید به کار می‌روند. بازه‌های CIDR هم پشتیبانی می‌شوند. پیش از اسکن، لیست سفارشی و واردشده نشان می‌دهد چند ریزالور می‌دهد و اگر رنجی بزرگ‌تر از ‎/20‎ کنار برود یا لیست به ۵۰۰۰ محدود شود، هشدار می‌دهد.
 - **وارد کردن لیست ریزالور (Import):** یک فایل ‎.txt‎ با آی‌پی تکی و رنج (CIDR یا خط‌تیره‌دار) انتخاب کنید. برنامه لیست را خودکار تمیز می‌کند (عدد فارسی، فاصله و متن اضافه، ‎:53‎، تکراری‌ها، رنج‌های تودرتو)، مرتب می‌کند و گزارش اصلاحات را نشان می‌دهد. این لیست جدا از لیست سفارشی ذخیره می‌شود و دقیقاً مثل آن اسکن می‌شود. حداکثر ۱ مگابایت.
 - **ایمپورت و اشتراک‌گذاری کانفیگ:** لینک `unbar://`، فایل JSON، یا اسکن کد QR. خروجی کانفیگ هم به‌صورت لینک یا QR صادر می‌شود؛ رمز پروکسی SOCKS محلی هرگز در خروجی قرار نمی‌گیرد.
-- **اشتراک (Subscription):** با وارد کردن یک لینک HTTPS، لیست سرورها به‌صورت خودکار از آن لینک به‌روز می‌شود. سرورهایی که دستی اضافه کرده‌اید دست نمی‌خورند. فقط لینک‌های HTTPS پذیرفته می‌شوند.
+- **اشتراک (Subscription):** با وارد کردن یک لینک HTTPS، لیست سرورها به‌صورت خودکار از آن لینک به‌روز می‌شود. سرورهایی که دستی اضافه کرده‌اید دست نمی‌خورند. فقط لینک‌های HTTPS پذیرفته می‌شوند. لینک اشتراک اعتبار ورود به سرور است: هر کس آن را داشته باشد می‌تواند از سرور شما استفاده کند، پس آن را با کسی به اشتراک نگذارید و اگر لو رفت کلید سرور را بچرخانید.
 - **تست تأخیر و انتخاب خودکار:** تأخیر هر سرور از داخل تونل اندازه‌گیری می‌شود و انتخاب خودکار سریع‌ترین سرور را برای اتصال برمی‌گزیند.
-- **عبور مستقیم ایران:** دامنه‌های `.ir` و IPهای ایران مستقیم وصل می‌شوند و از تونل رد نمی‌شوند تا سایت‌های داخلی سریع‌تر باز شوند. اگر اتصال مستقیم در ۵ ثانیه جواب ندهد، به تونل برمی‌گردد. لیست عبور سفارشی و مسیریابی به‌ازای هر برنامه هم پشتیبانی می‌شود.
+- **عبور مستقیم ایران (به‌صورت پیش‌فرض خاموش):** اگر روشنش کنید، دامنه‌های `.ir` و IPهای ایران مستقیم وصل می‌شوند و از تونل رد نمی‌شوند تا سایت‌های داخلی سریع‌تر باز شوند — یعنی شبکه مقصد، زمان و (برای ترافیک غیر-HTTPS) محتوای آن اتصال‌ها را می‌بیند و IP واقعی شما برای آن سایت‌ها آشکار می‌شود. اگر اتصال مستقیم در ۵ ثانیه جواب ندهد، به تونل برمی‌گردد. لیست عبور سفارشی و مسیریابی به‌ازای هر برنامه هم پشتیبانی می‌شود.
 - **حالت TCP:** برای هر ریزالور کنار UDP یک مسیر TCP/53 هم اضافه می‌کند؛ وقتی UDP مسدود است کمک می‌کند، ولی باتری بیشتری مصرف می‌کند. در حالت خاموش، TCP فقط جایی به کار می‌رود که UDP جواب ندهد.
 - **محدودیت پهنای باند:** سقف جداگانه برای آپلود و دانلود (کیلوبایت/ثانیه؛ صفر یعنی نامحدود).
 - **MTU خودکار و اندازهٔ جواب DNS:** هر دو به‌صورت خودکار بهترین مقدار را انتخاب می‌کنند؛ در صورت مشکل، مقدار دستی هم قابل تنظیم است (اندازهٔ جواب: خودکار، ۵۱۲، ۷۵۲ یا ۹۹۲ بایت؛ با اتصال بعدی اعمال می‌شود).
@@ -152,7 +154,7 @@
 اسکریپت رسمی راه‌اندازی سرور، با آموزش گام‌به‌گام، در ریپوی [unbar-server](https://github.com/viahamed/unbar-server) است:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/v1.0.4/install.sh | sudo bash
 ```
 
 بعد از نصب، با دستور `unbar` منو باز می‌شود و Setup wizard شما را قدم‌به‌قدم راهنمایی می‌کند. آموزش کامل: [آموزش گام‌به‌گام](https://github.com/viahamed/unbar-server#tutorial-fa).
@@ -176,6 +178,11 @@ curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/main/install.
 - **بدون سرور پیش‌فرض:** آنبار بدون هیچ سروری عرضه می‌شود؛ فقط به سروری وصل می‌شوید که خودتان اضافه کرده‌اید.
 - **بدون ردیابی:** هیچ SDK تحلیل، تبلیغات یا گزارش خطا در برنامه نیست و هیچ داده‌ای به سازندهٔ برنامه فرستاده نمی‌شود.
 - **لاگ‌های عیب‌یابی** به‌صورت پیش‌فرض خاموش‌اند و فقط روی گوشی شما ذخیره می‌شوند.
+- **سرور مقصدها را می‌بیند:** مثل هر VPN، سروری که به آن وصل می‌شوید مقصد نهایی ترافیک شما را می‌بیند. فقط به سروری وصل شوید که به گرداننده‌اش اعتماد دارید.
+- **شبکه zone و حجم/زمان کوئری‌ها را می‌بیند:** تونل DNS ترافیک را به‌صورت کوئری‌های DNS به zone سرور شما می‌فرستد؛ هر کسی که شبکه را ببیند نام zone و تعداد و زمان کوئری‌ها را می‌بیند، حتی اگر محتوای داخل تونل را نبیند.
+- **عبور مستقیم ایران:** به‌صورت پیش‌فرض خاموش است و سایت‌های `.ir` از تونل می‌گذرند. اگر روشنش کنید، آن سایت‌ها مستقیم می‌روند و IP واقعی شما برایشان دیده می‌شود.
+- **ترافیک خود برنامه خارج از تونل است:** بررسی به‌روزرسانی، تازه‌سازی اشتراک و اسکن ریزالورها را خود برنامه انجام می‌دهد و از تونل نمی‌گذرد؛ در اندروید خود برنامه از VPN مستثناست تا کوئری‌های DNS خروجی تونل از TUN رد نشوند. پس هنگام باز شدن برنامه، میزبان اشتراک و گیت‌هاب می‌توانند IP واقعی شما را ببینند.
+- **لینک اشتراک اعتبار حامل است:** هر کس لینک اشتراک شما را داشته باشد می‌تواند سرورهای آن را بگیرد و از سرور استفاده کند. آن را منتشر نکنید؛ اگر لو رفت، کلید سرور را بچرخانید.
 - **دسترسی‌ها:** اینترنت و وضعیت شبکه (برای تونل)، دوربین (فقط برای اسکن کد QR کانفیگ)، سرویس پیش‌زمینه (برای فعال ماندن تونل)، اعلان‌ها (برای نمایش وضعیت اتصال)، معافیت از بهینه‌سازی باتری (اختیاری، برای پایداری اتصال)، مشاهدهٔ برنامه‌های نصب‌شده (فقط برای مسیریابی به‌ازای هر برنامه).
 - برچسب کشور سرور و اندازه‌گیری تأخیر، فقط وقتی وصل هستید و از داخل تونل انجام می‌شوند.
 - لینک اشتراک فقط به همان آدرسی که خودتان وارد کرده‌اید درخواست می‌فرستد.
@@ -203,7 +210,7 @@ cd unbar
 
 # ساخت هستهٔ مشترک (Go) به‌صورت .aar
 cd core
-go install golang.org/x/mobile/cmd/gomobile@latest
+go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 gomobile init
 gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
   -o ../android/app/libs/unbar-core.aar .
@@ -302,6 +309,8 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 
 Unbar is not an ordinary VPN. Instead of connecting directly to a VPN server, the Soar tunnel sends traffic as DNS queries to a dedicated zone on your server, and data comes back inside DNS answers. On the phone, traffic enters the tunnel through the hev-socks5-tunnel bridge. That is why Unbar works where ordinary VPNs fail completely: total internet blackouts, when only DNS is still reachable.
 
+Like any VPN, the server you connect to sees the destinations of your traffic, and the network sees your zone and the volume and timing of your queries — details are in the Privacy section below.
+
 Using Unbar requires a server. You can run your own, or get a config from someone who runs one.
 
 Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About screen shows the app version and the Soar core version (v0.2.5).
@@ -315,9 +324,9 @@ Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About
 - **Built-in Iranian resolver list:** in Built-in mode the built-in list of Iranian resolvers is used; in Custom mode only the resolvers you entered are used. CIDR ranges are supported. Before a scan, Custom and Import lists show how many resolvers they give, with a warning when a range wider than /20 is skipped or the list is capped at 5000.
 - **Resolver import:** pick a .txt file of single IPs and ranges (CIDR or dash ranges). The app cleans it automatically (Persian digits, stray spaces and text, `:53`, duplicates, nested ranges), sorts it and shows a report of what it fixed. The imported list is stored separately from your Custom list and scanned exactly like it. Max 1 MB.
 - **Config import and sharing:** `unbar://` links, pasted JSON, or QR code scanning. Configs can also be exported as a link or QR code; local SOCKS proxy credentials are never included in exports.
-- **Subscriptions:** enter an HTTPS subscription link and the server list updates from it automatically. Manually added servers are left untouched. Only HTTPS links are accepted.
+- **Subscriptions:** enter an HTTPS subscription link and the server list updates from it automatically. Manually added servers are left untouched. Only HTTPS links are accepted. A subscription link is a bearer credential for your server: anyone who has it can fetch your servers and use the server, so never share it, and rotate the server key if it leaks.
 - **Latency test and auto-select:** each server's latency is measured through the tunnel, and auto-select picks the fastest server for the connection.
-- **Iran geo bypass:** `.ir` domains and Iranian IPs connect directly, bypassing the tunnel so domestic sites open faster. If the direct connection fails within 5 seconds, it falls back to the tunnel. A custom bypass list and per-app routing are also supported.
+- **Iran geo bypass (off by default):** if you turn it on, `.ir` domains and Iranian IPs connect directly, bypassing the tunnel so domestic sites open faster — which means the network sees the destination, timing and (for non-HTTPS traffic) content of those connections, and your real IP is visible to those sites. If the direct connection fails within 5 seconds, it falls back to the tunnel. A custom bypass list and per-app routing are also supported.
 - **TCP mode:** adds a TCP/53 path for every resolver next to UDP. Helps when UDP is blocked, but uses more battery. When off, TCP is used only where UDP fails.
 - **Bandwidth limit:** separate upload and download caps (KB/s; 0 means unlimited).
 - **Auto MTU and DNS answer size:** both pick the best value automatically; manual values are available if you run into trouble (answer size: Auto, 512, 752 or 992 bytes, applied on the next connect).
@@ -399,7 +408,7 @@ To run a server you need:
 The official server setup script, with a step-by-step tutorial, lives in the [unbar-server](https://github.com/viahamed/unbar-server) repo:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/v1.0.4/install.sh | sudo bash
 ```
 
 After install, `unbar` opens the menu and the Setup wizard walks you through it. Full tutorial: [Step-by-step tutorial](https://github.com/viahamed/unbar-server#tutorial).
@@ -423,6 +432,11 @@ Connection changes apply on the next connect.
 - **No built-in server:** Unbar ships with no server; you only connect to a server you added yourself.
 - **No tracking:** the app contains no analytics, advertising, or crash-reporting SDKs, and sends no data to the app's author.
 - **Diagnostic logs** are off by default and stored only on your phone.
+- **The server sees your destinations:** like any VPN, the server you connect to sees the final destinations of your traffic. Only connect to a server whose operator you trust.
+- **The network sees your zone and the volume/timing of your queries:** the DNS tunnel carries traffic as DNS queries to your server's zone; anyone watching the network sees the zone name and how many queries you make and when, even though they cannot see inside the tunnel.
+- **Iran geo bypass:** off by default, so `.ir` sites go through the tunnel. If you turn it on, those sites connect directly and your real IP is visible to them.
+- **The app's own traffic is outside the tunnel:** the update check, subscription refreshes and resolver scans are done by the app itself and do not go through the tunnel; on Android the app itself is excluded from the VPN so the tunnel's outbound DNS queries do not loop back through TUN. So when the app opens, the subscription host and GitHub can see your real IP.
+- **A subscription link is a bearer credential:** anyone who has your subscription link can fetch your servers and use the server. Never publish it; if it leaks, rotate the server key.
 - **Permissions:** internet and network state (for the tunnel), camera (only to scan config QR codes), foreground service (to keep the tunnel alive), notifications (to show connection status), battery optimization exemption (optional, for connection stability), viewing installed apps (only for per-app routing).
 - The server country tag and latency measurement only run while you are connected, and through the tunnel.
 - A subscription link is only fetched from the address you entered yourself.
@@ -450,7 +464,7 @@ cd unbar
 
 # Build the shared (Go) core as an .aar
 cd core
-go install golang.org/x/mobile/cmd/gomobile@latest
+go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 gomobile init
 gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
   -o ../android/app/libs/unbar-core.aar .

@@ -1,5 +1,21 @@
 name: Build
 
+# Action pins (H10): every `uses:` below is pinned to a full commit SHA,
+# resolved 2026-11-29 from the action's repo via the GitHub API
+# (`GET /repos/<owner>/<repo>/commits/<tag>`). To update a pin, resolve the
+# new SHA the same way and keep the `# vX` comment next to it so the
+# intended major version stays visible.
+#   actions/checkout v4:        11d5960a326750d5838078e36cf38b85af677262
+#   actions/setup-java v4:      cf277c60eb25467037889841efdb72551f06f6c3
+#   actions/setup-go v5:        40f1582b2485089dde7abd97c1529aa768e1baff
+#   actions/upload-artifact v4: ea165f8d65b6e75b540449e92b4886f43607fa02
+#   actions/attest-build-provenance v4 (latest v4.2.2):
+#                               4d101475d8b20a2381f78447822ac1eab6504dd8
+#   anchore/sbom-action v0 (latest v0.24.4):
+#                               e22c389904149dbc22b58101806040fa8d37a610
+# Runners are pinned to fixed images (ubuntu-24.04, macos-15), never -latest.
+# gomobile is pinned to the exact pseudo-version in core/go.mod, never @latest.
+
 on:
   push:
     branches: [main]
@@ -13,30 +29,31 @@ jobs:
     name: Android (debug APK)
     # Tag pushes run only the release job below.
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           java-version: "17"
           distribution: temurin
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27"
           cache-dependency-path: core/go.sum
 
-      # NOTE: no setup-android step — ubuntu-latest already ships a full
+      # NOTE: no setup-android step — ubuntu-24.04 already ships a full
       # Android SDK (ANDROID_HOME is pre-set). The android-actions/setup-android
       # action fails because it tries to install the obsolete `tools` package,
       # which no longer exists in the SDK repository.
 
       - name: Install gomobile
-        run: go install golang.org/x/mobile/cmd/gomobile@latest
+        # Pinned to the exact pseudo-version in core/go.mod (never @latest).
+        run: go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 
       - name: Build the shared core (.aar)
         run: |
@@ -72,7 +89,7 @@ jobs:
           UNBAR_DEBUG_KEY_PASSWORD: ${{ secrets.UNBAR_DEBUG_KEY_PASSWORD }}
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unbar-debug-apk
           path: android/app/build/outputs/apk/debug/app-universal-debug.apk
@@ -85,19 +102,20 @@ jobs:
     # on main pushes only — never on tag pushes (the release job handles
     # those) and never on pull requests.
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27"
           cache-dependency-path: core/go.sum
 
       - name: Install gomobile
-        run: go install golang.org/x/mobile/cmd/gomobile@latest
+        # Pinned to the exact pseudo-version in core/go.mod (never @latest).
+        run: go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 
       - name: Build the shared core (.xcframework)
         run: |
@@ -128,27 +146,30 @@ jobs:
   release:
     name: Release (signed APK)
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Required for actions/attest-build-provenance (H11).
+      id-token: write
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           java-version: "17"
           distribution: temurin
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27"
           cache-dependency-path: core/go.sum
 
       - name: Install gomobile
-        run: go install golang.org/x/mobile/cmd/gomobile@latest
+        # Pinned to the exact pseudo-version in core/go.mod (never @latest).
+        run: go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 
       - name: Build the shared core (.aar)
         run: |
@@ -176,7 +197,7 @@ jobs:
           UNBAR_KEY_ALIAS: ${{ secrets.UNBAR_KEY_ALIAS }}
           UNBAR_KEY_PASSWORD: ${{ secrets.UNBAR_KEY_PASSWORD }}
 
-      - name: Create GitHub Release
+      - name: Rename release APKs and write checksums
         run: |
           VERSION="${{ github.ref_name }}"   # v1.0.0
           VERSION="${VERSION#v}"             # 1.0.0
@@ -185,12 +206,53 @@ jobs:
           cp app-arm64-v8a-release.apk "Unbar-${VERSION}-arm64-v8a.apk"
           cp app-armeabi-v7a-release.apk "Unbar-${VERSION}-armeabi-v7a.apk"
           cp app-x86_64-release.apk "Unbar-${VERSION}-x86_64.apk"
+          # One .sha256 file per APK (H11) so a download can be verified
+          # without trusting the release page alone.
+          for apk in Unbar-"${VERSION}"-*.apk; do
+            sha256sum "$apk" > "$apk.sha256"
+          done
+          ls -l
+
+      # SBOM (H11): syft via anchore/sbom-action, scanning the release APKs.
+      # Chosen over a Gradle SBOM plugin because it needs no change to the
+      # Gradle build files — the action runs syft over the built APKs and
+      # writes SPDX JSON, which is then published as a release asset below.
+      - name: Generate SBOM (SPDX JSON)
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          path: android/app/build/outputs/apk/release
+          format: spdx-json
+          output-file: android/app/build/outputs/apk/release/Unbar-${{ github.ref_name }}-sbom.spdx.json
+          upload-artifact: false
+
+      # Build provenance attestation (H11, SLSA via GitHub Attestations).
+      # Verifiable after release with:
+      #   gh attestation verify Unbar-<version>-universal.apk \
+      #     --repo viahamed/unbar
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            android/app/build/outputs/apk/release/Unbar-*.apk
+            android/app/build/outputs/apk/release/Unbar-*.apk.sha256
+            android/app/build/outputs/apk/release/Unbar-*.spdx.json
+
+      - name: Create GitHub Release
+        run: |
+          VERSION="${{ github.ref_name }}"   # v1.0.0
+          VERSION="${VERSION#v}"             # 1.0.0
+          cd android/app/build/outputs/apk/release
           gh release create "${{ github.ref_name }}" \
             --title "${{ github.ref_name }}" \
-            --notes "Unbar ${{ github.ref_name }}." \
+            --notes "Unbar ${{ github.ref_name }}. Verify a download with its .sha256 file; build provenance is attested (see \`gh attestation verify\`) and an SPDX SBOM is attached." \
             "Unbar-${VERSION}-universal.apk" \
+            "Unbar-${VERSION}-universal.apk.sha256" \
             "Unbar-${VERSION}-arm64-v8a.apk" \
+            "Unbar-${VERSION}-arm64-v8a.apk.sha256" \
             "Unbar-${VERSION}-armeabi-v7a.apk" \
-            "Unbar-${VERSION}-x86_64.apk"
+            "Unbar-${VERSION}-armeabi-v7a.apk.sha256" \
+            "Unbar-${VERSION}-x86_64.apk" \
+            "Unbar-${VERSION}-x86_64.apk.sha256" \
+            "Unbar-${{ github.ref_name }}-sbom.spdx.json"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -182,7 +182,7 @@ public struct TunnelConfig: Codable {
             socksPassword: dict["socksPassword"] as? String ?? "",
             bandwidthUp: (dict["bandwidthUp"] as? NSNumber)?.int64Value ?? 0,
             bandwidthDown: (dict["bandwidthDown"] as? NSNumber)?.int64Value ?? 0,
-            geoBypass: dict["geoBypass"] as? Bool ?? true,
+            geoBypass: dict["geoBypass"] as? Bool ?? false,
             bypassDomains: dict["bypassDomains"] as? String ?? "",
             candidates: dict["candidates"] as? String ?? "",
             probeResolvers: dict["probeResolvers"] as? String ?? "",

@@ -5,6 +5,7 @@
 // but it is still only stored on device and in the VPN configuration.
 
 import Foundation
+import CryptoKit
 
 public struct Server: Identifiable, Codable, Equatable {
     public var id: UUID
@@ -41,5 +42,17 @@ public struct Server: Identifiable, Codable, Equatable {
             return false
         }
         return zoneOk && data.count == 32
+    }
+
+    /// Short SHA-256 fingerprint of the 32-byte server public key
+    /// (first 16 hex chars), shown in the `unbar://` import
+    /// confirmation dialog so the user can check the key before
+    /// adding the server. "" when the key does not decode.
+    public var keyFingerprint: String {
+        guard let data = Data(base64Encoded: serverKeyB64.trimmingCharacters(in: .whitespaces)) else {
+            return ""
+        }
+        let digest = SHA256.hash(data: data)
+        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 }

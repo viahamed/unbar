@@ -43,14 +43,17 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
-    /// Handles an `unbar://add?c=...` link: imports the server and tells
-    /// the UI to confirm it.
+    /// Handles an `unbar://add?c=...` link: parses the server and
+    /// hands it to the UI for confirmation. (1.0.4, H1) Nothing is
+    /// added or activated here — ContentView shows a confirmation
+    /// dialog (name, zone, key fingerprint, resolver effect) first,
+    /// and only adds the server, without activating it, if the user
+    /// confirms. Staging it on AppSettings (rather than posting a
+    /// notification) also survives a cold start from the link, when
+    /// the view has not subscribed yet.
     private func openURL(_ url: URL) {
         guard url.scheme == ConfigCodec.scheme else { return }
         guard let server = ConfigCodec.importServer(from: url.absoluteString) else { return }
-        AppSettings.shared.addServer(server)
-        SharedLog.append("Imported server \"\(server.name)\" from a link")
-        NotificationCenter.default.post(name: Notification.Name("UnbarDidImportServer"),
-                                        object: server.name)
+        AppSettings.shared.pendingImport = server
     }
 }

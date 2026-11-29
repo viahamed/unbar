@@ -6,11 +6,13 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
+import android.util.Base64
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.breakthebarriers.unbar.UnbarApplication
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
+import com.breakthebarriers.unbar.data.config.ExportedUnbarConfig
 import com.breakthebarriers.unbar.data.config.ServerValidation
 import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.data.db.SessionEntity
@@ -47,6 +49,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -421,48 +424,137 @@ fun exportServerUri(server: ServerEntity): String {
     )
 }
 
+// (1.0.4, H1): a parsed config awaiting the user's confirmation.
+// Nothing is inserted or activated until confirmPendingImport()
+// runs — a deep link, QR scan or pasted link only ever stages a
+// pending import here, and the dialog (UnbarApp) shows it.
+data class PendingConfigImport(
+    val name: String,
+    val zone: String,
+    val publicKeyB64: String,
+    /** Short SHA-256 fingerprint of the decoded public key (first 16 hex chars). */
+    val keyFingerprint: String,
+    val resolvers: List<String>,
+    val country: String,
+    /** True when confirming will replace the resolver list. */
+    val willChangeResolvers: Boolean
+)
+
+private val _pendingImport = MutableStateFlow<PendingConfigImport?>(null)
+val pendingImport: StateFlow<PendingConfigImport?> = _pendingImport.asStateFlow()
+
+// An import that was rejected after parsing (e.g. a duplicate found
+// against Room at confirm time, or a bad deep link). Shown once.
+private val _importError = MutableStateFlow<String?>(null)
+val importError: StateFlow<String?> = _importError.asStateFlow()
+
+fun consumeImportError() {
+    _importError.value = null
+}
+
+/** Short SHA-256 fingerprint of a base64 public key (first 16 hex chars). */
+fun keyFingerprintHex(publicKeyB64: String): String {
+    val bytes = runCatching {
+        Base64.decode(publicKeyB64.trim(), Base64.DEFAULT)
+    }.getOrNull() ?: return ""
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+    return digest.joinToString("") { "%02x".format(it.toInt() and 0xFF) }.take(16)
+}
+
+private fun pendingImportOf(cfg: ExportedUnbarConfig): PendingConfigImport =
+    PendingConfigImport(
+        name = cfg.name.ifBlank { cfg.zone },
+        zone = cfg.zone,
+        publicKeyB64 = cfg.pubkey,
+        keyFingerprint = keyFingerprintHex(cfg.pubkey),
+        resolvers = cfg.resolvers,
+        country = cfg.country,
+        willChangeResolvers = cfg.resolvers.isNotEmpty()
+    )
+
+// Deep-link import (MainActivity, ACTION_VIEW only): parse, validate
+// and stage the confirmation dialog. The duplicate check reads Room
+// (dao) — NOT servers.value, which is still empty on a cold start
+// (the import arrives in onCreate before Room has emitted), so a
+// duplicate link could otherwise slip through. Nothing is inserted
+// here; confirmPendingImport() does the insert after the user taps
+// Add, and re-checks duplicates against Room there.
+fun requestDeepLinkImport(raw: String) {
+    viewModelScope.launch {
+        val cfg = ConfigShareCodec.importFromString(raw).getOrElse {
+            _importError.value = it.message ?: "Invalid config"
+            return@launch
+        }
+        ServerValidation.validateEntry(emptyList(), null, cfg.zone, cfg.pubkey)?.let {
+            _importError.value = it
+            return@launch
+        }
+        if (ServerValidation.isDuplicate(dao.getAllServers(), null, cfg.zone, cfg.pubkey)) {
+            _importError.value = "A server with this zone and key already exists"
+            return@launch
+        }
+        _pendingImport.value = pendingImportOf(cfg)
+    }
+}
+
+// The user confirmed the import dialog: insert the staged server.
+// The duplicate check runs against Room again here — the list may
+// have changed since the dialog was staged. The imported server is
+// NEVER auto-activated: the user connects to it themselves.
+// Resolvers: the imported list becomes Custom ONLY when the config
+// actually carries resolvers. When it carries none, the resolver
+// settings are left completely untouched — the old code called
+// setResolverConfig with an empty list for non-DISCOVERY modes,
+// silently wiping the user's Custom list.
+fun confirmPendingImport() {
+    val pending = _pendingImport.value ?: return
+    _pendingImport.value = null
+    viewModelScope.launch {
+        if (ServerValidation.isDuplicate(dao.getAllServers(), null, pending.zone, pending.publicKeyB64)) {
+            _importError.value = "A server with this zone and key already exists"
+            return@launch
+        }
+        dao.insertServer(
+            ServerEntity(
+                name = pending.name,
+                zone = pending.zone,
+                publicKeyB64 = pending.publicKeyB64
+            )
+        )
+        if (pending.resolvers.isNotEmpty()) {
+            settingsRepo.setResolverConfig(
+                discoveryEnabled = true,
+                mode = DiscoveryMode.CUSTOM,
+                customResolvers = pending.resolvers,
+                country = pending.country
+            )
+        }
+        UnbarWidgetUpdater.update(getApplication())
+        logStore.info("Import", "Imported server ${pending.zone}")
+    }
+}
+
+fun dismissPendingImport() {
+    _pendingImport.value = null
+}
+
 fun importConfigString(raw: String): String? {
     val result = ConfigShareCodec.importFromString(raw)
     return result.fold(
         onSuccess = { cfg ->
             // (B5, 1.0.15): validate the imported key + zone and
             // reject duplicates, the same as the add/edit dialog.
-            // Synchronous (servers.value) so a rejected import
-            // returns its error to the dialog instead of
-            // silently doing nothing.
+            // This synchronous check (servers.value) is only the
+            // fast path for immediate feedback in the manual import
+            // form — the authoritative duplicate check runs
+            // against Room in confirmPendingImport(), so a
+            // duplicate can never slip in through a stale/empty
+            // in-memory list. Staging the confirmation dialog
+            // here inserts nothing; the dialog's Add button does.
             ServerValidation.validateEntry(
                 servers.value, null, cfg.zone, cfg.pubkey
             )?.let { return@fold it }
-            viewModelScope.launch {
-                val id = dao.insertServer(
-                    ServerEntity(
-                        name = cfg.name.ifBlank { cfg.zone },
-                        zone = cfg.zone,
-                        publicKeyB64 = cfg.pubkey
-                    )
-                )
-                settingsRepo.setActiveServerId(id)
-                // Imported resolvers become Custom; an empty list
-                // means Built-in. The old POOL/MANUAL modes map to
-                // Custom too (their resolvers are the custom list).
-                if (cfg.resolvers.isNotEmpty()) {
-                    settingsRepo.setResolverConfig(
-                        discoveryEnabled = true,
-                        mode = DiscoveryMode.CUSTOM,
-                        customResolvers = cfg.resolvers,
-                        country = cfg.country
-                    )
-                } else if (cfg.resolverMode != ResolverMode.DISCOVERY.name) {
-                    settingsRepo.setResolverConfig(
-                        discoveryEnabled = true,
-                        mode = DiscoveryMode.BUILTIN,
-                        customResolvers = emptyList(),
-                        country = cfg.country
-                    )
-                }
-                UnbarWidgetUpdater.update(getApplication())
-                logStore.info("Import", "Imported server ${cfg.zone}")
-            }
+            _pendingImport.value = pendingImportOf(cfg)
             null
         },
         onFailure = { err ->
@@ -773,6 +865,10 @@ fun setDiagnosticLogsEnabled(enabled: Boolean) {
     viewModelScope.launch {
         settingsRepo.setDiagnosticLogsEnabled(enabled)
         logStore.enabled = enabled
+        // (1.0.4, H7): the Go core's dial-error destinations
+        // follow the same switch — off means Stats() carries no
+        // destinations (see Tunnel.SetDiagnosticLogging).
+        tunnelManager.bridge.setDiagnosticLogging(enabled)
     }
 }
 
@@ -804,11 +900,18 @@ fun setMaxAnswer(value: Int) {
 }
 
 fun setSocksConfig(port: Int, username: String, password: String?) {
-    if (password != null) {
-        _socksPassword.value = password
+    // (1.0.4, M1): a password with an empty username must never be
+    // persisted — the Go core rejects it (StartSocks) and the
+    // Settings screen blocks saving it, so this is the backstop for
+    // any other caller: the stored password is left untouched and
+    // the in-memory copy is not updated to the unsaved value.
+    val passwordToSave =
+        if (password != null && password.isNotBlank() && username.isBlank()) null else password
+    if (passwordToSave != null) {
+        _socksPassword.value = passwordToSave
     }
     viewModelScope.launch(Dispatchers.IO) {
-        settingsRepo.setSocksConfig(port, username, password)
+        settingsRepo.setSocksConfig(port, username, passwordToSave)
     }
 }
 

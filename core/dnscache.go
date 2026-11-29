@@ -81,6 +81,43 @@ func dnsCacheKey(resolver string, query []byte) string {
 	return string(k)
 }
 
+// validDNSReply reports whether resp is a genuine answer to query:
+// the transaction ID matches, QR is set, and the question section
+// echoes the query's. (1.0.4, H3) An on-path forger can otherwise
+// answer faster than the real resolver and poison the shared cache.
+// The question comparison reuses dnsQuestionEqual, the same check the
+// resolver probe (probeReplyVerdict) applies.
+func validDNSReply(query, resp []byte) bool {
+	if len(query) < 12 || len(resp) < 12 {
+		return false
+	}
+	if resp[0] != query[0] || resp[1] != query[1] {
+		return false
+	}
+	if resp[2]&0x80 == 0 { // not a response
+		return false
+	}
+	return dnsQuestionEcho(query, resp)
+}
+
+// dnsQuestionEcho reports whether resp carries the same number of
+// questions as query and its question section echoes query's byte for
+// byte (case-insensitive in the name, via dnsQuestionEqual — resolvers
+// may apply 0x20 case randomisation or echo a normalised name).
+func dnsQuestionEcho(query, resp []byte) bool {
+	if len(query) < 12 || len(resp) < 12 {
+		return false
+	}
+	if binary.BigEndian.Uint16(resp[4:6]) != binary.BigEndian.Uint16(query[4:6]) {
+		return false
+	}
+	q := query[12:]
+	if len(resp) < 12+len(q) {
+		return false
+	}
+	return dnsQuestionEqual(resp[12:12+len(q)], q)
+}
+
 // Len returns the number of entries (fresh or stale) held.
 func (c *dnsCache) Len() int {
 	c.mu.Lock()
@@ -145,7 +182,10 @@ func (c *dnsCache) get(resolver string, query []byte, allowStale bool) []byte {
 
 // Put stores resp as the answer to query. Responses that are truncated,
 // malformed, or carry an RCODE other than NOERROR/NXDOMAIN are not
-// cached.
+// cached. (1.0.4, H3) As defence in depth, the answer must also echo
+// the query's question section — an upstream that passed validation
+// should already guarantee this, but a mismatched answer must never
+// poison the cache even if it reaches Put by another path.
 func (c *dnsCache) Put(resolver string, query, resp []byte) {
 	if len(query) < 12 || len(resp) < 12 {
 		return
@@ -158,6 +198,9 @@ func (c *dnsCache) Put(resolver string, query, resp []byte) {
 		return
 	}
 	if rc := flags & 0x000f; rc != 0 && rc != 3 { // only NOERROR / NXDOMAIN
+		return
+	}
+	if !dnsQuestionEcho(query, resp) {
 		return
 	}
 	rrs, minTTL, ok := parseDNSTTLs(resp)
@@ -285,7 +328,11 @@ func skipDNSName(msg []byte, off int) (int, bool) {
 // resolveCached is the one DNS path both data planes share: a fresh
 // cache hit is answered from memory; otherwise each upstream in order
 // is tried, a success is cached and returned; when every upstream
-// fails a stale entry (if any) is served.
+// fails a stale entry (if any) is served. (1.0.4, H3) An upstream
+// answer that fails validDNSReply — wrong transaction ID, QR clear,
+// or a question that does not echo the query — is dropped and the
+// next upstream tried, so a forged answer is neither served nor
+// cached; it only falls back to serve-stale.
 func (c *dnsCache) resolveCached(resolver string, query []byte, upstreams ...func(string, []byte) []byte) []byte {
 	if resp := c.Get(resolver, query); resp != nil {
 		return resp
@@ -295,6 +342,9 @@ func (c *dnsCache) resolveCached(resolver string, query []byte, upstreams ...fun
 			continue
 		}
 		if resp := up(resolver, query); resp != nil {
+			if !validDNSReply(query, resp) {
+				continue
+			}
 			c.Put(resolver, query, resp)
 			return resp
 		}

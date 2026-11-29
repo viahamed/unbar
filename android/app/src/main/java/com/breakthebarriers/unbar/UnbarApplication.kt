@@ -56,6 +56,8 @@ class UnbarApplication : MultiDexApplication() {
         CoroutineScope(Dispatchers.IO).launch {
             container.settingsRepository.settingsFlow.first().let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
+                // (1.0.4, H7): the Go core follows the same switch.
+                container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)
             }
             // (1.0.3): stored DNS answer size 768/1024/1232 -> 752/992/Auto.
             runCatching { container.settingsRepository.migrateMaxAnswer() }
