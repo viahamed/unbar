@@ -149,8 +149,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      # Required for actions/attest-build-provenance (H11).
+      # Required for actions/attest-build-provenance (H11):
+      # id-token mints the OIDC token, attestations writes the attestation.
       id-token: write
+      attestations: write
     steps:
       - name: Check out
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
