@@ -9,10 +9,10 @@ Features:
 * Scan over UDP or UDP + TCP (also keeps resolvers that answer only over TCP); remembered resolvers are tagged UDP, TCP or UDP·TCP; Pause, Resume and Stop
 * Healthy resolvers remembered per network (mobile carrier or Wi-Fi), with a global fallback; no location permission, the Wi-Fi name is never stored
 * Built-in Iranian resolver list, your own resolvers (CIDR ranges supported), or import a .txt list: it is cleaned, scanned and only verified resolvers are kept. Before a scan, Custom and Import lists show how many resolvers they give and warn when a range wider than /20 is skipped or the list is capped at 5000
-* Import and share configs with unbar:// links, JSON or QR codes
+* Import and share configs with unbar:// links, JSON or QR codes; every import asks for confirmation (name, zone, key fingerprint) and never activates a server by itself
 * HTTPS subscriptions that keep your server list up to date
 * Latency test and auto-select of the fastest server
-* Iran geo bypass (.ir and Iranian IPs go direct), custom bypass list and per-app routing
+* Optional Iran geo bypass (off by default; .ir and Iranian IPs go direct and see your real IP), custom bypass list and per-app routing
 * TCP Mode: adds a TCP/53 path for every resolver next to UDP. Helps when UDP is blocked, but uses more battery. When off, TCP is used only where UDP fails
 * Bandwidth limits, auto MTU, and DNS answer size (Auto, 512, 752 or 992; applies on the next connect)
 * Shared DNS cache for VPN and SOCKS mode: if the tunnel drops for a moment, names resolved in the last day still answer
@@ -23,7 +23,7 @@ Features:
 
 Free software under the GPL-3.0 license.
 
-Privacy: no account, no analytics, no ads, no crash reporting. Diagnostic logs are off by default and stay on your phone.
+Privacy: no account, no analytics, no ads, no crash reporting. Diagnostic logs are off by default, record no visited destinations unless you turn them on, and stay on your phone.
 
 Website: https://unbar.cc
 Telegram: https://t.me/Unbarapp
