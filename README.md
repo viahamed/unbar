@@ -25,7 +25,7 @@
 
 - وب‌سایت: [unbar.cc](https://unbar.cc)
 - کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp)
-- نسخهٔ فعلی: **1.0.3** (بیلد 4) — اندروید و iOS
+- نسخهٔ فعلی: **1.0.4** (بیلد 5) — اندروید و iOS
 
 ### تازه‌های 1.0.3
 
@@ -41,6 +41,18 @@
 - **صفحهٔ «درباره»ٔ تازه:** کارت آبی با لوگوها، نسخه‌ها و چیپ لایسنس GPL-3.0؛ لینک وب‌سایت، کانال تلگرام و کد منبع؛ بخش حمایت مالی جمع‌شونده؛ wordmark پرکنتراست‌تر و دکمه‌های کپی بزرگ‌تر.
 - **آموزش‌ها به‌روز شدند:** پیشنهاد zone کوتاه، وارد کردن لیست ریزالور از فایل ‎.txt‎ (مثل ‎0.0.0.0/24‎)، حالت اسکن و برچسب‌های انتقال، متن درست حالت TCP، کش DNS، عیب‌یابی مسیرها.
 - **لایسنس:** آنبار تحت GPL-3.0 منتشر می‌شود (بخش لایسنس را ببینید).
+
+### تازه‌های 1.0.4
+
+- **ایمپورت لینک اول تأیید می‌خواهد:** باز کردن یک لینک `unbar://` حالا اول یک پنجرهٔ تأیید نشان می‌دهد — نام سرور، zone و اثر انگشت کلید — و سرور واردشده هرگز خودکار فعال نمی‌شود. پس یک لینک نمی‌تواند بی‌صدا شما را به سرور دیگری وصل کند.
+- **لاگ‌ها تمیزتر و پیش‌فرض خاموش:** مقصدهای ترافیک شما دیگر در لاگ‌ها ثبت نمی‌شوند و لاگ تشخیصی به‌صورت پیش‌فرض خاموش است.
+- **پروکسی داخلی قفل‌شده:** پروکسی SOCKS داخلی در هر نشست یک پورت تصادفی و یک نام کاربری و رمز تصادفی تازه می‌گیرد؛ برنامهٔ دیگری روی گوشی نمی‌تواند آن را پیدا کند یا از آن برای عبور ترافیک از تونل شما استفاده کند.
+- **DNS در iOS فقط از راه DoH:** در iOS همهٔ DNS فقط از راه HTTPS (DoH) به ریزالورهای سرور می‌رود و پاسخ‌های DNS بررسی می‌شوند؛ دیگر DNS ساده فرستاده نمی‌شود.
+- **عبور مستقیم ‎.ir‎ پیش‌فرض خاموش:** دامنه‌های ‎.ir‎ و IPهای ایران به‌صورت پیش‌فرض از تونل رد می‌شوند، مگر اینکه خودتان عبور مستقیم را روشن کنید.
+- **نام تصادفی فایل اشتراک:** فایل اشتراک روی سرور یک نام طولانی و تصادفی دارد که حدس زدنش سخت است، و چرخاندن کلید سرور آن را هم تغییر نام می‌دهد؛ پس لینک اشتراک لو رفته از کار می‌افتد.
+- **نصب و به‌روزرسانی سرور پین‌شده:** اسکریپت نصب سرور به نسخهٔ مشخصی پین شده و با SHA-256 بررسی می‌شود.
+- **ساخت امن‌تر:** اکشن‌های CI به نسخهٔ مشخص پین شده‌اند و هر APK یک فایل ‎.sha256‎، اطلاعات منشأ ساخت و SBOM دارد.
+- **به‌روزرسانی‌ها هش‌چک می‌شوند:** پیش از نصب APK به‌روزرسانی، هش SHA-256 آن با هش منتشرشده بررسی می‌شود؛ دانلودی که هش ندارد یا هشش نمی‌خورد، نصب نمی‌شود.
 
 ## اسکرین‌شات‌ها
 
@@ -82,7 +94,7 @@
 - **سابقهٔ اتصال**؛ در اندروید: کاشی تنظیمات سریع و ویجت صفحهٔ اصلی.
 - **فارسی و انگلیسی، تم روشن و تیرهٔ «ابری».**
 - **صفحهٔ «درباره»:** نسخهٔ برنامه و هستهٔ Soar، لایسنس GPL-3.0، لینک وب‌سایت، کانال تلگرام و کد منبع، و بخش حمایت مالی جمع‌شونده.
-- **بررسی به‌روزرسانی:** از صفحهٔ تنظیمات می‌توانید بررسی کنید نسخهٔ جدیدی منتشر شده یا نه. در iOS صفحهٔ ریلیز در سافاری باز می‌شود؛ نصب از داخل برنامه ممکن نیست.
+- **بررسی به‌روزرسانی:** از صفحهٔ تنظیمات می‌توانید بررسی کنید نسخهٔ جدیدی منتشر شده یا نه. APK به‌روزرسانی پیش از نصب با SHA-256 بررسی می‌شود؛ اگر هش منتشرشده نباشد یا با دانلود نخورد، نصب رد می‌شود. در iOS صفحهٔ ریلیز در سافاری باز می‌شود؛ نصب از داخل برنامه ممکن نیست.
 - همهٔ تنظیمات به‌صورت خودکار ذخیره می‌شوند؛ دکمهٔ ذخیرهٔ جداگانه‌ای وجود ندارد.
 
 ## تفاوت‌های iOS
@@ -120,7 +132,7 @@
 - **Zone:** دامنهٔ اختصاصی سرور، مثلاً `t.example.com` — zone را کوتاه بگیرید: هر کوئری DNS نام zone را با خودش می‌برد، پس نام کوتاه‌تر یعنی جای بیشتر برای داده در هر کوئری
 - **کلید عمومی سرور:** کلید عمومی Ed25519 سرور به‌صورت Base64
 
-**۲. ایمپورت کانفیگ** — لینک `unbar://` یا JSON کانفیگ را بچسبانید، یا کد QR کانفیگ را اسکن کنید.
+**۲. ایمپورت کانفیگ** — لینک `unbar://` یا JSON کانفیگ را بچسبانید، یا کد QR کانفیگ را اسکن کنید. وارد کردن لینک یک پنجرهٔ تأیید با نام سرور، zone و اثر انگشت کلید نشان می‌دهد و سرور واردشده هرگز خودکار فعال نمی‌شود.
 
 **۳. اشتراک** — لینک اشتراک (HTTPS) را وارد کنید؛ لیست سرورها از آن لینک خوانده و به‌روز می‌شود.
 
@@ -279,7 +291,7 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 
 - Website: [unbar.cc](https://unbar.cc)
 - Telegram channel: [@Unbarapp](https://t.me/Unbarapp)
-- Current version: **1.0.3** (build 4) — Android and iOS
+- Current version: **1.0.4** (build 5) — Android and iOS
 
 ### What's new in 1.0.3
 
@@ -295,6 +307,18 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 - **Redesigned About screen:** a blue hero card with the logos, versions and a GPL-3.0 license chip; links to the website, Telegram channel and source code; a collapsible donation card; higher-contrast wordmark and larger copy buttons.
 - **Tutorials updated:** short-zone advice, resolver .txt import (e.g. `0.0.0.0/24`), scan mode and transport tags, the corrected TCP Mode, the DNS cache, path diagnostics.
 - **License:** Unbar is GPL-3.0 (see [License](#license)).
+
+### What's new in 1.0.4
+
+- **Config links ask first:** opening an `unbar://` link now shows a confirmation first — the server's name, zone, and key fingerprint — and the imported server is never activated automatically. A link can no longer silently switch you to someone else's server.
+- **Cleaner logs, off by default:** the destinations of your traffic are no longer recorded in logs, and diagnostic logging is off by default.
+- **Locked-down internal proxy:** the built-in SOCKS proxy gets a fresh random port and a fresh random username and password every session, so another app on the phone cannot find it or use it to send traffic through your tunnel.
+- **iOS DNS is DoH-only:** on iOS, all DNS goes over HTTPS (DoH) to the server's resolvers, and DNS answers are validated; no plain DNS is sent.
+- **`.ir` geo-bypass is off by default:** `.ir` domains and Iranian IPs go through the tunnel by default, unless you turn direct bypass on yourself.
+- **Random subscription filename:** the subscription file on the server has a long random name that is hard to guess, and rotating the server key renames it too, so a leaked subscription link stops working.
+- **Pinned server install and update:** the server install script is pinned to a specific version and verified with SHA-256.
+- **Safer builds:** CI actions are pinned to specific versions, and every APK ships with a `.sha256` file, build provenance, and an SBOM.
+- **Updates are hash-checked:** before an update APK is installed, its SHA-256 is checked against the published hash; a download with no published hash, or one whose hash does not match, is refused.
 
 ## Screenshots
 
@@ -336,7 +360,7 @@ Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About
 - **Connection history**; on Android: a Quick Settings tile and a home-screen widget.
 - **English and Persian, light and dark "Cloud" themes.**
 - **About screen:** app and Soar core versions, the GPL-3.0 license, links to the website, Telegram channel and source code, and a collapsible donation section.
-- **Check for update:** check for a newer release from the Settings page. On iOS the release page opens in Safari; installing from inside the app is not possible.
+- **Check for update:** check for a newer release from the Settings page. An update APK is verified against its published SHA-256 before install; a download with no published hash, or one whose hash does not match, is refused. On iOS the release page opens in Safari; installing from inside the app is not possible.
 - Every setting saves automatically; there is no separate Save button.
 
 ## iOS differences
@@ -374,7 +398,7 @@ There are three ways to add a server:
 - **Zone:** the server's dedicated domain, e.g. `t.example.com` — keep it short: every DNS query carries the zone name, so a shorter name leaves more room for data in each query
 - **Server public key:** the server's Ed25519 public key, in Base64
 
-**2. Import a config** — paste an `unbar://` link or config JSON, or scan a config QR code.
+**2. Import a config** — paste an `unbar://` link or config JSON, or scan a config QR code. Importing shows a confirmation with the server's name, zone, and key fingerprint, and the imported server is never activated automatically.
 
 **3. Subscription** — enter an HTTPS subscription link; the server list is read and updated from that link.
 

@@ -1,5 +1,7 @@
 # Unbar privacy note
 
+This note describes Unbar **1.0.4**.
+
 Unbar is a DNS-tunnel VPN client. There is no account, no sign-up, no user
 ID, and no built-in server: you only connect to a server you added yourself.
 The app contains no analytics, advertising, or crash-reporting SDKs and
@@ -17,6 +19,19 @@ The tunnel carries your traffic as DNS queries to your server's zone, and
 data comes back inside DNS answers. Anyone watching the network sees the
 zone name and the volume and timing of your queries, even though they
 cannot see inside the tunnel.
+
+## Config links ask first
+
+Opening an `unbar://` link shows a confirmation with the server's name,
+zone, and key fingerprint before anything is added, and the imported
+server is never activated automatically. A link cannot silently switch
+you to someone else's server.
+
+## iOS DNS is DoH-only
+
+On iOS, all DNS goes over HTTPS to the server's resolvers. No plain DNS
+is sent, so the operator cannot read the domains you visit from DNS
+traffic.
 
 ## Iran geo bypass
 
@@ -37,12 +52,33 @@ GitHub can see your real IP.
 
 A subscription link is a bearer credential for your server: anyone who has
 the link can fetch your servers and use the server. Never publish or share
-it. If it leaks, rotate the server key.
+it. The subscription file on the server has a long random name that is hard
+to guess, and rotating the server key also renames the file, so a leaked
+link stops working. If a link leaks, rotate the server key.
+
+## The internal proxy is locked per session
+
+The proxy the app runs on your phone for the tunnel gets a fresh random
+username, password, and port every session. Another app on the phone cannot
+find it or use it to send traffic through your tunnel.
+
+## What is stored on your phone
+
+Your server list and keys are stored only on your device; nothing is
+uploaded anywhere. If someone takes your phone and can unlock it, they
+can read them — the same as with any VPN app.
 
 ## Diagnostic logs
 
 Diagnostic logs are **off by default** and stored only on your phone. They
-are never uploaded anywhere.
+are never uploaded anywhere. When they are on, they do not record the
+destinations of your traffic.
+
+## Updates are hash-checked
+
+Before an update is installed, the app verifies the downloaded APK
+against the SHA-256 published with the release. A download with no
+published hash, or one whose hash does not match, is refused.
 
 ## Permissions
 

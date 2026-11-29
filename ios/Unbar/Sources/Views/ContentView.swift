@@ -87,6 +87,7 @@ public var body: some View {
                 discardImport()
             })
     }
+    }
 
     /// Adds the pending link import, without activating it — unless
     /// the same server (zone + key) is already there, in which case
@@ -111,8 +112,6 @@ public var body: some View {
         pendingServer = nil
         settings.pendingImport = nil
     }
-}
-
 }
 
 // Capsule menu icon: white hamburger (3 lines; middle line shorter +
