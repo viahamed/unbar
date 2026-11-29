@@ -151,10 +151,10 @@
 اسکریپت رسمی راه‌اندازی سرور، با آموزش گام‌به‌گام، در ریپوی [unbar-server](https://github.com/viahamed/unbar-server) است:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/v1.0.4/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/latest/install.sh | sudo bash
 ```
 
-بعد از نصب، با دستور `unbar` منو باز می‌شود و Setup wizard شما را قدم‌به‌قدم راهنمایی می‌کند. آموزش کامل: [آموزش گام‌به‌گام](https://github.com/viahamed/unbar-server#tutorial-fa).
+این لینک ثابت است و همیشه آخرین نسخه را نصب می‌کند، و اسکریپت هر بار که اجرا شود خودش را به آخرین نسخه به‌روز می‌کند (با بررسی SHA-256). بعد از نصب، با دستور `unbar` منو باز می‌شود و Setup wizard شما را قدم‌به‌قدم راهنمایی می‌کند. آموزش کامل: [آموزش گام‌به‌گام](https://github.com/viahamed/unbar-server#tutorial-fa).
 
 ## تنظیمات
 
@@ -402,10 +402,10 @@ To run a server you need:
 The official server setup script, with a step-by-step tutorial, lives in the [unbar-server](https://github.com/viahamed/unbar-server) repo:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/v1.0.4/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/latest/install.sh | sudo bash
 ```
 
-After install, `unbar` opens the menu and the Setup wizard walks you through it. Full tutorial: [Step-by-step tutorial](https://github.com/viahamed/unbar-server#tutorial).
+This link never changes and always installs the latest release, and the script updates itself to the latest release every time it runs (SHA-256 verified). After install, `unbar` opens the menu and the Setup wizard walks you through it. Full tutorial: [Step-by-step tutorial](https://github.com/viahamed/unbar-server#tutorial).
 
 ## Settings
 
