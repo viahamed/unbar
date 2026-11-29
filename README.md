@@ -27,21 +27,6 @@
 - کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp)
 - نسخهٔ فعلی: **1.0.4** (بیلد 5) — اندروید و iOS
 
-### تازه‌های 1.0.3
-
-- **حافظهٔ ریزالور برای هر شبکه:** ریزالورهای سالم برای هر اپراتور موبایل (MCC-MNC) و هر وای‌فای جداگانه به خاطر سپرده می‌شوند (وای‌فای با یک شناسهٔ هش‌شده، بدون دسترسی موقعیت مکانی و بدون ذخیرهٔ نام شبکه). اگر برای شبکه‌ای هنوز چیزی ذخیره نشده باشد، استخر کلی استفاده می‌شود.
-- **اسکن روی UDP یا UDP + TCP:** گزینهٔ تازه بالای «اسکن ریزالورها». ‏UDP (پیش‌فرض) همان اسکن قبلی است؛ UDP + TCP هر ریزالور را از راه TCP/53 هم امتحان می‌کند و ریزالورهایی را هم نگه می‌دارد که فقط از راه TCP جواب می‌دهند (اسکن طولانی‌تر می‌شود). کنار هر ریزالور ذخیره‌شده برچسب **UDP**، **TCP** یا **UDP·TCP** نشان می‌دهد با کدام انتقال تأیید شده است.
-- **متن درست حالت TCP:** حالت TCP برای هر ریزالور کنار UDP یک مسیر TCP/53 هم اضافه می‌کند — وقتی UDP مسدود است کمک می‌کند ولی باتری بیشتری مصرف می‌کند؛ در حالت خاموش، TCP فقط جایی به کار می‌رود که UDP جواب ندهد.
-- **اصلاحات اسکن:** «مکث» و «توقف» حداکثر پس از یک پروب اعمال می‌شوند؛ هر ریزالور فقط یک بار فهرست می‌شود حتی اگر هر دو مسیر UDP و TCP را داشته باشد؛ اعتبارسنجی دقیق‌تر پاسخ (شناسهٔ یکسان، تکرار سؤال، رکورد A واقعی)؛ لیست سفارشی / وارد کردن نشان می‌دهد چند ریزالور می‌دهد و اگر رنجی بزرگ‌تر از ‎/20‎ کنار گذاشته شود یا لیست به ۵۰۰۰ محدود شود هشدار می‌دهد.
-- **کش مشترک DNS با serve-stale:** یک کش DNS برای هر دو حالت VPN و SOCKS ‏(بر اساس TTL، ‏LRU)؛ اگر تونل لحظه‌ای قطع شود، نام‌هایی که در یک روز گذشته پیدا شده‌اند همچنان جواب می‌گیرند.
-- **بافرهای بزرگ‌تر سوکت UDP** (درخواست ۴ مگابایت دریافت / ۱ مگابایت ارسال) برای تحمل ترافیک ناگهانی.
-- **اندازهٔ جواب DNS:** گزینه‌های دستی حالا کنار «خودکار»، ۵۱۲، ۷۵۲ و ۹۹۲ هستند (پله‌های واقعی Soar)؛ ۱۲۳۲ همان «خودکار» است و حذف شد. مقدارهای قبلی خودکار منتقل می‌شوند (۷۶۸←۷۵۲، ۱۰۲۴←۹۹۲، ۱۲۳۲←خودکار). تغییر با اتصال بعدی اعمال می‌شود.
-- **MTU خودکار در iOS** حالا MTU همان رابط شبکهٔ فعال را می‌خواند.
-- **عیب‌یابی مسیرها:** در «سیستم و عیب‌یابی» وضعیت زندهٔ هر مسیر ریزالور (وضعیت، انتقال، RTT، اتلاف، پنجره، سقف پاسخ، طول نام) با دکمهٔ کپی.
-- **صفحهٔ «درباره»ٔ تازه:** کارت آبی با لوگوها، نسخه‌ها و چیپ لایسنس GPL-3.0؛ لینک وب‌سایت، کانال تلگرام و کد منبع؛ بخش حمایت مالی جمع‌شونده؛ wordmark پرکنتراست‌تر و دکمه‌های کپی بزرگ‌تر.
-- **آموزش‌ها به‌روز شدند:** پیشنهاد zone کوتاه، وارد کردن لیست ریزالور از فایل ‎.txt‎ (مثل ‎0.0.0.0/24‎)، حالت اسکن و برچسب‌های انتقال، متن درست حالت TCP، کش DNS، عیب‌یابی مسیرها.
-- **لایسنس:** آنبار تحت GPL-3.0 منتشر می‌شود (بخش لایسنس را ببینید).
-
 ### تازه‌های 1.0.4
 
 - **ایمپورت لینک اول تأیید می‌خواهد:** باز کردن یک لینک `unbar://` حالا اول یک پنجرهٔ تأیید نشان می‌دهد — نام سرور، zone و اثر انگشت کلید — و سرور واردشده هرگز خودکار فعال نمی‌شود. پس یک لینک نمی‌تواند بی‌صدا شما را به سرور دیگری وصل کند.
@@ -292,21 +277,6 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 - Website: [unbar.cc](https://unbar.cc)
 - Telegram channel: [@Unbarapp](https://t.me/Unbarapp)
 - Current version: **1.0.4** (build 5) — Android and iOS
-
-### What's new in 1.0.3
-
-- **Per-network resolver memory:** healthy resolvers are remembered separately for each mobile carrier (MCC-MNC) and each Wi-Fi network (a hashed id, obtained without the location permission; the network name is never stored). A network with nothing remembered yet uses the global pool.
-- **Scan over UDP or UDP + TCP:** a new choice above Scan resolvers. UDP (default) is the classic scan; UDP + TCP probes every resolver over TCP/53 as well and also keeps resolvers that answer only over TCP (the scan takes longer). Each remembered resolver shows a **UDP**, **TCP** or **UDP·TCP** tag for the transport that verified it.
-- **Corrected TCP Mode text:** TCP Mode adds a TCP/53 path for every resolver next to UDP — it helps when UDP is blocked but uses more battery; when off, TCP is used only where UDP fails.
-- **Scan fixes:** Pause and Stop take effect within one probe; each resolver is listed once even when it has both UDP and TCP paths; stricter reply validation (matching ID, echoed question, a real A record); Custom / Import lists show how many resolvers they give, with a warning when a range wider than /20 is skipped or the list is capped at 5000.
-- **Shared DNS cache with serve-stale:** one DNS cache for VPN and SOCKS mode (TTL-based, LRU); if the tunnel drops for a moment, names resolved in the last day still answer.
-- **Bigger UDP socket buffers** (4 MB receive / 1 MB send requested) to ride out bursts.
-- **DNS answer size:** the manual choices are now 512, 752 and 992 (Soar's real size steps) next to Auto; 1232 equals Auto and was removed. Stored values migrate automatically (768→752, 1024→992, 1232→Auto). A change applies on the next connect.
-- **iOS MTU Auto** now reads the MTU of the active network interface.
-- **Path diagnostics:** System & diagnostics shows the live state of every resolver path (state, transport, RTT, loss, window, answer limit, name length), with a Copy button.
-- **Redesigned About screen:** a blue hero card with the logos, versions and a GPL-3.0 license chip; links to the website, Telegram channel and source code; a collapsible donation card; higher-contrast wordmark and larger copy buttons.
-- **Tutorials updated:** short-zone advice, resolver .txt import (e.g. `0.0.0.0/24`), scan mode and transport tags, the corrected TCP Mode, the DNS cache, path diagnostics.
-- **License:** Unbar is GPL-3.0 (see [License](#license)).
 
 ### What's new in 1.0.4
 
