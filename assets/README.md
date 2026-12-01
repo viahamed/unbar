@@ -8,7 +8,7 @@ Current brand kit, matching the app since version 1.0.2 (S1 wordmark, "Ub" icon,
 - Background light `#F2F6FB` · dark `#101722`
 
 ## Files — `brand/`
-- `logo-tagline-{light,dark}.png` — wordmark with "by Break The Barriers" (README header: `../unbar-logo-{light,dark}.png`)
+- `logo-tagline-{light,dark}.png` — wordmark with "by Break The Barriers" in Poppins Bold (README header: `../unbar-logo-{light,dark}.png`; master `branding/svg/logo-tagline-{light,dark}.svg`, larger tagline since 1.0.5)
 - `wordmark-{light,dark,black,white}-{512,1024,2048}.png` — wordmark only
 - `lockup-{light,dark}-{512,1024,2048}.png` — icon + wordmark
 - `icon-{16…1024}.png`, `icon-dark-*.png`, `icon-round-*.png` — app icon ("Ub")
