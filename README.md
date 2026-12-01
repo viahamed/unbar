@@ -41,9 +41,17 @@
 
 ## اسکرین‌شات‌ها
 
-<table>
-  <tr><td><img src="assets/screenshots/fa/1.png" width="200"></td><td><img src="assets/screenshots/fa/2.png" width="200"></td><td><img src="assets/screenshots/fa/3.png" width="200"></td><td><img src="assets/screenshots/fa/import-confirm.png" width="200"></td><td><img src="assets/screenshots/fa/4.png" width="200"></td><td><img src="assets/screenshots/fa/5.png" width="200"></td><td><img src="assets/screenshots/fa/6.png" width="200"></td><td><img src="assets/screenshots/fa/7.png" width="200"></td><td><img src="assets/screenshots/fa/8.png" width="200"></td></tr>
-</table>
+<p align="center">
+  <a href="assets/screenshots/fa/1.png"><img src="assets/screenshots/fa/1.png" width="180"></a>
+  <a href="assets/screenshots/fa/2.png"><img src="assets/screenshots/fa/2.png" width="180"></a>
+  <a href="assets/screenshots/fa/3.png"><img src="assets/screenshots/fa/3.png" width="180"></a>
+  <a href="assets/screenshots/fa/import-confirm.png"><img src="assets/screenshots/fa/import-confirm.png" width="180"></a>
+  <a href="assets/screenshots/fa/4.png"><img src="assets/screenshots/fa/4.png" width="180"></a>
+  <a href="assets/screenshots/fa/5.png"><img src="assets/screenshots/fa/5.png" width="180"></a>
+  <a href="assets/screenshots/fa/6.png"><img src="assets/screenshots/fa/6.png" width="180"></a>
+  <a href="assets/screenshots/fa/7.png"><img src="assets/screenshots/fa/7.png" width="180"></a>
+  <a href="assets/screenshots/fa/8.png"><img src="assets/screenshots/fa/8.png" width="180"></a>
+</p>
 
 ## آنبار چیست
 
@@ -289,9 +297,17 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 
 ## Screenshots
 
-<table>
-  <tr><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="200"></td><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="200"></td><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="200"></td><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="200"></td><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="200"></td><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="200"></td><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7.png" width="200"></td><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8.png" width="200"></td><td><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/9.png" width="200"></td></tr>
-</table>
+<p align="center">
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/5.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/6.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/6.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/7.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/7.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/8.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/8.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/9.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/9.png" width="180"></a>
+</p>
 
 ## What Unbar is
 
