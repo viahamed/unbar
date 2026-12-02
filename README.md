@@ -23,6 +23,11 @@
 
 آنبار ترافیک اینترنت شما را داخل کوئری‌های DNS جاسازی می‌کند و از طریق سرور خودتان عبور می‌دهد؛ بنابراین وقتی دسترسی مستقیم به اینترنت قطع شده اما DNS هنوز جواب می‌دهد، اتصال برقرار می‌ماند. آنبار هیچ سرور پیش‌فرضی ندارد و بدون سرور شما کار نمی‌کند — سرور را خودتان اضافه می‌کنید.
 
+<p align="center">
+  <a href="https://github.com/viahamed/unbar/releases/latest"><img src="assets/badges/get-it-on-github.png" alt="Get it on GitHub" height="80"></a>
+  <a href="https://f-droid.org/packages/com.breakthebarriers.unbar/"><img src="assets/badges/get-it-on-fdroid.png" alt="Get it on F-Droid" height="80"></a>
+</p>
+
 - وب‌سایت: [unbar.cc](https://unbar.cc)
 - کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp)
 - نسخهٔ فعلی: **1.0.4** (بیلد 5) — اندروید و iOS
@@ -278,6 +283,11 @@ xcodebuild -project Unbar.xcodeproj -scheme Unbar \
 > when DNS is the only way out.
 
 Unbar carries your internet traffic inside DNS queries, through a server of your own — so the connection stays up when direct internet access is cut but DNS still answers. Unbar ships with no built-in server and does nothing without one; you add your own server.
+
+<p align="center">
+  <a href="https://github.com/viahamed/unbar/releases/latest"><img src="assets/badges/get-it-on-github.png" alt="Get it on GitHub" height="80"></a>
+  <a href="https://f-droid.org/packages/com.breakthebarriers.unbar/"><img src="assets/badges/get-it-on-fdroid.png" alt="Get it on F-Droid" height="80"></a>
+</p>
 
 - Website: [unbar.cc](https://unbar.cc)
 - Telegram channel: [@Unbarapp](https://t.me/Unbarapp)
