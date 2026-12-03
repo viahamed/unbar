@@ -246,6 +246,8 @@ val tunnelSnapshot: StateFlow<TunnelUiSnapshot> = tunnelManager.snapshot
 // Android's Always-on VPN state as read by the running service
 // (Settings > Protection; null = unknown, nothing shown).
 val killSwitchHolding: StateFlow<Boolean> = tunnelManager.killSwitchHolding
+// (1.0.5) The MTU Auto is using now (0: none), shown under MTU Auto.
+val autoMtu: StateFlow<Int> = tunnelManager.autoMtu
 val killSwitchReason: StateFlow<String?> = tunnelManager.killSwitchReason
 val systemVpnProtection: StateFlow<SystemVpnProtection?> = tunnelManager.systemVpnProtection
 

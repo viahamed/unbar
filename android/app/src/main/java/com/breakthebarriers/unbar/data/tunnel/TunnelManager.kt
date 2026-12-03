@@ -86,6 +86,15 @@ val snapshot: StateFlow<TunnelUiSnapshot> = _snapshot.asStateFlow()
 // and the user did not ask to disconnect). Home shows the orange
 // "Traffic blocked until reconnected" line. Cleared by a connect,
 // a disconnect or an error that ends the session.
+// (1.0.5) The MTU Auto resolved to for the running VPN session
+// (0: not connected, not VPN mode, or a manual MTU). Settings shows it
+// under the MTU Auto chip, like the live DNS answer size.
+private val _autoMtu = MutableStateFlow(0)
+val autoMtu: StateFlow<Int> = _autoMtu.asStateFlow()
+fun setAutoMtu(mtu: Int) {
+    _autoMtu.value = mtu
+}
+
 private val _killSwitchHolding = MutableStateFlow(false)
 val killSwitchHolding: StateFlow<Boolean> = _killSwitchHolding.asStateFlow()
 // Why the last attempt failed while held (null: none / offline pause),
@@ -248,6 +257,7 @@ fun requestDisconnect() {
 }
 
 fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
+    _autoMtu.value = 0
     lastRecordedUp = 0L
     lastRecordedDown = 0L
     _snapshot.value = TunnelUiSnapshot(
@@ -320,6 +330,7 @@ fun markDisconnecting() {
 
 fun markDisconnected() {
     TunnelHttp.route = null
+    _autoMtu.value = 0
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
     _systemVpnProtection.value = null
@@ -344,6 +355,7 @@ fun markDisconnected() {
 
 fun markError(message: String) {
     TunnelHttp.route = null
+    _autoMtu.value = 0
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
     _systemVpnProtection.value = null
@@ -935,6 +947,9 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
         // established tunnel session reads ~1ms). Same child-job
         // pattern as the 30s re-ping below, so a slow tunnel
         // never stalls the stats loop.
+        // (1.0.5) Home latency re-ping interval (was 30s).
+        val latencyPingIntervalMs = 10_000L
+        var lastLatencyPingMs = android.os.SystemClock.elapsedRealtime()
         launchLatencyPing()
         while (isActive) {
             // One Stats() fetch, parsed once into counters + paths
@@ -1000,10 +1015,9 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 logStore.info("Streams", streamsMsg)
             }
 
-            // Latency ping every 30s (20 ticks x 1.5s): the Go core
+            // Latency ping every 10s (1.0.5; was 30s): the Go core
             // only measures RTT once at connect, so re-measure
-            // periodically instead of showing a stale value. 30s
-            // (not 10s) keeps the battery cost low. The ping runs in
+            // periodically instead of showing a stale value. The ping runs in
             // its own child job so a slow/broken tunnel never stalls
             // the stats loop.
             //
@@ -1016,7 +1030,10 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
             // (UnbarVpnService watchdog, testServer) — never for
             // the displayed latency.
             tick++
-            if (tick % 20 == 0) {
+            // (1.0.5) Every 10s (was 30s, tick % 20), by the clock since
+            // a tick is 1.5s. A ping still in flight is skipped.
+            if (android.os.SystemClock.elapsedRealtime() - lastLatencyPingMs >= latencyPingIntervalMs) {
+                lastLatencyPingMs = android.os.SystemClock.elapsedRealtime()
                 launchLatencyPing()
             }
             val latencyMs = liveLatencyMs.get().let { if (it > 0L) it else stats.latencyMs }

@@ -434,7 +434,8 @@ UnbarTheme(themeMode = themeMode) {
                         onOpenNetworkTest = { navController.navigate(Routes.NETWORK_TEST) },
                         onOpenLogs = { navController.navigate(Routes.LOGS) },
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
-                        pathStatsProvider = viewModel::currentPathStats
+                        pathStatsProvider = viewModel::currentPathStats,
+                        autoMtuFlow = viewModel.autoMtu
                     )
                 }
 

@@ -75,7 +75,7 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                 .fillMaxSize()
                 .background(bgColor)
                 .cornerRadius(16.dp)
-                .clickable(actionStartActivity<MainActivity>())
+                .clickable(actionStartActivity<MainActivity>(), rippleOverride = R.drawable.no_ripple)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -109,7 +109,7 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                 modifier = GlanceModifier
                     .background(actionBgColor)
                     .cornerRadius(16.dp)
-                    .clickable(actionRunCallback<ToggleWidgetAction>())
+                    .clickable(actionRunCallback<ToggleWidgetAction>(), rippleOverride = R.drawable.no_ripple)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {

@@ -1,7 +1,12 @@
 package com.breakthebarriers.unbar.ui.theme
 
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -11,7 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -112,6 +119,7 @@ private val DarkColors = darkColorScheme(
     onError = Color(0xFF1F0C00)
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UnbarTheme(
     themeMode: AppThemeMode,
@@ -127,9 +135,19 @@ fun UnbarTheme(
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
             typography = UnbarTypography,
-            shapes = UnbarShapes,
-            content = content
-        )
+            shapes = UnbarShapes
+        ) {
+            // (1.0.5) UX rule, app-wide: no touch ripple or grey press box on
+            // any button, menu item, row or icon. Material 3 components read
+            // LocalRippleConfiguration (null = no ripple); plain clickable()
+            // reads LocalIndication. Both must be set inside MaterialTheme,
+            // which provides the ripple defaults.
+            CompositionLocalProvider(
+                LocalRippleConfiguration provides null,
+                LocalIndication provides NoIndication,
+                content = content
+            )
+        }
     }
 }
 
@@ -180,3 +198,12 @@ private val UnbarShapes = Shapes(
     // Dialogs: 24dp content inset + 8dp inner fields/boxes = 32dp.
     extraLarge = RoundedCornerShape(32.dp)
 )
+
+// (1.0.5) Indication that draws nothing: no ripple, no pressed overlay.
+private object NoIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        object : Modifier.Node() {}
+
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = -1
+}

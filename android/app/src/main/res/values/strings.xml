@@ -154,6 +154,7 @@
     <string name="mtu_label">MTU (VPN mode only)</string>
     <string name="mtu_auto">Auto</string>
     <string name="mtu_explanation">Packet size for the tunnel. Keep Auto; try 1280 if pages stall.</string>
+    <string name="mtu_live">Auto is using %1$d now.</string>
     <string name="dns_answer_size_label">DNS answer size</string>
     <string name="dns_answer_size_explanation">Most data one DNS answer may carry. Keep Auto; try a smaller value on a lossy network.</string>
     <string name="dns_answer_size_auto">Auto</string>
@@ -244,7 +245,7 @@
     <string name="tutorial_settings_tcp_title">TCP mode</string>
     <string name="tutorial_settings_tcp_body">By default every resolver is reached over UDP/53. TCP mode opens a second TCP/53 path to each resolver, so the tunnel keeps working where UDP is blocked or heavily throttled. Because each path stays open, it uses more battery and data. When off, TCP is still used automatically, but only for resolvers where UDP fails. Turn it on if connecting is slow or keeps failing on your network. It applies on the next connect. On a network where you tapped Use for this network in Network test, that network\'s saved TCP mode is used instead.</string>
     <string name="tutorial_settings_mtu_title">MTU</string>
-    <string name="tutorial_settings_mtu_body">MTU is the largest packet the VPN tunnel sends (VPN mode only; SOCKS mode does not use it). Auto measures the MTU of your active network, subtracts 200 bytes for tunnel overhead and keeps the result between 1280 and 1500. Try 1280 if pages stall, images half-load or some sites never open; try 1500 for faster downloads on a stable connection. Usually there is no need to change it. It applies on the next connect.</string>
+    <string name="tutorial_settings_mtu_body">MTU is the largest packet the VPN tunnel sends (VPN mode only; SOCKS mode does not use it). Auto measures the MTU of your active network, subtracts 200 bytes for tunnel overhead and keeps the result between 1280 and 1500. Try 1280 if pages stall, images half-load or some sites never open; try 1500 for faster downloads on a stable connection. While you are connected on Auto, the line under the choices shows the MTU in use now. Usually there is no need to change it. It applies on the next connect.</string>
     <string name="tutorial_settings_answer_title">DNS answer size</string>
     <string name="tutorial_settings_answer_body">Unbar carries downstream data inside DNS answers, and this caps how much one answer may carry. The tunnel works in 48-byte steps (512, 560 … 1232). With Auto, each path starts at 512 and tries larger steps by itself, up to 1232, the largest size, so there is no separate 1232 option. While you are connected on Auto, the line under the chips shows the size in use now (the largest on any healthy path). The manual choices 512, 752 and 992 are exact steps. Larger answers are faster; smaller ones hold up better on lossy or filtered networks. Try a smaller value if apps stall or load slowly. It applies on the next connect. Network test suggests the exact step the tunnel reached on your network (for example 1088), or Auto if it reached 1232. On a network where you tapped Use for this network, that network\'s saved answer size is used instead.</string>
     <string name="tutorial_settings_resolvers_title">Resolvers</string>
@@ -256,7 +257,7 @@
     <string name="tutorial_settings_bandwidth_title">Bandwidth limit</string>
     <string name="tutorial_settings_bandwidth_body">Limits the maximum upload and download speed of the tunnel, in KB/s. 0 means no limit.</string>
     <string name="tutorial_settings_bypass_title">Iran geo bypass (Iranian sites &amp; IPs)</string>
-    <string name="tutorial_settings_bypass_body">Off by default. Connects Iranian sites and IPs directly, without sending them through the tunnel, so domestic sites open faster. Besides .ir domains, thousands of Iranian sites on other endings such as .com are on the list. If the direct connection fails within 5 seconds, it falls back to the tunnel. Your real IP is visible to those sites. If the phone\'s Private DNS is on, VPN mode bypasses only Iranian IPs, not the site list. The site and IP lists are not part of the app: they download once after your first connect, and after that only when you tap Update geo files. In the same section, Version and Last updated show which lists you have. While connected, the download goes through the tunnel; while disconnected, it goes direct.</string>
+    <string name="tutorial_settings_bypass_body">Off by default. Connects Iranian sites and IPs directly, without sending them through the tunnel, so domestic sites open faster. Besides .ir domains, thousands of Iranian sites on other endings such as .com are on the list. If the direct connection fails within 5 seconds, it falls back to the tunnel. Your real IP is visible to those sites. If the phone\'s Private DNS is on, VPN mode bypasses only Iranian IPs, not the site list. The site and IP lists are not part of the app: they download by themselves while you are connected with this option on and the lists are missing (at most one try a day, so a slow or blocked download never keeps slowing the tunnel), and after that only when you tap Update geo files. In the same section, Version and Last updated show which lists you have. While connected, the download goes through the tunnel; while disconnected, it goes direct.</string>
     <string name="tutorial_settings_bypass_list_title">Custom bypass list</string>
     <string name="tutorial_settings_bypass_list_body">Write the domains or IPs you want to keep out of the tunnel here, one per line.</string>
     <string name="tutorial_settings_per_app_title">Per-app routing</string>
@@ -266,15 +267,15 @@
     <string name="tutorial_settings_logs_title">Logs</string>
     <string name="tutorial_settings_logs_body">The log page (Settings &gt; System &amp; diagnostics &gt; View logs) shows only the entries you need by default — connection events, errors, warnings, your own actions, and scan results. The repeating technical lines that arrive every 20 seconds are hidden; turn on "Show details" to see them. Copying the log still copies everything.</string>
     <string name="tutorial_home_status_title">Status card and connection</string>
-    <string name="tutorial_home_status_body">The status card shows whether the tunnel is up and which server you are on. Tap the footer to connect or disconnect. If no server is configured, add your own server first — the app ships with none.</string>
+    <string name="tutorial_home_status_body">The status card shows whether the tunnel is up: an orange check and \"You are protected.\" when connected, a grey × and \"You are not protected!\" when not. The server you are on is named below it. Tap the footer to connect or disconnect. If no server is configured, add your own server first — the app ships with none.</string>
     <string name="tutorial_home_server_ip_title">Server and IP</string>
-    <string name="tutorial_home_server_ip_body">While connected, the card shows the server\'s IP address and country. The country is looked up from the server\'s IP, so it tells you where your traffic exits.</string>
+    <string name="tutorial_home_server_ip_body">While connected, the server\'s IP address appears under its name, with the country as a two-letter code beside it (for example DE for Germany). The country is looked up from the server\'s IP, so it tells you where your traffic exits.</string>
     <string name="tutorial_home_mode_title">VPN mode / Proxy mode</string>
     <string name="tutorial_home_mode_body">VPN mode routes all of the phone\'s traffic through the tunnel; Proxy mode only serves apps that have the proxy configured. Switching modes while connected takes about 10 seconds: the tunnel disconnects, waits 6 seconds for the old service to stop fully, then reconnects in the new mode. While disconnected, switching only stores the mode for the next connect. For everyday use, choose VPN mode.</string>
     <string name="tutorial_home_download_upload_title">Download and upload</string>
     <string name="tutorial_home_download_upload_body">Live speeds on the wire, as actually sent through the tunnel.</string>
     <string name="tutorial_home_latency_title">Latency</string>
-    <string name="tutorial_home_latency_body">Latency is the round-trip time to your server, measured through the tunnel. Lower is better; under 200 ms feels fast.</string>
+    <string name="tutorial_home_latency_body">Latency is the round-trip time to your server, measured through the tunnel. It is measured again every 10 seconds. Lower is better; under 200 ms feels fast.</string>
     <string name="tutorial_home_quality_title">Connection quality</string>
     <string name="tutorial_home_quality_body">A score from 0 to 100 built from path health, latency and loss. The shield shows the same score in five bars: more lit bars, a better connection.</string>
     <string name="tutorial_home_active_resolvers_title">Active resolvers</string>
@@ -361,7 +362,7 @@
     <string name="failover_switched">Server not answering. Switched to %1$s.</string>
     <string name="share_section">Share connection</string>
     <string name="share_enable">Share over hotspot or Wi‑Fi</string>
-    <string name="share_enable_sub">Other devices on your hotspot or Wi‑Fi use Unbar through a proxy (SOCKS5 and HTTP on one port). No root needed. Mobile data and VPN sides are never exposed.</string>
+    <string name="share_enable_sub">Devices on your hotspot or Wi‑Fi use Unbar.</string>
     <string name="share_waiting_connect">Starts when Unbar is connected.</string>
     <string name="share_no_lan">Turn on the phone\'s hotspot or join a Wi‑Fi network.</string>
     <string name="share_running">Sharing · devices connected: %1$d</string>
@@ -374,7 +375,7 @@
     <string name="share_show_qr">QR code</string>
     <string name="share_qr_title">Connect a device</string>
     <string name="share_qr_telegram">Telegram</string>
-    <string name="share_qr_socks">SOCKS5 apps</string>
+    <string name="share_qr_socks">SOCKS5</string>
     <string name="share_qr_manual">Manual</string>
     <string name="share_manual_type">Proxy type</string>
     <string name="share_manual_server">Server</string>
@@ -386,20 +387,20 @@
     <string name="share_kind_ethernet">Ethernet</string>
     <string name="share_kind_other">Network</string>
     <string name="tutorial_settings_share_title">Share connection</string>
-    <string name="tutorial_settings_share_body">Lets a laptop, TV or another phone on your hotspot or Wi‑Fi use Unbar, without root. One port (default 8090) serves both SOCKS5 and HTTP. Turn it on and connect Unbar. Then tap QR code and, on the other device, scan the Telegram tab in Telegram or the SOCKS5 apps tab in apps like v2rayNG, or use the Manual tab: enter the server, port, username and password shown here (you can type your own; they save by themselves) as a SOCKS5 or HTTP proxy. Only devices on your hotspot or Wi‑Fi can reach it, never the internet side, and a password is always required. Sharing stops when Unbar disconnects and restarts by itself after a reconnect.</string>
+    <string name="tutorial_settings_share_body">Lets a laptop, TV or another phone on your hotspot or Wi‑Fi use Unbar, without root. One port (default 8090) serves both SOCKS5 and HTTP. Turn it on and connect Unbar. Then tap QR code and, on the other device, scan the Telegram tab in Telegram or the SOCKS5 tab in apps like v2rayNG, or use the Manual tab: enter the server, port, username and password shown here (you can type your own; they save by themselves) as a SOCKS5 or HTTP proxy. Only devices on your hotspot or Wi‑Fi can reach it, never the mobile data or VPN side, and a password is always required. Sharing stops when Unbar disconnects and restarts by itself after a reconnect.</string>
     <string name="auto_select_short">Fastest</string>
     <string name="auto_failover_short">Auto switch</string>
     <!-- (1.0.5) Protection: Always-on VPN + Kill switch -->
     <string name="section_protection">Protection</string>
     <string name="always_on_label">Always-on VPN</string>
-    <string name="always_on_explanation">Android keeps Unbar on for you, even after the app is closed or the phone restarts. Apps cannot turn this on themselves: open the VPN settings, tap the gear next to Unbar, and turn on \"Always-on VPN\" and \"Block connections without VPN\".</string>
+    <string name="always_on_explanation">Keeps Unbar on, even after a restart.</string>
     <string name="always_on_open_settings">Open VPN settings</string>
     <string name="always_on_status_always_on">Always-on VPN</string>
     <string name="always_on_status_lockdown">Block connections without VPN</string>
     <string name="protection_state_on">On</string>
     <string name="protection_state_off">Off</string>
     <string name="kill_switch_label">Kill switch</string>
-    <string name="kill_switch_explanation">If the connection drops without you disconnecting, all traffic is blocked until Unbar reconnects, so nothing goes out unprotected. VPN mode only.</string>
+    <string name="kill_switch_explanation">Blocks all traffic if the connection drops.</string>
     <string name="kill_switch_home_blocked">Traffic blocked until reconnected</string>
     <string name="kill_switch_notif_blocked">Reconnecting… traffic blocked until reconnected</string>
     <string name="tutorial_settings_group_protection">Protection</string>
@@ -419,7 +420,7 @@
     <string name="geo_files_updating">Downloading the Iranian site and IP lists…</string>
     <string name="geo_files_version">Version: %1$s</string>
     <string name="geo_files_updated">Last updated: %1$s</string>
-    <string name="geo_files_none">Lists not downloaded yet. They download once after you first connect; until then only .ir sites go direct.</string>
+    <string name="geo_files_none">Lists not downloaded yet. They download by themselves while you are connected with Iran geo bypass on (one try a day at most); until then only .ir sites go direct.</string>
     <string name="geo_files_failed">Last update failed: %1$s</string>
     <string name="geo_error_timeout">Timed out; the connection is slow</string>
     <string name="geo_error_no_network">No internet connection</string>

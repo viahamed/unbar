@@ -5,9 +5,10 @@ package core
 // bundled, which keeps the app small. The app gives the core a private
 // folder (SetGeoDir); the core keeps the lists there.
 //
-//   - First time: with no lists on disk, the core downloads them on its
-//     own once the tunnel is connected (through the tunnel, so it also
-//     works when only DNS gets out). Until then only the .ir rule works.
+//   - First time: with no lists on disk and the Iran bypass on, the core
+//     downloads them on its own once the tunnel is connected (through the
+//     tunnel, so it also works when only DNS gets out), at most once a
+//     day (beta2). Until then only the .ir rule works.
 //   - After that: only when the user taps "Update geo files"
 //     (UpdateGeoFiles). Through the tunnel when connected (never retried
 //     outside it), direct only while disconnected.
@@ -24,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,10 +73,9 @@ type geoMeta struct {
 }
 
 type geoFilesState struct {
-	mu       sync.Mutex
-	dir      string
-	info     GeoFilesInfo
-	autoDone bool // the first-connect auto download was tried this run
+	mu   sync.Mutex
+	dir  string
+	info GeoFilesInfo
 }
 
 var errGeoNoDir = errors.New("no geo folder set")
@@ -116,19 +117,66 @@ func (t *Tunnel) GeoFilesInfo() string {
 	return string(b)
 }
 
-// maybeAutoUpdateGeo runs once per app run after the tunnel connects:
-// when no lists are on disk yet, it downloads them (first use only).
+// maybeAutoUpdateGeo fetches the geo lists when none are on disk yet.
+// (1.0.5-beta2) Only while the Iran bypass is on, since nothing else uses
+// the lists, and at most once a day: the download goes through the DNS
+// tunnel and competes with the user's own traffic. The time of the last
+// automatic attempt is kept in the geo folder, so app restarts do not
+// retry it sooner. The "Update geo files" button is not limited.
+// Called after the tunnel connects and when the bypass is turned on.
 func (t *Tunnel) maybeAutoUpdateGeo() {
+	t.mu.Lock()
+	geoOn := t.geoOn
+	t.mu.Unlock()
+	if !geoOn {
+		return
+	}
+	if s, _ := t.state.Load().(string); s != "connected" {
+		return
+	}
 	gs := &t.geoFiles
 	gs.mu.Lock()
-	run := gs.dir != "" && !gs.info.Loaded && !gs.autoDone
-	if run {
-		gs.autoDone = true
-	}
+	run := gs.dir != "" && !gs.info.Loaded && !gs.info.Updating
+	dir := gs.dir
 	gs.mu.Unlock()
-	if run {
-		t.startGeoUpdate()
+	if !run {
+		return
 	}
+	now := time.Now()
+	if last, ok := readGeoAutoAttempt(dir); ok && now.Sub(last) < geoAutoInterval {
+		return
+	}
+	writeGeoAutoAttempt(dir, now)
+	t.startGeoUpdate()
+}
+
+// geoAutoInterval is the least time between two automatic downloads.
+const geoAutoInterval = 24 * time.Hour
+
+// geoAutoFile holds the unix ms of the last automatic download attempt.
+const geoAutoFile = "geo-auto-attempt"
+
+func readGeoAutoAttempt(dir string) (time.Time, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, geoAutoFile))
+	if err != nil {
+		return time.Time{}, false
+	}
+	ms, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil || ms <= 0 {
+		return time.Time{}, false
+	}
+	at := time.UnixMilli(ms)
+	if at.After(time.Now().Add(time.Hour)) { // clock moved back: don't block for long
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+func writeGeoAutoAttempt(dir string, at time.Time) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, geoAutoFile), []byte(strconv.FormatInt(at.UnixMilli(), 10)), 0o600)
 }
 
 func (t *Tunnel) startGeoUpdate() bool {

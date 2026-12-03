@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,42 @@ func TestGeoAutoUpdateOnlyFirstTime(t *testing.T) {
 	if strings.Contains(tun.GeoFilesInfo(), `"updating":true`) {
 		t.Fatal("auto update although lists are loaded")
 	}
+}
+
+func TestGeoAutoUpdateNeedsBypassAndOncePerDay(t *testing.T) {
+	dir := t.TempDir()
+	tun := NewTunnel()
+	tun.geoFiles.dir = dir
+	tun.state.Store("connected")
+
+	tun.maybeAutoUpdateGeo() // bypass off: nothing
+	if _, err := os.Stat(filepath.Join(dir, geoAutoFile)); err == nil {
+		t.Fatal("auto update with the bypass off")
+	}
+
+	tun.SetGeoBypass(true) // turning it on while connected starts one
+	b1, err := os.ReadFile(filepath.Join(dir, geoAutoFile))
+	if err != nil {
+		t.Fatal("bypass on: no auto attempt recorded")
+	}
+	waitGeo(t, tun)
+
+	tun.maybeAutoUpdateGeo() // same day: no second attempt
+	if strings.Contains(tun.GeoFilesInfo(), `"updating":true`) {
+		t.Fatal("second auto update within a day")
+	}
+	if b2, _ := os.ReadFile(filepath.Join(dir, geoAutoFile)); string(b2) != string(b1) {
+		t.Fatal("attempt time rewritten within a day")
+	}
+
+	// A day later it may try again.
+	old := time.Now().Add(-25 * time.Hour)
+	writeGeoAutoAttempt(dir, old)
+	tun.maybeAutoUpdateGeo()
+	if b3, _ := os.ReadFile(filepath.Join(dir, geoAutoFile)); string(b3) == strconv.FormatInt(old.UnixMilli(), 10) {
+		t.Fatal("no auto attempt after a day")
+	}
+	waitGeo(t, tun)
 }
 
 func waitGeo(t *testing.T, tun *Tunnel) {

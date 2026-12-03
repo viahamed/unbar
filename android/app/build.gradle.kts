@@ -20,7 +20,7 @@ android {
         minSdk = 21
         targetSdk = 35
         versionCode = 6
-        versionName = "1.0.5-beta1"
+        versionName = "1.0.5-beta2"
 
         multiDexEnabled = true
 

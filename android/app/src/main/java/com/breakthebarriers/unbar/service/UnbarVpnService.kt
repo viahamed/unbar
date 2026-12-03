@@ -439,6 +439,8 @@ class UnbarVpnService : VpnService() {
                     val pfd = establishTun(settings)
                         ?: throw IllegalStateException("VpnService.Builder.establish() returned null — check VPN permission")
                     synchronized(tunLock) { tunInterface = pfd }
+                    // (1.0.5) Settings shows the size Auto picked.
+                    container.tunnelManager.setAutoMtu(if (loadedSettings.mtu == 0) settings.mtu else 0)
                     // VPN mode: the tunnel bridge (lwIP) owns the TUN fd
                     // and forwards traffic to the Go SOCKS5 proxy on
                     // loopback. The Go tunstack is NOT used here — it

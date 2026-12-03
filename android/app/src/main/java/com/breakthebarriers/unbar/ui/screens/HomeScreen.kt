@@ -9,7 +9,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,11 +31,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +44,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -57,8 +59,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontFamily
@@ -208,25 +208,24 @@ Column(
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // (1.0.5 beta2) Minimal status card: bare status mark
+            // (orange check when connected, grey X otherwise; no
+            // circle), then the server name on its own line, then
+            // the IP with the country code as a small pill. No
+            // flags anywhere in the app. The VPN/Proxy switch sits
+            // on the end side, vertically centred on this block.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Column(
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isConnected) Color.White.copy(alpha = 0.18f)
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            ),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AnimatedContent(
                             targetState = isConnected,
@@ -237,14 +236,12 @@ Column(
                             label = "statusIcon"
                         ) { connected ->
                             Icon(
-                                imageVector = if (connected) Icons.Rounded.VerifiedUser else Icons.Rounded.GppBad,
+                                imageVector = if (connected) Icons.Rounded.Check else Icons.Rounded.Close,
                                 contentDescription = null,
                                 tint = if (connected) UnbarOrange else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
-                    }
-                    Column {
                         AnimatedContent(
                             targetState = snapshot.status,
                             transitionSpec = {
@@ -264,6 +261,45 @@ Column(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                    }
+                    if (activeServer != null) {
+                        Text(
+                            text = activeServer.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                        if (isConnected && snapshot.connectedServerIp.isNotBlank()) {
+                            val country = snapshot.stats.serverCountry
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                // IP stays left-to-right in Persian too.
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = snapshot.connectedServerIp,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        maxLines = 1
+                                    )
+                                }
+                                if (country.length == 2) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.White.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = country.uppercase(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -301,60 +337,6 @@ Column(
                             isConnected = isConnected,
                             onClick = { onSwitchMode(ConnectionMode.SOCKS) }
                         )
-                    }
-                }
-            }
-
-            // Server name below the status title (bigger, no domain),
-            // server IP on the RIGHT side of the card — name and IP
-            // kept separate from each other.
-            if (activeServer != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = activeServer.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (isConnected && snapshot.connectedServerIp.isNotBlank()) {
-                        // Country tag (1.0.10): the Go core looks
-                        // up the server country via the geoip service
-                        // and reports it in Stats(). Blank when
-                        // unknown — then show just the IP. The flag
-                        // (bundled drawable, all ISO codes) sits
-                        // right after the code, e.g. "IP: 1.1.1.1
-                        // (DE)" + German flag; no asset -> text only.
-                        val country = snapshot.stats.serverCountry
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = if (country.isNotBlank()) {
-                                    "IP: ${snapshot.connectedServerIp} ($country)"
-                                } else {
-                                    "IP: ${snapshot.connectedServerIp}"
-                                },
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                color = Color.White.copy(alpha = 0.92f),
-                                maxLines = 1
-                            )
-                            val flagRes = flagDrawableRes(country)
-                            if (flagRes != null) {
-                                Image(
-                                    painter = painterResource(flagRes),
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(width = 20.dp, height = 15.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -663,23 +645,6 @@ Column(
 // fit the same height with nothing clipped; simpler cards keep
 // their content top-aligned in it.
 private val StatCardHeight = 78.dp
-
-// Bundled flag drawable for a 2-letter country code
-// ("flag_de"), or null when the code has no asset — the caller
-// then shows just the code text, never a broken image.
-@Composable
-private fun flagDrawableRes(countryCode: String): Int? {
-    if (countryCode.length != 2) return null
-    val context = LocalContext.current
-    val resId = remember(countryCode) {
-        context.resources.getIdentifier(
-            "flag_" + countryCode.lowercase(),
-            "drawable",
-            context.packageName
-        )
-    }
-    return resId.takeIf { it != 0 }
-}
 
 @Composable
 private fun DailyUsageStatCard(

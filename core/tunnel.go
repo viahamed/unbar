@@ -709,7 +709,7 @@ func (t *Tunnel) probe() {
 	conn.Close()
 	t.rttMs.Store(time.Since(start).Milliseconds())
 	t.state.Store("connected")
-	// (1.0.5): first use only — fetch the geo lists if none are on disk.
+	// (1.0.5): fetch the geo lists if none are on disk (bypass on, once a day).
 	t.maybeAutoUpdateGeo()
 }
 
@@ -2308,8 +2308,13 @@ func (t *Tunnel) SetDiagnosticLogging(enabled bool) {
 // SetGeoBypass enables or disables bypassing Iranian domains and IPs.
 func (t *Tunnel) SetGeoBypass(enabled bool) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.geoOn = enabled
+	t.mu.Unlock()
+	// (1.0.5-beta2) Turned on while connected with no lists yet: fetch them
+	// (subject to the once-a-day limit in maybeAutoUpdateGeo).
+	if enabled {
+		t.maybeAutoUpdateGeo()
+	}
 }
 
 // SetBypassDomains sets additional comma-separated domains/IPs to bypass.

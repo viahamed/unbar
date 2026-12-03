@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.plainClickable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -121,7 +122,7 @@ fun PerAppRoutingScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateItemPlacement(tween(250))
-                                .clickable {
+                                .plainClickable {
                                     val next = if (checked) {
                                         selectedPackages - app.packageName
                                     } else {

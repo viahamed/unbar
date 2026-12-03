@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.plainClickable
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -318,7 +319,7 @@ private fun AboutLinkRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(InnerPanelRadius))
-            .clickable(onClick = onClick),
+            .plainClickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -461,7 +462,7 @@ private fun DonationAddress(label: String, address: String) {
                     .size(44.dp)
                     .clip(RoundedCornerShape(InnerPanelRadius))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable {
+                    .plainClickable {
                         clipboard.setText(AnnotatedString(address))
                         copied = true
                         // Android 13+ shows its own clipboard

@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.plainClickable
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -118,6 +119,7 @@ import com.breakthebarriers.unbar.model.SystemVpnProtection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import com.breakthebarriers.unbar.data.tunnel.ShareManager
 import com.breakthebarriers.unbar.data.datastore.ShareCredentials
@@ -172,9 +174,12 @@ fun SettingsScreen(
     onOpenHistory: () -> Unit,
     // (1.0.3): live per-path stats for the Path diagnostics panel.
     // Called off the main thread (it is a Go Stats() call).
-    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() }
+    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
+    // (1.0.5) The MTU Auto is using in the running VPN session (0: none).
+    autoMtuFlow: StateFlow<Int> = MutableStateFlow(0)
 ) {
     val context = LocalContext.current
+    val autoMtuInUse by autoMtuFlow.collectAsStateWithLifecycle()
     val initialSocksPassword by socksPasswordFlow.collectAsStateWithLifecycle()
 
     LazyColumn(
@@ -257,7 +262,8 @@ fun SettingsScreen(
                 onSetMtu = onSetMtu,
                 onSetMaxAnswer = onSetMaxAnswer,
                 onOpenNetworkTest = onOpenNetworkTest,
-                pathStatsProvider = pathStatsProvider
+                pathStatsProvider = pathStatsProvider,
+                autoMtuInUse = autoMtuInUse
             )
         }
 
@@ -390,7 +396,8 @@ private fun ConnectionSection(
     onSetMtu: (Int) -> Unit,
     onSetMaxAnswer: (Int) -> Unit,
     onOpenNetworkTest: () -> Unit,
-    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() }
+    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
+    autoMtuInUse: Int = 0
 ) {
     SettingsCard(title = stringResource(R.string.section_connection)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -435,6 +442,15 @@ private fun ConnectionSection(
                     label = { Text(localizedNumber(value)) }
                 )
             }
+        }
+        // (1.0.5) Live MTU under Auto, like the DNS answer size: the size
+        // Auto picked for the running VPN session.
+        if (mtu == 0 && autoMtuInUse > 0) {
+            Text(
+                text = stringResource(R.string.mtu_live, autoMtuInUse),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
         Text(
             text = stringResource(R.string.mtu_explanation),
@@ -1655,7 +1671,7 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !updateChecking) { startUpdateCheck() }
+            .plainClickable(enabled = !updateChecking) { startUpdateCheck() }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1780,7 +1796,7 @@ private fun LiveAnswerSizeNote(
             limit = withContext(Dispatchers.IO) {
                 runCatching { liveAnswerLimit(pathStatsProvider()) }.getOrDefault(0)
             }
-            delay(3_000L)
+            delay(10_000L)
         }
     }
     if (limit > 0) {
@@ -2034,7 +2050,7 @@ private fun NavigationRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .plainClickable(onClick = onClick)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -2085,7 +2101,7 @@ private fun NavigationRow(
                 tint = if (copied) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
-                    .clickable {
+                    .plainClickable {
                         clipboard.setText(AnnotatedString(addr))
                         copied = true
                     }
@@ -2304,7 +2320,7 @@ private fun ShareSection(
                             tint = if (passCopied) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .clickable {
+                                .plainClickable {
                                     clipboard.setText(AnnotatedString(passText))
                                     passCopied = true
                                 }
