@@ -2,7 +2,8 @@
 //
 // This is the iOS data plane: it creates the Go Core tunnel, hands it a
 // file descriptor for the TUN interface, and applies the tunnel network
-// settings (10.8.0.2/32, default route, DNS 10.8.0.1).
+// settings (10.8.0.2/32 + fd00::2/128, IPv4 and IPv6 default routes,
+// DNS 10.8.0.1).
 //
 // How the TUN file descriptor is obtained
 // ---------------------------------------
@@ -32,11 +33,16 @@
 // 127.0.0.1:port. iOS backgrounding limits what a loopback SOCKS proxy
 // can do for other apps — that is why VPN is the primary mode on iOS.
 //
-// iOS has no true kill switch like Android. The iOS equivalent is
-// on-demand VPN (NEOnDemandRuleConnect), configured by the app in the
-// saved NETunnelProviderManager. When the tunnel fails here, the
-// provider cancels with an error and the system restarts it if
-// on-demand is enabled.
+// Kill switch (1.0.5, H5): with the "Kill switch" setting on (the
+// default) a tunnel that fails while the user did not ask to stop is
+// NOT cancelled. The provider stays up with its network settings (and,
+// in VPN mode, the app sets includeAllNetworks), so device traffic has
+// nowhere to go but the dead TUN — it is blocked, never sent direct —
+// while the provider retries with backoff (5s, 10s, 20s, then every
+// 30s) and publishes the stats state "blocked" for the app. With the
+// kill switch off a failure cancels the tunnel with an error, as
+// before; Always-on (on-demand VPN, NEOnDemandRuleConnect, set by the
+// app) then brings it back up when it is on.
 
 import NetworkExtension
 import Network
@@ -87,10 +93,47 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
     private var pauseWorkItem: DispatchWorkItem?
     private let pauseGroup = DispatchGroup()
 
+    // (1.0.5) Automatic server failover. The policy lives in the Go
+    // core (core/failover.go, shared with Android and unit-tested
+    // there); this provider only feeds it events and acts on its
+    // verdicts. sessionServer is the server this session runs on
+    // after a switch: restarts stay on it, and the app's own choice
+    // is never changed, so the next connect starts from it again.
+    private struct FailoverServer {
+        let id: Int64
+        let name: String
+        let zone: String
+        let keyB64: String
+    }
+    private let failover = CoreNewFailoverPolicy()
+    private var sessionServer: FailoverServer?
+    private var currentServerId: Int64 = 0
+    private var failoverInProgress = false
+
+    // (1.0.5, H5) Kill switch: the pending reconnect after a failure
+    // and how many have run since the tunnel last reached
+    // "connected" (drives the 5s/10s/20s/30s backoff).
+    private var killSwitchRetryItem: DispatchWorkItem?
+    private var killSwitchAttempt = 0
+    /// (1.0.5) The kill switch only holds traffic once this session
+    /// has connected at least once (user decision 2026-12-02): a
+    /// first start that never connects (wrong config, dead server)
+    /// ends with the error as before. Reset on every system start.
+    private var sessionEverConnected = false
+
     // MARK: - Start
 
     public override func startTunnel(options: [String: NSObject]?,
                                      completionHandler: @escaping (Error?) -> Void) {
+        // (1.0.5) A system start is the user's (or on-demand's)
+        // connect: drop any failover state from an earlier session.
+        sessionServer = nil
+        failoverInProgress = false
+        failover?.reset(-1)
+        killSwitchRetryItem?.cancel()
+        killSwitchRetryItem = nil
+        killSwitchAttempt = 0
+        sessionEverConnected = false
         startTunnelCore(completionHandler: completionHandler)
     }
 
@@ -143,6 +186,17 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         let activeInterface = currentActiveInterfaceName()
         ResolverHealthStore.shared.interfaceNameOverride = activeInterface
         lastNetworkKey = ResolverHealthStore.shared.currentNetworkKey()
+        // (1.0.5) After a failover switch the session runs on the
+        // chosen server; otherwise on the app's own (the config's).
+        if let s = sessionServer {
+            config.zone = s.zone
+            config.serverKeyB64 = s.keyB64
+            currentServerId = s.id
+        } else {
+            currentServerId = Self.serverId(matchingZone: config.zone, key: config.serverKeyB64,
+                                            in: Self.sharedServers())
+            failover?.setPreferred(currentServerId)
+        }
         let effectiveMtu = resolveMTU(config.mtu, interfaceName: activeInterface)
         if config.mtu == 0 {
             SharedLog.append("MTU Auto resolved to \(effectiveMtu)")
@@ -158,6 +212,9 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         coreTunnel = tunnel
+        // (1.0.5) Geo lists from the shared folder; on the first connect
+        // with none there, the core downloads them once through the tunnel.
+        if let geoDir = GeoFiles.dir { tunnel.setGeoDir(geoDir) }
 
         // (1.0.53, item 40): the rest of the pool goes as Discovery
         // candidates — before start(), for the same reason as
@@ -165,13 +222,24 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // client config. Custom mode has no pool: empty.
         tunnel.setDiscoveryCandidates(config.candidates)
 
+        // (1.0.5): settings the user saved for THIS network from a
+        // network test override TCP mode and answer size for this
+        // connect; other networks keep the global Settings.
+        let savedForNetwork = NetworkSettingsStore.shared.get(
+            networkKey: ResolverHealthStore.shared.currentNetworkKey())
+        let effTcpMode = savedForNetwork.map { $0.tcpOn ? "on" : "auto" } ?? config.tcpMode
+        let effMaxAnswer = savedForNetwork?.maxAnswer ?? config.maxAnswer
+        if let saved = savedForNetwork {
+            SharedLog.append("Using settings saved for this network: TCP \(effTcpMode), answer \(saved.maxAnswer == 0 ? "auto" : String(saved.maxAnswer))")
+        }
+
         do {
             try tunnel.start(config.zone,
                              serverKeyB64: config.serverKeyB64,
                              resolvers: config.resolvers,
                              discoveryEnabled: config.discoveryEnabled,
                              country: config.country,
-                             tcpMode: config.tcpMode)
+                             tcpMode: effTcpMode)
         } catch {
             let message = "Start failed: \(error.localizedDescription)"
             SharedLog.append(message)
@@ -204,7 +272,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         tunnel.setMTU(config.mtu)
         // DNS answer-size cap (1.0.28): 0 = Auto, otherwise
         // (1.0.3) a Soar class boundary 512/752/992. Applies on next connect.
-        tunnel.setMaxAnswer(config.maxAnswer)
+        tunnel.setMaxAnswer(effMaxAnswer)
 
         if config.mode == "socks" {
             do {
@@ -249,10 +317,51 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             self.bridge?.start()
+            self.failover?.onConnected(self.currentServerId, nowMs: Self.nowMs())
             self.startTimers()
             self.startPathMonitor()
             SharedLog.append("Tunnel started (mode: \(config.mode))")
             completionHandler(nil)
+        }
+    }
+
+    // MARK: - App messages
+
+    /// (1.0.5) Geo files while connected: the app asks for their state
+    /// or starts an update here, so the download goes through the tunnel.
+    /// Replies with the core's GeoFilesInfo JSON, or nil with no tunnel.
+    public override func handleAppMessage(_ messageData: Data,
+                                          completionHandler: ((Data?) -> Void)?) {
+        let message = String(data: messageData, encoding: .utf8) ?? ""
+        guard let tunnel = coreTunnel else {
+            completionHandler?(nil)
+            return
+        }
+        if message.hasPrefix(NetTestMessage.start) {
+            // The app sends the network's own DNS (remembered from a test
+            // while disconnected): here the system resolver lists only
+            // the tunnel's DNS.
+            let parts = NetTestMessage.parseStart(message)
+            let ok = tunnel.startNetworkTest(parts.system, resolversCsv: parts.resolvers)
+            SharedLog.append("Network test: \(ok ? "started in the extension" : "not started")")
+            completionHandler?((ok ? "1" : "0").data(using: .utf8))
+            return
+        }
+        switch message {
+        case NetTestMessage.stop:
+            tunnel.stopNetworkTest()
+            completionHandler?(nil)
+        case NetTestMessage.result:
+            completionHandler?(tunnel.networkTestResult().data(using: .utf8))
+        case GeoFiles.messageUpdate:
+            if tunnel.updateGeoFiles() {
+                SharedLog.append("Geo files: update started (through the tunnel)")
+            }
+            completionHandler?(tunnel.geoFilesInfo().data(using: .utf8))
+        case GeoFiles.messageInfo:
+            completionHandler?(tunnel.geoFilesInfo().data(using: .utf8))
+        default:
+            completionHandler?(nil)
         }
     }
 
@@ -266,6 +375,8 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // pause must not survive into the next start.
         providerStopped = true
         networkPaused = false
+        killSwitchRetryItem?.cancel()
+        killSwitchRetryItem = nil
         stopPathMonitor()
         pauseWorkItem?.cancel()
         pauseWorkItem = nil
@@ -339,6 +450,8 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func pathDidChange(_ path: Network.NWPath) {
+        // (1.0.5) No failover verdict while the network moves.
+        failover?.onNetworkChanged(Self.nowMs())
         // (1.0.3): per-network resolver memory follows the active
         // interface. A changed interface/network resets the synced
         // sets so the next stats tick merges the live verified set
@@ -363,6 +476,11 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // cannot send, so it pauses like a total loss.
         if path.status == .satisfied {
             resumeIfPaused()
+            // (1.0.5, H5) Blocked by the kill switch and waiting to
+            // retry: a usable path is the moment to try again.
+            DispatchQueue.main.async { [weak self] in
+                self?.retryKillSwitchNowIfPending()
+            }
         } else {
             pauseIfNeeded()
         }
@@ -416,7 +534,13 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             coreTunnel = nil
             // What moves the Home card to disconnected: the card
             // reads the stats snapshot, not the tunnel object.
-            writeStoppedStats()
+            // (1.0.5, H5) With the kill switch on the provider and
+            // its routes stay up, so the honest state is "blocked".
+            if killSwitchActive() {
+                writeBlockedStats()
+            } else {
+                writeStoppedStats()
+            }
             SharedLog.append("Tunnel paused: no network; will resume when one returns")
         }
     }
@@ -442,6 +566,14 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                 let message = "Resume failed: \(error.localizedDescription)"
                 SharedLog.append(message)
                 self.setLastError(message)
+                // (1.0.5, H5) Kill switch: the network is back but the
+                // tunnel is not — keep traffic blocked and retry with
+                // backoff instead of waiting for the next path change.
+                if self.killSwitchActive() && !self.networkPaused {
+                    self.discardFailedCore()
+                    self.writeBlockedStats()
+                    self.scheduleKillSwitchRetry()
+                }
             } else {
                 SharedLog.append("Tunnel resumed")
             }
@@ -494,6 +626,17 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             ipv4.includedRoutes = []
         }
         settings.ipv4Settings = ipv4
+        if config.mode == "vpn" {
+            // (1.0.5, H4) IPv6 is routed into the TUN too, so it can
+            // never leave on the physical interface around the
+            // tunnel. The core carries IPv4 only: it answers AAAA
+            // with no addresses and refuses IPv6 (TCP RST, ICMPv6
+            // unreachable) so apps fall back to IPv4 at once. SOCKS
+            // mode captures nothing, so it sets no IPv6 at all.
+            let ipv6 = NEIPv6Settings(addresses: ["fd00::2"], networkPrefixLengths: [128])
+            ipv6.includedRoutes = [NEIPv6Route.default()]
+            settings.ipv6Settings = ipv6
+        }
         if config.mode == "vpn" {
             let dns = NEDNSSettings(servers: ["10.8.0.1"])
             dns.matchDomains = [""]  // all domains resolve through the tunnel
@@ -633,11 +776,26 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
+    /// (1.0.5, H5) Kill switch: the tunnel is down but the provider is
+    /// kept up, so traffic is blocked until a reconnect succeeds. The
+    /// app's Home card reads this state ("blocked") and shows it. The
+    /// next live core overwrites it on its first stats tick.
+    private func writeBlockedStats() {
+        let now = Date().timeIntervalSince1970
+        let snapshot = StatsSnapshot(up: 0, down: 0, rttMs: 0, state: "blocked",
+                                     serverIP: "", updatedAt: now)
+        if let data = snapshot.encode() {
+            AppGroup.defaults?.set(data, forKey: SharedKey.stats)
+            AppGroup.defaults?.set(now, forKey: SharedKey.statsUpdatedAt)
+        }
+    }
+
     /// Health check: while connecting, fail after 45s without a
     /// connection; while connected, probe the tunnel about once a minute
-    /// and fail after two consecutive failures. Failing cancels the
-    /// tunnel with an error; with on-demand VPN on, the system restarts
-    /// it.
+    /// and fail after two consecutive failures. Failing goes through
+    /// failTunnel: with the kill switch on traffic stays blocked and the
+    /// provider reconnects itself; with it off the tunnel is cancelled
+    /// with an error (Always-on, when on, then restarts it).
     private func healthCheck() {
         // Offline pause: skip the whole check while paused, or
         // the two-failure teardown would fire a reconnect into
@@ -645,15 +803,49 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         guard !networkPaused else { return }
         guard let tunnel = coreTunnel else { return }
         healthTicks += 1
-        let state = StatsSnapshot.fromStatsJSON(tunnel.stats())?.state ?? "stopped"
+        let statsJSON = tunnel.stats()
+        let state = StatsSnapshot.fromStatsJSON(statsJSON)?.state ?? "stopped"
+        if failoverInProgress { return }
         if state != "connected" {
             if Date().timeIntervalSince(startTime) > 45 {
+                // (1.0.5) A server that never connects: try the next
+                // one before giving up.
+                if Self.autoFailoverEnabled(), switchAfterConnectFailure(reason: "did not connect within 45 seconds") {
+                    return
+                }
                 let message = "Tunnel did not connect within 45 seconds"
                 SharedLog.append(message)
-                setLastError(message)
-                cancelTunnelWithError(tunnelError(message))
+                failTunnel(message)
             }
             return
+        }
+        // (1.0.5, H5) Connected again: the kill-switch backoff restarts
+        // from 5s on the next failure.
+        killSwitchAttempt = 0
+        sessionEverConnected = true
+        // (1.0.5) Server failover: judge the server's liveness on
+        // every tick (authenticated answers, not test() below, which
+        // succeeds on a dead server once a session exists).
+        if Self.autoFailoverEnabled(), let f = failover,
+           let data = statsJSON.data(using: .utf8),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            let silent = (obj["serverSilentMs"] as? NSNumber)?.int64Value ?? 0
+            let errAgo = (obj["resolverErrAgoMs"] as? NSNumber)?.int64Value ?? -1
+            let verdict = f.evaluate(Self.nowMs(), serverSilentMs: silent,
+                                     resolverErrAgoMs: errAgo, networkUp: !networkPaused)
+            if verdict != CoreFailoverOK {
+                var next: FailoverServer?
+                if verdict == CoreFailoverSwitch { next = pickFailoverServer() }
+                if let n = next {
+                    SharedLog.append("Server silent for \(silent / 1000)s; switching to \(n.name)")
+                    sessionServer = n
+                } else {
+                    SharedLog.append("Server silent for \(silent / 1000)s; reconnecting it" +
+                                     (verdict == CoreFailoverSwitch ? " (no other server available)" : ""))
+                }
+                restartForFailover()
+                return
+            }
         }
         guard healthTicks % 4 == 0 else { return }  // ~once a minute
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -666,13 +858,281 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                     self.consecutiveHealthFailures += 1
                     SharedLog.append("Health check failed (\(self.consecutiveHealthFailures)): \(failure)")
                     if self.consecutiveHealthFailures >= 2 {
-                        let message = "Tunnel health check failed: \(failure)"
-                        self.setLastError(message)
-                        self.cancelTunnelWithError(self.tunnelError(message))
+                        // The tunnel this probe ran on may already be
+                        // gone (failover restart, kill-switch teardown).
+                        guard self.coreTunnel === tunnel else { return }
+                        self.failTunnel("Tunnel health check failed: \(failure)")
                     }
                 }
             }
         }
+    }
+
+    // MARK: - Server failover (1.0.5)
+
+    private static func nowMs() -> Int64 {
+        return Int64(Date().timeIntervalSince1970 * 1000)
+    }
+
+    /// The app's servers as it saved them (JSON [Server] in the App
+    /// Group). Read as plain dictionaries: the Server model lives in
+    /// the app target.
+    private static func sharedServers() -> [[String: Any]] {
+        guard let data = AppGroup.defaults?.data(forKey: SharedKey.servers),
+              let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+            return []
+        }
+        return arr
+    }
+
+    /// The live setting (default on), read from the app's snapshot so
+    /// a change applies without a reconnect.
+    private static func autoFailoverEnabled() -> Bool {
+        guard let data = AppGroup.defaults?.data(forKey: SharedKey.settings),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return true
+        }
+        return obj["autoFailover"] as? Bool ?? true
+    }
+
+    /// A stable positive id for a server UUID (FNV-1a 64), so the
+    /// policy's int64 ids survive reordering of the list.
+    private static func serverId(_ uuid: String) -> Int64 {
+        var h: UInt64 = 0xcbf29ce484222325
+        for b in uuid.lowercased().utf8 {
+            h ^= UInt64(b)
+            h = h &* 0x100000001b3
+        }
+        return max(1, Int64(bitPattern: h & 0x7fff_ffff_ffff_ffff))
+    }
+
+    private static func serverId(matchingZone zone: String, key: String, in servers: [[String: Any]]) -> Int64 {
+        let z = zone.trimmingCharacters(in: .whitespaces).lowercased()
+        let k = key.trimmingCharacters(in: .whitespaces)
+        for s in servers {
+            let sz = (s["zone"] as? String ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+            let sk = (s["serverKeyB64"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            if sz == z, sk == k, let id = s["id"] as? String { return serverId(id) }
+        }
+        return 0
+    }
+
+    /// The policy's pick among the app's servers, or nil when none is left.
+    private func pickFailoverServer() -> FailoverServer? {
+        guard let f = failover else { return nil }
+        let servers = Self.sharedServers()
+        guard servers.count > 1 else { return nil }
+        let now = Self.nowMs()
+        var candidates: [[String: Any]] = []
+        var byId: [Int64: FailoverServer] = [:]
+        for s in servers {
+            guard let uuid = s["id"] as? String,
+                  let zone = s["zone"] as? String,
+                  let key = s["serverKeyB64"] as? String else { continue }
+            let id = Self.serverId(uuid)
+            byId[id] = FailoverServer(id: id, name: s["name"] as? String ?? zone, zone: zone, keyB64: key)
+            // lastTestError: absent = never tested, "" = ok, else failed.
+            // The app keeps no test time, so a tested server counts as fresh.
+            let err = s["lastTestError"] as? String
+            var c: [String: Any] = ["id": id, "testedAtMs": err == nil ? Int64(0) : now]
+            if let e = err { c["healthy"] = e.isEmpty } else { c["healthy"] = NSNull() }
+            if let lat = s["lastLatencyMs"] as? NSNumber { c["latencyMs"] = lat } else { c["latencyMs"] = NSNull() }
+            candidates.append(c)
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: candidates),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        let next = f.next(json, nowMs: now)
+        return next > 0 ? byId[next] : nil
+    }
+
+    /// After a connect that failed (or never came up): record it and
+    /// switch to the next server. False when no server is left.
+    private func switchAfterConnectFailure(reason: String) -> Bool {
+        guard let f = failover else { return false }
+        f.onConnectFailed(currentServerId, nowMs: Self.nowMs())
+        guard let next = pickFailoverServer() else {
+            SharedLog.append("Connect failed (\(reason)); no other server left to try")
+            return false
+        }
+        SharedLog.append("Connect failed (\(reason)); switching to \(next.name)")
+        sessionServer = next
+        restartForFailover()
+        return true
+    }
+
+    /// Tear the tunnel down the way stopTunnel does (but keep the
+    /// provider and the path monitor) and start it again, on
+    /// sessionServer when a switch set it. A failed start moves on
+    /// to the next server; with none left it fails the way a failed
+    /// health check does (failTunnel: blocked + retry with the kill
+    /// switch on, cancelled with the error when it is off).
+    private func restartForFailover() {
+        failoverInProgress = true
+        stopTimers()
+        let oldBridge = bridge
+        bridge = nil
+        let oldTunnel = coreTunnel
+        coreTunnel = nil
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            oldBridge?.stop()
+            try? oldTunnel?.detachTun()
+            try? oldTunnel?.stop()
+            DispatchQueue.main.async {
+                guard let self = self, !self.providerStopped else { return }
+                self.startTunnelCore { [weak self] error in
+                    guard let self = self else { return }
+                    self.failoverInProgress = false
+                    guard let error = error else {
+                        SharedLog.append("Tunnel restarted")
+                        return
+                    }
+                    let message = "Restart failed: \(error.localizedDescription)"
+                    SharedLog.append(message)
+                    // Offline: the path monitor resumes it; not the server's fault.
+                    if self.networkPaused { return }
+                    if Self.autoFailoverEnabled(), self.switchAfterConnectFailure(reason: message) {
+                        return
+                    }
+                    self.failTunnel(message)
+                }
+            }
+        }
+    }
+
+    // MARK: - Kill switch (1.0.5, H5)
+
+    /// The live Kill switch setting (default on), read from the app's
+    /// snapshot like autoFailoverEnabled, so a change applies to the
+    /// next failure without a reconnect.
+    private static func killSwitchEnabled() -> Bool {
+        guard let data = AppGroup.defaults?.data(forKey: SharedKey.settings),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return true
+        }
+        return obj["killSwitch"] as? Bool ?? true
+    }
+
+    /// The kill switch applies in VPN mode only: SOCKS mode captures
+    /// no device traffic, so there is nothing to block.
+    private func killSwitchActive() -> Bool {
+        return sessionEverConnected && Self.killSwitchEnabled() && config?.mode == "vpn"
+    }
+
+    /// The tunnel failed while the user did not ask to stop (no
+    /// connect within 45s, two failed health checks, or a restart
+    /// that failed with no server left to fail over to). Automatic
+    /// failover has already had its turn at every call site.
+    ///
+    /// Kill switch off: cancel with the error, as before.
+    /// Kill switch on: tear the core down but keep the provider and
+    /// its network settings (default routes into the TUN, plus
+    /// includeAllNetworks set by the app), so traffic is blocked
+    /// instead of going direct; publish "blocked" and retry with
+    /// backoff until a reconnect succeeds or the user disconnects.
+    private func failTunnel(_ message: String) {
+        setLastError(message)
+        guard killSwitchActive(), !providerStopped else {
+            cancelTunnelWithError(tunnelError(message))
+            return
+        }
+        SharedLog.append("Kill switch: \(message); traffic blocked until reconnected")
+        stopTimers()
+        // Take the bridge and the core out first (as
+        // restartForFailover does) so nothing else stops them twice.
+        let oldBridge = bridge
+        bridge = nil
+        let oldTunnel = coreTunnel
+        coreTunnel = nil
+        writeBlockedStats()
+        DispatchQueue.global(qos: .utility).async {
+            oldBridge?.stop()
+            try? oldTunnel?.detachTun()
+            try? oldTunnel?.stop()
+        }
+        scheduleKillSwitchRetry()
+    }
+
+    /// Schedule the next reconnect: 5s, 10s, 20s, then every 30s.
+    private func scheduleKillSwitchRetry() {
+        killSwitchRetryItem?.cancel()
+        let delays: [TimeInterval] = [5, 10, 20, 30]
+        let delay = delays[min(killSwitchAttempt, delays.count - 1)]
+        killSwitchAttempt += 1
+        SharedLog.append("Kill switch: reconnecting in \(Int(delay))s (attempt \(killSwitchAttempt))")
+        let item = DispatchWorkItem { [weak self] in
+            self?.killSwitchRetry()
+        }
+        killSwitchRetryItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    /// One reconnect: a fresh start on the app's own server (a new
+    /// failover round, like a system start), through the same start
+    /// path. A start that fails schedules the next attempt; a start
+    /// that succeeds is judged by healthCheck, which comes back here
+    /// through failTunnel if it never connects. While offline the
+    /// path monitor owns the resume, so the retry stands down.
+    private func killSwitchRetry() {
+        killSwitchRetryItem = nil
+        guard !providerStopped else { return }
+        if networkPaused {
+            SharedLog.append("Kill switch: offline; the reconnect waits for a network")
+            return
+        }
+        // Something else (a resume, a failover restart) already
+        // brought a tunnel up or is doing so.
+        guard coreTunnel == nil, !failoverInProgress else { return }
+        guard killSwitchActive() else {
+            // Turned off while blocked: fall back to today's behaviour.
+            let message = AppGroup.defaults?.string(forKey: SharedKey.lastError) ?? "Tunnel failed"
+            cancelTunnelWithError(tunnelError(message))
+            return
+        }
+        sessionServer = nil
+        failover?.reset(-1)
+        startTunnelCore { [weak self] error in
+            guard let self = self else { return }
+            guard let error = error else {
+                SharedLog.append("Kill switch: tunnel restarted; waiting for it to connect")
+                return
+            }
+            let message = "Reconnect failed: \(error.localizedDescription)"
+            SharedLog.append(message)
+            self.setLastError(message)
+            if self.providerStopped || self.networkPaused { return }
+            self.discardFailedCore()
+            self.writeBlockedStats()
+            self.scheduleKillSwitchRetry()
+        }
+    }
+
+    /// A start that failed after creating the core (e.g. Start threw)
+    /// leaves it in coreTunnel; drop it so the next retry's
+    /// coreTunnel == nil guard lets it through.
+    private func discardFailedCore() {
+        stopTimers()
+        let oldBridge = bridge
+        bridge = nil
+        guard let failed = coreTunnel else {
+            oldBridge?.stop()
+            return
+        }
+        coreTunnel = nil
+        DispatchQueue.global(qos: .utility).async {
+            oldBridge?.stop()
+            try? failed.detachTun()
+            try? failed.stop()
+        }
+    }
+
+    /// A network came back while the kill switch is waiting to
+    /// reconnect: try now instead of waiting out the backoff.
+    private func retryKillSwitchNowIfPending() {
+        guard let item = killSwitchRetryItem, !providerStopped, !networkPaused else { return }
+        item.cancel()
+        killSwitchRetryItem = nil
+        SharedLog.append("Kill switch: network changed; reconnecting now")
+        killSwitchRetry()
     }
 
     // MARK: - Helpers
@@ -759,8 +1219,11 @@ private final class PacketBridge {
             let count = recv(swiftFd, &buffer, buffer.count, 0)
             guard count > 0 else { return }
             let data = Data(buffer[0..<count])
+            // (1.0.5, H4) The core now also writes IPv6 (RST, ICMPv6
+            // unreachable): tag each packet with its own family.
+            let family = (buffer[0] >> 4) == 6 ? AF_INET6 : AF_INET
             provider?.packetFlow.writePackets([data],
-                                              withProtocols: [NSNumber(value: AF_INET)])
+                                              withProtocols: [NSNumber(value: family)])
         }
     }
 }

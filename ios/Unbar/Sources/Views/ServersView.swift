@@ -71,29 +71,29 @@ public struct ServersView: View {
                         .foregroundColor(Color("BrandBlue"))
                     }
                     .buttonStyle(PlainButtonStyle())
-                    // Auto-select (V1, button 2): solid blue pill,
-                    // white wand + white text. Same action, enabled
-                    // state and spinner state as before — the spinner
-                    // is white here, or it would vanish on the blue.
-                    Button(action: autoSelect) {
-                        HStack(alignment: .center, spacing: 8) {
-                            if autoSelecting {
-                                ActivityIndicator(color: .white)
-                            } else {
-                                Image(systemName: "wand.and.stars")
+                    // (1.0.5) Two toggle chips, side by side, in the app's
+                    // own chip style (like the MTU chips in Settings).
+                    // "Fastest" picks the fastest server on every connect
+                    // (and once right away when turned on); "Auto switch"
+                    // is the automatic server switch. Explanations live in
+                    // the tutorial.
+                    HStack(spacing: 10) {
+                        toggleChip(selected: settings.autoSelectOnConnect,
+                                   busy: autoSelecting,
+                                   icon: "wand.and.stars",
+                                   title: loc.tr("servers.auto_select_short")) {
+                            settings.autoSelectOnConnect.toggle()
+                            if settings.autoSelectOnConnect && (vpn.state == .disconnected || vpn.state == .invalid) {
+                                autoSelect()
                             }
-                            Text(loc.tr("servers.auto_select"))
                         }
-                        .font(.system(size: 16, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .foregroundColor(.white)
-                        .background(Color("BrandBlue"))
-                        // Fully round pill (free-standing, keeps its shape).
-                        .clipShape(Capsule())
+                        toggleChip(selected: settings.autoFailover,
+                                   busy: false,
+                                   icon: "arrow.left.arrow.right",
+                                   title: loc.tr("servers.auto_failover_short")) {
+                            settings.autoFailover.toggle()
+                        }
                     }
-                    .buttonStyle(PlainButtonStyle())
-                    .disabled(settings.servers.isEmpty || autoSelecting)
                     if let message = autoSelectMessage {
                         Text(message)
                             .font(.footnote)
@@ -134,7 +134,7 @@ public struct ServersView: View {
 
     // MARK: - Tutorial (1.0.30)
 
-    /// Servers Tutorial (top of the Servers screen): the 5
+    /// Servers Tutorial (top of the Servers screen): the 6
     /// server topics, ungrouped. Text via loc.tr.
     private var serversTutorialSections: [TutorialSection] {
         [TutorialSection(topics: [
@@ -146,6 +146,8 @@ public struct ServersView: View {
                           bodyKey: "tutorial.servers.subscription.body"),
             TutorialTopic(titleKey: "tutorial.servers.latency.title",
                           bodyKey: "tutorial.servers.latency.body"),
+            TutorialTopic(titleKey: "tutorial.servers.failover.title",
+                          bodyKey: "tutorial.servers.failover.body"),
             TutorialTopic(titleKey: "tutorial.servers.edit.title",
                           bodyKey: "tutorial.servers.edit.body"),
         ])]
@@ -157,6 +159,28 @@ public struct ServersView: View {
     // pill on the top row, mono zone below, a divider, then the four
     // action icons spread across one row. Selected = filled blue dot
     // + blue border; unselected = hollow grey dot + grey border.
+    private func toggleChip(selected: Bool, busy: Bool, icon: String, title: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if busy {
+                    ActivityIndicator(color: selected ? .white : UIColor(named: "BrandBlue"))
+                } else {
+                    Image(systemName: selected ? "checkmark" : icon)
+                }
+                Text(title).lineLimit(1)
+            }
+            .font(.system(size: 15, weight: selected ? .semibold : .regular))
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background(selected ? Color("BrandBlue") : Color("SurfaceVariant"))
+            .foregroundColor(selected ? .white : Color("BrandBlue"))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1))
+        }
+        .buttonStyle(PlainButtonStyle())
+    }
+
     private func serverRow(_ server: Server) -> some View {
         let active = settings.activeServerId == server.id
             || (settings.activeServerId == nil && settings.servers.first?.id == server.id)
@@ -218,7 +242,7 @@ public struct ServersView: View {
                 .frame(maxWidth: .infinity)
                 Button(action: { deleteServer(server) }) {
                     Image(systemName: "trash")
-                        .foregroundColor(.red)
+                        .foregroundColor(Color("AccentColor"))
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -293,7 +317,7 @@ public struct ServersView: View {
             if let errorMessage = subscriptionErrorMessage {
                 Text(errorMessage)
                     .font(.footnote)
-                    .foregroundColor(.red)
+                    .foregroundColor(Color("AccentColor"))
             }
             TCPModeSwitchRow(label: loc.tr("subscription.auto_update"),
                              isOn: $settings.autoUpdateSubscriptions)

@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.components
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,7 +68,12 @@ fun TutorialAccordion(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .clickable(
+                    // (1.0.5) No grey press box on expand headers;
+                    // the chevron turning is the feedback.
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -119,7 +125,12 @@ private fun TutorialTopicRow(topic: TutorialTopic) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded }
+                .clickable(
+                    // (1.0.5) No grey press box on expand headers;
+                    // the chevron turning is the feedback.
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { expanded = !expanded }
                 .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

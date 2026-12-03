@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
+import com.breakthebarriers.unbar.data.tunnel.TunnelHttp
 import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
@@ -245,6 +246,16 @@ object AppUpdateChecker {
     /** HTTPS-only GET, following redirects by hand like the subscription fetch. */
     @Throws(IOException::class)
     private fun fetchText(startUrl: URL): String {
+        // (1.0.5, privacy): through the tunnel while connected, with
+        // no direct fallback (see TunnelHttp).
+        when (val r = TunnelHttp.fetch(startUrl.toString(), "application/vnd.github+json", MAX_BODY_CHARS.toLong() * 4)) {
+            is TunnelHttp.Result.Ok -> {
+                if (r.body.length > MAX_BODY_CHARS) throw IOException("Response too large")
+                return r.body
+            }
+            is TunnelHttp.Result.Err -> throw IOException("${r.kind}: ${r.detail}")
+            null -> Unit
+        }
         var currentUrl = startUrl
         for (hop in 0..MAX_REDIRECTS) {
             if (!currentUrl.protocol.equals("https", ignoreCase = true)) {

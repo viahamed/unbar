@@ -96,6 +96,13 @@ class SettingsRepository(
         val MTU = intPreferencesKey("mtu")
         val MAX_ANSWER = intPreferencesKey("max_answer")
         val SHOW_SPEEDS_IN_NOTIFICATION = booleanPreferencesKey("show_speeds_in_notification")
+        val AUTO_FAILOVER = booleanPreferencesKey("auto_failover")
+        val AUTO_SELECT_ON_CONNECT = booleanPreferencesKey("auto_select_on_connect")
+        val KILL_SWITCH = booleanPreferencesKey("kill_switch")
+        val SHARE_ENABLED = booleanPreferencesKey("share_enabled")
+        val SHARE_PORT = intPreferencesKey("share_port")
+        val SHARE_PASSWORD = stringPreferencesKey("share_password")
+        val SHARE_USERNAME = stringPreferencesKey("share_username")
         val DIAGNOSTIC_LOGS_ENABLED = booleanPreferencesKey("diagnostic_logs_enabled")
         val SOCKS_PORT = intPreferencesKey("socks_port")
         val SOCKS_USERNAME = stringPreferencesKey("socks_username")
@@ -151,6 +158,14 @@ class SettingsRepository(
             mtu = validMtu(prefs[Keys.MTU] ?: 0),
             maxAnswer = validMaxAnswer(prefs[Keys.MAX_ANSWER] ?: 0),
             showSpeedsInNotification = prefs[Keys.SHOW_SPEEDS_IN_NOTIFICATION] ?: true,
+            autoFailover = prefs[Keys.AUTO_FAILOVER] ?: true,
+            autoSelectOnConnect = prefs[Keys.AUTO_SELECT_ON_CONNECT] ?: false,
+            killSwitch = prefs[Keys.KILL_SWITCH] ?: true,
+            shareEnabled = prefs[Keys.SHARE_ENABLED] ?: false,
+            sharePort = (prefs[Keys.SHARE_PORT] ?: 8090).coerceIn(1024, 65535),
+            shareUsername = prefs[Keys.SHARE_USERNAME]?.takeIf { ShareCredentials.validUsername(it) }
+                ?: ShareCredentials.DEFAULT_USERNAME,
+            sharePassword = prefs[Keys.SHARE_PASSWORD].orEmpty(),
             diagnosticLogsEnabled = prefs[Keys.DIAGNOSTIC_LOGS_ENABLED] ?: false,
             socksPort = (prefs[Keys.SOCKS_PORT] ?: 1080).coerceIn(1024, 65535),
             socksUsername = prefs[Keys.SOCKS_USERNAME] ?: "",
@@ -220,6 +235,64 @@ class SettingsRepository(
             it.remove(Keys.IMPORT_FILE_NAME)
             it.remove(Keys.IMPORTED_AT_MS)
         }
+    }
+
+    // (1.0.5) Connection sharing. Turning it on makes a password if
+    // there is none yet, so the QR code always carries one.
+    suspend fun setShareEnabled(enabled: Boolean) {
+        context.unbarDataStore.edit {
+            it[Keys.SHARE_ENABLED] = enabled
+            if (enabled && it[Keys.SHARE_PASSWORD].isNullOrEmpty()) it[Keys.SHARE_PASSWORD] = newSharePassword()
+        }
+    }
+
+    suspend fun setSharePort(port: Int) {
+        context.unbarDataStore.edit { it[Keys.SHARE_PORT] = port.coerceIn(1024, 65535) }
+    }
+
+    /**
+     * The user's own username and password. Saved only when both are
+     * valid (ShareCredentials); an invalid value is never stored, so the
+     * proxy keeps running with the last good pair.
+     */
+    suspend fun setShareCredentials(username: String, password: String): Boolean {
+        if (!ShareCredentials.validUsername(username) || !ShareCredentials.validPassword(password)) return false
+        context.unbarDataStore.edit {
+            it[Keys.SHARE_USERNAME] = username
+            it[Keys.SHARE_PASSWORD] = password
+        }
+        return true
+    }
+
+    /**
+     * Each install gets its own random password the first time the app
+     * starts (ShareManager calls this). After that it only changes when
+     * the user types a new one; there is no "random new password" button.
+     */
+    suspend fun ensureSharePassword() {
+        context.unbarDataStore.edit {
+            if (it[Keys.SHARE_PASSWORD].isNullOrEmpty()) it[Keys.SHARE_PASSWORD] = newSharePassword()
+        }
+    }
+
+    // 12 characters from an alphabet without look-alikes (no 0/o, 1/l/i),
+    // easy to type on a TV remote: ~60 bits.
+    private fun newSharePassword(): String {
+        val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+        val rnd = java.security.SecureRandom()
+        return (1..12).map { alphabet[rnd.nextInt(alphabet.length)] }.joinToString("")
+    }
+
+    suspend fun setAutoFailover(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.AUTO_FAILOVER] = enabled }
+    }
+
+    suspend fun setAutoSelectOnConnect(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.AUTO_SELECT_ON_CONNECT] = enabled }
+    }
+
+    suspend fun setKillSwitch(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.KILL_SWITCH] = enabled }
     }
 
     suspend fun setShowSpeedsInNotification(enabled: Boolean) {
@@ -568,4 +641,21 @@ fun normalizeMaxAnswer(value: Int): Int = when {
     value >= 1232 -> 0
     value >= 512 && (value - 512) % 48 == 0 -> value
     else -> 0
+}
+
+// (1.0.5) Rules for the shared proxy's own username and password.
+// ASCII only, so every client (Telegram links, socks5:// URIs, HTTP Basic,
+// TV and router proxy fields) accepts them unchanged; no colon in the
+// username (HTTP Basic splits on it); RFC 1929 allows at most 255 bytes,
+// 64 is plenty to type.
+object ShareCredentials {
+    const val DEFAULT_USERNAME = "unbar"
+    const val MIN_PASSWORD = 8
+    const val MAX_LEN = 64
+
+    private val USER_RE = Regex("^[A-Za-z0-9._-]{1,64}$")
+    private val PASS_RE = Regex("^[\\x21-\\x7E]{8,64}$") // printable ASCII, no spaces
+
+    fun validUsername(s: String) = USER_RE.matches(s)
+    fun validPassword(s: String) = PASS_RE.matches(s)
 }

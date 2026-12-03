@@ -85,7 +85,9 @@ private val LightColors = lightColorScheme(
 
 private val DarkColors = darkColorScheme(
     primary = UnbarBlueLight,
-    onPrimary = Color.White,
+    // (1.0.5) Dark navy on the light blue: white text on #6E9FDB was
+    // too faint on filled buttons.
+    onPrimary = Color(0xFF0B1E36),
     primaryContainer = Color(0xFF1E3352),
     onPrimaryContainer = Color.White,
     secondary = UnbarOrangeDark,

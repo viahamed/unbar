@@ -89,6 +89,7 @@ import com.breakthebarriers.unbar.ui.screens.HistoryScreen
 import com.breakthebarriers.unbar.ui.screens.HomeScreen
 import com.breakthebarriers.unbar.ui.screens.LogsScreen
 import com.breakthebarriers.unbar.ui.screens.PerAppRoutingScreen
+import com.breakthebarriers.unbar.ui.screens.NetworkTestScreen
 import com.breakthebarriers.unbar.ui.screens.QrScannerScreen
 import com.breakthebarriers.unbar.ui.screens.ServersScreen
 import com.breakthebarriers.unbar.ui.screens.SettingsScreen
@@ -106,6 +107,7 @@ private object Routes {
     const val LOGS = "logs"
     const val HISTORY = "history"
     const val QR_SCAN = "qr_scan"
+    const val NETWORK_TEST = "network_test"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -191,30 +193,16 @@ UnbarTheme(themeMode = themeMode) {
                             label = "topBarTitle"
                         ) { route ->
                             when (route) {
-                                // (1.0.15): the brand tagline sits next
-                                // to the wordmark on Home — smaller
-                                // than the name but readable (12sp,
-                                // muted gray, matching the logo
-                                // tagline), always in English in both
-                                // languages (it is the brand tagline,
-                                // same as the logo).
-                                Routes.HOME -> Row(
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    UnbarLogo(
-                                        isDark = isDark,
-                                        showTagline = false,
-                                        iconSize = 28.dp,
-                                        compact = true
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = stringResource(R.string.brand_tagline),
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
+                                // (1.0.5): Home shows the approved logo
+                                // lockup (wordmark with "by Break The
+                                // Barriers" under it), the same image as
+                                // Splash and About — Hamed chose option B
+                                // (2026-12-02) over the tagline beside it.
+                                Routes.HOME -> UnbarLogo(
+                                    isDark = isDark,
+                                    showTagline = true,
+                                    iconSize = 42.dp
+                                )
                                 Routes.SERVERS -> Text(stringResource(R.string.servers_title))
                                 Routes.SETTINGS -> Text(stringResource(R.string.settings_title))
                                 Routes.ABOUT -> Text(stringResource(R.string.about_title))
@@ -317,6 +305,8 @@ UnbarTheme(themeMode = themeMode) {
                     HomeScreen(
                         snapshotFlow = viewModel.tunnelSnapshot,
                         latchedErrorFlow = viewModel.latchedError,
+                        killSwitchHoldingFlow = viewModel.killSwitchHolding,
+                        killSwitchReasonFlow = viewModel.killSwitchReason,
                         settings = settings,
                         servers = servers,
                         dailyUsageBytesFlow = viewModel.dailyUsageBytes,
@@ -358,6 +348,8 @@ UnbarTheme(themeMode = themeMode) {
                     // server id — a narrow derived flow, not the whole
                     // settings object.
                     val activeServerId by viewModel.activeServerId.collectAsStateWithLifecycle()
+                    val autoFailover by viewModel.autoFailover.collectAsStateWithLifecycle()
+                    val autoSelectOnConnect by viewModel.autoSelectOnConnect.collectAsStateWithLifecycle()
                     ServersScreen(
                         servers = servers,
                         activeServerId = activeServerId,
@@ -384,7 +376,11 @@ UnbarTheme(themeMode = themeMode) {
                         onRefreshSubscription = viewModel::refreshSubscription,
                         onDeleteSubscription = viewModel::deleteSubscription,
                         onSetAutoUpdateSubscriptions = viewModel::setAutoUpdateSubscriptions,
-                        onClearSubscriptionError = viewModel::clearSubscriptionError
+                        onClearSubscriptionError = viewModel::clearSubscriptionError,
+                        autoFailover = autoFailover,
+                        onSetAutoFailover = viewModel::setAutoFailover,
+                        autoSelectOnConnect = autoSelectOnConnect,
+                        onSetAutoSelectOnConnect = viewModel::setAutoSelectOnConnect
                     )
                 }
 
@@ -405,6 +401,8 @@ UnbarTheme(themeMode = themeMode) {
                         resolverScanStatusFlow = viewModel.resolverScanStatus,
                         notificationsAllowedFlow = viewModel.notificationsAllowed,
                         isIgnoringBatteryFlow = viewModel.isIgnoringBattery,
+                        systemVpnProtectionFlow = viewModel.systemVpnProtection,
+                        onSetKillSwitch = viewModel::setKillSwitch,
                         onTestResolvers = viewModel::testResolvers,
                         onStopScan = viewModel::stopScan,
                         onPauseScan = viewModel::pauseScan,
@@ -421,12 +419,19 @@ UnbarTheme(themeMode = themeMode) {
                         onSetSocksConfig = viewModel::setSocksConfig,
                         onSetBandwidthLimit = viewModel::setBandwidthLimit,
                         onSetIranGeoBypass = viewModel::setIranGeoBypass,
+                        geoFilesInfo = viewModel::geoFilesInfo,
+                        onUpdateGeoFiles = viewModel::updateGeoFiles,
                         onSetCustomBypassList = viewModel::setCustomBypassList,
                         onSetLanguage = viewModel::setLanguage,
                         onSetThemeMode = viewModel::setThemeMode,
                         onSetShowSpeedsInNotification = viewModel::setShowSpeedsInNotification,
+                        shareStateFlow = viewModel.shareState,
+                        onSetShareEnabled = viewModel::setShareEnabled,
+                        onSetSharePort = viewModel::setSharePort,
+                        onSetShareCredentials = viewModel::setShareCredentials,
                         onSetDiagnosticLogsEnabled = viewModel::setDiagnosticLogsEnabled,
                         onOpenPerAppRouting = { navController.navigate(Routes.PER_APP) },
+                        onOpenNetworkTest = { navController.navigate(Routes.NETWORK_TEST) },
                         onOpenLogs = { navController.navigate(Routes.LOGS) },
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
                         pathStatsProvider = viewModel::currentPathStats
@@ -462,6 +467,27 @@ UnbarTheme(themeMode = themeMode) {
                         isLoading = isLoadingApps,
                         onLoadApps = viewModel::loadInstalledApps,
                         onUpdate = viewModel::setPerAppRouting,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
+                    route = Routes.NETWORK_TEST,
+                    enterTransition = drillEnter,
+                    exitTransition = drillExit,
+                    popEnterTransition = drillPopEnter,
+                    popExitTransition = drillPopExit
+                ) {
+                    // (1.0.5) Network test.
+                    val result by viewModel.networkTest.collectAsStateWithLifecycle()
+                    val saved by viewModel.networkSettingsEntries.collectAsStateWithLifecycle()
+                    NetworkTestScreen(
+                        result = result,
+                        savedForThisNetwork = remember(saved, result) { viewModel.savedForThisNetwork() },
+                        onStart = viewModel::startNetworkTest,
+                        onStop = viewModel::stopNetworkTest,
+                        onUseForThisNetwork = viewModel::rememberForThisNetwork,
+                        onForget = viewModel::forgetForThisNetwork,
                         onBack = { navController.popBackStack() }
                     )
                 }

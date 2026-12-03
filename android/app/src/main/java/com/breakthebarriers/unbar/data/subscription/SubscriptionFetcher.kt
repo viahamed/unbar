@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import java.io.BufferedReader
+import com.breakthebarriers.unbar.data.tunnel.TunnelHttp
 import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
@@ -102,6 +103,29 @@ object SubscriptionFetcher {
     }
 
     private fun executeHttpsGet(startUrl: URL): HttpReadResult {
+        // (1.0.5, privacy): through the tunnel while connected, with
+        // no direct fallback (see TunnelHttp). Same rules as below:
+        // HTTPS only, every redirect included, at most 5 hops.
+        when (val r = TunnelHttp.fetch(
+            startUrl.toString(),
+            "application/json, text/plain;q=0.9, */*;q=0.8",
+            MAX_BODY_CHARS.toLong() * 4
+        )) {
+            is TunnelHttp.Result.Ok -> return if (r.body.length > MAX_BODY_CHARS) {
+                HttpReadResult.Failure(SubscriptionErrorKind.INVALID_FORMAT)
+            } else {
+                HttpReadResult.Success(r.body)
+            }
+            is TunnelHttp.Result.Err -> return when (r.kind) {
+                "status" -> HttpReadResult.Failure(SubscriptionErrorKind.HTTP_STATUS, r.detail)
+                "scheme" -> HttpReadResult.Failure(
+                    if (r.detail == "http") SubscriptionErrorKind.HTTP_SCHEME else SubscriptionErrorKind.NON_HTTPS_SCHEME
+                )
+                "toolarge" -> HttpReadResult.Failure(SubscriptionErrorKind.INVALID_FORMAT)
+                else -> HttpReadResult.Failure(SubscriptionErrorKind.NETWORK, r.detail)
+            }
+            null -> Unit
+        }
         var currentUrl = startUrl
         for (hop in 0..MAX_REDIRECTS) {
             if (!currentUrl.protocol.equals("https", ignoreCase = true)) {

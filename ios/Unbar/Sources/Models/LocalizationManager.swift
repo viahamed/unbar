@@ -74,4 +74,10 @@ public final class LocalizationManager: ObservableObject {
         let format = tr(key)
         return String(format: format, locale: Locale(identifier: effectiveCode), arg1, arg2, arg3)
     }
+
+    /// Localised string with four %@ / %d substitutions.
+    public func tr(_ key: String, _ arg1: CVarArg, _ arg2: CVarArg, _ arg3: CVarArg, _ arg4: CVarArg) -> String {
+        let format = tr(key)
+        return String(format: format, locale: Locale(identifier: effectiveCode), arg1, arg2, arg3, arg4)
+    }
 }

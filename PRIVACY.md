@@ -1,6 +1,6 @@
 # Unbar privacy note
 
-This note describes Unbar **1.0.4**.
+This note describes Unbar **1.0.5**.
 
 Unbar is a DNS-tunnel VPN client. There is no account, no sign-up, no user
 ID, and no built-in server: you only connect to a server you added yourself.
@@ -35,18 +35,24 @@ traffic.
 
 ## Iran geo bypass
 
-Iran geo bypass is **off by default**, so `.ir` domains and Iranian IPs go
+Iran geo bypass is **off by default**, so `.ir` domains, other listed Iranian sites and Iranian IPs go
 through the tunnel. If you turn it on, those sites connect directly instead:
 the network sees the destination, timing and (for non-HTTPS traffic) content
 of those connections, and your real IP is visible to those sites.
 
-## The app's own traffic is outside the tunnel
+## The app's own traffic
 
-The update check, subscription refreshes, and resolver scans are done by
-the app itself and do not go through the tunnel. On Android the app itself
-is excluded from the VPN, so the tunnel's outbound DNS queries do not loop
-back through it. That means when the app opens, the subscription host and
-GitHub can see your real IP.
+While the tunnel is connected, the update check, subscription refreshes and
+geo list downloads (the Iranian site and IP lists for Iran geo bypass,
+fetched from GitHub once after the first connect and then only when you tap
+"Update geo files") go **through the tunnel**: the network sees only DNS
+queries to your server's zone, and GitHub and the subscription host see your server's IP,
+not yours. If such a fetch fails while connected, it is not retried outside
+the tunnel. While disconnected there is no tunnel, so these requests go out
+directly and those hosts see your real IP. The APK download itself (after
+you tap Update), resolver scans and the network test always go out directly: on Android the
+app is excluded from its own VPN so the tunnel's DNS queries don't loop
+back through it.
 
 ## Subscription links are bearer credentials
 
@@ -55,6 +61,15 @@ the link can fetch your servers and use the server. Never publish or share
 it. The subscription file on the server has a long random name that is hard
 to guess, and rotating the server key also renames the file, so a leaked
 link stops working. If a link leaks, rotate the server key.
+
+## Sharing over a hotspot is off by default
+
+If you turn on **Share connection**, other devices on your phone's hotspot or
+Wi-Fi can use your tunnel through a proxy port. Only devices on that local
+network can reach it (never the mobile-data or VPN side), and a password is
+always required. Anyone you give the password or QR code to can use your
+server through your phone, and on a shared Wi-Fi network other people on it
+can see that the port is open. The app keeps no list of shared devices.
 
 ## The internal proxy is locked per session
 
@@ -67,6 +82,12 @@ find it or use it to send traffic through your tunnel.
 Your server list and keys are stored only on your device; nothing is
 uploaded anywhere. If someone takes your phone and can unlock it, they
 can read them — the same as with any VPN app.
+
+Nothing of Unbar's is included in Android backups or in a transfer to a new
+phone. The app remembers working resolvers per network; a network is named
+only by a keyed hash (a random key made on your phone that never leaves it),
+never by its carrier code, gateway, or Wi-Fi name, so the stored names
+can't be turned back into networks.
 
 ## Diagnostic logs
 

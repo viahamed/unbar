@@ -9,6 +9,7 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -21,8 +22,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
+import android.util.Base64
 import java.net.Inet6Address
-import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 private val Context.resolverHealthDataStore: DataStore<Preferences> by preferencesDataStore(name = "resolver_health")
 
@@ -48,13 +52,21 @@ data class RememberedResolver(
  * that works on one carrier is often dead on another (and on home
  * Wi-Fi), so the pool is remembered per network:
  *
- *  - cellular: "cell:<MCC-MNC>" from TelephonyManager.networkOperator
- *    (no permission needed; the default data SIM on API 24+).
- *  - Wi-Fi / Ethernet / other: "wifi:<hash>" / "net:<hash>" — a
- *    SHA-256 (first 16 hex chars) of the default-route gateway(s),
- *    the IPv6 /64 prefix(es) and the DNS search domains from
- *    LinkProperties. The SSID/BSSID are NEVER read (they need the
- *    location permission) and nothing raw is stored — only the hash.
+ *  - cellular: "cell:<hash>" of the MCC-MNC from
+ *    TelephonyManager.networkOperator (no permission needed; the
+ *    default data SIM on API 24+).
+ *  - Wi-Fi / Ethernet / other: "wifi:<hash>" / "net:<hash>" of the
+ *    default-route gateway(s), the IPv6 /64 prefix(es) and the DNS
+ *    search domains from LinkProperties. The SSID/BSSID are NEVER
+ *    read (they need the location permission).
+ *
+ *  (1.0.5, privacy) <hash> is HMAC-SHA256 (first 16 hex chars) under a
+ *  random 256-bit key made once per install and kept only in this
+ *  app's private storage (never backed up). Before 1.0.5 the cellular
+ *  key was the raw carrier code and the Wi-Fi key a plain SHA-256,
+ *  which a dictionary of common gateways (192.168.1.1, ...) reverses
+ *  at once; with the per-install key neither can be reversed or
+ *  matched across devices. Nothing raw is stored.
  *  - nothing usable (no gateway, no prefix, no operator): null ->
  *    the caller uses the global pool.
  *
@@ -70,7 +82,7 @@ object NetworkIdentity {
         val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return null
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-            return cellularOperator(context)?.let { "cell:$it" }
+            return cellularOperator(context)?.let { cellKeyFor(context, it) }
         }
         val prefix = if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) "wifi" else "net"
         val lp = runCatching { cm.getLinkProperties(network) }.getOrNull() ?: return null
@@ -99,8 +111,11 @@ object NetworkIdentity {
         // An IPv4-only gateway like 192.168.1.1 alone is weak but
         // still better than nothing; with no part at all -> global.
         if (parts.isEmpty()) return null
-        return "$prefix:" + sha16(parts.joinToString("|"))
+        return "$prefix:" + hmac16(context, parts.joinToString("|"))
     }
+
+    /** (1.0.5) The key for a cellular network with operator [op] (MCC-MNC). */
+    fun cellKeyFor(context: Context, op: String): String = "cell:" + hmac16(context, "cell|$op")
 
     /**
      * The key of the device's current non-VPN network, for callers
@@ -141,9 +156,43 @@ object NetworkIdentity {
         return op.takeIf { it.length in 5..6 && it.all { c -> c.isDigit() } }
     }
 
-    private fun sha16(s: String): String {
-        val d = MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
+    private const val KEY_PREFS = "network_identity"
+    private const val KEY_NAME = "hmac_key_v1"
+
+    @Volatile
+    private var hmacKey: ByteArray? = null
+
+    // The per-install HMAC key: made on first use, then read back.
+    // commit() (not apply()) so two processes can't each keep a
+    // different key; the double-checked lock covers threads.
+    private fun key(context: Context): ByteArray {
+        hmacKey?.let { return it }
+        synchronized(this) {
+            hmacKey?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(KEY_PREFS, Context.MODE_PRIVATE)
+            val stored = prefs.getString(KEY_NAME, null)?.let {
+                runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull()
+            }?.takeIf { it.size == 32 }
+            val k = stored ?: ByteArray(32).also {
+                SecureRandom().nextBytes(it)
+                prefs.edit().putString(KEY_NAME, Base64.encodeToString(it, Base64.NO_WRAP)).commit()
+            }
+            hmacKey = k
+            return k
+        }
+    }
+
+    private fun hmac16(context: Context, s: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key(context), "HmacSHA256"))
+        val d = mac.doFinal(s.toByteArray(Charsets.UTF_8))
         return d.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    /** (1.0.5) A key in the pre-1.0.5 format: a raw carrier code. */
+    internal fun isLegacyCellKey(key: String): Boolean {
+        val rest = key.removePrefix("cell:")
+        return key.startsWith("cell:") && rest.length in 5..6 && rest.all { it.isDigit() }
     }
 }
 
@@ -199,6 +248,35 @@ class ResolverHealthStore(private val context: Context) {
         // (1.0.3): {"<networkKey>": lastUsedMs, ...}
         val NETWORK_INDEX = stringPreferencesKey("network_pools_index")
         fun pool(networkKey: String) = stringPreferencesKey("healthy_resolvers_json@$networkKey")
+        // (1.0.5): set once the pools carry keyed-hash names.
+        val NETWORK_KEYS_V2 = booleanPreferencesKey("network_keys_v2")
+    }
+
+    /**
+     * (1.0.5, privacy) One-time move of the pre-1.0.5 per-network pools
+     * to the keyed-hash names: a raw "cell:<MCC-MNC>" pool is renamed to
+     * its new key (the carrier code is right there), and an old
+     * "wifi:"/"net:" pool, whose plain hash can't be re-keyed, is
+     * dropped — that network falls back to the global pool and refills
+     * on its next connect. Safe to call on every start: it runs once.
+     */
+    suspend fun migrateLegacyNetworkKeys() {
+        context.resolverHealthDataStore.edit { prefs ->
+            if (prefs[Keys.NETWORK_KEYS_V2] == true) return@edit
+            val index = parseIndex(prefs[Keys.NETWORK_INDEX])
+            val out = mutableMapOf<String, Long>()
+            for ((k, used) in index) {
+                val pool = prefs[Keys.pool(k)]
+                prefs.remove(Keys.pool(k))
+                if (NetworkIdentity.isLegacyCellKey(k) && pool != null) {
+                    val nk = NetworkIdentity.cellKeyFor(context, k.removePrefix("cell:"))
+                    prefs[Keys.pool(nk)] = pool
+                    out[nk] = used
+                }
+            }
+            prefs[Keys.NETWORK_INDEX] = JSONObject().apply { out.forEach { (k, v) -> put(k, v) } }.toString()
+            prefs[Keys.NETWORK_KEYS_V2] = true
+        }
     }
 
     /** (1.0.3): the key to use now — the service's, else computed. */

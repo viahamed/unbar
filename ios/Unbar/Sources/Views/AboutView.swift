@@ -1,13 +1,13 @@
 // AboutView.swift — (1.0.3) About redesign, the user-approved final
 // mockup ("F"), matching Android's AboutScreen:
 //
-//  1. Blue hero card (UnbarRadius.hero = 24, like the Home status
-//     card): app-icon tile | thin divider | Break The Barriers tile
+//  1. Hero card — 1.0.5: "C2" layout, see heroCard. Was: blue hero card (UnbarRadius.hero = 24, like the Home status
+//     card): Unbar logo tile (1.0.5) | thin divider | Break The Barriers tile
 //     (white tile in light; #101722 tile with the dark BTB logo variant
-//     in dark — asset-catalog appearances), the "Unbar" wordmark (white
-//     "Un", orange "bar"), "by Break The Barriers", the tagline, and two
+//     in dark — asset-catalog appearances), the "Unbar" wordmark (all
+//     white, logo letterforms), "by Break The Barriers", the tagline, and two
 //     chips: "App v<CFBundleShortVersionString>" (read at runtime) and
-//     "Soar core v0.2.5".
+//     "Soar core v0.2.6".
 //  2. Links card: Website, Telegram channel, Source code — icon tile +
 //     title + subtitle + chevron, with dividers.
 //  3. Donation card, collapsed by default (tutorial-accordion style):
@@ -65,90 +65,66 @@ public struct AboutView: View {
 
     // MARK: Hero
 
+    // (1.0.5) Hero "C2" (approved 2026-12-02), matching Android: the
+    // approved logo lockup ("Logo": wordmark + "by Break The Barriers")
+    // on the card surface with the BTB mark at the trailing end, the
+    // tagline in a blue band, then a three-column facts strip
+    // (app version / Soar core / license). Replaces the two logo tiles,
+    // the white wordmark, the "by" line and the chips.
     private var heroCard: some View {
         VStack(spacing: 0) {
-            // Logos keep their order in RTL too (app first, then BTB).
-            HStack(spacing: 14) {
-                heroTile {
-                    Image("AboutAppIcon")
-                        .resizable()
-                        .scaledToFit()
-                }
-                Rectangle()
-                    .fill(Color.white.opacity(0.25))
-                    .frame(width: 1, height: 44)
-                heroTile {
-                    Image("ChannelLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(height: 58)
-                }
+            // Logo row keeps LTR order in RTL too (Unbar first, then BTB).
+            HStack(spacing: 0) {
+                Image("Logo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 60)
+                    .accessibility(label: Text("Unbar"))
+                Spacer(minLength: 12)
+                HeroBTBMark()
             }
             .environment(\.layoutDirection, .leftToRight)
-            Image("WordmarkHero")
-                .resizable()
-                .scaledToFit()
-                .frame(height: 30)
-                .padding(.top, 10)
-                .accessibility(label: Text("Unbar"))
-            Text(loc.tr("about.by_btb"))
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color.white.opacity(0.85))
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
             Text(loc.tr("about.line2"))
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .lineSpacing(4)
-                .foregroundColor(Color.white.opacity(0.95))
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
+                .foregroundColor(.white)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 12)
-            HStack(spacing: 6) {
-                heroChip(loc.tr("about.chip_app", appVersion()))
-                heroChip(loc.tr("about.chip_core"))
-                heroChip(loc.tr("about.chip_license"))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .background(Color("HeroBlue"))
+            HStack(spacing: 0) {
+                heroStat(appVersion(), loc.tr("about.stat_app"))
+                Rectangle().fill(Color("Outline")).frame(width: 1)
+                heroStat("v0.2.6", loc.tr("about.stat_core"))
+                Rectangle().fill(Color("Outline")).frame(width: 1)
+                heroStat("GPL-3.0", loc.tr("about.stat_license"))
             }
-            .environment(\.layoutDirection, .leftToRight)
-            .padding(.top, 14)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 22)
-        .padding(.bottom, 18)
         .frame(maxWidth: .infinity)
-        .background(
-            ZStack(alignment: .bottomTrailing) {
-                Color("HeroBlue")
-                // Soft decorative circle, bottom-trailing (200pt, white 6%).
-                Circle()
-                    .fill(Color.white.opacity(0.06))
-                    .frame(width: 200, height: 200)
-                    .offset(x: 40, y: 70)
-            }
-        )
+        .background(Color("Surface"))
         .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.hero, style: .continuous))
     }
 
-    /// 72pt logo tile, radius 20: white in light, #101722 in dark
-    /// ("AppBackground" dark is #101722).
-    private func heroTile<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        ZStack {
-            HeroTileBackground()
-            content()
+    private func heroStat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            // Version strings are Latin: LRI…PDI keeps them LTR.
+            Text("\u{2066}\(value)\u{2069}")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(Color("Ink"))
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundColor(Color("Muted"))
         }
-        .frame(width: 72, height: 72)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .shadow(color: Color.black.opacity(0.25), radius: 9, x: 0, y: 6)
-    }
-
-    /// Capsule pill, radius 11, centred text.
-    private func heroChip(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundColor(.white)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.white.opacity(0.14))
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
     }
 
     // MARK: Links
@@ -272,14 +248,31 @@ public struct AboutView: View {
     }
 }
 
-/// The logo tile background: white in light, #101722 in dark.
-private struct HeroTileBackground: View {
+/// The Break The Barriers mark: plain on the light surface; in dark,
+/// the light (blue/orange) variant on a white 8pt tile, since the mark
+/// is faint on the dark surface.
+private struct HeroBTBMark: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        colorScheme == .dark
-            ? Color(red: 16.0 / 255.0, green: 23.0 / 255.0, blue: 34.0 / 255.0)
-            : Color.white
+        if colorScheme == .dark {
+            Image("ChannelLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(height: 36)
+                .environment(\.colorScheme, .light)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
+                .accessibility(label: Text("Break The Barriers"))
+        } else {
+            Image("ChannelLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(height: 44)
+                .accessibility(label: Text("Break The Barriers"))
+        }
     }
 }
 

@@ -31,7 +31,9 @@ public struct LogsView: View {
     public var body: some View {
         List {
             Section {
+                // Brand blue, never the stock green iOS switch.
                 Toggle(loc.tr("logs.show_details"), isOn: $showDetails)
+                    .toggleStyle(SwitchToggleStyle(tint: Color("BrandBlue")))
             }
             if displayedLines.isEmpty {
                 if lines.isEmpty {
@@ -55,7 +57,7 @@ public struct LogsView: View {
         .alert(isPresented: $showingClearConfirm) {
             Alert(title: Text(loc.tr("logs.clear_title")),
                   message: Text(loc.tr("logs.clear_message")),
-                  primaryButton: .destructive(Text(loc.tr("logs.clear"))) {
+                  primaryButton: .default(Text(loc.tr("logs.clear"))) {
                     SharedLog.clear()
                     lines = []
                   },

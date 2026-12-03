@@ -1,0 +1,156 @@
+package com.breakthebarriers.unbar.ui.components
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.data.config.ConfigShareCodec
+import com.breakthebarriers.unbar.data.tunnel.ShareManager
+import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+
+/**
+ * (1.0.5) Connect another device to the shared proxy: a QR code for
+ * Telegram (its own proxy link), one for SOCKS5 apps (socks5:// URI,
+ * which v2rayNG, NekoBox and Shadowrocket import), and the plain
+ * settings to type by hand (system Wi-Fi proxy, browsers).
+ */
+@Composable
+fun ShareProxyDialog(
+    state: ShareManager.State,
+    address: ShareManager.Address,
+    onDismiss: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    var tab by remember { mutableStateOf(0) }
+    val ip = address.ip
+    val content = when (tab) {
+        0 -> ShareManager.telegramLink(state, ip)
+        1 -> ShareManager.socksUri(state, ip)
+        else -> null
+    }
+    val qrBitmap = remember(content) {
+        content?.let { runCatching { ConfigShareCodec.generateQrBitmap(it, 560) }.getOrNull() }
+    }
+    var copied by remember(content) { mutableStateOf(false) }
+
+    AnimatedDialog(onDismiss = onDismiss) { dismiss ->
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(stringResource(R.string.share_qr_title)) },
+            text = {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UnbarFilterChip(
+                            selected = tab == 0,
+                            onClick = { tab = 0 },
+                            label = { Text(stringResource(R.string.share_qr_telegram)) }
+                        )
+                        UnbarFilterChip(
+                            selected = tab == 1,
+                            onClick = { tab = 1 },
+                            label = { Text(stringResource(R.string.share_qr_socks)) }
+                        )
+                        UnbarFilterChip(
+                            selected = tab == 2,
+                            onClick = { tab = 2 },
+                            label = { Text(stringResource(R.string.share_qr_manual)) }
+                        )
+                    }
+                    if (content != null && qrBitmap != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(210.dp)
+                                .clip(RoundedCornerShape(InnerPanelRadius))
+                                .background(Color.White)
+                                .padding(10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                bitmap = qrBitmap.asImageBitmap(),
+                                contentDescription = stringResource(R.string.share_qr_title),
+                                modifier = Modifier.size(190.dp)
+                            )
+                        }
+                        Text(
+                            text = content,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ManualLine(stringResource(R.string.share_manual_type), "SOCKS5 / HTTP")
+                            ManualLine(stringResource(R.string.share_manual_server), ip)
+                            ManualLine(stringResource(R.string.share_port), state.port.toString())
+                            if (state.requireAuth) {
+                                ManualLine(stringResource(R.string.share_username), state.username)
+                                ManualLine(stringResource(R.string.share_password), state.password)
+                            }
+                            Text(
+                                text = stringResource(R.string.share_manual_note),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (content != null) {
+                    Button(onClick = {
+                        clipboard.setText(AnnotatedString(content))
+                        copied = true
+                    }) {
+                        Text(if (copied) "✓ ${stringResource(R.string.copy)}" else stringResource(R.string.copy))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = dismiss) { Text(stringResource(R.string.close)) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ManualLine(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+    }
+}

@@ -136,15 +136,17 @@ private var themeToggleButton: some View {
 
 // MARK: - Brand header + status card
 
-/// "Unbar" with the "by Break The Barriers" tagline next to the
-/// wordmark (the tagline stays English in both languages).
+/// (1.0.5) The approved Unbar logo lockup — wordmark with "by Break
+/// The Barriers" under it — the same "Logo" image as Splash and About
+/// (light/dark variants in the asset). Hamed chose this (option B,
+/// 2026-12-02) over the tagline beside a text title.
 private var brandHeader: some View {
-    HStack(alignment: .firstTextBaseline) {
-        Text(loc.tr("home.title"))
-            .font(.system(size: 34, weight: .bold))
-        Text(loc.tr("home.tagline"))
-            .font(.caption)
-            .foregroundColor(.secondary)
+    HStack {
+        Image("Logo")
+            .resizable()
+            .scaledToFit()
+            .frame(height: 52)
+            .accessibilityLabel(Text("Unbar"))
         Spacer()
     }
     // (1.0.31): the brand header (logo) stays LTR in every language.
@@ -153,7 +155,7 @@ private var brandHeader: some View {
 
 // MARK: - Home tutorial (1.0.53, item 45)
 //
-// The 12 Home topics, in one ungrouped section like the Servers
+// The 13 Home topics, in one ungrouped section like the Servers
 // tutorial. Text via loc.tr — keys tutorial.home.<topic>.title/body.
 
 private var tutorialSection: some View {
@@ -164,6 +166,9 @@ private var homeTutorialTopics: [TutorialTopic] {
     [
         TutorialTopic(titleKey: "tutorial.home.status.title",
                       bodyKey: "tutorial.home.status.body"),
+        // (1.0.5) Kill switch notice: blocked / not protected.
+        TutorialTopic(titleKey: "tutorial.home.blocked.title",
+                      bodyKey: "tutorial.home.blocked.body"),
         TutorialTopic(titleKey: "tutorial.home.server.title",
                       bodyKey: "tutorial.home.server.body"),
         TutorialTopic(titleKey: "tutorial.home.mode.title",
@@ -189,21 +194,44 @@ private var homeTutorialTopics: [TutorialTopic] {
     ]
 }
 
+/// (1.0.5, H5) The tunnel is up but the extension's kill switch is
+/// holding traffic while it reconnects (stats state "blocked").
+private var trafficBlocked: Bool {
+    vpn.isConnected && stats.tunnelState == "blocked"
+}
+
+/// (1.0.5, H5) The VPN went off after an error with the kill switch
+/// off: traffic is going direct.
+private var unprotectedAfterError: Bool {
+    vpn.state == .disconnected && vpn.lastError != nil && !settings.killSwitch
+}
+
 private var statusCard: some View {
-    let connected = vpn.isConnected
+    let blocked = trafficBlocked
+    let connected = vpn.isConnected && !blocked
     let connecting = vpn.state == .connecting || vpn.state == .reasserting
+    let unprotected = unprotectedAfterError
     return VStack(alignment: .leading, spacing: 8) {
         HStack(alignment: .center, spacing: 8) {
-            Image(systemName: connected ? "shield.fill" : "shield.slash.fill")
+            Image(systemName: connected ? "shield.fill"
+                : blocked ? "lock.shield.fill" : "shield.slash.fill")
                 .font(.system(size: 28))
                 .foregroundColor(.white)
             Text(connected ? loc.tr("home.protected")
+                : blocked ? loc.tr("home.traffic_blocked")
                 : connecting ? loc.tr("home.connecting")
+                : unprotected ? loc.tr("home.traffic_unprotected")
                 : loc.tr("home.not_protected"))
-                .font(.system(size: 28, weight: .bold))
+                .font(.system(size: 28, weight: .bold))  // 1.0.4 title size for every state; long titles wrap
                 .foregroundColor(.white)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        if connected {
+        if blocked {
+            // Steady (no spinner): the extension retries on its own.
+            Text(loc.tr("home.traffic_blocked_hint"))
+                .font(.subheadline)
+                .foregroundColor(.white.opacity(0.85))
+        } else if connected {
             if !stats.serverIP.isEmpty {
                 if stats.serverCountry.isEmpty {
                     Text(loc.tr("home.server_ip", stats.serverIP))
@@ -242,7 +270,7 @@ private var statusCard: some View {
             .font(.subheadline)
             .foregroundColor(.white.opacity(0.85))
         } else {
-            Text(loc.tr("home.not_protected_hint"))
+            Text(loc.tr(unprotected ? "home.traffic_unprotected_hint" : "home.not_protected_hint"))
                 .font(.subheadline)
                 .foregroundColor(.white.opacity(0.85))
         }
@@ -265,7 +293,9 @@ private var statusCard: some View {
                 } else {
                     Image(systemName: "power")
                         .font(.system(size: 22, weight: .medium))
-                    Text(connected ? loc.tr("home.disconnect") : loc.tr("home.connect"))
+                    // Blocked is still a live session: the footer
+                    // disconnects it.
+                    Text(vpn.isConnected ? loc.tr("home.disconnect") : loc.tr("home.connect"))
                 }
             }
             .font(.system(size: 17, weight: .bold))
@@ -280,6 +310,8 @@ private var statusCard: some View {
     .frame(maxWidth: .infinity, alignment: .leading)
     // (1.0.2) Cloud theme: connected = HeroBlue (follows light/dark,
     // like Android's UnbarHeroBlue); disconnected stays orange.
+    // (1.0.5, H5) Kill-switch blocked is orange too: not protected
+    // by a working tunnel, but nothing leaks.
     .background(connected ? Color("HeroBlue") : Color("AccentColor"))
     // Nested-radius rule: no inner element hugs the corner (iOS has
     // no mode switch on the card), so it is a plain 24pt card.

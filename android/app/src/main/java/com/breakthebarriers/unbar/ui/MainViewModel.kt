@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui
 
+import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
+
 import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -32,6 +34,7 @@ import com.breakthebarriers.unbar.model.InstalledAppInfo
 import com.breakthebarriers.unbar.model.LogEntry
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 import com.breakthebarriers.unbar.model.ResolverMode
+import com.breakthebarriers.unbar.model.SystemVpnProtection
 import com.breakthebarriers.unbar.model.TunnelStatus
 import com.breakthebarriers.unbar.model.TunnelUiSnapshot
 import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
@@ -89,6 +92,16 @@ val themeMode: StateFlow<AppThemeMode> = settings
 val activeServerId: StateFlow<Long?> = settings
     .map { it.activeServerId }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+// (1.0.5) Pick the fastest server on every connect (Servers screen).
+val autoSelectOnConnect: StateFlow<Boolean> = settings
+    .map { it.autoSelectOnConnect }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+// (1.0.5) Automatic server switch, shown on the Servers screen.
+val autoFailover: StateFlow<Boolean> = settings
+    .map { it.autoFailover }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
 val servers: StateFlow<List<ServerEntity>> = dao.observeServers()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -228,6 +241,13 @@ fun refreshSystemStatuses() {
 }
 
 val tunnelSnapshot: StateFlow<TunnelUiSnapshot> = tunnelManager.snapshot
+
+// (1.0.5) Kill switch hold (Home's orange "traffic blocked" line) and
+// Android's Always-on VPN state as read by the running service
+// (Settings > Protection; null = unknown, nothing shown).
+val killSwitchHolding: StateFlow<Boolean> = tunnelManager.killSwitchHolding
+val killSwitchReason: StateFlow<String?> = tunnelManager.killSwitchReason
+val systemVpnProtection: StateFlow<SystemVpnProtection?> = tunnelManager.systemVpnProtection
 
 
 val logs: StateFlow<List<LogEntry>> = logStore.logs
@@ -857,6 +877,41 @@ fun clearImportedResolvers() {
     }
 }
 
+// (1.0.5) Connection sharing over a hotspot / Wi-Fi.
+val shareState = container.shareManager.state
+
+fun setShareEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setShareEnabled(enabled) }
+}
+
+fun setSharePort(port: Int) {
+    viewModelScope.launch { settingsRepo.setSharePort(port) }
+}
+
+fun setShareCredentials(username: String, password: String) {
+    viewModelScope.launch { settingsRepo.setShareCredentials(username, password) }
+}
+
+fun setAutoFailover(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setAutoFailover(enabled) }
+}
+
+// (1.0.5) Kill switch (Settings > Protection). The service reads it
+// live at the next failure, so no reconnect is needed.
+fun setKillSwitch(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setKillSwitch(enabled) }
+}
+
+// (1.0.5) Turning it on also picks the fastest server right away,
+// unless a tunnel is up or starting (it must not swap mid-session).
+fun setAutoSelectOnConnect(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setAutoSelectOnConnect(enabled) }
+    val status = tunnelManager.snapshot.value.status
+    if (enabled && status != TunnelStatus.CONNECTED && status != TunnelStatus.CONNECTING) {
+        autoSelectFastestServer()
+    }
+}
+
 fun setShowSpeedsInNotification(enabled: Boolean) {
     viewModelScope.launch { settingsRepo.setShowSpeedsInNotification(enabled) }
 }
@@ -923,6 +978,40 @@ fun setBandwidthLimit(uploadBps: Long, downloadBps: Long) {
         tunnelManager.applyLiveSettings(settings.value.copy(uploadLimitBps = uploadBps, downloadLimitBps = downloadBps))
     }
 }
+
+// (1.0.5) Network test + settings saved per network.
+val networkTest = tunnelManager.networkTest
+
+fun startNetworkTest(): Boolean = tunnelManager.startNetworkTest()
+
+fun stopNetworkTest() = tunnelManager.stopNetworkTest()
+
+/** Settings saved for the network the phone is on now, or null. */
+fun savedForThisNetwork(): com.breakthebarriers.unbar.data.datastore.NetworkSettingsStore.Entry? =
+    tunnelManager.networkSettings.get(tunnelManager.currentNetworkKeyForTest())
+
+val networkSettingsEntries = tunnelManager.networkSettings.entries
+
+fun rememberForThisNetwork(tcpOn: Boolean, maxAnswer: Int): Boolean =
+    tunnelManager.rememberForThisNetwork(tcpOn, maxAnswer)
+
+fun forgetForThisNetwork() = tunnelManager.forgetForThisNetwork()
+
+// (1.0.5) Geo files: polled by the Settings row while it is shown. The
+// raw failure text goes to the log once per failure (keyed by its time);
+// the row shows only a localized line for its code.
+private var geoErrorLoggedAt = 0L
+
+fun geoFilesInfo(): CoreTunnelBridge.GeoFilesInfo? {
+    val info = container.coreBridge.geoFilesInfo()
+    if (info != null && !info.updating && info.error.isNotEmpty() && info.errorAtMs != geoErrorLoggedAt) {
+        geoErrorLoggedAt = info.errorAtMs
+        logStore.warn("GeoFiles", "Update failed (${info.errorCode.ifEmpty { "unknown" }}): ${info.error}")
+    }
+    return info
+}
+
+fun updateGeoFiles(): Boolean = container.coreBridge.updateGeoFiles()
 
 fun setIranGeoBypass(enabled: Boolean) {
     viewModelScope.launch {

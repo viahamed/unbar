@@ -2,7 +2,7 @@
 // the Android app (gomobile .aar) and the iOS app (gomobile .xcframework).
 //
 // It wraps the DNS-tunnel client (see go.mod,
-// pinned to v0.2.5) and adds the data plane on top of it:
+// pinned to v0.2.6) and adds the data plane on top of it:
 //
 //   - SOCKS5 mode: a local SOCKS5 proxy on 127.0.0.1:port that dials through
 //     the tunnel. Used by the Android app as the SOCKS option.
@@ -314,10 +314,13 @@ type Tunnel struct {
 	tun     *tunDevice
 	socks   *socksServer
 	socksOn bool
-	geoOn   bool
-	bypass  []string
-	geo     *geoBypass
-	limiter *limiter
+	// (1.0.5) Connection sharing over a hotspot/LAN (share.go).
+	share      *socksServer
+	shareAllow *shareAllowList
+	geoOn      bool
+	bypass     []string
+	geo        *geoBypass
+	limiter    *limiter
 	// mtu is the TUN interface MTU the user chose (default 1400). The
 	// Go tunstack (fallback data plane) sizes its TCP segments from it,
 	// and the Kotlin side passes the same value to the tunnel bridge and
@@ -475,6 +478,21 @@ type Tunnel struct {
 	// released on first response, after startupSlotMaxHold, or on
 	// close — whichever comes first.
 	startupSem chan struct{}
+	// Network test (1.0.5, nettest.go): created on first use.
+	// Geo files (1.0.5, geofiles.go).
+	geoFiles geoFilesState
+	netTestOnce sync.Once
+	netTest     *netTestState
+	// soarSnap (1.0.5) caches the last PathStats/Established/Liveness
+	// read from the Soar client. Those calls take the client's lock,
+	// which its send loop holds across a UDP write; on a congested
+	// network one write can block, and Stats() (polled by the UI and
+	// the failover policy) used to block with it. Stats now waits at
+	// most soarSnapWait for a fresh read and otherwise returns the
+	// last snapshot; one refresh runs at a time.
+	soarSnapMu      sync.Mutex
+	soarSnap        *soarSnapshot
+	soarRefreshing  atomic.Bool
 }
 
 // NewTunnel creates a Tunnel. It is not started; call Start.
@@ -691,6 +709,8 @@ func (t *Tunnel) probe() {
 	conn.Close()
 	t.rttMs.Store(time.Since(start).Milliseconds())
 	t.state.Store("connected")
+	// (1.0.5): first use only — fetch the geo lists if none are on disk.
+	t.maybeAutoUpdateGeo()
 }
 
 // tunnelHTTPClient returns an HTTP client whose connections are dialled
@@ -2322,10 +2342,15 @@ func (t *Tunnel) Stop() error {
 	socks := t.socks
 	t.socks = nil
 	t.socksOn = false
+	share := t.share
+	t.share, t.shareAllow = nil, nil
 	client := t.client
 	t.client = nil
 	t.mu.Unlock()
 	var err error
+	if share != nil {
+		_ = share.close()
+	}
 	if tun != nil {
 		if e := tun.close(); e != nil {
 			err = e
@@ -2538,9 +2563,19 @@ func (t *Tunnel) Stats() string {
 	// empty list + not established.
 	pathStats := []soar.PathStat{}
 	established := false
+	// Server liveness (1.0.5, server failover): -1 means "no such event yet" (or no client).
+	// serverSilentMs runs from the first query sent since the last authenticated server
+	// answer (hellos included, so a server that never answers goes silent too); 0 when idle.
+	serverSilentMs, resolverErrAgoMs, clientAgeMs := int64(-1), int64(-1), int64(-1)
+	errAnswers := 0
+	everAuth := false
 	if client != nil {
-		pathStats = client.PathStats()
-		established = client.Established()
+		snap := t.readSoarSnapshot(client)
+		pathStats = snap.paths
+		established = snap.established
+		lv := snap.liveness
+		now := time.Now()
+		serverSilentMs, resolverErrAgoMs, clientAgeMs, errAnswers, everAuth = livenessMs(lv, now)
 	}
 	// Current limit rates (1.0.14, D5): 0/0 means unlimited, so the
 	// log proves the limiter's state in every test.
@@ -2672,6 +2707,12 @@ func (t *Tunnel) Stats() string {
 		// the server is established.
 		"pathStats":   pathStats,
 		"established": established,
+		// (1.0.5) Server liveness for the app's automatic server failover.
+		"serverSilentMs":   serverSilentMs,
+		"serverEverAuth":   everAuth,
+		"resolverErrAgoMs": resolverErrAgoMs,
+		"errAnswers":       errAnswers,
+		"clientAgeMs":      clientAgeMs,
 		// DIAGNOSTIC (1.0.14, D5): active bandwidth limits in
 		// bytes/s (0 = unlimited).
 		"upLimit":   upLimit,
@@ -2763,4 +2804,22 @@ func (c *countingConn) Write(b []byte) (int, error) {
 	}
 	logConnOp(c.dialID, "write", len(b), limiterWait, soarDur, time.Since(start), n, err)
 	return n, err
+}
+
+// livenessMs turns a Soar liveness snapshot into the Stats() millisecond fields (1.0.5):
+// how long the server has left the client's queries unanswered (0 while nothing was asked
+// since the last authenticated answer: an idle client is not cut off), time since the last
+// unauthenticated error answer (-1: none), the client's age, the error-answer count, and
+// whether the server ever authenticated an answer.
+func livenessMs(lv soar.Liveness, now time.Time) (silent, errAgo, age int64, errAnswers int, everAuth bool) {
+	age = now.Sub(lv.Started).Milliseconds()
+	if !lv.AskingSince.IsZero() {
+		silent = max(0, now.Sub(lv.AskingSince).Milliseconds())
+	}
+	everAuth = !lv.LastAuth.IsZero()
+	errAgo = -1
+	if !lv.LastErrAnswer.IsZero() {
+		errAgo = max(0, now.Sub(lv.LastErrAnswer).Milliseconds())
+	}
+	return silent, errAgo, age, lv.ErrAnswers, everAuth
 }

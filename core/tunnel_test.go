@@ -976,3 +976,24 @@ func TestVerifiedResolversDedupe(t *testing.T) {
 		t.Fatal("countUnique")
 	}
 }
+
+func TestLivenessMs(t *testing.T) {
+	now := time.Now()
+	start := now.Add(-50 * time.Second)
+	// Never answered, asking since the start.
+	silent, errAgo, age, n, ever := livenessMs(soar.Liveness{Started: start, AskingSince: start}, now)
+	if silent != 50000 || age != 50000 || errAgo != -1 || n != 0 || ever {
+		t.Fatalf("never answered: silent=%d age=%d errAgo=%d n=%d ever=%v", silent, age, errAgo, n, ever)
+	}
+	// Answered, then idle: not silent.
+	silent, _, _, _, ever = livenessMs(soar.Liveness{Started: start, LastAuth: now.Add(-40 * time.Second)}, now)
+	if silent != 0 || !ever {
+		t.Fatalf("idle: silent=%d ever=%v", silent, ever)
+	}
+	// Answered, asking again for 3 s, resolvers erroring.
+	silent, errAgo, _, n, ever = livenessMs(soar.Liveness{Started: start, LastAuth: now.Add(-10 * time.Second),
+		AskingSince: now.Add(-3 * time.Second), LastErrAnswer: now.Add(-time.Second), ErrAnswers: 7}, now)
+	if silent != 3000 || errAgo != 1000 || n != 7 || !ever {
+		t.Fatalf("asking: silent=%d errAgo=%d n=%d ever=%v", silent, errAgo, n, ever)
+	}
+}

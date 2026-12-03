@@ -20,6 +20,21 @@ public enum AppGroup {
     }
 }
 
+/// (1.0.5) Folder for the downloaded Iran geo lists, in the App Group
+/// container so the app (Update button while disconnected) and the
+/// extension (first-connect download, updates while connected) share it.
+public enum GeoFiles {
+    public static var dir: String? {
+        guard let base = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: AppGroup.identifier) else { return nil }
+        return base.appendingPathComponent("geo", isDirectory: true).path
+    }
+
+    /// Provider messages (app -> extension) while connected.
+    public static let messageInfo = "geo.info"
+    public static let messageUpdate = "geo.update"
+}
+
 /// Keys used in the shared UserDefaults.
 public enum SharedKey {
     /// JSON-encoded [Server] — the user's servers (zone + public key).
@@ -555,4 +570,89 @@ public struct StatsSnapshot: Codable {
         downLimit = try c.decodeIfPresent(Int64.self, forKey: .downLimit) ?? 0
         updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? 0
     }
+}
+
+// MARK: - Per-network settings (1.0.5)
+
+/// TCP mode and DNS answer size that a network test found working on
+/// one network, saved only when the user taps "Use for this network".
+/// The extension uses them on every connect on that network; other
+/// networks keep the global Settings. Never saved silently. Keyed with
+/// the same keyed-hash network id as the resolver pools, so no Wi-Fi
+/// name or carrier code is stored. At most 16 networks, oldest first out.
+public final class NetworkSettingsStore {
+    public static let shared = NetworkSettingsStore()
+    public static let maxNetworks = 16
+    private static let key = "networkSettings"
+
+    public struct Entry: Codable, Equatable {
+        public var tcpOn: Bool
+        public var maxAnswer: Int
+        public var savedAtMs: Int64
+    }
+
+    private let lock = NSLock()
+
+    private func load() -> [String: Entry] {
+        guard let data = AppGroup.defaults?.data(forKey: Self.key),
+              let map = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [:] }
+        return map
+    }
+
+    private func save(_ map: [String: Entry]) {
+        if let data = try? JSONEncoder().encode(map) {
+            AppGroup.defaults?.set(data, forKey: Self.key)
+        }
+    }
+
+    public func get(networkKey: String?) -> Entry? {
+        guard let k = networkKey else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return load()[k]
+    }
+
+    public func put(networkKey: String, tcpOn: Bool, maxAnswer: Int) {
+        lock.lock(); defer { lock.unlock() }
+        var map = load()
+        map[networkKey] = Entry(tcpOn: tcpOn, maxAnswer: maxAnswer,
+                                savedAtMs: Int64(Date().timeIntervalSince1970 * 1000))
+        while map.count > Self.maxNetworks,
+              let oldest = map.min(by: { $0.value.savedAtMs < $1.value.savedAtMs })?.key {
+            map.removeValue(forKey: oldest)
+        }
+        save(map)
+    }
+
+    public func remove(networkKey: String?) {
+        guard let k = networkKey else { return }
+        lock.lock(); defer { lock.unlock() }
+        var map = load()
+        if map.removeValue(forKey: k) != nil { save(map) }
+    }
+}
+
+/// (1.0.5) Network-test provider messages (app -> extension) while
+/// connected: the test then runs in the extension, outside its own tunnel.
+public enum NetTestMessage {
+    /// "nettest.start\n<resolvers csv>\n<network DNS csv>". The third
+    /// line (1.0.5) is the network's own DNS servers ("ip:53" /
+    /// "[ipv6]:53", tested first and marked); it may be empty or absent,
+    /// and the extension then tests no network DNS.
+    public static let start = "nettest.start"
+
+    /// Builds the start message.
+    public static func startMessage(resolversCsv: String, systemCsv: String) -> String {
+        return start + "\n" + resolversCsv + "\n" + systemCsv
+    }
+
+    /// (resolvers csv, network DNS csv) of a start message; missing lines are "".
+    public static func parseStart(_ message: String) -> (resolvers: String, system: String) {
+        let lines = message.components(separatedBy: "\n")
+        let resolvers = lines.count > 1 ? lines[1] : ""
+        let system = lines.count > 2 ? lines[2] : ""
+        return (resolvers, system)
+    }
+
+    public static let stop = "nettest.stop"
+    public static let result = "nettest.result"
 }

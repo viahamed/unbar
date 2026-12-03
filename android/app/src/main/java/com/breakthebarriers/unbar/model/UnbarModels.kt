@@ -98,6 +98,16 @@ data class TunnelStats(
     val socksUpSession: Long = 0L,
     val socksDownSession: Long = 0L,
     val pipeStallUp: Boolean = false,
+    // (1.0.5) Server liveness for automatic server failover (Go
+    // Stats() "serverSilentMs", "resolverErrAgoMs", "serverEverAuth").
+    // serverSilentMs: how long the server has left the client's
+    // queries without an authenticated answer (0 while idle);
+    // resolverErrAgoMs: how long ago a resolver last returned an
+    // error answer (-1: none). An older core leaves 0 / -1 / false,
+    // which never triggers a failover.
+    val serverSilentMs: Long = 0L,
+    val resolverErrAgoMs: Long = -1L,
+    val serverEverAuth: Boolean = false,
     val pipeStallDown: Boolean = false,
     // DIAGNOSTIC (1.0.12): reason the last country lookup failed
     // (both geoip services tried), "" when it succeeded or never
@@ -223,6 +233,31 @@ data class AppSettings(
     // notification itself has no toggle — its permission is a
     // navigation row; only showing live speeds in it is a switch.
     val showSpeedsInNotification: Boolean = true,
+    // (1.0.5) Switch to another saved server when the current one
+    // stops answering. On by default; needs two or more servers.
+    val autoFailover: Boolean = true,
+    // (1.0.5) On each manual connect (app, tile, widget, Always-On),
+    // test the saved servers first and connect to the fastest. Off by
+    // default: it makes connecting slower by one probe per server.
+    val autoSelectOnConnect: Boolean = false,
+    // (1.0.5) Kill switch: when the tunnel fails while the user has
+    // not asked to disconnect, the service keeps a VPN interface that
+    // goes nowhere (all traffic blocked) and keeps retrying, instead
+    // of stopping and letting apps go direct. VPN mode only. On by
+    // default. Android's own "Always-on VPN" + "Block connections
+    // without VPN" (system settings) also covers the app being
+    // killed or the phone restarting.
+    val killSwitch: Boolean = true,
+    // (1.0.5) Connection sharing over a hotspot / Wi-Fi (ShareManager).
+    // Off by default; a password is always required. The password is a plain
+    // per-install value shown in the app and its QR code (it guards a
+    // LAN-only port, and app data is excluded from every backup).
+    val shareEnabled: Boolean = false,
+    val sharePort: Int = 8090,
+    // The user may set their own username and password (autosaved like
+    // every other field); the defaults are "unbar" and a generated one.
+    val shareUsername: String = "unbar",
+    val sharePassword: String = "",
     val diagnosticLogsEnabled: Boolean = false,
     val socksPort: Int = 1080,
     val socksUsername: String = "",
@@ -246,6 +281,14 @@ data class TunnelUiSnapshot(
     val errorMessage: String? = null,
     val stats: TunnelStats = TunnelStats(),
     val connectedSinceMs: Long? = null
+)
+
+// (1.0.5) Android's own Always-on VPN state for this app, read inside
+// the running VpnService (API 29+: isAlwaysOn / isLockdownEnabled).
+// Null in TunnelManager when unknown (not connected, or API < 29).
+data class SystemVpnProtection(
+    val alwaysOn: Boolean,
+    val lockdown: Boolean
 )
 
 data class InstalledAppInfo(

@@ -63,10 +63,91 @@ class CoreTunnelBridge {
     private var tunnel: Tunnel? = null
     private val json = Json { ignoreUnknownKeys = true }
 
+    // (1.0.5, privacy) HTTPS GET through the tunnel (see TunnelHttp).
+    // Throws with the core's prefixed message ("status:404", ...).
+    fun fetchHttps(url: String, accept: String, maxBytes: Long): String {
+        val t = tunnel ?: throw java.io.IOException("network:tunnel not started")
+        return t.fetchHTTPS(url, accept, maxBytes)
+    }
+
+    // (1.0.5) App-private folder for the downloaded geo lists. Applied
+    // to every tunnel object this bridge creates, so a new tunnel loads
+    // the lists from disk and, on its first connect with none there,
+    // downloads them once.
+    @Volatile
+    private var geoDir: String? = null
+
     @Synchronized
     fun ensureCreated(): Tunnel {
-        return tunnel ?: Core.newTunnel().also { tunnel = it }
+        return tunnel ?: Core.newTunnel().also { t ->
+            geoDir?.let { runCatching { t.setGeoDir(it) } }
+            tunnel = t
+        }
     }
+
+    @Synchronized
+    fun setGeoDir(dir: String) {
+        geoDir = dir
+        tunnel?.let { runCatching { it.setGeoDir(dir) } }
+    }
+
+    // (1.0.5) Network test (core/nettest.go). Read-only: never changes
+    // the running tunnel or any setting.
+    fun startNetworkTest(systemCsv: String, resolversCsv: String): Boolean {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return false
+        return runCatching { t.startNetworkTest(systemCsv, resolversCsv) }.getOrDefault(false)
+    }
+
+    fun stopNetworkTest() {
+        runCatching { tunnel?.stopNetworkTest() }
+    }
+
+    fun networkTestResult(): com.breakthebarriers.unbar.model.NetTestResult? {
+        val t = tunnel ?: return null
+        return runCatching {
+            json.decodeFromString(com.breakthebarriers.unbar.model.NetTestResult.serializer(), t.networkTestResult())
+        }.getOrNull()
+    }
+
+    /** (1.0.5) "Update geo files": false when one is already running. */
+    fun updateGeoFiles(): Boolean {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return false
+        return runCatching { t.updateGeoFiles() }.getOrDefault(false)
+    }
+
+    /** (1.0.5) State of the geo lists; null if the core call fails. */
+    fun geoFilesInfo(): GeoFilesInfo? {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return null
+        return runCatching {
+            val o = json.parseToJsonElement(t.geoFilesInfo()).jsonObject
+            GeoFilesInfo(
+                loaded = o["loaded"]?.jsonPrimitive?.content == "true",
+                version = o["version"]?.jsonPrimitive?.content.orEmpty(),
+                updatedAtMs = o["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                ranges = o["ranges"]?.jsonPrimitive?.intOrNull ?: 0,
+                domains = o["domains"]?.jsonPrimitive?.intOrNull ?: 0,
+                updating = o["updating"]?.jsonPrimitive?.content == "true",
+                error = o["error"]?.jsonPrimitive?.content.orEmpty(),
+                errorCode = o["errorCode"]?.jsonPrimitive?.content.orEmpty(),
+                errorAtMs = o["errorAt"]?.jsonPrimitive?.longOrNull ?: 0L
+            )
+        }.getOrNull()
+    }
+
+    data class GeoFilesInfo(
+        val loaded: Boolean,
+        val version: String,
+        val updatedAtMs: Long,
+        val ranges: Int,
+        val domains: Int,
+        val updating: Boolean,
+        /** Raw reason of the last failure: for the log only, never shown. */
+        val error: String,
+        /** That reason classified by the core (timeout, no_network, blocked,
+         *  bad_file, storage, unknown); "" after success or from an old core. */
+        val errorCode: String = "",
+        val errorAtMs: Long = 0L
+    )
 
     @Synchronized
     fun start(
@@ -95,6 +176,26 @@ class CoreTunnelBridge {
     fun stopSocks() {
         tunnel?.stopSocks()
     }
+
+    // (1.0.5) Connection sharing over a hotspot / Wi-Fi (core/share.go).
+    // Throws with the core's message, e.g. "port 8090 is already in use".
+    @Synchronized
+    fun startShare(port: Int, user: String, pass: String, allowedLocalCsv: String) {
+        val t = tunnel ?: throw IllegalStateException("tunnel not started")
+        t.startShare(port.toLong(), user, pass, allowedLocalCsv)
+    }
+
+    fun setShareAllowedLocal(allowedLocalCsv: String) {
+        tunnel?.setShareAllowedLocal(allowedLocalCsv)
+    }
+
+    @Synchronized
+    fun stopShare() {
+        runCatching { tunnel?.stopShare() }
+    }
+
+    /** Devices with a connection open now; -1 when sharing is off. */
+    fun shareClients(): Int = tunnel?.shareClients()?.toInt() ?: -1
 
     @Synchronized
     fun setBandwidthLimit(upBps: Long, downBps: Long) {
@@ -569,6 +670,11 @@ class CoreTunnelBridge {
                 socksUpSession = longOf("socksUp", "socks_up"),
                 socksDownSession = longOf("socksDown", "socks_down"),
                 pipeStallUp = boolOf("pipeStallUp", "pipe_stall_up"),
+                // (1.0.5) Server liveness (server failover). An
+                // older core has none: 0 / -1 / false never trigger.
+                serverSilentMs = longOf("serverSilentMs"),
+                resolverErrAgoMs = if (obj.containsKey("resolverErrAgoMs")) longOf("resolverErrAgoMs") else -1L,
+                serverEverAuth = boolOf("serverEverAuth"),
                 pipeStallDown = boolOf("pipeStallDown", "pipe_stall_down"),
                 geoError = strOf("geoError", "geo_error"),
                 // (1.0.16, items 4/5): two-stage resolver scan.

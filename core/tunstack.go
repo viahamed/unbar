@@ -16,7 +16,11 @@
 // geo-bypassed) and IPv4 UDP port 53 (DNS: DoH only, through the tunnel,
 // answers cached). Other UDP is
 // answered ICMP Port Unreachable so apps fall back to TCP at once.
-// IPv6 is dropped.
+// IPv6 is never forwarded (1.0.5, H4): the platform routes IPv6 into the
+// TUN so it cannot leak around the tunnel, a TCP SYN is answered with a
+// RST and UDP with ICMPv6 Port Unreachable so apps fall back to IPv4 at
+// once, and AAAA queries get an empty NOERROR answer so apps are not
+// handed IPv6 addresses in the first place.
 package core
 
 import (
@@ -156,8 +160,13 @@ func (d *tunDevice) readLoop() {
 	}
 }
 
-// handlePacket dispatches one IPv4 packet.
+// handlePacket dispatches one IPv4 packet. IPv6 is refused (see
+// handleIPv6); anything else is dropped.
 func (d *tunDevice) handlePacket(pkt []byte) {
+	if len(pkt) >= 40 && pkt[0]>>4 == 6 {
+		d.handleIPv6(pkt)
+		return
+	}
 	if len(pkt) < 20 || pkt[0]>>4 != 4 {
 		return // not IPv4
 	}
@@ -547,9 +556,31 @@ func (d *tunDevice) answerDNS(srcIP [4]byte, srcPort uint16, dstIP [4]byte, reso
 	if d.tunnel != nil {
 		doh = d.tunnel.fetchDoH
 	}
+	// (1.0.5, H4) AAAA is answered locally with an empty NOERROR
+	// (NODATA) reply: the tunnel carries IPv4 only, and an IPv6 address
+	// handed to an app is one it could reach around the tunnel (or, now
+	// that IPv6 is routed into the TUN, one that only gets a RST). This
+	// is done here on the TUN path only; the shared cache and the SOCKS5
+	// data plane are untouched. No upstream query is made for it.
+	if qtype, ok := dnsQueryType(query); ok && qtype == dnsTypeAAAA {
+		if resp := emptyDNSReply(query); resp != nil {
+			d.writeDNSReply(srcIP, srcPort, dstIP, resp)
+		}
+		return
+	}
 	resp := sharedDNSCache.resolveCached(resolver, query, doh)
 	if resp == nil {
 		return
+	}
+	// (1.0.5): remember the IPs of Iranian domains so the connect
+	// that follows (by IP) is geo-bypassed too.
+	if d.tunnel != nil {
+		d.tunnel.mu.Lock()
+		geoOn, geo := d.tunnel.geoOn, d.tunnel.geo
+		d.tunnel.mu.Unlock()
+		if geoOn && geo != nil {
+			geo.learnFromDNS(query, resp)
+		}
 	}
 	d.writeDNSReply(srcIP, srcPort, dstIP, resp)
 }
@@ -604,6 +635,187 @@ func (d *tunDevice) sendICMPUnreachable(pkt []byte, ihl int) {
 	copy(icmp[8+ihl:], pkt[ihl:ihl+8])
 	putICMPChecksum(icmp)
 	_, _ = d.tun.Write(out)
+}
+
+// --- DNS: AAAA suppression (1.0.5, H4) ---
+
+const dnsTypeAAAA = 28
+
+// dnsQueryType returns the QTYPE of a standard query (QR clear, opcode
+// QUERY) carrying exactly one question. ok is false for anything else,
+// which is then resolved normally.
+func dnsQueryType(query []byte) (uint16, bool) {
+	end, ok := dnsQuestionEnd(query)
+	if !ok {
+		return 0, false
+	}
+	return binary.BigEndian.Uint16(query[end-4 : end-2]), true
+}
+
+// dnsQuestionEnd returns the offset just past the single question of a
+// standard query, or ok=false when query is not one.
+func dnsQuestionEnd(query []byte) (int, bool) {
+	if len(query) < 12 {
+		return 0, false
+	}
+	if query[2]&0x80 != 0 || (query[2]>>3)&0x0F != 0 { // a response, or not opcode QUERY
+		return 0, false
+	}
+	if binary.BigEndian.Uint16(query[4:6]) != 1 {
+		return 0, false
+	}
+	off, ok := skipDNSName(query, 12)
+	if !ok || off+4 > len(query) {
+		return 0, false
+	}
+	return off + 4, true
+}
+
+// emptyDNSReply builds a NOERROR response with no records (NODATA) for
+// a single-question standard query: same ID and question, QR and RA set,
+// opcode and RD copied, AA/TC/AD/CD clear, every count but QDCOUNT zero.
+// The query's OPT record (if any) is not echoed: a reply without OPT is
+// valid for an EDNS query (the client just treats it as non-EDNS).
+func emptyDNSReply(query []byte) []byte {
+	end, ok := dnsQuestionEnd(query)
+	if !ok {
+		return nil
+	}
+	resp := append([]byte(nil), query[:end]...)
+	resp[2] = 0x80 | (query[2] & 0x79) // QR + opcode (0x78) + RD (0x01)
+	resp[3] = 0x80                     // RA, RCODE 0 (NOERROR)
+	binary.BigEndian.PutUint16(resp[4:6], 1)
+	binary.BigEndian.PutUint16(resp[6:8], 0)
+	binary.BigEndian.PutUint16(resp[8:10], 0)
+	binary.BigEndian.PutUint16(resp[10:12], 0)
+	return resp
+}
+
+// --- IPv6: refused, never forwarded (1.0.5, H4) ---
+
+// handleIPv6 refuses one IPv6 packet. The platform routes IPv6 into the
+// TUN (iOS: NEIPv6Settings with the default route) so it can never take
+// the physical interface around the tunnel; the tunnel itself carries
+// IPv4 only. Refusing loudly instead of dropping makes apps fall back to
+// IPv4 at once instead of waiting out a connect timeout:
+//   - TCP: any segment other than a RST is answered with a RST;
+//   - UDP: ICMPv6 Destination Unreachable / Port Unreachable;
+//   - everything else (ICMPv6 including Neighbor Discovery, extension
+//     headers, multicast destinations) is dropped silently.
+func (d *tunDevice) handleIPv6(pkt []byte) {
+	if len(pkt) < 40 {
+		return
+	}
+	plen := int(binary.BigEndian.Uint16(pkt[4:6]))
+	if 40+plen > len(pkt) {
+		return
+	}
+	pkt = pkt[:40+plen]
+	if pkt[24] == 0xFF { // multicast destination: never answer
+		return
+	}
+	switch pkt[6] {
+	case 6:
+		if out := ipv6TCPReset(pkt); out != nil {
+			_, _ = d.tun.Write(out)
+		}
+	case 17:
+		if out := ipv6PortUnreachable(pkt); out != nil {
+			_, _ = d.tun.Write(out)
+		}
+	}
+}
+
+// ipv6TCPReset builds the RST answering the IPv6 TCP segment pkt (no
+// extension headers), per RFC 793: for a segment with ACK set the RST
+// carries seq = SEG.ACK; otherwise seq 0 and ACK = SEG.SEQ + SEG.LEN
+// (SYN and FIN each count one). A RST is never answered.
+func ipv6TCPReset(pkt []byte) []byte {
+	if len(pkt) < 60 || pkt[6] != 6 {
+		return nil
+	}
+	in := pkt[40:]
+	doff := int(in[12]>>4) * 4
+	if doff < 20 || len(in) < doff {
+		return nil
+	}
+	flags := in[13]
+	if flags&tcpRst != 0 {
+		return nil
+	}
+	out := make([]byte, 60)
+	out[0] = 0x60 // version 6, traffic class 0, flow label 0
+	binary.BigEndian.PutUint16(out[4:6], 20)
+	out[6] = 6                  // next header: TCP
+	out[7] = 64                 // hop limit
+	copy(out[8:24], pkt[24:40]) // src = original dst
+	copy(out[24:40], pkt[8:24]) // dst = original src
+	tcp := out[40:]
+	copy(tcp[0:2], in[2:4]) // src port = original dst port
+	copy(tcp[2:4], in[0:2]) // dst port = original src port
+	if flags&tcpAck != 0 {
+		copy(tcp[4:8], in[8:12])
+		tcp[13] = tcpRst
+	} else {
+		segLen := uint32(len(in) - doff)
+		if flags&tcpSyn != 0 {
+			segLen++
+		}
+		if flags&tcpFin != 0 {
+			segLen++
+		}
+		binary.BigEndian.PutUint32(tcp[8:12], binary.BigEndian.Uint32(in[4:8])+segLen)
+		tcp[13] = tcpRst | tcpAck
+	}
+	tcp[12] = 0x50
+	putIPv6UpperChecksum(out, tcp, 16)
+	return out
+}
+
+// ipv6PortUnreachable builds an ICMPv6 Destination Unreachable / Port
+// Unreachable (type 1, code 4) for the IPv6 UDP datagram pkt, carrying
+// as much of it as fits the IPv6 minimum MTU (RFC 4443).
+func ipv6PortUnreachable(pkt []byte) []byte {
+	if len(pkt) < 48 || pkt[6] != 17 {
+		return nil
+	}
+	quote := pkt
+	if limit := 1280 - 48; len(quote) > limit {
+		quote = quote[:limit]
+	}
+	out := make([]byte, 48+len(quote))
+	out[0] = 0x60
+	binary.BigEndian.PutUint16(out[4:6], uint16(8+len(quote)))
+	out[6] = 58 // ICMPv6
+	out[7] = 64
+	copy(out[8:24], pkt[24:40])
+	copy(out[24:40], pkt[8:24])
+	icmp := out[40:]
+	icmp[0] = 1 // Destination Unreachable
+	icmp[1] = 4 // Port Unreachable
+	copy(icmp[8:], quote)
+	putIPv6UpperChecksum(out, icmp, 2)
+	return out
+}
+
+// putIPv6UpperChecksum writes the checksum of an upper-layer message
+// (TCP or ICMPv6) carried directly in the IPv6 packet pkt, at offset
+// csumOff of body, over the IPv6 pseudo-header (RFC 8200 §8.1): source,
+// destination, upper-layer length (32 bits), three zero bytes, next
+// header.
+func putIPv6UpperChecksum(pkt, body []byte, csumOff int) {
+	binary.BigEndian.PutUint16(body[csumOff:csumOff+2], 0)
+	binary.BigEndian.PutUint16(body[csumOff:csumOff+2], ^ipv6UpperSum(pkt, body))
+}
+
+// ipv6UpperSum is the raw (uncomplemented) sum of the IPv6 pseudo-header
+// and body. Over a message with a correct checksum it is 0xFFFF.
+func ipv6UpperSum(pkt, body []byte) uint16 {
+	pseudo := make([]byte, 40)
+	copy(pseudo[0:32], pkt[8:40])
+	binary.BigEndian.PutUint32(pseudo[32:36], uint32(len(body)))
+	pseudo[39] = pkt[6]
+	return addChecksum(checksum(pseudo), body)
 }
 
 func readFull(c net.Conn, b []byte) (int, error) {

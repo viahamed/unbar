@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -112,10 +114,15 @@ import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.DiscoveryMode
+import com.breakthebarriers.unbar.model.SystemVpnProtection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.StateFlow
+import com.breakthebarriers.unbar.data.tunnel.ShareManager
+import com.breakthebarriers.unbar.data.datastore.ShareCredentials
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.breakthebarriers.unbar.ui.components.ShareProxyDialog
 import kotlinx.coroutines.launch
 
 @Composable
@@ -125,6 +132,10 @@ fun SettingsScreen(
     resolverScanStatusFlow: StateFlow<ResolverScanStatus>,
     notificationsAllowedFlow: StateFlow<Boolean>,
     isIgnoringBatteryFlow: StateFlow<Boolean>,
+    // (1.0.5) Protection: Android's Always-on VPN state (null = unknown,
+    // shown as nothing) and the Kill switch toggle.
+    systemVpnProtectionFlow: StateFlow<SystemVpnProtection?>,
+    onSetKillSwitch: (Boolean) -> Unit,
     onTestResolvers: () -> Unit,
     onStopScan: () -> Unit,
     onPauseScan: () -> Unit,
@@ -142,12 +153,21 @@ fun SettingsScreen(
     onSetSocksConfig: (Int, String, String?) -> Unit,
     onSetBandwidthLimit: (Long, Long) -> Unit,
     onSetIranGeoBypass: (Boolean) -> Unit,
+    // (1.0.5) Downloaded geo lists: state and the Update button.
+    geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo? = { null },
+    onUpdateGeoFiles: () -> Boolean = { false },
     onSetCustomBypassList: (List<String>) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetShowSpeedsInNotification: (Boolean) -> Unit,
+    shareStateFlow: StateFlow<ShareManager.State>,
+    onSetShareEnabled: (Boolean) -> Unit,
+    onSetSharePort: (Int) -> Unit,
+    onSetShareCredentials: (String, String) -> Unit,
     onSetDiagnosticLogsEnabled: (Boolean) -> Unit,
     onOpenPerAppRouting: () -> Unit,
+    // (1.0.5) Network test screen.
+    onOpenNetworkTest: () -> Unit = {},
     onOpenLogs: () -> Unit,
     onOpenHistory: () -> Unit,
     // (1.0.3): live per-path stats for the Path diagnostics panel.
@@ -164,7 +184,7 @@ fun SettingsScreen(
     ) {
         // 0. Tutorial — two-level accordion at the top of Settings.
         // Only the "Tutorial" header shows first; tapping it reveals
-        // the 13 Settings topics grouped under their 5 headings, and
+        // the 19 Settings topics grouped under their 6 headings, and
         // tapping a topic shows its short paragraph.
         item(key = "tutorial") {
             TutorialAccordion(
@@ -175,7 +195,15 @@ fun SettingsScreen(
                             TutorialTopic(R.string.tutorial_settings_mode_title, R.string.tutorial_settings_mode_body),
                             TutorialTopic(R.string.tutorial_settings_tcp_title, R.string.tutorial_settings_tcp_body),
                             TutorialTopic(R.string.tutorial_settings_mtu_title, R.string.tutorial_settings_mtu_body),
-                            TutorialTopic(R.string.tutorial_settings_answer_title, R.string.tutorial_settings_answer_body)
+                            TutorialTopic(R.string.tutorial_settings_answer_title, R.string.tutorial_settings_answer_body),
+                            TutorialTopic(R.string.tutorial_settings_nettest_title, R.string.tutorial_settings_nettest_body)
+                        )
+                    ),
+                    TutorialGroup(
+                        R.string.tutorial_settings_group_protection,
+                        listOf(
+                            TutorialTopic(R.string.tutorial_settings_always_on_title, R.string.tutorial_settings_always_on_body),
+                            TutorialTopic(R.string.tutorial_settings_kill_switch_title, R.string.tutorial_settings_kill_switch_body)
                         )
                     ),
                     TutorialGroup(
@@ -189,6 +217,7 @@ fun SettingsScreen(
                         R.string.tutorial_settings_group_proxy,
                         listOf(
                             TutorialTopic(R.string.tutorial_settings_proxy_title, R.string.tutorial_settings_proxy_body),
+                            TutorialTopic(R.string.tutorial_settings_share_title, R.string.tutorial_settings_share_body),
                             TutorialTopic(R.string.tutorial_settings_bandwidth_title, R.string.tutorial_settings_bandwidth_body)
                         )
                     ),
@@ -203,9 +232,13 @@ fun SettingsScreen(
                     TutorialGroup(
                         R.string.tutorial_settings_group_system,
                         listOf(
+                            // (1.0.5) notification: server name + speeds
+                            TutorialTopic(R.string.tutorial_settings_notification_title, R.string.tutorial_settings_notification_body),
                             TutorialTopic(R.string.tutorial_settings_update_title, R.string.tutorial_settings_update_body),
                             TutorialTopic(R.string.tutorial_settings_logs_title, R.string.tutorial_settings_logs_body),
-                            TutorialTopic(R.string.tutorial_settings_paths_title, R.string.tutorial_settings_paths_body)
+                            TutorialTopic(R.string.tutorial_settings_paths_title, R.string.tutorial_settings_paths_body),
+                            // (1.0.5) privacy: fetches via tunnel, hashed networks, no backups
+                            TutorialTopic(R.string.tutorial_settings_privacy_title, R.string.tutorial_settings_privacy_body)
                         )
                     )
                 )
@@ -222,7 +255,19 @@ fun SettingsScreen(
                 onSetConnectionMode = onSetConnectionMode,
                 onSetTcpMode = onSetTcpMode,
                 onSetMtu = onSetMtu,
-                onSetMaxAnswer = onSetMaxAnswer
+                onSetMaxAnswer = onSetMaxAnswer,
+                onOpenNetworkTest = onOpenNetworkTest,
+                pathStatsProvider = pathStatsProvider
+            )
+        }
+
+        // 1b. (1.0.5) Protection: Android's Always-on VPN (a system
+        // setting — apps cannot turn it on) and Unbar's Kill switch.
+        item(key = "protection") {
+            ProtectionSection(
+                killSwitch = settings.killSwitch,
+                systemVpnProtectionFlow = systemVpnProtectionFlow,
+                onSetKillSwitch = onSetKillSwitch
             )
         }
 
@@ -260,6 +305,16 @@ fun SettingsScreen(
             )
         }
 
+        // 3b. (1.0.5) Share the connection over a hotspot / Wi-Fi.
+        item(key = "share") {
+            ShareSection(
+                stateFlow = shareStateFlow,
+                onSetEnabled = onSetShareEnabled,
+                onSetPort = onSetSharePort,
+                onSetCredentials = onSetShareCredentials
+            )
+        }
+
         // 4. Bandwidth Limits (KB/s in the UI, bytes/sec stored, 0 = unlimited)
         item(key = "bandwidth") {
             BandwidthSection(
@@ -277,6 +332,8 @@ fun SettingsScreen(
                 connectionMode = settings.connectionMode,
                 perAppPackagesCount = settings.perAppPackages.size,
                 onSetIranGeoBypass = onSetIranGeoBypass,
+                geoFilesInfo = geoFilesInfo,
+                onUpdateGeoFiles = onUpdateGeoFiles,
                 onSetCustomBypassList = onSetCustomBypassList,
                 onOpenPerAppRouting = onOpenPerAppRouting
             )
@@ -331,7 +388,9 @@ private fun ConnectionSection(
     onSetConnectionMode: (ConnectionMode) -> Unit,
     onSetTcpMode: (Boolean) -> Unit,
     onSetMtu: (Int) -> Unit,
-    onSetMaxAnswer: (Int) -> Unit
+    onSetMaxAnswer: (Int) -> Unit,
+    onOpenNetworkTest: () -> Unit,
+    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() }
 ) {
     SettingsCard(title = stringResource(R.string.section_connection)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -373,7 +432,7 @@ private fun ConnectionSection(
                 UnbarFilterChip(
                     selected = mtu == value,
                     onClick = { onSetMtu(value) },
-                    label = { Text(value.toString()) }
+                    label = { Text(localizedNumber(value)) }
                 )
             }
         }
@@ -382,16 +441,7 @@ private fun ConnectionSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        // (1.0.38): MTU is not a live setting — it only takes
-        // effect on the next connect (it is deliberately absent
-        // from TunnelManager.applyLiveSettings). Say so with the
-        // existing "applies on reconnect" string, the same
-        // wording as the DNS answer-size section below.
-        Text(
-            text = stringResource(R.string.applies_on_reconnect),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // (1.0.5): one "applies on next connect" line at the end of the section covers mode, TCP, MTU and DNS answer size.
         // DNS answer size (1.0.28): the cap on how much downstream
         // data one DNS answer may carry. Auto lets the client probe
         // up to 1232 bytes; a manual value caps it. Smaller answers
@@ -419,24 +469,25 @@ private fun ConnectionSection(
             )
             // (1.0.3): Soar class boundaries (512+48k); 768/1024 were
             // floored by Soar to 752/992 anyway, and 1232 equals Auto.
-            MANUAL_MAX_ANSWER_OPTIONS.forEach { value ->
+            // (1.0.5) A size the network test saved that is not one of
+            // the chips (any class 512+48k, e.g. 1136) gets its own
+            // selected chip, so the choice stays visible.
+            val answerOptions = if (maxAnswer != 0 && maxAnswer !in MANUAL_MAX_ANSWER_OPTIONS)
+                (MANUAL_MAX_ANSWER_OPTIONS + maxAnswer).sorted() else MANUAL_MAX_ANSWER_OPTIONS
+            answerOptions.forEach { value ->
                 UnbarFilterChip(
                     selected = maxAnswer == value,
                     onClick = { onSetMaxAnswer(value) },
-                    label = { Text(value.toString()) }
+                    label = { Text(localizedNumber(value)) }
                 )
             }
         }
+        // (1.0.5) Live size under Auto: what Soar has proven so far.
+        if (maxAnswer == 0) {
+            LiveAnswerSizeNote(pathStatsProvider)
+        }
         Text(
             text = stringResource(R.string.dns_answer_size_explanation),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        // (1.0.3): the answer size is NOT live — Soar fixes each
-        // path's answer class when the path is created — so say so
-        // right under the chips.
-        Text(
-            text = stringResource(R.string.dns_answer_size_next_connect),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -445,6 +496,12 @@ private fun ConnectionSection(
             text = stringResource(R.string.applies_on_reconnect),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        // (1.0.5) What gets through on this network (read-only test).
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        NavigationRow(
+            label = stringResource(R.string.network_test),
+            onClick = onOpenNetworkTest
         )
     }
 }
@@ -799,6 +856,8 @@ private fun RoutingSection(
     connectionMode: ConnectionMode,
     perAppPackagesCount: Int,
     onSetIranGeoBypass: (Boolean) -> Unit,
+    geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo?,
+    onUpdateGeoFiles: () -> Boolean,
     onSetCustomBypassList: (List<String>) -> Unit,
     onOpenPerAppRouting: () -> Unit
 ) {
@@ -839,6 +898,8 @@ private fun RoutingSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        GeoFilesRow(geoFilesInfo = geoFilesInfo, onUpdateGeoFiles = onUpdateGeoFiles)
+
         OutlinedTextField(
             value = customBypassText,
             onValueChange = { customBypassText = it },
@@ -850,10 +911,8 @@ private fun RoutingSection(
                 .onFocusChanged { customBypassFocused = it.isFocused }
         )
 
-        // VPN-mode-only controls: Per-app routing. (Kill Switch
-        // and Always-on VPN were removed in 1.0.15 — they are
-        // not effective for a DNS-tunnel app. Always-on is
-        // delegated to Android's own system setting.)
+        // VPN-mode-only controls: Per-app routing. (Kill switch
+        // and Always-on VPN live in the Protection section, 1.0.5.)
         if (connectionMode == ConnectionMode.VPN) {
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
             NavigationRow(
@@ -861,6 +920,84 @@ private fun RoutingSection(
                 onClick = onOpenPerAppRouting
             )
         }
+    }
+}
+
+// (1.0.5) Protection. Always-on VPN is Android's own setting: an app
+// cannot turn it on, so the row explains it and opens the system VPN
+// settings. Its current state is shown only when the running service
+// could read it (API 29+, connected); otherwise nothing is shown.
+// The Kill switch is Unbar's own (VPN mode): see UnbarVpnService.
+@Composable
+private fun ProtectionSection(
+    killSwitch: Boolean,
+    systemVpnProtectionFlow: StateFlow<SystemVpnProtection?>,
+    onSetKillSwitch: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val systemVpn by systemVpnProtectionFlow.collectAsStateWithLifecycle()
+
+    SettingsCard(title = stringResource(R.string.section_protection)) {
+        // Title + subtitle stacked with no gap, exactly like SwitchRow's
+        // text column (the card's 10dp spacing is between rows only).
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.always_on_label),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = stringResource(R.string.always_on_explanation),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        val status = systemVpn
+        if (status != null) {
+            ProtectionStatusLine(
+                label = stringResource(R.string.always_on_status_always_on),
+                on = status.alwaysOn
+            )
+            ProtectionStatusLine(
+                label = stringResource(R.string.always_on_status_lockdown),
+                on = status.lockdown
+            )
+        }
+        OutlinedButton(onClick = { openVpnSettings(context) }) {
+            Text(stringResource(R.string.always_on_open_settings))
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+        SwitchRow(
+            label = stringResource(R.string.kill_switch_label),
+            subtitle = stringResource(R.string.kill_switch_explanation),
+            checked = killSwitch,
+            onCheckedChange = onSetKillSwitch
+        )
+    }
+}
+
+// One "label: On/Off" line of the Always-on status — blue when on,
+// grey when off (never red/green).
+@Composable
+private fun ProtectionStatusLine(label: String, on: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = stringResource(if (on) R.string.protection_state_on else R.string.protection_state_off),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -1133,7 +1270,9 @@ if (discoveryMode == DiscoveryMode.BUILTIN && sortedRemembered.isNotEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp)
+                // (1.0.5): 5 visible rows (row pitch ~32dp + 6dp
+                // padding top and bottom), like iOS; the rest scrolls.
+                .height(173.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
@@ -1616,6 +1755,43 @@ private fun pathDiagnosticsReport(paths: List<CoreTunnelBridge.SoarPathStat>): S
     return (listOf(header) + lines).joinToString("\n")
 }
 
+// (1.0.5) A number in the app language's digits (Persian digits in
+// fa), for chip labels that are not built from a string resource.
+@Composable
+internal fun localizedNumber(value: Int): String =
+    String.format(LocalConfiguration.current.locales[0], "%d", value)
+
+// (1.0.5) The answer size Auto is using right now: the largest
+// answer limit Soar has proven on a healthy path (verified, not
+// suspended). Soar sizes each path on its own, starting at 512 and
+// trying larger classes up to 1232, so this can rise while connected.
+// Re-read every 3 s off the main thread; hidden when not connected.
+internal fun liveAnswerLimit(paths: List<CoreTunnelBridge.SoarPathStat>): Int =
+    paths.filter { it.verified && !it.suspended && it.answerLimit > 0 }
+        .maxOfOrNull { it.answerLimit } ?: 0
+
+@Composable
+private fun LiveAnswerSizeNote(
+    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat>
+) {
+    var limit by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            limit = withContext(Dispatchers.IO) {
+                runCatching { liveAnswerLimit(pathStatsProvider()) }.getOrDefault(0)
+            }
+            delay(3_000L)
+        }
+    }
+    if (limit > 0) {
+        Text(
+            text = stringResource(R.string.dns_answer_size_live, limit),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
 @Composable
 private fun PathDiagnosticsPanel(
     pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat>
@@ -1636,7 +1812,12 @@ private fun PathDiagnosticsPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded }
+                .clickable(
+                    // (1.0.5) No grey press box on expand headers;
+                    // the chevron turning is the feedback.
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { expanded = !expanded }
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1959,6 +2140,22 @@ private fun openBatteryOptimizationSettings(context: Context) {
     }
 }
 
+// (1.0.5) Android's VPN settings, where the user turns on Always-on
+// VPN and "Block connections without VPN" for Unbar (gear icon).
+// ACTION_VPN_SETTINGS is API 24+; older releases use the legacy
+// action. Falls back to the main Settings screen.
+private fun openVpnSettings(context: Context) {
+    val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        Settings.ACTION_VPN_SETTINGS
+    } else {
+        "android.net.vpn.SETTINGS"
+    }
+    val opened = runCatching { context.startActivity(Intent(action)) }.isSuccess
+    if (!opened) {
+        runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    }
+}
+
 private fun openNotificationSettings(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -1977,4 +2174,245 @@ private fun openAppDetailsSettings(context: Context) {
         data = Uri.parse("package:${context.packageName}")
     }
     context.startActivity(intent)
+}
+
+// (1.0.5) Share the connection with other devices on the phone's hotspot
+// or Wi-Fi. Lives in Settings only (not Home). The proxy itself runs in
+// ShareManager while Unbar is connected.
+@Composable
+private fun ShareSection(
+    stateFlow: StateFlow<ShareManager.State>,
+    onSetEnabled: (Boolean) -> Unit,
+    onSetPort: (Int) -> Unit,
+    onSetCredentials: (String, String) -> Unit
+) {
+    val state by stateFlow.collectAsStateWithLifecycle()
+    // Username and password: typed by the user, autosaved 5 s after
+    // typing stops (same as every other field). The install's random
+    // password arrives through the remember keys on first start.
+    var userText by remember(state.username) { mutableStateOf(state.username) }
+    var passText by remember(state.password) { mutableStateOf(state.password) }
+    val userOk = ShareCredentials.validUsername(userText)
+    val passOk = ShareCredentials.validPassword(passText)
+    LaunchedEffect(userText, passText) {
+        delay(5000)
+        if (userOk && passOk && (userText != state.username || passText != state.password)) {
+            onSetCredentials(userText, passText)
+        }
+    }
+    val clipboard = LocalClipboardManager.current
+    var passCopied by remember(passText) { mutableStateOf(false) }
+    var portText by remember(state.port) { mutableStateOf(state.port.toString()) }
+    var portFocused by remember { mutableStateOf(false) }
+    var qrFor by remember { mutableStateOf<ShareManager.Address?>(null) }
+
+    // Same autosave as the proxy port: 5 s after typing stops.
+    LaunchedEffect(portText) {
+        delay(5000)
+        val port = portText.toIntOrNull()?.coerceIn(1024, 65535) ?: return@LaunchedEffect
+        if (port != state.port) onSetPort(port)
+    }
+    LaunchedEffect(portFocused) {
+        if (!portFocused) {
+            val port = portText.toIntOrNull()?.coerceIn(1024, 65535) ?: state.port
+            if (port.toString() != portText) portText = port.toString()
+        }
+    }
+
+    SettingsCard(title = stringResource(R.string.share_section)) {
+        SwitchRow(
+            label = stringResource(R.string.share_enable),
+            subtitle = stringResource(R.string.share_enable_sub),
+            checked = state.enabled,
+            onCheckedChange = onSetEnabled
+        )
+        if (state.enabled) {
+            val error = state.error
+            val status = when {
+                error != null -> stringResource(R.string.share_error, error)
+                !state.running -> stringResource(R.string.share_waiting_connect)
+                state.addresses.isEmpty() -> stringResource(R.string.share_no_lan)
+                else -> stringResource(R.string.share_running, state.clients)
+            }
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (state.running) {
+                state.addresses.forEach { a ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(shareKindLabel(a.kind)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${a.ip}:${state.port}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+                            )
+                        }
+                        OutlinedButton(onClick = { qrFor = a }) {
+                            Text(stringResource(R.string.share_show_qr))
+                        }
+                    }
+                }
+            }
+            if (state.requireAuth) {
+                OutlinedTextField(
+                    value = userText,
+                    onValueChange = { userText = it.trim().take(ShareCredentials.MAX_LEN) },
+                    label = { Text(stringResource(R.string.share_username)) },
+                    isError = !userOk,
+                    supportingText = if (!userOk) {
+                        { Text(stringResource(R.string.share_username_invalid)) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false
+                    ),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                // Shown in clear on purpose: it is typed into other devices
+                // and already appears in the QR code.
+                OutlinedTextField(
+                    value = passText,
+                    onValueChange = { passText = it.filterNot(Char::isWhitespace).take(ShareCredentials.MAX_LEN) },
+                    label = { Text(stringResource(R.string.share_password)) },
+                    isError = !passOk,
+                    supportingText = if (!passOk) {
+                        { Text(stringResource(R.string.share_password_invalid, ShareCredentials.MIN_PASSWORD)) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false
+                    ),
+                    // Same copy affordance as the 1.0.4 remembered-resolver
+                    // rows: ContentCopy icon, blue once copied.
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.copy),
+                            tint = if (passCopied) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .clickable {
+                                    clipboard.setText(AnnotatedString(passText))
+                                    passCopied = true
+                                }
+                                .padding(6.dp)
+                                .size(20.dp)
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            OutlinedTextField(
+                value = portText,
+                onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                label = { Text(stringResource(R.string.share_port)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { portFocused = it.isFocused }
+            )
+        }
+    }
+
+    qrFor?.let { a -> ShareProxyDialog(state = state, address = a, onDismiss = { qrFor = null }) }
+}
+
+private fun shareKindLabel(kind: ShareManager.Kind): Int = when (kind) {
+    ShareManager.Kind.HOTSPOT -> R.string.share_kind_hotspot
+    ShareManager.Kind.WIFI -> R.string.share_kind_wifi
+    ShareManager.Kind.USB -> R.string.share_kind_usb
+    ShareManager.Kind.BLUETOOTH -> R.string.share_kind_bluetooth
+    ShareManager.Kind.ETHERNET -> R.string.share_kind_ethernet
+    ShareManager.Kind.OTHER -> R.string.share_kind_other
+}
+
+// (1.0.5) Short localized reason for a geo download failure, from the
+// core's error code; the raw text is only in the log.
+private fun geoErrorRes(code: String): Int = when (code) {
+    "timeout" -> R.string.geo_error_timeout
+    "no_network" -> R.string.geo_error_no_network
+    "blocked" -> R.string.geo_error_blocked
+    "bad_file" -> R.string.geo_error_bad_file
+    "storage" -> R.string.geo_error_storage
+    else -> R.string.geo_error_unknown
+}
+
+// (1.0.5) Geo lists are downloaded, not bundled: the app starts with
+// only the .ir rule, fetches the lists once after the first connect,
+// then only when the user taps Update. Polls the core every second
+// while an update runs, every 5 s otherwise.
+@Composable
+private fun GeoFilesRow(
+    geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo?,
+    onUpdateGeoFiles: () -> Boolean
+) {
+    var info by remember { mutableStateOf(geoFilesInfo()) }
+    var kick by remember { mutableStateOf(0) }
+    LaunchedEffect(kick) {
+        while (true) {
+            info = geoFilesInfo()
+            delay(if (info?.updating == true) 1000L else 5000L)
+        }
+    }
+    val i = info
+    // One block: version and date of the lists on their own lines, then
+    // the button. Before the first download, one line says why it's empty.
+    val lines: List<String> = when {
+        i == null -> emptyList()
+        i.updating -> listOf(stringResource(R.string.geo_files_updating))
+        i.loaded -> listOf(
+            stringResource(R.string.geo_files_version, i.version.ifEmpty { "-" }),
+            stringResource(
+                R.string.geo_files_updated,
+                java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                    .format(java.util.Date(i.updatedAtMs))
+            )
+        )
+        else -> listOf(stringResource(R.string.geo_files_none))
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            lines.forEach { line ->
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (i != null && !i.updating && i.error.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.geo_files_failed, stringResource(geoErrorRes(i.errorCode))),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+        OutlinedButton(
+            enabled = i?.updating != true,
+            onClick = {
+                onUpdateGeoFiles()
+                kick++
+            }
+        ) {
+            Text(stringResource(R.string.geo_files_update))
+        }
+    }
 }

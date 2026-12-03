@@ -64,6 +64,9 @@ type session struct {
 	nextPN uint64
 	sent   map[uint64]*sentPkt
 	ackRTT time.Duration // server: smoothed time from sending a packet to its ack
+	// lostSent: server: when each packet declared lost was sent, so a late ack of one still
+	// yields an RTT sample. Kept for lateAckWindow.
+	lostSent map[uint64]time.Time
 
 	recvd       rangeSet // peer pns received, for dedup (trimmed below a window)
 	largestRecv uint64
@@ -112,7 +115,7 @@ type streamProgress struct {
 func newSession(client bool, cfg streamConfig, seal, open *packetCipher) *session {
 	return &session{
 		cfg: cfg, client: client, seal: seal, open: open,
-		sent: make(map[uint64]*sentPkt), replyOf: make(map[uint64]uint64),
+		sent: make(map[uint64]*sentPkt), replyOf: make(map[uint64]uint64), lostSent: make(map[uint64]time.Time),
 		streams: make(map[uint64]*stream), progress: make(map[uint64]streamProgress), done: make(chan struct{}),
 	}
 }
@@ -432,14 +435,21 @@ func (s *session) onAck(rs rangeSet, now time.Time) {
 	newly := false
 	for pn, p := range s.sent {
 		if rs.contains(pn) {
-			if sample := now.Sub(p.at); s.ackRTT == 0 {
-				s.ackRTT = sample
-			} else {
-				s.ackRTT = (7*s.ackRTT + sample) / 8
-			}
+			s.sampleAckRTT(now.Sub(p.at))
 			largest = max(largest, pn)
 			newly = true
 			s.acked(p)
+		}
+	}
+	// A packet declared lost may still be acked. Its data went out again under a new pn, so the
+	// ack can only be for this send, and without the sample a path whose every ack takes longer
+	// than the base timeout would never raise lossTimeout. Clamped at maxLateSample, which
+	// already takes lossTimeout to its cap, so one very late ack can't hold up the 9/8 rule.
+	// (Upstream Soar v0.2.6, #19; lostSent is only filled on the server.)
+	for pn, at := range s.lostSent {
+		if rs.contains(pn) {
+			s.sampleAckRTT(min(now.Sub(at), maxLateSample))
+			delete(s.lostSent, pn)
 		}
 	}
 	if !newly {
@@ -454,6 +464,49 @@ func (s *session) onAck(rs rangeSet, now time.Time) {
 		// answered.
 		if pn < largest && now.Sub(p.at) > max(s.ackRTT*9/8, p.lossFloor) {
 			s.declareLost(pn)
+		}
+	}
+}
+
+func (s *session) sampleAckRTT(sample time.Duration) {
+	if s.ackRTT == 0 {
+		s.ackRTT = sample
+	} else {
+		s.ackRTT = (7*s.ackRTT + sample) / 8
+	}
+}
+
+// maxLossTimeout caps lossTimeout, so a path that stops answering is still noticed.
+const maxLossTimeout = 10 * time.Second
+
+// lateAckWindow is how long a lost packet's send time is kept for a late ack. An ack later than
+// this would only push lossTimeout to its cap, which a slightly earlier one does already.
+const lateAckWindow = 2 * maxLossTimeout
+
+// maxLateSample caps an RTT sample from a lost packet's late ack.
+const maxLateSample = maxLossTimeout / 2
+
+// lossTimeout is how long a downstream packet may go unacknowledged before it's declared lost:
+// base, or twice the smoothed acknowledgement RTT on a path slower than that. A fixed timeout
+// below a slow path's round trip would declare every packet lost before its ack could arrive,
+// and resend each one for nothing. Caller holds s.mu.
+func (s *session) lossTimeout(base time.Duration) time.Duration {
+	return max(base, min(2*s.ackRTT, maxLossTimeout))
+}
+
+// expireUnacked declares lost every downstream packet unacknowledged for lossTimeout(base). Caller
+// holds s.mu.
+func (s *session) expireUnacked(now time.Time, base time.Duration) {
+	limit := s.lossTimeout(base)
+	for pn, p := range s.sent {
+		if now.Sub(p.at) > limit {
+			dbg("srv TIMEOUT-LOSS down=%d up=%d streams=%d", pn, p.replyTo, len(p.streams))
+			s.declareLost(pn)
+		}
+	}
+	for pn, at := range s.lostSent {
+		if now.Sub(at) > lateAckWindow {
+			delete(s.lostSent, pn)
 		}
 	}
 }
@@ -500,6 +553,9 @@ func (s *session) declareLost(pn uint64) {
 		return
 	}
 	delete(s.sent, pn)
+	if !s.client {
+		s.lostSent[pn] = p.at // pruned by expireUnacked, which only the server runs
+	}
 	if s.replyOf[p.replyTo] == pn {
 		delete(s.replyOf, p.replyTo)
 	}

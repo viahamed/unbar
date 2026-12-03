@@ -43,8 +43,8 @@ fun UnbarLogo(
         !showTagline && isDark -> R.drawable.unbar_wordmark_dark
         else -> R.drawable.unbar_wordmark_light
     }
-    // Full lockup 1730x673 (aspect 2.57); wordmark 1730x481 (aspect 3.60).
-    val aspect = if (showTagline) 2.57f else 3.60f
+    // Full lockup 853.15x367.58 (aspect 2.32, 1.0.5 larger tagline); wordmark 1730x481 (aspect 3.60).
+    val aspect = if (showTagline) 2.32f else 3.60f
     Image(
         painter = painterResource(resId),
         contentDescription = stringResource(R.string.app_name),

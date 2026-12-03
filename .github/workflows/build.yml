@@ -101,7 +101,9 @@ jobs:
     # run per push to main. macOS runners cost 10x Linux, so this job runs
     # on main pushes only — never on tag pushes (the release job handles
     # those) and never on pull requests.
-    if: github.ref == 'refs/heads/main'
+    # Paused 2026-12-03 at Hamed's request: Android only until he says
+    # otherwise. Restore: if: github.ref == 'refs/heads/main'
+    if: false
     runs-on: macos-15
     steps:
       - name: Check out
@@ -244,7 +246,13 @@ jobs:
           VERSION="${{ github.ref_name }}"   # v1.0.0
           VERSION="${VERSION#v}"             # 1.0.0
           cd android/app/build/outputs/apk/release
-          gh release create "${{ github.ref_name }}" \
+          # A tag with a suffix (v1.0.5-beta1) is a private test build: it is
+          # published as a DRAFT, so it is hidden from the public releases
+          # page and from /releases/latest (the in-app update check).
+          # F-Droid's ^v[0-9.]+$ tag rule skips such tags as well.
+          EXTRA=""
+          case "${{ github.ref_name }}" in *-*) EXTRA="--draft --prerelease" ;; esac
+          gh release create "${{ github.ref_name }}" $EXTRA \
             --title "${{ github.ref_name }}" \
             --notes "Unbar ${{ github.ref_name }}. Verify a download with its .sha256 file; build provenance is attested (see \`gh attestation verify\`) and an SPDX SBOM is attached." \
             "Unbar-${VERSION}-universal.apk" \

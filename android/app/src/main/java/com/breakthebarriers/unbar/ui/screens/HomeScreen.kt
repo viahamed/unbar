@@ -89,6 +89,10 @@ import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 fun HomeScreen(
     snapshotFlow: StateFlow<TunnelUiSnapshot>,
     latchedErrorFlow: StateFlow<String?>,
+    // (1.0.5) Kill switch hold: traffic is blocked while the service
+    // reconnects; the reason is the last failed attempt (may be null).
+    killSwitchHoldingFlow: StateFlow<Boolean>,
+    killSwitchReasonFlow: StateFlow<String?>,
     settings: AppSettings,
     servers: List<ServerEntity>,
     dailyUsageBytesFlow: StateFlow<Long>,
@@ -101,6 +105,8 @@ fun HomeScreen(
 ) {
     val snapshot by snapshotFlow.collectAsStateWithLifecycle()
     val latchedError by latchedErrorFlow.collectAsStateWithLifecycle()
+    val killSwitchHolding by killSwitchHoldingFlow.collectAsStateWithLifecycle()
+    val killSwitchReason by killSwitchReasonFlow.collectAsStateWithLifecycle()
     val scanStatus by resolverScanStatusFlow.collectAsStateWithLifecycle()
     val activeServer = remember(servers, settings.activeServerId) {
         servers.firstOrNull { it.id == settings.activeServerId } ?: servers.firstOrNull()
@@ -119,7 +125,7 @@ Column(
     // (1.0.53, item 45): Home tutorial — two-level accordion at
     // the top of Home, same pattern as Settings/Servers: only
     // the "Guide" header shows first; tapping it reveals the
-    // 12 topics, each explaining one Home option.
+    // 13 topics, each explaining one Home option.
     TutorialAccordion(
         titleRes = R.string.guide_title,
         groups = listOf(
@@ -127,6 +133,8 @@ Column(
                 titleRes = null,
                 topics = listOf(
                     TutorialTopic(R.string.tutorial_home_status_title, R.string.tutorial_home_status_body),
+                    // (1.0.5) Kill switch notice on the status card.
+                    TutorialTopic(R.string.tutorial_home_blocked_title, R.string.tutorial_home_blocked_body),
                     TutorialTopic(R.string.tutorial_home_server_ip_title, R.string.tutorial_home_server_ip_body),
                     TutorialTopic(R.string.tutorial_home_mode_title, R.string.tutorial_home_mode_body),
                     TutorialTopic(R.string.tutorial_home_download_upload_title, R.string.tutorial_home_download_upload_body),
@@ -354,6 +362,52 @@ Column(
             // Connection time lives in the stats grid below (as its
             // own card), not in the status card — the card shows only
             // the status, the server name and its IP.
+            // (1.0.5) Kill switch hold: a steady orange line (never
+            // red/green) while traffic is blocked and the service
+            // retries; the last failure reason sits small under it.
+            // Orange = the theme's error token (same as the latched
+            // error line below; #F7853A light / #F7954A dark). Radius
+            // 10 = hero 30 - 20 card padding (nested-radius rule, like
+            // the VPN/Proxy switch).
+            if (killSwitchHolding && snapshot.status != TunnelStatus.CONNECTED) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GppBad,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.kill_switch_home_blocked),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        val reason = killSwitchReason
+                        if (!reason.isNullOrBlank()) {
+                            Text(
+                                text = reason,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2
+                            )
+                        }
+                    }
+                }
+            }
             // Latched connection error (before-release #2): the
             // raw snapshot error is cleared by the 1s poll, so
             // this latched value is shown instead — visible for at

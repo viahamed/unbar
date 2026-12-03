@@ -122,3 +122,22 @@ func (c *Client) Established() bool {
 		return false
 	}
 }
+
+// Liveness is the client-wide server liveness snapshot (unbar 1.0.5, server failover).
+// LastAuth is the last answer the server authenticated, on any session (zero: none yet);
+// LastErrAnswer and ErrAnswers are unauthenticated error answers from resolvers (they prove a
+// resolver is reachable, not that the server is); Started is when the client was created.
+type Liveness struct {
+	LastAuth      time.Time
+	AskingSince   time.Time // first query sent since LastAuth; zero when nothing was asked since
+	LastErrAnswer time.Time
+	ErrAnswers    int
+	Started       time.Time
+}
+
+// Liveness returns the client's server liveness snapshot.
+func (c *Client) Liveness() Liveness {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return Liveness{LastAuth: c.lastServerAuth, AskingSince: c.askingSince, LastErrAnswer: c.lastErrAns, ErrAnswers: c.errAns, Started: c.started}
+}

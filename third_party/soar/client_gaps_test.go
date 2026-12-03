@@ -65,9 +65,10 @@ func TestDiscoveryResumesWhenVerifiedPathFails(t *testing.T) {
 	}
 }
 
-// A path suspended by a run of expired queries is lifted out of suspension by a
-// late answer proving it alive, and its window is restored to what the suspension
-// cut it from instead of staying parked at the floor until the backoff elapses.
+// A path suspended by a run of expired queries keeps its window (no cut on
+// suspension since the 2026-11-22 field log: the losses are the network
+// dropping packets, not congestion), and a late answer proving it alive lifts
+// the suspension with the window intact.
 func TestLateSuccessUnsuspendsAndRestoresWindow(t *testing.T) {
 	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
 	c.mu.Lock()
@@ -83,10 +84,10 @@ func TestLateSuccessUnsuspendsAndRestoresWindow(t *testing.T) {
 	if p.suspended.IsZero() || !p.suspended.After(now) {
 		t.Fatal("path should be suspended after 5 consecutive losses")
 	}
-	if p.cwnd != 4 { // max(2, 16*0.25)
-		t.Fatalf("cwnd after suspension = %v, want 4", p.cwnd)
+	if p.cwnd != 16 {
+		t.Fatalf("cwnd after suspension = %v, want 16 (no cut)", p.cwnd)
 	}
-	p.onLateSuccess(now, nil)
+	p.onLateSuccess(now, nil, 0)
 	if !p.suspended.IsZero() {
 		t.Fatal("late answer did not lift the suspension")
 	}
@@ -105,7 +106,7 @@ func TestLateSuccessDoesNotGrowWindow(t *testing.T) {
 	p := c.paths[0]
 	p.verified = true
 	p.cwnd = 8
-	p.onLateSuccess(now, nil)
+	p.onLateSuccess(now, nil, 0)
 	if p.cwnd != 8 {
 		t.Fatalf("late answer grew cwnd to %v, want 8", p.cwnd)
 	}
@@ -114,8 +115,8 @@ func TestLateSuccessDoesNotGrowWindow(t *testing.T) {
 	}
 }
 
-// A late answer arriving after the suspension already expired does not restore
-// the window: the suspension is over and the path regrows through onSuccess.
+// A late answer arriving after the suspension already expired leaves the
+// window alone: suspension never cut it, and a late answer never grows it.
 func TestLateSuccessAfterSuspensionExpiryKeepsWindow(t *testing.T) {
 	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
 	c.mu.Lock()
@@ -131,9 +132,9 @@ func TestLateSuccessAfterSuspensionExpiryKeepsWindow(t *testing.T) {
 	if p.suspended.IsZero() || !p.suspended.After(now) {
 		t.Fatal("path should be suspended after 5 consecutive losses")
 	}
-	p.onLateSuccess(now.Add(2*time.Second), nil) // past the 1s backoff
-	if p.cwnd != 4 {
-		t.Fatalf("late answer after expiry changed cwnd to %v, want 4", p.cwnd)
+	p.onLateSuccess(now.Add(2*time.Second), nil, 0) // past the 1s backoff
+	if p.cwnd != 16 {
+		t.Fatalf("late answer after expiry changed cwnd to %v, want 16", p.cwnd)
 	}
 }
 
@@ -155,19 +156,19 @@ func TestLateAnswersExtendRTO(t *testing.T) {
 		t.Fatalf("rto before late answers = %v, want 400ms", got)
 	}
 	// One late data answer, 800 ms old: late EWMA 800/400, RTO 800+1600.
-	p.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)})
+	p.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)}, 0)
 	if got := p.rto(); got != 2400*time.Millisecond {
 		t.Fatalf("rto after late answer = %v, want 2400ms", got)
 	}
-	// A late poll, even older, must not move the estimator.
-	p.onLateSuccess(now, &pendingQuery{sent: now.Add(-2000 * time.Millisecond), poll: true})
+	// A late poll on a path answering on time (consec 0, a success since it was sent) must not move the estimator.
+	p.onLateSuccess(now, &pendingQuery{sent: now.Add(-2000 * time.Millisecond), poll: true}, 0)
 	if got := p.rto(); got != 2400*time.Millisecond {
 		t.Fatalf("rto after late poll = %v, want 2400ms", got)
 	}
 	// A path with only late answers (no on-time RTT at all) still gets a
 	// deadline from the late estimator instead of the 1 s default.
 	p2 := &path{}
-	p2.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)})
+	p2.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)}, 0)
 	if got := p2.rto(); got != 2400*time.Millisecond {
 		t.Fatalf("rto with late answers only = %v, want 2400ms", got)
 	}
@@ -234,7 +235,7 @@ func TestPathStatsRTTUsesLateEstimate(t *testing.T) {
 	c.mu.Lock()
 	p := c.paths[0]
 	p.verified = true
-	p.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)})
+	p.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)}, 0)
 	c.mu.Unlock()
 	st := c.PathStats()
 	if len(st) != 1 {
@@ -258,7 +259,7 @@ func TestPickPathUsesEffectiveRTO(t *testing.T) {
 	p1.srtt, p1.rttvar, p1.hasRTT = 200*time.Millisecond, 50*time.Millisecond, true
 	p2.srtt, p2.rttvar, p2.hasRTT = 300*time.Millisecond, 50*time.Millisecond, true
 	// p1's answers mostly arrive late: one 800 ms old late answer.
-	p1.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)})
+	p1.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)}, 0)
 	// p1 rto 2400ms vs p2 rto 500ms — the steadily slower path wins.
 	got := c.pickPathLocked(now, nil)
 	if got != p2 {
@@ -581,5 +582,60 @@ func TestUnusedSessionAgeCountsFromFirstHello(t *testing.T) {
 	defer c.mu.Unlock()
 	if !cs.isClosed() || c.sess == cs {
 		t.Fatal("an unused session whose hello is past the limit was reused")
+	}
+}
+
+// Upstream Soar v0.2.6 (#18), as vendored: a late poll teaches a path its round trip, less the
+// server's hold, but only while the path's rto looks too short (no estimate, or a run of
+// expiries) and nothing on it answered in time since the poll was sent.
+func TestLatePollSampleGated(t *testing.T) {
+	now := time.Now()
+	// No estimate at all: a late poll held 1.5 s of a 2.5 s round trip yields a 1 s sample.
+	p := &path{}
+	p.onLateSuccess(now, &pendingQuery{sent: now.Add(-2500 * time.Millisecond), poll: true}, 1500*time.Millisecond)
+	if !p.hasLateRTT || p.lateSrtt != time.Second {
+		t.Fatalf("late poll on a fresh path: hasLateRTT=%v lateSrtt=%v, want true 1s", p.hasLateRTT, p.lateSrtt)
+	}
+	// An on-time path with a run of two expiries and no success since: sampled.
+	q := &path{hasRTT: true, srtt: 300 * time.Millisecond, rttvar: 50 * time.Millisecond, consec: 2,
+		lastSuccess: now.Add(-5 * time.Second)}
+	q.onLateSuccess(now, &pendingQuery{sent: now.Add(-3 * time.Second), poll: true}, 0)
+	if !q.hasLateRTT {
+		t.Fatal("late poll after a run of expiries was not sampled")
+	}
+	// The same path with a success after the poll was sent: left alone.
+	r := &path{hasRTT: true, srtt: 300 * time.Millisecond, rttvar: 50 * time.Millisecond, consec: 2,
+		lastSuccess: now.Add(-time.Second)}
+	r.onLateSuccess(now, &pendingQuery{sent: now.Add(-3 * time.Second), poll: true}, 0)
+	if r.hasLateRTT {
+		t.Fatal("late poll was sampled although the path answered in time since it was sent")
+	}
+}
+
+// Upstream Soar v0.2.6: rto may grow to 6 s on a slow path (it was capped at 3 s).
+func TestRTOCapSix(t *testing.T) {
+	p := &path{hasLateRTT: true, lateSrtt: 4 * time.Second, lateRttvar: time.Second}
+	if got := p.rto(); got != maxRTO || maxRTO != 6*time.Second {
+		t.Fatalf("rto = %v (maxRTO %v), want 6s", got, maxRTO)
+	}
+}
+
+// Upstream Soar v0.2.6 (#20), as vendored: a candidate that never answered in time is pruned
+// only lateGrace after it first looked failed, so a late answer can still verify it.
+func TestCandidateLateGrace(t *testing.T) {
+	now := time.Now()
+	p := &path{candidate: true, outN: 3}
+	if p.failed(now) {
+		t.Fatal("failed at once; want a late grace first")
+	}
+	if p.failed(now.Add(lateGrace - time.Millisecond)) {
+		t.Fatal("failed before the grace ran out")
+	}
+	if !p.failed(now.Add(lateGrace)) {
+		t.Fatal("not failed once the grace ran out")
+	}
+	fresh := &path{candidate: true, outN: 1, doomed: now}
+	if fresh.failed(now.Add(time.Minute)) || !fresh.doomed.IsZero() {
+		t.Fatal("a path with its losses reset must be judged afresh")
 	}
 }

@@ -23,7 +23,9 @@ fun UnbarFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
     label: @Composable () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // (1.0.5) The Servers-screen toggle chips fill blue when on.
+    selectedColor: Color = UnbarOrange
 ) {
     FilterChip(
         selected = selected,
@@ -31,7 +33,7 @@ fun UnbarFilterChip(
         label = label,
         modifier = modifier,
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = UnbarOrange,
+            selectedContainerColor = selectedColor,
             selectedLabelColor = Color.White
         )
     )

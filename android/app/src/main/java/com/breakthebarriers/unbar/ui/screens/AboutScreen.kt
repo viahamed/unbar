@@ -11,12 +11,15 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.breakthebarriers.unbar.BuildConfig
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.UnbarLogo
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
@@ -83,11 +87,11 @@ import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.delay
 
 // (1.0.3) About redesign — the user-approved final mockup ("F"):
-//  1. Blue hero card (radius 30, like the Home status card): app-icon
+//  1. Hero card (radius 30) — 1.0.5: "C2" layout, see AboutHeroCard. Was: app-icon
 //     tile | thin divider | Break The Barriers tile, the "Unbar"
-//     wordmark (white "Un", orange "bar" #FF9A55 for contrast on the blue hero), "by Break The Barriers",
+//     wordmark (all white, logo letterforms), "by Break The Barriers",
 //     the tagline, and two chips: "App v<versionName>" (read at
-//     runtime) and "Soar core v0.2.5".
+//     runtime) and "Soar core v0.2.6".
 //  2. Links card: Website, Telegram channel, Source code — icon tile +
 //     title + subtitle + chevron, with dividers.
 //  3. Donation card, collapsed by default (TutorialAccordion style):
@@ -105,8 +109,6 @@ private const val SOURCE_URL = "https://github.com/viahamed/unbar"
 private const val USDT_BEP20_ADDRESS = "0x46f872b46BFa471607ad0F0042bdFFCB2B9c702b"
 private const val TON_ADDRESS = "UQBdKaKX61k56IaJMbjTTMvXd7fskpbJnzGUPlQAyZT6RJn5"
 
-private val HeroTileRadius = 20.dp
-private val HeroTileSize = 72.dp
 
 @Composable
 fun AboutScreen(themeMode: AppThemeMode) {
@@ -157,130 +159,95 @@ private fun appVersionName(context: Context): String {
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
 }
 
+// (1.0.5) Hero "C2" (approved 2026-12-02): the approved logo lockup
+// (wordmark + "by Break The Barriers") on the card surface with the BTB
+// mark at the end, the tagline in a blue band, then a three-column facts
+// strip (app version / Soar core / license). Replaces the two logo
+// tiles, the separate white wordmark, the "by" line and the chips.
 @Composable
 private fun AboutHeroCard(context: Context, isDark: Boolean) {
     val versionName = remember(context) { appVersionName(context) }
-    Box(
+    val divider = MaterialTheme.colorScheme.outlineVariant
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(HeroCardRadius))
-            .background(UnbarHeroBlue)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
-        // Soft decorative circle, bottom-end (mockup: 200dp, white 6%).
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 40.dp, y = 70.dp)
-                .size(200.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.06f))
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Logos keep their order in RTL too (app first, then BTB).
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HeroTile(background = if (isDark) UnbarDarkBg else Color.White) {
-                        Image(
-                            painter = themedVectorPainter(context, isDark, R.drawable.about_app_icon),
-                            contentDescription = stringResource(R.string.app_name),
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
+        // Logo row keeps LTR order in RTL too (Unbar first, then BTB).
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                UnbarLogo(isDark = isDark, showTagline = true, iconSize = 60.dp)
+                Spacer(modifier = Modifier.weight(1f))
+                val btb = @Composable {
+                    Image(
+                        painter = themedVectorPainter(context, false, R.drawable.btb_logo),
+                        contentDescription = "Break The Barriers",
+                        modifier = Modifier
+                            .height(if (isDark) 36.dp else 44.dp)
+                            .aspectRatio(538f / 734f),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+                if (isDark) {
+                    // The blue BTB mark is faint on the dark surface: white 8dp tile.
                     Box(
                         modifier = Modifier
-                            .width(1.dp)
-                            .height(44.dp)
-                            .background(Color.White.copy(alpha = 0.25f))
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    HeroTile(background = if (isDark) UnbarDarkBg else Color.White) {
-                        Image(
-                            painter = themedVectorPainter(context, isDark, R.drawable.btb_logo),
-                            contentDescription = "Break The Barriers",
-                            modifier = Modifier
-                                .height(58.dp)
-                                .aspectRatio(538f / 734f),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
+                            .clip(RoundedCornerShape(InnerPanelRadius))
+                            .background(Color.White)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) { btb() }
+                } else {
+                    btb()
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            Image(
-                painter = painterResource(R.drawable.unbar_wordmark_hero),
-                contentDescription = stringResource(R.string.app_name),
-                modifier = Modifier
-                    .height(30.dp)
-                    .aspectRatio(853f / 232f),
-                contentScale = ContentScale.Fit
-            )
-            Text(
-                text = stringResource(R.string.about_by_btb),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.85f),
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = stringResource(R.string.about_line_2),
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 24.sp),
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.95f),
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(14.dp))
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HeroChip(stringResource(R.string.about_chip_app, versionName))
-                    HeroChip(stringResource(R.string.about_chip_core))
-                    HeroChip(stringResource(R.string.about_chip_license))
-                }
-            }
+        }
+        Text(
+            text = stringResource(R.string.about_line_2),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(UnbarHeroBlue)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 24.sp),
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            textAlign = TextAlign.Start
+        )
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            HeroStat(versionName, stringResource(R.string.about_stat_app), Modifier.weight(1f))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(divider))
+            HeroStat("v0.2.6", stringResource(R.string.about_stat_core), Modifier.weight(1f))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(divider))
+            HeroStat("GPL-3.0", stringResource(R.string.about_stat_license), Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun HeroTile(background: Color, content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(HeroTileSize)
-            .shadow(elevation = 8.dp, shape = RoundedCornerShape(HeroTileRadius))
-            .clip(RoundedCornerShape(HeroTileRadius))
-            .background(background),
-        contentAlignment = Alignment.Center
+private fun HeroStat(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        content()
-    }
-}
-
-// Capsule pill: radius 11 (user rule), centred text.
-@Composable
-private fun HeroChip(text: String) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(11.dp))
-            .background(Color.White.copy(alpha = 0.14f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center
-    ) {
+        // Version strings stay Latin/LTR in both languages.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+        }
         Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-            fontWeight = FontWeight.Medium,
-            color = Color.White,
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
     }
@@ -401,7 +368,12 @@ private fun AboutDonationCard() {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .clickable(
+                    // (1.0.5) No grey press box on expand headers;
+                    // the chevron turning is the feedback.
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

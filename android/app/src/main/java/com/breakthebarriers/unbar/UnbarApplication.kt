@@ -9,6 +9,7 @@ import com.breakthebarriers.unbar.data.db.UnbarDatabase
 import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.data.security.SocksPasswordStore
 import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
+import com.breakthebarriers.unbar.data.tunnel.ShareManager
 import com.breakthebarriers.unbar.data.tunnel.TunnelManager
 import com.breakthebarriers.unbar.model.LogLevel
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
@@ -31,6 +32,14 @@ class AppContainer(application: UnbarApplication) {
         logStore = logStore,
         bridge = coreBridge
     )
+    // (1.0.5) Connection sharing over a hotspot / Wi-Fi.
+    val shareManager = ShareManager(
+        context = application,
+        settingsRepo = settingsRepository,
+        tunnelManager = tunnelManager,
+        bridge = coreBridge,
+        logStore = logStore
+    )
 }
 
 class UnbarApplication : MultiDexApplication() {
@@ -41,6 +50,8 @@ class UnbarApplication : MultiDexApplication() {
         super.onCreate()
         ForegroundTracker.register(this)
         container = AppContainer(this)
+        // (1.0.5) Geo lists live in app storage, downloaded after install.
+        container.coreBridge.setGeoDir(java.io.File(filesDir, "geo").absolutePath)
         // Route bridge lifecycle/failure messages into the in-app
         // diagnostic log (not just logcat), so a bridge failure is
         // visible on the Logs screen. LogStore drops INFO/WARN when

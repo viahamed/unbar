@@ -59,6 +59,10 @@
 				fileRef = 2F9E72AAE3C810EDC4A4D667;
 				isa = PBXBuildFile;
 			};
+		3EEA225C5EFE3587D149C60B /* framework:resolv */ = {
+				fileRef = CC65C2C3C95D5DB40DFBC02C;
+				isa = PBXBuildFile;
+			};
 		479DD8931A4F33DFC8BCFCCF /* VPNManager.swift */ = {
 				fileRef = 5E727231349D42D818B2B567;
 				isa = PBXBuildFile;
@@ -109,6 +113,10 @@
 					);
 				};
 			};
+		6926B041BC1B9F710905443B /* NetworkDNS.swift */ = {
+				fileRef = 869ED9CB12B8E623753B6A25;
+				isa = PBXBuildFile;
+			};
 		69948A0876D5EAA576B385E6 /* framework:core */ = {
 				fileRef = 0281D654183D28CD02439CCA;
 				isa = PBXBuildFile;
@@ -149,6 +157,10 @@
 				fileRef = 7A76754C4540F4CA5E2CD2A4;
 				isa = PBXBuildFile;
 			};
+		B3921B10204E71B8EDD2646C /* NetworkDNS.swift */ = {
+				fileRef = 869ED9CB12B8E623753B6A25;
+				isa = PBXBuildFile;
+			};
 		B442EBE73E9E7FA2BB5A640C /* ResolverImportView.swift */ = {
 				fileRef = 5E1199CD92E2C18BA92BEC55;
 				isa = PBXBuildFile;
@@ -179,6 +191,10 @@
 			};
 		D1CB52FA2004BD599A594C65 /* QRScannerView.swift */ = {
 				fileRef = CBE8F8E64303BD6496408282;
+				isa = PBXBuildFile;
+			};
+		D39A7DDC0EAB850F1E4BF273 /* framework:resolv */ = {
+				fileRef = CC65C2C3C95D5DB40DFBC02C;
 				isa = PBXBuildFile;
 			};
 		DAA0F97246CEF8EB158344B3 /* SharedLog.swift */ = {
@@ -444,6 +460,12 @@
 				path = AboutView.swift;
 				sourceTree = "<group>";
 			};
+		869ED9CB12B8E623753B6A25 /* NetworkDNS.swift */ = {
+				isa = PBXFileReference;
+				lastKnownFileType = sourcecode.swift;
+				path = NetworkDNS.swift;
+				sourceTree = "<group>";
+			};
 		88468AA40989FD8663F9D465 /* SharedLog.swift */ = {
 				isa = PBXFileReference;
 				lastKnownFileType = sourcecode.swift;
@@ -510,6 +532,13 @@
 				path = QRScannerView.swift;
 				sourceTree = "<group>";
 			};
+		CC65C2C3C95D5DB40DFBC02C /* libresolv.tbd */ = {
+				isa = PBXFileReference;
+				lastKnownFileType = sourcecode.text-based-dylib-definition;
+				name = libresolv.tbd;
+				path = usr/lib/libresolv.tbd;
+				sourceTree = SDKROOT;
+			};
 		DCECBB2153FB3E9BA2F6973A /* LocalizationManager.swift */ = {
 				isa = PBXFileReference;
 				lastKnownFileType = sourcecode.swift;
@@ -530,6 +559,7 @@
 				files = (
 					18CCA6EA3EEB40CA92D336B0,
 					E9D543A3718A0FBB4CF2EECE,
+					D39A7DDC0EAB850F1E4BF273,
 				);
 				isa = PBXFrameworksBuildPhase;
 				runOnlyForDeploymentPostprocessing = 0;
@@ -539,6 +569,7 @@
 				files = (
 					69948A0876D5EAA576B385E6,
 					4FC3F7E48A20012D099D36C9,
+					3EEA225C5EFE3587D149C60B,
 				);
 				isa = PBXFrameworksBuildPhase;
 				runOnlyForDeploymentPostprocessing = 0;
@@ -596,6 +627,7 @@
 			};
 		602FB071BE4E66E598E5332A /* Shared */ = {
 				children = (
+					869ED9CB12B8E623753B6A25,
 					C7446F41D0BCC332329A5778,
 					88468AA40989FD8663F9D465,
 					C801AE3A57FE102EC9200593,
@@ -766,6 +798,7 @@
 				buildActionMask = 2147483647;
 				files = (
 					3315F9B86E91A94279CB47CD,
+					6926B041BC1B9F710905443B,
 					3607E902553E550F2D242250,
 					DAA0F97246CEF8EB158344B3,
 					2B5EE135F981637C14DC97C9,
@@ -808,6 +841,7 @@
 					5D19DEDD8EF285DCE5D1CC9D,
 					E42660E63022F0BA4BAC38E9,
 					6E11AB8C12B34B51C300AF4B,
+					B3921B10204E71B8EDD2646C,
 					95C59BF47E5D8B2E915333C6,
 					316428C80FBD6577F1AB4005,
 					C5F56240D6194632DD323759,
@@ -858,6 +892,10 @@
 					MARKETING_VERSION = 1.0.3;
 					PRODUCT_BUNDLE_IDENTIFIER = org.breakthebarriers.unbar;
 					PRODUCT_NAME = "$(TARGET_NAME)";
+					SWIFT_INCLUDE_PATHS = (
+						"$(inherited)",
+						"$(PROJECT_DIR)/Shared/CResolv",
+					);
 					SWIFT_VERSION = 5.0;
 					TARGETED_DEVICE_FAMILY = "1,2";
 				};
@@ -885,6 +923,10 @@
 					PRODUCT_BUNDLE_IDENTIFIER = org.breakthebarriers.unbar.UnbarTunnel;
 					PRODUCT_NAME = "$(TARGET_NAME)";
 					SKIP_INSTALL = YES;
+					SWIFT_INCLUDE_PATHS = (
+						"$(inherited)",
+						"$(PROJECT_DIR)/Shared/CResolv",
+					);
 					SWIFT_VERSION = 5.0;
 					TARGETED_DEVICE_FAMILY = "1,2";
 				};
@@ -911,6 +953,10 @@
 					MARKETING_VERSION = 1.0.3;
 					PRODUCT_BUNDLE_IDENTIFIER = org.breakthebarriers.unbar;
 					PRODUCT_NAME = "$(TARGET_NAME)";
+					SWIFT_INCLUDE_PATHS = (
+						"$(inherited)",
+						"$(PROJECT_DIR)/Shared/CResolv",
+					);
 					SWIFT_VERSION = 5.0;
 					TARGETED_DEVICE_FAMILY = "1,2";
 				};
@@ -960,6 +1006,10 @@
 					PRODUCT_BUNDLE_IDENTIFIER = org.breakthebarriers.unbar.UnbarTunnel;
 					PRODUCT_NAME = "$(TARGET_NAME)";
 					SKIP_INSTALL = YES;
+					SWIFT_INCLUDE_PATHS = (
+						"$(inherited)",
+						"$(PROJECT_DIR)/Shared/CResolv",
+					);
 					SWIFT_VERSION = 5.0;
 					TARGETED_DEVICE_FAMILY = "1,2";
 				};

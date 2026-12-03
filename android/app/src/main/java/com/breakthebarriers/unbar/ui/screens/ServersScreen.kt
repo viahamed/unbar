@@ -26,6 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.LocalContentColor
+import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -126,7 +130,11 @@ fun ServersScreen(
     onRefreshSubscription: (SubscriptionEntity) -> Unit,
     onDeleteSubscription: (SubscriptionEntity) -> Unit,
     onSetAutoUpdateSubscriptions: (Boolean) -> Unit,
-    onClearSubscriptionError: () -> Unit
+    onClearSubscriptionError: () -> Unit,
+    autoFailover: Boolean,
+    onSetAutoFailover: (Boolean) -> Unit,
+    autoSelectOnConnect: Boolean,
+    onSetAutoSelectOnConnect: (Boolean) -> Unit
 ) {
     var editingServer by remember { mutableStateOf<ServerEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -190,7 +198,7 @@ fun ServersScreen(
         ) {
             // Tutorial — two-level accordion at the top of the Servers
             // screen. Only the "Tutorial" header shows first; tapping it
-            // reveals the 5 Servers topics, and tapping a topic shows
+            // reveals the 6 Servers topics, and tapping a topic shows
             // its short paragraph.
             item(key = "tutorial") {
                 TutorialAccordion(
@@ -202,6 +210,7 @@ fun ServersScreen(
                                 TutorialTopic(R.string.tutorial_servers_import_title, R.string.tutorial_servers_import_body),
                                 TutorialTopic(R.string.tutorial_servers_subscription_title, R.string.tutorial_servers_subscription_body),
                                 TutorialTopic(R.string.tutorial_servers_latency_title, R.string.tutorial_servers_latency_body),
+                                TutorialTopic(R.string.tutorial_servers_failover_title, R.string.tutorial_servers_failover_body),
                                 TutorialTopic(R.string.tutorial_servers_edit_title, R.string.tutorial_servers_edit_body)
                             )
                         )
@@ -241,40 +250,47 @@ fun ServersScreen(
                 }
             }
 
+            // (1.0.5) Two toggle chips, side by side, in the app's own
+            // chip style (like VPN / SOCKS in Settings). "Fastest" picks
+            // the fastest server on every connect (and once right away
+            // when turned on); "Auto switch" is the automatic server
+            // switch. Their explanations live in the tutorial.
+            // Selected fill = theme primary (#1A5BAA light / #6E9FDB
+            // dark, like the 1.0.4 switches), white label; unselected
+            // and shape (8dp) are the 1.0.4 UnbarFilterChip defaults.
             item(key = "server_actions") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Auto-select (V1, button 2): solid blue pill,
-                    // white wand + white text. Same onClick, enabled
-                    // state and spinner state as before — the spinner
-                    // is white here, or it would vanish on the blue.
-                    Button(
-                        onClick = onAutoSelectFastest,
-                        enabled = servers.isNotEmpty() && !isAutoSelecting,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = UnbarBlue,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (isAutoSelecting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
+                    UnbarFilterChip(
+                        selected = autoSelectOnConnect,
+                        onClick = { onSetAutoSelectOnConnect(!autoSelectOnConnect) },
+                        label = {
+                            ChipLabel(
+                                selected = autoSelectOnConnect,
+                                busy = isAutoSelecting,
+                                icon = Icons.Rounded.AutoFixHigh,
+                                text = stringResource(R.string.auto_select_short)
                             )
-                        } else {
-                            Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.auto_select_fastest),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                        },
+                        modifier = Modifier.weight(1f),
+                        selectedColor = MaterialTheme.colorScheme.primary
+                    )
+                    UnbarFilterChip(
+                        selected = autoFailover,
+                        onClick = { onSetAutoFailover(!autoFailover) },
+                        label = {
+                            ChipLabel(
+                                selected = autoFailover,
+                                busy = false,
+                                icon = Icons.Rounded.SwapHoriz,
+                                text = stringResource(R.string.auto_failover_short)
+                            )
+                        },
+                        modifier = Modifier.weight(1f),
+                        selectedColor = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 
@@ -1235,5 +1251,31 @@ private fun ServerEditorForm(
                 Text(stringResource(R.string.save))
             }
         }
+    }
+}
+
+@Composable
+private fun ChipLabel(
+    selected: Boolean,
+    busy: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        when {
+            busy -> CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = LocalContentColor.current
+            )
+            selected -> Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+            else -> Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(text = text, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

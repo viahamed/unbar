@@ -66,6 +66,27 @@ type socksServer struct {
 	pipeDown atomic.Int64
 	lastUp   atomic.Int64
 	lastDown atomic.Int64
+
+	// (1.0.5) LAN sharing (hotspot): set only on the share server,
+	// see share.go. lan means the listener is reachable from other
+	// devices: every connection must pass allow, HTTP proxy requests
+	// are served on the same port, UDP ASSOCIATE binds the LAN
+	// address and answers only its own client, and the bridge-only
+	// FWD_UDP command is refused. maxSessions caps concurrent
+	// connections (0 = no cap) so shared devices can't starve the
+	// phone's own traffic of tunnel streams.
+	lan         bool
+	allow       func(local, remote net.Addr) bool
+	maxSessions int
+	// dialFn replaces tunnel.Dial in tests; nil in the app.
+	dialFn func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func (s *socksServer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if s.dialFn != nil {
+		return s.dialFn(ctx, network, addr)
+	}
+	return s.tunnel.Dial(ctx, network, addr)
 }
 
 func newSocksServer(port int, username, password string, t *Tunnel) (*socksServer, error) {
@@ -76,11 +97,20 @@ func newSocksServer(port int, username, password string, t *Tunnel) (*socksServe
 	if password != "" && username == "" {
 		return nil, errors.New("SOCKS password requires a username")
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	return newSocksServerOn("127.0.0.1", port, username, password, t, nil)
+}
+
+// newSocksServerOn is newSocksServer on any host; setup (nil for the
+// loopback proxy) configures the server before its accept loop starts.
+func newSocksServerOn(host string, port int, username, password string, t *Tunnel, setup func(*socksServer)) (*socksServer, error) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return nil, err
 	}
 	s := &socksServer{ln: ln, username: username, password: []byte(password), tunnel: t, closed: make(chan struct{}), acceptDone: make(chan struct{}), sessions: make(map[uint64]*socksSession)}
+	if setup != nil {
+		setup(s)
+	}
 	go s.accept()
 	return s, nil
 }
@@ -234,6 +264,16 @@ func (s *socksServer) accept() {
 			continue
 		default:
 		}
+		// (1.0.5) LAN share: refuse anything not from the hotspot/LAN
+		// side, and anything past the session cap.
+		if s.allow != nil && !s.allow(c.LocalAddr(), c.RemoteAddr()) {
+			_ = c.Close()
+			continue
+		}
+		if s.maxSessions > 0 && s.activeConns() >= s.maxSessions {
+			_ = c.Close()
+			continue
+		}
 		sess := &socksSession{id: s.nextID.Add(1), local: c}
 		socksLog(sess.id, "socks_accept", "")
 		s.connsMu.Lock()
@@ -269,6 +309,21 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 	}()
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+	if s.lan {
+		// (1.0.5) One port for both: a SOCKS5 greeting starts with
+		// 0x05, anything else is read as an HTTP proxy request.
+		pc := newPeekConn(c)
+		first, err := pc.r.Peek(1)
+		if err != nil {
+			reason = "handshake_error"
+			return
+		}
+		c = pc
+		if first[0] != 0x05 {
+			reason = s.handleHTTP(sess, pc)
+			return
+		}
+	}
 	if err := s.handshake(c); err != nil {
 		reason = "handshake_error"
 		return
@@ -281,6 +336,12 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 	}
 	socksLog(sess.id, "socks_request", fmt.Sprintf("cmd=%d", cmd))
 	_ = c.SetDeadline(time.Time{})
+	if s.lan && cmd == 0x05 {
+		// FWD_UDP is the in-app bridge's private command.
+		_ = writeReply(c, 0x07, nil) // command not supported
+		reason = "request_error"
+		return
+	}
 	if cmd == 0x03 {
 		// UDP ASSOCIATE: SOCKS-mode clients keep this TCP connection
 		// open for the lifetime of the association and send DNS
@@ -308,7 +369,7 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 	sess.setCancel(cancel)
 	dialStart := time.Now()
 	socksLog(sess.id, "soar_dial_start", "")
-	remote, err := s.tunnel.Dial(ctx, "tcp", addr)
+	remote, err := s.dial(ctx, "tcp", addr)
 	socksLog(sess.id, "soar_dial_return", fmt.Sprintf("elapsed_ms=%d err=%v", time.Since(dialStart).Milliseconds(), err))
 	if err != nil {
 		// DIAGNOSTIC (1.0.7): remember the failure (destination +
@@ -803,7 +864,19 @@ func (s *socksServer) readRequest(c net.Conn) (byte, string, error) {
 // relay runs until the client closes the TCP connection (or the server
 // stops and closes it), then the UDP socket is closed and this returns.
 func (s *socksServer) handleUDPAssociate(c net.Conn) {
-	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	bindIP := net.IPv4(127, 0, 0, 1)
+	var onlyFrom net.IP
+	if s.lan {
+		// (1.0.5) LAN share: the relay listens on the address the
+		// client reached us on, and answers only that client.
+		if la, ok := c.LocalAddr().(*net.TCPAddr); ok {
+			bindIP = la.IP
+		}
+		if ra, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+			onlyFrom = ra.IP
+		}
+	}
+	pc, err := net.ListenUDP("udp", &net.UDPAddr{IP: bindIP, Port: 0})
 	if err != nil {
 		_ = writeReply(c, 0x01, nil) // general failure
 		return
@@ -813,7 +886,7 @@ func (s *socksServer) handleUDPAssociate(c net.Conn) {
 		return
 	}
 	done := make(chan struct{})
-	go s.relayUDP(pc, done)
+	go s.relayUDP(pc, onlyFrom, done)
 	// Block until the client closes the TCP control connection (the
 	// RFC 1928 lifetime rule) or the server stops (close() closes
 	// this connection). Either way the association ends here.
@@ -828,13 +901,16 @@ func (s *socksServer) handleUDPAssociate(c net.Conn) {
 // lookup (up to 10s) must not stall the queries behind it. Responses
 // may arrive out of order, which DNS tolerates — the client matches
 // answers to queries by transaction ID.
-func (s *socksServer) relayUDP(pc *net.UDPConn, done chan struct{}) {
+func (s *socksServer) relayUDP(pc *net.UDPConn, onlyFrom net.IP, done chan struct{}) {
 	defer close(done)
 	buf := make([]byte, 65535)
 	for {
 		n, src, err := pc.ReadFromUDP(buf)
 		if err != nil {
 			return
+		}
+		if onlyFrom != nil && !src.IP.Equal(onlyFrom) {
+			continue // (1.0.5) LAN share: not this association's client
 		}
 		pkt := append([]byte(nil), buf[:n]...)
 		go s.handleUDPPacket(pc, src, pkt)

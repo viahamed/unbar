@@ -7,6 +7,9 @@ import android.os.BatteryManager
 import android.os.Build
 import com.breakthebarriers.unbar.ForegroundTracker
 import com.breakthebarriers.unbar.data.datastore.ResolverHealthStore
+import com.breakthebarriers.unbar.data.datastore.NetworkIdentity
+import com.breakthebarriers.unbar.data.datastore.NetworkSettingsStore
+import com.breakthebarriers.unbar.model.NetTestResult
 import com.breakthebarriers.unbar.data.datastore.RememberedResolver
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.data.datastore.normalizeResolvers
@@ -18,6 +21,7 @@ import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.DiscoveryMode
+import com.breakthebarriers.unbar.model.SystemVpnProtection
 import com.breakthebarriers.unbar.model.userResolvers
 import com.breakthebarriers.unbar.model.TunnelStats
 import com.breakthebarriers.unbar.model.TunnelStatus
@@ -76,6 +80,29 @@ CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 private val _snapshot = MutableStateFlow(TunnelUiSnapshot())
 val snapshot: StateFlow<TunnelUiSnapshot> = _snapshot.asStateFlow()
+
+// (1.0.5) Kill switch: true while the service holds all traffic in
+// a blackhole VPN interface and keeps retrying (the tunnel failed
+// and the user did not ask to disconnect). Home shows the orange
+// "Traffic blocked until reconnected" line. Cleared by a connect,
+// a disconnect or an error that ends the session.
+private val _killSwitchHolding = MutableStateFlow(false)
+val killSwitchHolding: StateFlow<Boolean> = _killSwitchHolding.asStateFlow()
+// Why the last attempt failed while held (null: none / offline pause),
+// shown small under the orange line so a bad config is still visible.
+private val _killSwitchReason = MutableStateFlow<String?>(null)
+val killSwitchReason: StateFlow<String?> = _killSwitchReason.asStateFlow()
+
+// (1.0.5) Android's Always-on VPN / lockdown state for this app, as
+// read by the running VpnService (API 29+). Null = unknown (service
+// not connected, or API < 29): Settings then shows no status at all
+// rather than a guess.
+private val _systemVpnProtection = MutableStateFlow<SystemVpnProtection?>(null)
+val systemVpnProtection: StateFlow<SystemVpnProtection?> = _systemVpnProtection.asStateFlow()
+
+fun setSystemVpnProtection(value: SystemVpnProtection?) {
+    _systemVpnProtection.value = value
+}
 
 private var statsJob: Job? = null
 private var lastRecordedUp = 0L
@@ -172,6 +199,9 @@ init {
     // entries (>7 days) are filtered out by load() and fall
     // back to a full scan on connect.
     scope.launch {
+        // (1.0.5, privacy): rename/drop pre-1.0.5 network pool keys
+        // before anything reads them (runs once).
+        runCatching { healthStore.migrateLegacyNetworkKeys() }
         rememberedAddrs = runCatching { healthStore.load() }.getOrDefault(emptyList()).map { it.addr }
         // (1.0.53): app start is a re-scan trigger (likely
         // disconnected): a thin/stale pool refreshes silently.
@@ -232,6 +262,8 @@ fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
 
 fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String) {
     val nowMs = System.currentTimeMillis()
+    _killSwitchHolding.value = false
+    _killSwitchReason.value = null
     _snapshot.update {
         it.copy(
             status = TunnelStatus.CONNECTED,
@@ -248,6 +280,8 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
         )
     }
     startStatsLoop(server.id, resolvedIp, server.zone)
+    // (1.0.5, privacy): the app's own fetches use the tunnel now.
+    TunnelHttp.route = bridge
     // (1.0.15, C8): open a history session only if none is open
     // (a reconnect reuses the existing row); reset the byte
     // accumulators for a genuinely new session.
@@ -279,11 +313,16 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
 }
 
 fun markDisconnecting() {
+    TunnelHttp.route = null
     _snapshot.update { it.copy(status = TunnelStatus.DISCONNECTING) }
     UnbarWidgetUpdater.update(context)
 }
 
 fun markDisconnected() {
+    TunnelHttp.route = null
+    _killSwitchHolding.value = false
+    _killSwitchReason.value = null
+    _systemVpnProtection.value = null
     statsJob?.cancel()
     statsJob = null
     flushPendingUsage()
@@ -304,6 +343,10 @@ fun markDisconnected() {
 }
 
 fun markError(message: String) {
+    TunnelHttp.route = null
+    _killSwitchHolding.value = false
+    _killSwitchReason.value = null
+    _systemVpnProtection.value = null
     statsJob?.cancel()
     statsJob = null
     flushPendingUsage()
@@ -323,6 +366,37 @@ fun markError(message: String) {
     }
     // (1.0.15, C1/C7): refresh the tile and widget (tile
     // guard at the call site — TileService is API 24+).
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        UnbarTileService.requestUpdate(context)
+    }
+    UnbarWidgetUpdater.update(context)
+}
+
+// (1.0.5) Kill switch hold: the tunnel failed but the service keeps a
+// blackhole VPN interface up and retries. Like markError for the
+// session (stats stop, usage flushed, the history row closes; the
+// next markConnected opens a new one), but the status stays
+// CONNECTING — so the Home footer, the tile and the widget all offer
+// Disconnect — and no error text is shown.
+fun markKillSwitchHolding(reason: String?) {
+    TunnelHttp.route = null
+    statsJob?.cancel()
+    statsJob = null
+    flushPendingUsage()
+    val last = _snapshot.value
+    if (last.connectedSinceMs != null) {
+        finishCurrentSession(last.connectedSinceMs)
+    }
+    _snapshot.update {
+        it.copy(
+            status = TunnelStatus.CONNECTING,
+            errorMessage = null,
+            stats = TunnelStats(),
+            connectedSinceMs = null
+        )
+    }
+    _killSwitchHolding.value = true
+    _killSwitchReason.value = reason?.takeIf { it.isNotBlank() }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         UnbarTileService.requestUpdate(context)
     }
@@ -1138,6 +1212,102 @@ private suspend fun recordUsageDelta(deltaUp: Long, deltaDown: Long) {
         )
     }
     dao.upsertUsage(updated)
+}
+
+// ---- (1.0.5) Network test + per-network memory of working settings ----
+
+val networkSettings = NetworkSettingsStore(context.applicationContext)
+
+private val _networkTest = MutableStateFlow<NetTestResult?>(null)
+val networkTest: StateFlow<NetTestResult?> = _networkTest.asStateFlow()
+private var networkTestJob: Job? = null
+
+/** The network the test runs on (keyed hash, never a name), or null. */
+fun currentNetworkKeyForTest(): String? =
+    ResolverHealthStore.currentNetworkKey.value
+        ?: runCatching { NetworkIdentity.currentKey(context) }.getOrNull()
+
+/**
+ * Starts a network test: the network's own DNS servers first, then the
+ * remembered pool for this network and the user's custom resolvers.
+ * Read-only: it never changes the tunnel, the pool or any setting.
+ * Returns false when nothing could be started (no resolvers, a scan or
+ * another test running).
+ */
+fun startNetworkTest(): Boolean {
+    if (networkTestJob?.isActive == true || _testScanRunning.value) return false
+    val system = systemDnsServers()
+    networkTestJob = scope.launch {
+        val settings = settingsRepo.current()
+        runCatching {
+            val activeId = settings.activeServerId
+            val active = if (activeId != null) dao.getServerById(activeId) else null
+            if (active != null) {
+                bridge.setVetCredentials(active.zone, active.publicKeyB64, settings.discoveryCountry, settings.tcpMode)
+            }
+        }
+        val pool = runCatching { healthStore.load() }.getOrDefault(emptyList()).map { it.addr }
+        val custom = normalizeResolvers(settings.userResolvers().joinToString(","))
+            .filter { !it.contains('/') }
+        val others = (pool.take(8) + custom).distinct()
+        val started = bridge.startNetworkTest(system.joinToString(","), others.joinToString(","))
+        if (!started) {
+            logStore.warn("TunnelManager", "Network test did not start (no resolvers, or a scan is running)")
+            _networkTest.value = bridge.networkTestResult()
+            return@launch
+        }
+        logStore.info("TunnelManager", "Network test started: ${system.size} network DNS + ${others.size} other")
+        val startedAt = System.currentTimeMillis()
+        while (isActive && System.currentTimeMillis() - startedAt < 180_000L) {
+            val r = bridge.networkTestResult()
+            _networkTest.value = r
+            if (r != null && !r.running && r.stage > 0) break
+            delay(700L)
+        }
+        _networkTest.value?.let {
+            logStore.info("TunnelManager", "Network test: ${it.summary.verdict} (verified ${it.summary.verified}/${it.summary.tested})")
+        }
+    }
+    return true
+}
+
+fun stopNetworkTest() {
+    bridge.stopNetworkTest()
+}
+
+/** The underlying (non-VPN) network's DNS servers, as "ip:53". */
+private fun systemDnsServers(): List<String> = runCatching {
+    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return emptyList()
+    val networks = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        listOfNotNull(cm.activeNetwork) + cm.allNetworks.toList()
+    } else {
+        cm.allNetworks.toList()
+    }
+    val underlying = networks.distinct().firstOrNull { n ->
+        val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
+        !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } ?: return emptyList()
+    cm.getLinkProperties(underlying)?.dnsServers.orEmpty().mapNotNull { addr ->
+        val host = addr.hostAddress?.substringBefore('%') ?: return@mapNotNull null
+        if (host.contains(':')) "[$host]:53" else "$host:53"
+    }.take(4)
+}.getOrDefault(emptyList())
+
+/**
+ * The user accepted the test's suggestion for this network: remember it
+ * for this network only. Global Settings are not touched; the saved
+ * values take effect on the next connect on this network.
+ */
+fun rememberForThisNetwork(tcpOn: Boolean, maxAnswer: Int): Boolean {
+    val key = currentNetworkKeyForTest() ?: return false
+    networkSettings.put(key, tcpOn, maxAnswer)
+    logStore.info("TunnelManager", "Saved settings for this network: TCP ${if (tcpOn) "on" else "auto"}, answer ${if (maxAnswer == 0) "auto" else maxAnswer}")
+    return true
+}
+
+fun forgetForThisNetwork() {
+    currentNetworkKeyForTest()?.let { networkSettings.remove(it) }
 }
 
 }

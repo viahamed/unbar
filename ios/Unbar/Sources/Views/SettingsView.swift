@@ -64,6 +64,7 @@ public var body: some View {
             proxySection
             bandwidthSection
             routingSection
+            protectionSection
             systemSection
             supportSection
             Section(footer: Color.clear.frame(height: 56)) {
@@ -104,8 +105,8 @@ public var body: some View {
 
 // MARK: - Sections
 
-// Settings Tutorial (1.0.30, top of the Settings screen): the 12
-// settings topics, grouped under 5 group headings. Text via loc.tr.
+// Settings Tutorial (1.0.30, top of the Settings screen): the 15
+// settings topics, grouped under 6 group headings. Text via loc.tr.
 private var tutorialSection: some View {
     Section {
         TutorialAccordion(sections: settingsTutorialSections)
@@ -123,6 +124,16 @@ private var settingsTutorialSections: [TutorialSection] {
                           bodyKey: "tutorial.settings.mtu.body"),
             TutorialTopic(titleKey: "tutorial.settings.answer_size.title",
                           bodyKey: "tutorial.settings.answer_size.body"),
+            TutorialTopic(titleKey: "tutorial.settings.nettest.title",
+                          bodyKey: "tutorial.settings.nettest.body"),
+        ]),
+        // (1.0.5, H5) Always-on + Kill switch, as two topics, second
+        // group like Android's tutorial (same topic order on both).
+        TutorialSection(groupTitleKey: "tutorial.settings.group_protection", topics: [
+            TutorialTopic(titleKey: "tutorial.settings.always_on.title",
+                          bodyKey: "tutorial.settings.always_on.body"),
+            TutorialTopic(titleKey: "tutorial.settings.kill_switch.title",
+                          bodyKey: "tutorial.settings.kill_switch.body"),
         ]),
         TutorialSection(groupTitleKey: "tutorial.settings.group_resolvers", topics: [
             TutorialTopic(titleKey: "tutorial.settings.resolvers.title",
@@ -183,22 +194,44 @@ private var connectionSection: some View {
                 answerSizeChip(0)
                 // (1.0.3): Soar class boundaries; 768/1024 were
                 // floored to 752/992 anyway and 1232 equals Auto.
-                ForEach(AppSettings.manualMaxAnswerOptions, id: \.self) { value in
+                // (1.0.5) A size the network test saved that is not one
+                // of the chips (any class 512+48k, e.g. 1136) gets its
+                // own selected chip, so the choice stays visible.
+                ForEach(answerSizeOptions, id: \.self) { value in
                     answerSizeChip(value)
                 }
             }
+            // (1.0.5) Live size under Auto: what Soar has proven so far.
+            if settings.maxAnswer == 0 {
+                LiveAnswerSizeNote().environmentObject(loc)
+            }
             NoteText(loc.tr("settings.dns_answer_size_explanation"))
-            // (1.0.3): not live — Soar fixes each path's answer
-            // class when the path is created.
-            NoteText(loc.tr("settings.dns_answer_size_next_connect"))
+            // (1.0.5): covered by the section footer (settings.connection_footer).
+        }
+        // (1.0.5) What gets through on this network (read-only test).
+        NavigationLink(destination: NetworkTestView()
+                        .environmentObject(loc)
+                        .environmentObject(vpn)) {
+            Text(loc.tr("nettest.title"))
         }
     }
+}
+
+private var answerSizeOptions: [Int] {
+    let base = AppSettings.manualMaxAnswerOptions
+    let v = settings.maxAnswer
+    return (v != 0 && !base.contains(v)) ? (base + [v]).sorted() : base
+}
+
+// (1.0.5) A number in the app language's digits (Persian digits in fa).
+private func localizedNumber(_ value: Int) -> String {
+    String(format: "%d", locale: Locale(identifier: loc.effectiveCode), value)
 }
 
 private func mtuChip(_ value: Int) -> some View {
     let selected = settings.mtu == value
     return Button(action: { settings.mtu = value }) {
-        Text(value == 0 ? loc.tr("settings.mtu_auto") : "\(value)")
+        Text(value == 0 ? loc.tr("settings.mtu_auto") : localizedNumber(value))
             .font(.system(size: 15, weight: selected ? .semibold : .regular))
             .lineLimit(1)
             .padding(.horizontal, 16)
@@ -222,7 +255,7 @@ private func mtuChip(_ value: Int) -> some View {
 // Save button), applies on next connect (logged as such).
 private func answerSizeChip(_ value: Int) -> some View {
     let selected = settings.maxAnswer == value
-    let label = value == 0 ? loc.tr("settings.dns_answer_size_auto") : "\(value)"
+    let label = value == 0 ? loc.tr("settings.dns_answer_size_auto") : localizedNumber(value)
     return Button(action: {
         settings.maxAnswer = value
         SharedLog.append("DNS answer size set to \(value == 0 ? "Auto" : "\(value)"); applies on next connect")
@@ -726,7 +759,10 @@ private var bandwidthSection: some View {
 private var routingSection: some View {
     Section(header: Text(loc.tr("settings.routing")),
             footer: Text(loc.tr("settings.routing_footer"))) {
+        // Brand blue, never the stock green iOS switch.
         Toggle(loc.tr("settings.geo_bypass"), isOn: $settings.geoBypass)
+            .toggleStyle(SwitchToggleStyle(tint: Color("BrandBlue")))
+        GeoFilesRow()
         TextField(loc.tr("settings.bypass_placeholder"),
                   text: $settings.bypassDomains)
             .autocapitalization(.none)
@@ -734,11 +770,25 @@ private var routingSection: some View {
     }
 }
 
+// (1.0.5, H5) Protection: Always-on (on-demand VPN, key kept) and
+// the Kill switch, each with a one-line explanation under it.
+private var protectionSection: some View {
+    Section(header: Text(loc.tr("settings.protection")),
+            footer: Text(loc.tr("settings.protection_footer"))) {
+        // Same rows as TCP Mode (1.0.4): the app's blue TCPModeSwitchRow
+        // (never the stock green/grey Toggle) with its NoteText under it.
+        TCPModeSwitchRow(label: loc.tr("settings.on_demand"),
+                         isOn: $settings.onDemandEnabled)
+        NoteText(loc.tr("settings.on_demand_hint"))
+        TCPModeSwitchRow(label: loc.tr("settings.kill_switch"),
+                         isOn: $settings.killSwitch)
+        NoteText(loc.tr("settings.kill_switch_hint"))
+    }
+}
+
 private var systemSection: some View {
     Section(header: Text(loc.tr("settings.system")),
             footer: Text(loc.tr("settings.system_footer"))) {
-        Toggle(loc.tr("settings.on_demand"), isOn: $settings.onDemandEnabled)
-        Toggle(loc.tr("settings.auto_select"), isOn: $settings.autoSelectFastest)
         Picker(loc.tr("settings.appearance"), selection: $settings.appearance) {
             Text(loc.tr("settings.appearance_system")).tag(AppearanceChoice.system)
             Text(loc.tr("settings.appearance_light")).tag(AppearanceChoice.light)
@@ -888,13 +938,52 @@ private func save() {
     }
     KeychainHelper.shared.setSocksPassword(socksPassword)
     settings.save()
-    // Writes the on-demand choice into the saved VPN configuration
-    // without reconnecting; other changes apply on next connect.
+    // Writes the Always-on (on-demand) and Kill switch choices into
+    // the saved VPN configuration without reconnecting; other changes
+    // apply on next connect.
     vpn.applySettings()
 }
 
 }
 
+
+// MARK: - Live answer size (1.0.5)
+
+/// The answer size Auto is using right now: the largest answer limit
+/// Soar has proven on a healthy path (verified, not suspended). Soar
+/// sizes each path on its own, starting at 512 and trying larger
+/// classes up to 1232, so this can rise while connected. Read from
+/// the shared stats snapshot every 3 s; hidden when not connected.
+struct LiveAnswerSizeNote: View {
+    @EnvironmentObject private var loc: LocalizationManager
+    @State private var limit = 0
+    private let timer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Group {
+            if limit > 0 {
+                Text(loc.tr("settings.dns_answer_size_live", limit))
+                    .font(.footnote)
+                    .foregroundColor(Color("BrandBlue"))
+            }
+        }
+        .onAppear(perform: reload)
+        .onReceive(timer) { _ in reload() }
+    }
+
+    private func reload() {
+        guard let data = AppGroup.defaults?.data(forKey: SharedKey.stats),
+              let snapshot = StatsSnapshot.decode(data),
+              snapshot.state != "stopped" else {
+            limit = 0
+            return
+        }
+        limit = snapshot.pathStats
+            .filter { $0.verified && !$0.suspended && $0.answerLimit > 0 }
+            .map { $0.answerLimit }
+            .max() ?? 0
+    }
+}
 
 // MARK: - Path diagnostics (1.0.3)
 
@@ -1026,5 +1115,281 @@ struct PathDiagnosticsView: View {
         }
         UIPasteboard.general.string = lines.joined(separator: "\n")
         copied = true
+    }
+}
+
+// (1.0.5) Downloaded Iran geo lists: state and the Update button. The
+// lists are not bundled; they download once after the first connect,
+// then only from this button. Polls every second while an update runs,
+// every 5 s otherwise.
+private struct GeoFilesRow: View {
+    @EnvironmentObject private var vpn: VPNManager
+    @EnvironmentObject private var loc: LocalizationManager
+    @State private var info: GeoFilesInfo?
+    @State private var ticks = 0
+    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(statusLines, id: \.self) { line in
+                NoteText(line)
+            }
+            if let info = info, !info.updating, !info.error.isEmpty {
+                Text(loc.tr("settings.geo_files_failed", loc.tr(geoErrorKey(info.errorCode))))
+                    .font(.footnote)
+                    .foregroundColor(Color("BrandOrange"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(loc.tr("settings.geo_files_update")) {
+                vpn.updateGeoFiles { info = $0 ?? info }
+            }
+            .disabled(info?.updating == true)
+        }
+        .onAppear { vpn.geoFilesInfo(reload: true) { info = $0 } }
+        .onReceive(timer) { _ in
+            ticks += 1
+            if info?.updating == true || ticks % 5 == 0 {
+                vpn.geoFilesInfo { info = $0 ?? info }
+            }
+        }
+    }
+
+    // Version and date of the lists on their own lines, matching Android.
+    private var statusLines: [String] {
+        guard let info = info else { return [] }
+        if info.updating { return [loc.tr("settings.geo_files_updating")] }
+        if info.loaded {
+            let date = info.updatedAt.map {
+                DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .none)
+            } ?? "-"
+            return [loc.tr("settings.geo_files_version", info.version.isEmpty ? "-" : info.version),
+                    loc.tr("settings.geo_files_updated", date)]
+        }
+        return [loc.tr("settings.geo_files_none")]
+    }
+
+    // Short localized reason from the core's error code; the raw text
+    // is only in the log.
+    private func geoErrorKey(_ code: String) -> String {
+        switch code {
+        case "timeout": return "settings.geo_error.timeout"
+        case "no_network": return "settings.geo_error.no_network"
+        case "blocked": return "settings.geo_error.blocked"
+        case "bad_file": return "settings.geo_error.bad_file"
+        case "storage": return "settings.geo_error.storage"
+        default: return "settings.geo_error.unknown"
+        }
+    }
+
+}
+
+// MARK: - Network test (1.0.5)
+
+/// What gets through on the network the phone is on: plain DNS, DNS
+/// reaching the server, a real tunnel handshake. Read-only until the
+/// user taps "Use for this network", which saves TCP mode and answer
+/// size for this network only (NetworkSettingsStore). While connected
+/// the test runs in the extension (outside its own tunnel); while
+/// disconnected, in the app.
+struct NetworkTestView: View {
+    @EnvironmentObject private var loc: LocalizationManager
+    @EnvironmentObject private var vpn: VPNManager
+    @ObservedObject private var model = NetworkTestModel.shared
+    @State private var notStarted = false
+    @State private var noNetwork = false
+    @State private var copied = false
+    @State private var saved: NetworkSettingsStore.Entry?
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                card {
+                    Text(loc.tr("nettest.intro"))
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 12) {
+                        if model.running {
+                            Button(loc.tr("nettest.stop")) { model.stop(vpn: vpn) }
+                                .foregroundColor(Color("BrandBlue"))
+                            ProgressView()
+                        } else {
+                            Button(loc.tr("nettest.start")) {
+                                model.start(vpn: vpn) { ok in notStarted = !ok }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(Color("BrandBlue"))
+                        }
+                        Spacer()
+                    }
+                    if model.running {
+                        Text(loc.tr(stageKey))
+                            .font(.footnote)
+                            .foregroundColor(Color("BrandBlue"))
+                    }
+                    if notStarted && !model.running {
+                        Text(loc.tr("nettest.not_started"))
+                            .font(.footnote)
+                            .foregroundColor(Color("BrandOrange"))
+                    }
+                }
+                if let r = model.result, !r.running, r.stage > 0 {
+                    verdictCard(r)
+                }
+                if let e = saved {
+                    card {
+                        Text(loc.tr("nettest.saved", tcpLabel(e.tcpOn), sizeLabel(e.maxAnswer)))
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(loc.tr("nettest.forget")) {
+                            let key = ResolverHealthStore.shared.currentNetworkKey()
+                            NetworkSettingsStore.shared.remove(networkKey: key)
+                            NetworkDnsStore.shared.remove(networkKey: key)
+                            saved = nil
+                        }
+                        .foregroundColor(Color("BrandBlue"))
+                    }
+                }
+                if model.networkDnsSkipped && (model.running || model.result != nil) {
+                    // Connected with no network DNS remembered for this
+                    // network: say so where its row would be.
+                    Text(loc.tr("nettest.network_dns_skipped"))
+                        .font(.footnote)
+                        .foregroundColor(Color("BrandOrange"))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(Color("Surface"))
+                        .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
+                }
+                if let rows = model.result?.rows, !rows.isEmpty {
+                    ForEach(rows, id: \.resolver) { row in
+                        rowView(row, noServer: model.result?.noServer ?? false)
+                    }
+                }
+            }
+            .padding()
+        }
+        .background(Color("AppBackground"))
+        .navigationBarTitle(loc.tr("nettest.title"), displayMode: .inline)
+        .onAppear { saved = NetworkSettingsStore.shared.get(networkKey: ResolverHealthStore.shared.currentNetworkKey()) }
+    }
+
+    private var stageKey: String {
+        switch model.result?.stage ?? 1 {
+        case 1: return "nettest.stage1"
+        case 2: return "nettest.stage2"
+        default: return "nettest.stage3"
+        }
+    }
+
+    private func tcpLabel(_ on: Bool) -> String { loc.tr(on ? "nettest.tcp_on" : "nettest.tcp_auto") }
+    private func sizeLabel(_ v: Int) -> String {
+        v == 0 ? loc.tr("nettest.size_auto") : String(format: "%d", locale: Locale(identifier: loc.effectiveCode), v)
+    }
+
+    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(UnbarRadius.cardPadding)
+            .background(Color("Surface"))
+            .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
+    }
+
+    private func verdictCard(_ r: NetTestResultModel) -> some View {
+        let s = r.summary
+        let good = s.verdict == "ok" || s.verdict == "tcp_only"
+        let verdictKey: String
+        switch s.verdict {
+        case "ok": verdictKey = "nettest.verdict.ok"
+        case "tcp_only": verdictKey = "nettest.verdict.tcp_only"
+        case "zone_blocked": verdictKey = "nettest.verdict.zone_blocked"
+        case "dns_blocked": verdictKey = "nettest.verdict.dns_blocked"
+        default: verdictKey = "nettest.verdict.no_server"
+        }
+        // The app's TCP switch offers auto/on; "only" is shown and saved as on.
+        let tcpOn = s.recTcpMode == "on" || s.recTcpMode == "only"
+        return card {
+            Text(loc.tr(verdictKey))
+                .font(.subheadline.weight(.bold))
+                .foregroundColor(Color(good ? "BrandBlue" : "BrandOrange"))
+            NoteText(loc.tr("nettest.counts", s.tested, s.plainWorks, s.zoneReach, s.verified))
+            if s.onlyAaaa { NoteText(loc.tr("nettest.only_aaaa")) }
+            if r.canceled {
+                Text(loc.tr("nettest.canceled")).font(.footnote).foregroundColor(Color("BrandOrange"))
+            }
+            if s.hasRec {
+                Text(loc.tr("nettest.suggest", tcpLabel(tcpOn), sizeLabel(s.recMaxAnswer)))
+                    .font(.subheadline)
+                if saved?.tcpOn != tcpOn || saved?.maxAnswer != s.recMaxAnswer {
+                    Button(loc.tr("nettest.use")) {
+                        if let key = ResolverHealthStore.shared.currentNetworkKey() {
+                            NetworkSettingsStore.shared.put(networkKey: key, tcpOn: tcpOn, maxAnswer: s.recMaxAnswer)
+                            saved = NetworkSettingsStore.shared.get(networkKey: key)
+                            noNetwork = false
+                        } else {
+                            noNetwork = true
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundColor(Color("BrandBlue"))
+                }
+                if noNetwork {
+                    Text(loc.tr("nettest.no_network")).font(.footnote).foregroundColor(Color("BrandOrange"))
+                }
+            }
+            Button(copied ? loc.tr("common.copied") : loc.tr("nettest.copy_report")) {
+                UIPasteboard.general.string = r.report
+                copied = true
+            }
+            .foregroundColor(Color("BrandBlue"))
+            NoteText(loc.tr("nettest.report_note"))
+        }
+    }
+
+    // One resolver: the address (always LTR), then plain DNS, reach to
+    // the server and the tunnel, in the app's language and direction.
+    private func rowView(_ row: NetTestRowModel, noServer: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text(verbatim: row.resolver)
+                    .font(.system(.subheadline, design: .monospaced))
+                    .environment(\.layoutDirection, .leftToRight)
+                if row.system {
+                    Text(loc.tr("nettest.network_dns"))
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                }
+            }
+            Text(loc.tr("nettest.row_plain", st(row.plainUdp), st(row.plainTcp)))
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            if !noServer {
+                Text(loc.tr("nettest.row_server", st(row.zoneUdp), st(row.zoneTcp))
+                     + (row.zoneAaaa.isEmpty ? "" : loc.tr("nettest.row_aaaa", st(row.zoneAaaa))))
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                Text(row.verified
+                     ? loc.tr("nettest.row_tunnel", row.transport.uppercased(), row.recordType, row.answerLimit, row.tunnelRttMs)
+                     : loc.tr("nettest.row_tunnel_none"))
+                    .font(.footnote)
+                    .foregroundColor(Color(row.verified ? "BrandBlue" : "BrandOrange"))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color("Surface"))
+        .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
+    }
+
+    // The core's per-query result codes, in the user's language.
+    private func st(_ code: String) -> String {
+        switch code {
+        case "ok": return loc.tr("nettest.st_ok")
+        case "timeout": return loc.tr("nettest.st_timeout")
+        case "refused": return loc.tr("nettest.st_refused")
+        case "servfail": return loc.tr("nettest.st_servfail")
+        case "": return loc.tr("nettest.st_none")
+        default: return loc.tr("nettest.st_error")
+        }
     }
 }

@@ -196,6 +196,21 @@ type Client struct {
 	// ack hook runs under the session lock, outside Client.mu.
 	// (1.0.51)
 	upBytes atomic.Uint64
+
+	// Server liveness for the app's server failover (unbar 1.0.5), guarded by Client.mu.
+	// lastServerAuth is the last answer the server authenticated (data, poll or hello) on any
+	// session; unlike clientSession.lastAuth it survives a re-handshake. errAns/lastErrAns count
+	// unauthenticated error answers (SERVFAIL, REFUSED, unsigned NXDOMAIN, TC): a resolver that
+	// returns them is reachable, so a run of them with no authenticated answer points at the
+	// server (or its zone), not at the resolvers. started is when the client was created.
+	lastServerAuth time.Time
+	// askingSince is when the first query (hello, data or poll, on any session or path) went
+	// out since the last authenticated answer; zero while nothing has been asked since. The
+	// server is "silent" for now-askingSince: a client that asks nothing is idle, not cut off.
+	askingSince time.Time
+	lastErrAns  time.Time
+	errAns      int
+	started     time.Time
 }
 
 type path struct {
@@ -204,10 +219,13 @@ type path struct {
 	sibling   bool     // a TCP path was added for this UDP path
 	candidate bool     // added by discovery; pruned if it never answers
 	created   time.Time
-	qtype     uint16 // record type carrying answers: TXT, or AAAA where TXT is refused
-	srtt      time.Duration
-	rttvar    time.Duration
-	hasRTT    bool
+	// doomed: when a candidate with no RTT estimate first looked failed; it is pruned only
+	// lateGrace later, so a late answer can still teach it its round trip (upstream v0.2.6, #20).
+	doomed time.Time
+	qtype  uint16 // record type carrying answers: TXT, or AAAA where TXT is refused
+	srtt   time.Duration
+	rttvar time.Duration
+	hasRTT bool
 	// lateSrtt/lateRttvar track the same EWMA over answers that arrived
 	// after their query had already expired. On paths where most answers
 	// are late, srtt only ever sees the fast tail (onLateSuccess must not
@@ -421,7 +439,7 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{cfg: cfg, z: z, pc: pc, pending: make(map[uint16]*pendingQuery),
-		wakeCh: make(chan struct{}, 1), done: make(chan struct{})}
+		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), started: time.Now()}
 	for _, r := range cfg.Resolvers {
 		if err := c.addPathLocked(r); err != nil {
 			cfg.Logger.Warn("bad resolver", "resolver", r, "err", err)
@@ -657,6 +675,12 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 		if p.suspended.After(now) && p.suspended.Before(next) {
 			next = p.suspended
 		}
+		// A candidate waiting out its late grace is pruned when it ends (upstream v0.2.6).
+		if !p.doomed.IsZero() && !p.verified && !p.hasRTT && p.outN >= 3 {
+			if t := p.doomed.Add(lateGrace); t.Before(next) {
+				next = t
+			}
+		}
 	}
 	// 1.0.44: wake for the next idle poll, or the slow poll would wait out the
 	// one-second default below and poll slower than its gap.
@@ -696,8 +720,13 @@ func (p *path) rto() time.Duration {
 		return time.Second
 	}
 	srtt, rttvar := p.effRTT()
-	return min(max(srtt+max(4*rttvar, 50*time.Millisecond), 200*time.Millisecond), 3*time.Second)
+	return min(max(srtt+max(4*rttvar, 50*time.Millisecond), 200*time.Millisecond), maxRTO)
 }
+
+// maxRTO caps rto (upstream Soar v0.2.6, #18: was 3 s). Recursive resolvers retry upstream on
+// their own timers, so a slow path can take several seconds; a late answer arrives up to
+// lateGrace past the first 1 s timeout, so up to about 4 s, and the cap leaves room above that.
+const maxRTO = 6 * time.Second
 
 // lossRate is the share of queries lost over the last lossWindow (10 s). The old
 // 20-slot ring read 1.0 after a single loss burst on a path with thousands of
@@ -780,7 +809,14 @@ func (p *path) onSuccess(now time.Time, rtt time.Duration, maxWin int) {
 // a live path must not sit parked at the 2.0 floor until its backoff elapses while
 // its answers do arrive. A path that is not suspended gets no window change — the
 // answer is late, so it must not grow cwnd.
-func (p *path) onLateSuccess(now time.Time, q *pendingQuery) {
+func (p *path) onLateSuccess(now time.Time, q *pendingQuery, held time.Duration) {
+	// Upstream Soar v0.2.6 (#18): a late poll's round trip, less the server's hold, is a
+	// sample too, but only while p's rto looks too short: no estimate yet, or a run of two or
+	// more expiries, and nothing on p answered in time since this poll was sent. Decided
+	// before this answer updates consec and lastSuccess. A path answering on time is left
+	// alone, since a late answer there may be a resolver's own retry.
+	samplePoll := q != nil && q.poll && (!p.hasRTT && !p.hasLateRTT || p.consec >= 2) &&
+		p.lastSuccess.Before(q.sent)
 	if q != nil && q.lossRecorded && q.lossIdx >= 0 && q.lossIdx < outcomeWindow &&
 		q.lossEpoch == p.outEpoch && p.outSeq-q.lossSeq <= outcomeWindow {
 		// Only the lost flag flips: the outcome keeps its original time, so it
@@ -800,11 +836,15 @@ func (p *path) onLateSuccess(now time.Time, q *pendingQuery) {
 	// its own queries. Same EWMA smoothing as onSuccess. This must not
 	// move srtt itself: the query was already counted lost, and the
 	// pick-path score reads srtt.
-	if q != nil && !q.poll {
+	if q != nil && (!q.poll || samplePoll) {
 		// A late answer can only arrive within deadline+lateGrace of
 		// sending; anything older is a caller that never set sent, and
 		// must not poison the estimator.
-		if age := now.Sub(q.sent); age > 0 && age <= 10*time.Second {
+		age := now.Sub(q.sent)
+		if q.poll {
+			age -= held
+		}
+		if age > 0 && age <= 10*time.Second {
 			if !p.hasLateRTT {
 				p.lateSrtt, p.lateRttvar, p.hasLateRTT = age, age/2, true
 			} else {
@@ -1486,6 +1526,9 @@ func (c *Client) sendLocked(p *path, q *pendingQuery, payload []byte, now time.T
 		return
 	}
 	q.question = msg[hdrLen : end+4]
+	if c.askingSince.IsZero() {
+		c.askingSince = now
+	}
 	q.sent, q.deadline = now, now.Add(timeout)
 	q.seq = p.nextSeq
 
@@ -1540,6 +1583,10 @@ func (c *Client) onAnswer(msg []byte) {
 	p := q.p
 	late := q.expired
 	if a.tc || a.rcode != rcodeOK || !a.hasTXT {
+		// Any answer that is not an authenticated one still proves the resolver answers.
+		// Counted before the forged/late filters below: for liveness only, it changes nothing.
+		c.errAns++
+		c.lastErrAns = now
 		if a.rcode == rcodeNXDomain {
 			// Only a reply the server signed over this question ends the session; an unsigned
 			// NXDOMAIN may be injected, so it's ignored like a forged NOERROR.
@@ -1586,6 +1633,7 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	delete(c.pending, a.txn)
 	cs.lastAuth, cs.unanswered = now, time.Time{}
+	c.lastServerAuth, c.askingSince = now, time.Time{}
 	// The liveness clock runs from the first query since the last authenticated answer. With
 	// other queries still out it restarts now rather than stopping: if every path then goes
 	// dead, nothing new is sent to restart it, and the session must still be presumed lost.
@@ -1639,7 +1687,7 @@ func (c *Client) onAnswer(msg []byte) {
 		// The answer authenticated and its bytes were delivered, so for liveness the
 		// path did answer — but the query was already counted lost, and failLocked
 		// already gave its inflight slot back, so this updates liveness only.
-		p.onLateSuccess(now, q)
+		p.onLateSuccess(now, q, held)
 		return
 	}
 	p.inflight--
@@ -1666,13 +1714,14 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, now time.Time) {
 		return // forged
 	}
 	delete(c.pending, q.txn)
+	c.lastServerAuth, c.askingSince = now, time.Time{}
 	if !q.expired {
 		p.inflight--
 		p.onSuccess(now, now.Sub(q.sent), c.cfg.MaxPathWindow)
 	} else {
 		// Same late-answer liveness treatment as onAnswer: the hello authenticated,
 		// but failLocked already counted the loss and gave the slot back.
-		p.onLateSuccess(now, q)
+		p.onLateSuccess(now, q, 0)
 	}
 	if cs.established {
 		return

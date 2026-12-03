@@ -8,10 +8,13 @@
 // throwaway Core tunnel in the app process (no TUN involved — Start
 // plus Test, then Stop).
 //
-// iOS has no true kill switch like Android. The iOS equivalent is
-// on-demand VPN (NEOnDemandRuleConnect): with it on, the system brings
-// the tunnel up whenever network is available. That is what the
-// "On-demand VPN" setting controls.
+// Protection (1.0.5, H5): "Always-on" is on-demand VPN
+// (NEOnDemandRuleConnect): with it on, the system brings the tunnel up
+// whenever network is available. "Kill switch" sets includeAllNetworks
+// (VPN mode) and tells the extension to keep the tunnel up and block
+// traffic while it reconnects, instead of letting traffic go direct.
+// A user Disconnect turns on-demand off first (or iOS would reconnect
+// at once); the next Connect turns it back on per the setting.
 
 import Foundation
 import NetworkExtension
@@ -156,6 +159,20 @@ public final class VPNManager: ObservableObject {
     /// start are reported through `state` and `lastError`.
     public func connect(completion: @escaping (String?) -> Void) {
         let settings = AppSettings.shared
+        // (1.0.5) "Fastest" on the Servers screen: test the saved
+        // servers first and make the fastest the active one. When none
+        // answers, connect to the user's server as before.
+        if settings.autoSelectOnConnect && settings.servers.count > 1 {
+            autoSelectFastest { [weak self] _ in
+                self?.connectActive(completion: completion)
+            }
+            return
+        }
+        connectActive(completion: completion)
+    }
+
+    private func connectActive(completion: @escaping (String?) -> Void) {
+        let settings = AppSettings.shared
         guard let server = settings.activeServer else {
             completion("no_server")
             return
@@ -165,22 +182,42 @@ public final class VPNManager: ObservableObject {
             return
         }
         let config = settings.tunnelConfig(for: server)
+        // A user connect starts a fresh session: an error from an
+        // earlier one no longer describes it.
+        AppGroup.defaults?.removeObject(forKey: SharedKey.lastError)
+        let killSwitch = settings.killSwitch
         workQueue.async { [weak self] in
             guard let self = self else { return }
             self.configureAndStart(config: config, onDemand: settings.onDemandEnabled,
-                                   completion: completion)
+                                   killSwitch: killSwitch, completion: completion)
         }
     }
 
-    private func configureAndStart(config: TunnelConfig, onDemand: Bool,
+    /// (1.0.5, H5) Kill switch on the saved protocol. includeAllNetworks
+    /// makes iOS send ALL traffic into the tunnel (no route can bypass
+    /// it) and block it while the tunnel is up but not passing traffic;
+    /// local networks (AirDrop, printers, the router) stay reachable.
+    /// VPN mode only: SOCKS mode captures no traffic, and
+    /// includeAllNetworks there would black-hole the whole device.
+    private static func applyKillSwitch(_ on: Bool, mode: String, to proto: NETunnelProviderProtocol) {
+        let enabled = on && mode == "vpn"
+        proto.includeAllNetworks = enabled
+        if #available(iOS 14.2, *) {
+            proto.excludeLocalNetworks = enabled
+        }
+    }
+
+    private func configureAndStart(config: TunnelConfig, onDemand: Bool, killSwitch: Bool,
                                    completion: @escaping (String?) -> Void) {
         let proto = NETunnelProviderProtocol()
         proto.providerBundleIdentifier = VPNManager.providerBundleId
         proto.serverAddress = config.zone
         proto.providerConfiguration = config.asDictionary()
-        // The extension disconnects on its own when the tunnel fails;
-        // keep the session alive across short network changes.
+        // The extension disconnects on its own when the tunnel fails
+        // (kill switch off); keep the session alive across short
+        // network changes.
         proto.disconnectOnSleep = false
+        Self.applyKillSwitch(killSwitch, mode: config.mode, to: proto)
 
         let configure: (NETunnelProviderManager) -> Void = { manager in
             manager.localizedDescription = "Unbar"
@@ -188,9 +225,8 @@ public final class VPNManager: ObservableObject {
             manager.isEnabled = true
             manager.isOnDemandEnabled = onDemand
             if onDemand {
-                // iOS on-demand: bring the tunnel up whenever network is
-                // available. This is the iOS equivalent of always-on;
-                // there is no true kill switch on iOS.
+                // Always-on (iOS on-demand): bring the tunnel up
+                // whenever network is available.
                 manager.onDemandRules = [NEOnDemandRuleConnect()]
             } else {
                 manager.onDemandRules = []
@@ -247,13 +283,44 @@ public final class VPNManager: ObservableObject {
         }
     }
 
+    /// A user disconnect. (1.0.5, H5) With Always-on (on-demand) armed,
+    /// stopping the tunnel alone is undone by iOS at once — the
+    /// on-demand rule reconnects it. So on-demand is switched off in
+    /// the saved configuration first, then the tunnel is stopped; the
+    /// next connect (configureAndStart) turns it back on per the
+    /// setting. A save failure still stops the tunnel.
     public func disconnect() {
-        (manager?.connection as? NETunnelProviderSession)?.stopVPNTunnel()
-        refreshStatus()
+        // A user disconnect is not "the VPN went off after an error".
+        AppGroup.defaults?.removeObject(forKey: SharedKey.lastError)
+        guard let manager = manager else {
+            refreshStatus()
+            return
+        }
+        let stop: () -> Void = { [weak self] in
+            (manager.connection as? NETunnelProviderSession)?.stopVPNTunnel()
+            self?.refreshStatus()
+        }
+        guard manager.isOnDemandEnabled else {
+            stop()
+            return
+        }
+        manager.isOnDemandEnabled = false
+        manager.saveToPreferences { error in
+            if let error = error {
+                SharedLog.append("Disconnect: turning Always-on off failed: \(error.localizedDescription)")
+            }
+            DispatchQueue.main.async { stop() }
+        }
     }
 
     /// Apply a settings change (e.g. on-demand toggled) without
     /// reconnecting: rewrites the saved configuration.
+    /// (1.0.5, H5) On-demand is only armed here while a session is
+    /// live (connected/connecting) or already armed: after a user
+    /// disconnect it stays off, so saving Settings never reconnects
+    /// a VPN the user turned off. The kill switch follows the setting;
+    /// iOS may apply an includeAllNetworks change only on the next
+    /// connect.
     public func applySettings(completion: (() -> Void)? = nil) {
         let settings = AppSettings.shared
         guard let server = settings.activeServer else {
@@ -271,8 +338,12 @@ public final class VPNManager: ObservableObject {
             proto.serverAddress = config.zone
             proto.providerConfiguration = config.asDictionary()
             proto.disconnectOnSleep = false
+            Self.applyKillSwitch(settings.killSwitch, mode: config.mode, to: proto)
             manager.protocolConfiguration = proto
+            let status = manager.connection.status
+            let sessionLive = status != .disconnected && status != .invalid
             manager.isOnDemandEnabled = settings.onDemandEnabled
+                && (sessionLive || manager.isOnDemandEnabled)
             manager.onDemandRules = settings.onDemandEnabled ? [NEOnDemandRuleConnect()] : []
             manager.saveToPreferences { _ in
                 DispatchQueue.main.async { completion?() }
@@ -683,5 +754,329 @@ extension VPNManager {
             count: (obj["count"] as? NSNumber)?.intValue ?? 0,
             dropped: (obj["dropped"] as? NSNumber)?.intValue ?? 0,
             warnings: (obj["warnings"] as? [String]) ?? [])
+    }
+}
+
+// MARK: - Geo files (1.0.5)
+
+/// State of the downloaded Iran geo lists (core GeoFilesInfo JSON).
+public struct GeoFilesInfo: Equatable {
+    public var loaded: Bool
+    public var version: String
+    public var updatedAt: Date?
+    public var ranges: Int
+    public var domains: Int
+    public var updating: Bool
+    /// Raw reason of the last failure: for the log only, never shown.
+    public var error: String
+    /// That reason classified by the core (timeout, no_network, blocked,
+    /// bad_file, storage, unknown); "" after success or from an old core.
+    public var errorCode: String
+    public var errorAtMs: Int64
+
+    init?(json: String) {
+        guard let data = json.data(using: .utf8),
+              let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return nil
+        }
+        loaded = o["loaded"] as? Bool ?? false
+        version = o["version"] as? String ?? ""
+        let ms = (o["updatedAt"] as? NSNumber)?.int64Value ?? 0
+        updatedAt = ms > 0 ? Date(timeIntervalSince1970: TimeInterval(ms) / 1000) : nil
+        ranges = (o["ranges"] as? NSNumber)?.intValue ?? 0
+        domains = (o["domains"] as? NSNumber)?.intValue ?? 0
+        updating = o["updating"] as? Bool ?? false
+        error = o["error"] as? String ?? ""
+        errorCode = o["errorCode"] as? String ?? ""
+        errorAtMs = (o["errorAt"] as? NSNumber)?.int64Value ?? 0
+    }
+}
+
+extension VPNManager {
+    /// While connected the extension owns the lists (it downloads through
+    /// the tunnel); while disconnected an idle Core tunnel in the app
+    /// reads and updates the same shared folder, direct.
+    private static var localGeoTunnel: CoreTunnel?
+    /// errorAt of the last geo failure written to the log (main queue).
+    private static var geoErrorLoggedAt: Int64 = 0
+
+    /// The raw failure text goes to the log once per failure (keyed by
+    /// its time); the Settings row shows only a localized line.
+    private static func logGeoError(_ info: GeoFilesInfo?) {
+        guard let i = info, !i.updating, !i.error.isEmpty, i.errorAtMs != geoErrorLoggedAt else { return }
+        geoErrorLoggedAt = i.errorAtMs
+        SharedLog.append("Geo files: update failed (\(i.errorCode.isEmpty ? "unknown" : i.errorCode)): \(i.error)")
+    }
+    private static let geoQueue = DispatchQueue(label: "org.breakthebarriers.unbar.geo", qos: .utility)
+
+    private static func localGeo(reload: Bool) -> CoreTunnel? {
+        if localGeoTunnel == nil {
+            localGeoTunnel = CoreNewTunnel()
+            if let t = localGeoTunnel, let dir = GeoFiles.dir { t.setGeoDir(dir) }
+        } else if reload, let t = localGeoTunnel, let dir = GeoFiles.dir,
+                  !(GeoFilesInfo(json: t.geoFilesInfo())?.updating ?? false) {
+            // The extension may have written newer files since.
+            t.setGeoDir(dir)
+        }
+        return localGeoTunnel
+    }
+
+    private func sendGeoMessage(_ message: String, completion: @escaping (GeoFilesInfo?) -> Void) {
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              let data = message.data(using: .utf8) else {
+            completion(nil)
+            return
+        }
+        do {
+            try session.sendProviderMessage(data) { reply in
+                let info = reply.flatMap { String(data: $0, encoding: .utf8) }.flatMap(GeoFilesInfo.init(json:))
+                DispatchQueue.main.async {
+                    Self.logGeoError(info)
+                    completion(info)
+                }
+            }
+        } catch {
+            completion(nil)
+        }
+    }
+
+    /// Current state of the geo lists, delivered on the main queue.
+    public func geoFilesInfo(reload: Bool = false, completion: @escaping (GeoFilesInfo?) -> Void) {
+        if isConnected {
+            sendGeoMessage(GeoFiles.messageInfo, completion: completion)
+            return
+        }
+        Self.geoQueue.async {
+            let info = Self.localGeo(reload: reload).flatMap { GeoFilesInfo(json: $0.geoFilesInfo()) }
+            DispatchQueue.main.async {
+                Self.logGeoError(info)
+                completion(info)
+            }
+        }
+    }
+
+    /// "Update geo files": through the tunnel when connected, else direct.
+    public func updateGeoFiles(completion: @escaping (GeoFilesInfo?) -> Void) {
+        if isConnected {
+            sendGeoMessage(GeoFiles.messageUpdate, completion: completion)
+            return
+        }
+        Self.geoQueue.async {
+            let t = Self.localGeo(reload: false)
+            _ = t?.updateGeoFiles()
+            let info = t.flatMap { GeoFilesInfo(json: $0.geoFilesInfo()) }
+            DispatchQueue.main.async { completion(info) }
+        }
+    }
+}
+
+// MARK: - Network test (1.0.5)
+
+public struct NetTestRowModel: Codable, Equatable {
+    public var resolver = ""
+    public var system = false
+    public var plainUdp = ""
+    public var plainTcp = ""
+    public var zoneUdp = ""
+    public var zoneTcp = ""
+    public var zoneAaaa = ""
+    public var verified = false
+    public var transport = ""
+    public var recordType = ""
+    public var answerLimit = 0
+    public var tunnelRttMs: Int64 = 0
+
+    enum CodingKeys: String, CodingKey {
+        case resolver, system, plainUdp, plainTcp, zoneUdp, zoneTcp, zoneAaaa,
+             verified, transport, recordType, answerLimit, tunnelRttMs
+    }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        resolver = try c.decodeIfPresent(String.self, forKey: .resolver) ?? ""
+        system = try c.decodeIfPresent(Bool.self, forKey: .system) ?? false
+        plainUdp = try c.decodeIfPresent(String.self, forKey: .plainUdp) ?? ""
+        plainTcp = try c.decodeIfPresent(String.self, forKey: .plainTcp) ?? ""
+        zoneUdp = try c.decodeIfPresent(String.self, forKey: .zoneUdp) ?? ""
+        zoneTcp = try c.decodeIfPresent(String.self, forKey: .zoneTcp) ?? ""
+        zoneAaaa = try c.decodeIfPresent(String.self, forKey: .zoneAaaa) ?? ""
+        verified = try c.decodeIfPresent(Bool.self, forKey: .verified) ?? false
+        transport = try c.decodeIfPresent(String.self, forKey: .transport) ?? ""
+        recordType = try c.decodeIfPresent(String.self, forKey: .recordType) ?? ""
+        answerLimit = try c.decodeIfPresent(Int.self, forKey: .answerLimit) ?? 0
+        tunnelRttMs = try c.decodeIfPresent(Int64.self, forKey: .tunnelRttMs) ?? 0
+    }
+}
+
+public struct NetTestSummaryModel: Codable, Equatable {
+    public var tested = 0
+    public var plainWorks = 0
+    public var zoneReach = 0
+    public var verified = 0
+    public var onlyAaaa = false
+    public var verdict = ""
+    public var recTcpMode = ""
+    public var recMaxAnswer = 0
+    public var hasRec = false
+}
+
+public struct NetTestResultModel: Codable, Equatable {
+    public var running = false
+    public var stage = 0
+    public var canceled = false
+    public var noServer = false
+    public var rows: [NetTestRowModel] = []
+    public var summary = NetTestSummaryModel()
+    public var report = ""
+
+    static func decode(_ json: String) -> NetTestResultModel? {
+        guard let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(NetTestResultModel.self, from: data)
+    }
+}
+
+/// Runs the network test and publishes its result. While the VPN is
+/// connected the test runs in the extension (provider messages), which
+/// is outside its own tunnel; while disconnected, in an idle Core
+/// tunnel in the app. Read-only: changes no setting.
+///
+/// The network's own DNS servers (NetworkDNS) are tested first, like on
+/// Android. While disconnected they are read from the system resolver
+/// and remembered for this network (NetworkDnsStore, addresses only).
+/// While connected the system resolver lists only the tunnel's DNS, so
+/// the remembered list for this network is sent to the extension; with
+/// none remembered, networkDnsSkipped tells the view to say so.
+public final class NetworkTestModel: ObservableObject {
+    public static let shared = NetworkTestModel()
+
+    @Published public private(set) var result: NetTestResultModel?
+    @Published public private(set) var running = false
+    /// The last start, while connected, had no network DNS to test.
+    @Published public private(set) var networkDnsSkipped = false
+
+    private var localTunnel: CoreTunnel?
+    private var inExtension = false
+    private var generation = 0
+    private let queue = DispatchQueue(label: "org.breakthebarriers.unbar.nettest", qos: .utility)
+
+    /// Remembered pool for this network, then the user's own resolvers.
+    private func resolversCsv() -> String {
+        let settings = AppSettings.shared
+        var list = Array(ResolverHealthStore.shared.freshAddrs().prefix(8))
+        list += settings.effectiveResolvers
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.contains("/") }
+        var seen = Set<String>()
+        return list.filter { seen.insert($0).inserted }.joined(separator: ",")
+    }
+
+    public func start(vpn: VPNManager, completion: @escaping (Bool) -> Void) {
+        guard !running else { completion(false); return }
+        let csv = resolversCsv()
+        let networkKey = ResolverHealthStore.shared.currentNetworkKey()
+        generation += 1
+        let gen = generation
+        if vpn.isConnected {
+            inExtension = true
+            // Empty with the VPN's DNS in place (SOCKS mode leaves the
+            // network's own DNS here): then the list from the last test
+            // on this network while disconnected.
+            var system = NetworkDNS.systemServers()
+            let fromStore = system.isEmpty
+            if fromStore { system = NetworkDnsStore.shared.get(networkKey: networkKey) }
+            let skipped = system.isEmpty
+            let message = NetTestMessage.startMessage(resolversCsv: csv, systemCsv: system.joined(separator: ","))
+            vpn.sendNetTestMessage(message) { [weak self] reply in
+                guard let self = self else { return }
+                let ok = reply.flatMap { String(data: $0, encoding: .utf8) } == "1"
+                if ok {
+                    self.networkDnsSkipped = skipped
+                    let note = fromStore && !skipped ? " (remembered for this network)" : ""
+                    SharedLog.append("Network test: \(system.count) network DNS" + note)
+                }
+                completion(ok)
+                if ok { self.running = true; self.poll(vpn: vpn, gen: gen, startedAt: Date()) }
+            }
+            return
+        }
+        inExtension = false
+        let settings = AppSettings.shared
+        let server = settings.activeServer
+        let tcpMode = settings.tcpModeString
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            if self.localTunnel == nil { self.localTunnel = CoreNewTunnel() }
+            guard let t = self.localTunnel else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            if let s = server {
+                t.setVetCredentials(s.zone, serverKeyB64: s.serverKeyB64, country: "IR", tcpMode: tcpMode)
+            }
+            let system = NetworkDNS.systemServers()
+            let ok = t.startNetworkTest(system.joined(separator: ","), resolversCsv: csv)
+            if ok {
+                // Kept for a test on this network while connected.
+                NetworkDnsStore.shared.put(networkKey: networkKey, servers: system)
+                SharedLog.append("Network test: \(system.count) network DNS")
+            }
+            DispatchQueue.main.async {
+                if ok { self.networkDnsSkipped = false }
+                completion(ok)
+                if ok { self.running = true; self.poll(vpn: vpn, gen: gen, startedAt: Date()) }
+            }
+        }
+    }
+
+    public func stop(vpn: VPNManager) {
+        if inExtension {
+            vpn.sendNetTestMessage(NetTestMessage.stop) { _ in }
+        } else {
+            queue.async { [weak self] in self?.localTunnel?.stopNetworkTest() }
+        }
+    }
+
+    private func poll(vpn: VPNManager, gen: Int, startedAt: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            guard let self = self, gen == self.generation else { return }
+            let handle: (NetTestResultModel?) -> Void = { r in
+                if let r = r { self.result = r }
+                let done = (r.map { !$0.running && $0.stage > 0 } ?? false)
+                    || Date().timeIntervalSince(startedAt) > 180
+                if done {
+                    self.running = false
+                } else {
+                    self.poll(vpn: vpn, gen: gen, startedAt: startedAt)
+                }
+            }
+            if self.inExtension {
+                vpn.sendNetTestMessage(NetTestMessage.result) { reply in
+                    handle(reply.flatMap { String(data: $0, encoding: .utf8) }.flatMap(NetTestResultModel.decode))
+                }
+            } else {
+                self.queue.async {
+                    let r = self.localTunnel.flatMap { NetTestResultModel.decode($0.networkTestResult()) }
+                    DispatchQueue.main.async { handle(r) }
+                }
+            }
+        }
+    }
+}
+
+extension VPNManager {
+    /// Sends a raw provider message; the reply arrives on the main queue.
+    func sendNetTestMessage(_ message: String, completion: @escaping (Data?) -> Void) {
+        guard let session = manager?.connection as? NETunnelProviderSession,
+              let data = message.data(using: .utf8) else {
+            completion(nil)
+            return
+        }
+        do {
+            try session.sendProviderMessage(data) { reply in
+                DispatchQueue.main.async { completion(reply) }
+            }
+        } catch {
+            completion(nil)
+        }
     }
 }

@@ -53,8 +53,20 @@ public struct AppSettingsSnapshot: Codable {
     public var bandwidthDownKBps: Int     // 0 = unlimited
     public var geoBypass: Bool
     public var bypassDomains: String      // comma-separated
+    /// "Always-on" in the UI (key kept): on-demand VPN. (1.0.5, H5)
+    /// On for new installs; a stored value is always kept.
     public var onDemandEnabled: Bool
+    /// (1.0.5, H5) Kill switch: when the tunnel fails, block traffic
+    /// (includeAllNetworks + the provider stays up and reconnects)
+    /// instead of letting it go direct. VPN mode only. The extension
+    /// reads it live from the snapshot, like autoFailover.
+    public var killSwitch: Bool
     public var autoSelectFastest: Bool
+    // (1.0.5) Switch to another saved server when the connected one
+    // stops answering. The extension reads it live from the snapshot.
+    public var autoFailover: Bool
+    /// (1.0.5) Test the servers on each connect and use the fastest.
+    public var autoSelectOnConnect: Bool
     public var appearance: String
     public var language: String
     // Legacy pre-redesign resolver fields: migration source only,
@@ -80,8 +92,11 @@ public struct AppSettingsSnapshot: Codable {
         bandwidthDownKBps: 0,
         geoBypass: false,
         bypassDomains: "",
-        onDemandEnabled: false,
+        onDemandEnabled: true,
+        killSwitch: true,
         autoSelectFastest: true,
+        autoFailover: true,
+        autoSelectOnConnect: false,
         appearance: "system",
         language: "system",
         poolResolvers: nil,
@@ -93,7 +108,7 @@ public struct AppSettingsSnapshot: Codable {
                 mtu: Int, maxAnswer: Int, tcpModeEnabled: Bool, scanUdpTcp: Bool = false, autoUpdateSubscriptions: Bool,
                 socksPort: Int, socksUsername: String, bandwidthUpKBps: Int,
                 bandwidthDownKBps: Int, geoBypass: Bool, bypassDomains: String,
-                onDemandEnabled: Bool, autoSelectFastest: Bool, appearance: String,
+                onDemandEnabled: Bool, killSwitch: Bool = true, autoSelectFastest: Bool, autoFailover: Bool = true, autoSelectOnConnect: Bool = false, appearance: String,
                 language: String, poolResolvers: String? = nil, manualResolver: String? = nil) {
         self.connectionMode = connectionMode
         self.resolverMode = resolverMode
@@ -113,7 +128,10 @@ public struct AppSettingsSnapshot: Codable {
         self.geoBypass = geoBypass
         self.bypassDomains = bypassDomains
         self.onDemandEnabled = onDemandEnabled
+        self.killSwitch = killSwitch
         self.autoSelectFastest = autoSelectFastest
+        self.autoFailover = autoFailover
+        self.autoSelectOnConnect = autoSelectOnConnect
         self.appearance = appearance
         self.language = language
         self.poolResolvers = poolResolvers
@@ -139,8 +157,15 @@ public struct AppSettingsSnapshot: Codable {
         bandwidthDownKBps = try c.decodeIfPresent(Int.self, forKey: .bandwidthDownKBps) ?? 0
         geoBypass = try c.decodeIfPresent(Bool.self, forKey: .geoBypass) ?? false
         bypassDomains = try c.decodeIfPresent(String.self, forKey: .bypassDomains) ?? ""
+        // A stored blob always carries onDemandEnabled, so an
+        // existing install keeps its choice; the true default for new
+        // installs comes from `default` / the @Published initial value
+        // (no stored blob at all).
         onDemandEnabled = try c.decodeIfPresent(Bool.self, forKey: .onDemandEnabled) ?? false
+        killSwitch = try c.decodeIfPresent(Bool.self, forKey: .killSwitch) ?? true
         autoSelectFastest = try c.decodeIfPresent(Bool.self, forKey: .autoSelectFastest) ?? true
+        autoFailover = try c.decodeIfPresent(Bool.self, forKey: .autoFailover) ?? true
+        autoSelectOnConnect = try c.decodeIfPresent(Bool.self, forKey: .autoSelectOnConnect) ?? false
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "system"
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
         poolResolvers = try c.decodeIfPresent(String.self, forKey: .poolResolvers)
@@ -184,8 +209,14 @@ public final class AppSettings: ObservableObject {
     // only the default for fresh installs changed.
     @Published public var geoBypass: Bool = false { didSet { save() } }
     @Published public var bypassDomains: String = "" { didSet { save() } }
-    @Published public var onDemandEnabled: Bool = false { didSet { save() } }
+    // (1.0.5, H5) "Always-on": on for new installs (no stored
+    // settings); a stored value from an earlier version is kept.
+    @Published public var onDemandEnabled: Bool = true { didSet { save() } }
+    // (1.0.5, H5) Kill switch, default on (see AppSettingsSnapshot).
+    @Published public var killSwitch: Bool = true { didSet { save() } }
     @Published public var autoSelectFastest: Bool = true { didSet { save() } }
+    @Published public var autoFailover: Bool = true { didSet { save() } }
+    @Published public var autoSelectOnConnect: Bool = false { didSet { save() } }
     @Published public var appearance: AppearanceChoice = .system { didSet { save() } }
     @Published public var language: LanguageChoice = .system { didSet { save() } }
 
@@ -377,7 +408,10 @@ public final class AppSettings: ObservableObject {
             geoBypass: geoBypass,
             bypassDomains: bypassDomains,
             onDemandEnabled: onDemandEnabled,
+            killSwitch: killSwitch,
             autoSelectFastest: autoSelectFastest,
+            autoFailover: autoFailover,
+            autoSelectOnConnect: autoSelectOnConnect,
             appearance: appearance.rawValue,
             language: language.rawValue,
             poolResolvers: nil,
@@ -424,7 +458,10 @@ public final class AppSettings: ObservableObject {
         geoBypass = snap.geoBypass
         bypassDomains = snap.bypassDomains
         onDemandEnabled = snap.onDemandEnabled
+        killSwitch = snap.killSwitch
         autoSelectFastest = snap.autoSelectFastest
+        autoFailover = snap.autoFailover
+        autoSelectOnConnect = snap.autoSelectOnConnect
         appearance = AppearanceChoice(rawValue: snap.appearance) ?? .system
         language = LanguageChoice(rawValue: snap.language) ?? .system
     }

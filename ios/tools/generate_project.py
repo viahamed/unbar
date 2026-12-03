@@ -149,6 +149,16 @@ NE_REF = add("PBXFileReference", "fileref:NetworkExtension.framework",
               "name": "NetworkExtension.framework", "path": "NetworkExtension.framework",
               "sourceTree": "SDKROOT"}, "NetworkExtension.framework")
 
+# (1.0.5) libresolv: Shared/NetworkDNS.swift reads the network's own DNS
+# servers (res_ninit/res_getservers) through the CResolv module map in
+# Shared/CResolv (SWIFT_INCLUDE_PATHS below). Linked in both targets.
+RESOLV_REF = add("PBXFileReference", "fileref:libresolv.tbd",
+                 {"isa": "PBXFileReference",
+                  "lastKnownFileType": "sourcecode.text-based-dylib-definition",
+                  "name": "libresolv.tbd", "path": "usr/lib/libresolv.tbd",
+                  "sourceTree": "SDKROOT"}, "libresolv.tbd")
+CRESOLV_INCLUDE = ["$(inherited)", "$(PROJECT_DIR)/Shared/CResolv"]
+
 APP_PRODUCT = add("PBXFileReference", "fileref:product:Unbar.app",
                   {"isa": "PBXFileReference", "explicitFileType": "wrapper.application",
                    "includeInIndex": "0", "path": "Unbar.app",
@@ -230,16 +240,17 @@ def resources_phase(target, refs):
 # Framework build-file refs need their own file refs; register pseudo paths.
 FILE_REFS["framework:core"] = CORE_REF
 FILE_REFS["framework:networkextension"] = NE_REF
+FILE_REFS["framework:resolv"] = RESOLV_REF
 FILE_REFS["resource:assets"] = FILE_REFS[APP_DIR + "/Assets.xcassets"]
 FILE_REFS["resource:launchscreen"] = FILE_REFS[APP_DIR + "/LaunchScreen.storyboard"]
 FILE_REFS["resource:strings"] = STRINGS_GROUP
 
 APP_SOURCES = sources_phase("app", APP_SWIFT + SHARED_SWIFT)
-APP_FRAMEWORKS = frameworks_phase("app", ["core", "networkextension"])
+APP_FRAMEWORKS = frameworks_phase("app", ["core", "networkextension", "resolv"])
 APP_RESOURCES = resources_phase("app", ["assets", "launchscreen", "strings"])
 
 EXT_SOURCES = sources_phase("ext", EXT_SWIFT + SHARED_SWIFT)
-EXT_FRAMEWORKS = frameworks_phase("ext", ["core", "networkextension"])
+EXT_FRAMEWORKS = frameworks_phase("ext", ["core", "networkextension", "resolv"])
 EXT_RESOURCES = resources_phase("ext", [])
 
 # Embed the extension in the app bundle (PlugIns).
@@ -355,6 +366,7 @@ APP_COMMON = {
     "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks"],
     "PRODUCT_BUNDLE_IDENTIFIER": "org.breakthebarriers.unbar",
     "PRODUCT_NAME": "$(TARGET_NAME)",
+    "SWIFT_INCLUDE_PATHS": CRESOLV_INCLUDE,
     "SWIFT_VERSION": "5.0",
     "TARGETED_DEVICE_FAMILY": "1,2",
 }
@@ -375,6 +387,7 @@ EXT_COMMON = {
     "PRODUCT_BUNDLE_IDENTIFIER": "org.breakthebarriers.unbar.UnbarTunnel",
     "PRODUCT_NAME": "$(TARGET_NAME)",
     "SKIP_INSTALL": "YES",
+    "SWIFT_INCLUDE_PATHS": CRESOLV_INCLUDE,
     "SWIFT_VERSION": "5.0",
     "TARGETED_DEVICE_FAMILY": "1,2",
 }
@@ -599,7 +612,8 @@ def main():
                  APP_DIR + "/Assets.xcassets", APP_DIR + "/LaunchScreen.storyboard",
                  APP_DIR + "/en.lproj/Localizable.strings",
                  APP_DIR + "/fa.lproj/Localizable.strings",
-                 EXT_DIR + "/Info.plist", EXT_DIR + "/UnbarTunnel.entitlements"]:
+                 EXT_DIR + "/Info.plist", EXT_DIR + "/UnbarTunnel.entitlements",
+                 SHARED_DIR + "/CResolv/module.modulemap", SHARED_DIR + "/CResolv/CResolv.h"]:
         if not os.path.exists(os.path.join(ROOT, path)):
             missing.append(path)
     if missing:
