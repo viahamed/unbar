@@ -17,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -175,7 +174,7 @@ fun ImportConfigForm(
             Text(
                 text = errorText!!,
                 style = MaterialTheme.typography.labelSmall,
-                color = UnbarErrorText
+                color = MaterialTheme.colorScheme.error
             )
         }
         Row(

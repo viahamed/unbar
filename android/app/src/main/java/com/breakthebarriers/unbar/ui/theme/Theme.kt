@@ -30,22 +30,6 @@ val UnbarBlue = Color(0xFF1A5BAA)
 val UnbarBlueLight = Color(0xFF6E9FDB)
 val UnbarOrange = Color(0xFFF7853A)
 val UnbarOrangeDark = Color(0xFFF7954A)
-// (1.0.5-beta5, H1/H3) Text/icon colours that stay readable on the
-// brand fills and surfaces in BOTH themes. White on UnbarOrange is
-// only 2.51:1 (light) / 2.25:1 (dark), and the orange error token on
-// a light surface is 2.51:1 — both far under the 4.5:1 AA bar for
-// text (3:1 for icons), so neither may be used for text:
-// - UnbarOnOrange (#1F0C00): dark text/icons ON an orange fill
-//   (chips, FAB, buttons, pills): 7.54:1 on #F7853A, 8.42:1 on #F7954A.
-// - UnbarErrorText: orange-hued text/icons on a plain surface or
-//   on the tinted error banner: #9A3D00 in the light theme (6.90:1
-//   on white, 6.10:1 on the banner's #FEEEE3, 6.36:1 on #F2F6FB)
-//   and UnbarOrangeDark in the dark theme (8.01:1 on #101722,
-//   7.22:1 on #18212E, 5.68:1 on the dark banner tint). The
-//   Dec-3 suggestion #C25A10 is only 4.41:1 on white, so it is
-//   NOT used. The colorScheme `error` slot itself stays orange:
-//   it is only for fills/borders now, never for text.
-val UnbarOnOrange = Color(0xFF1F0C00)
 val UnbarDarkBg = Color(0xFF101722)
 val UnbarDarkSurface = Color(0xFF18212E)
 val UnbarDarkSurfaceVariant = Color(0xFF202B3A)
@@ -65,14 +49,6 @@ val UnbarHeroBlue: Color
     @Composable
     @ReadOnlyComposable
     get() = if (LocalUnbarDark.current) UnbarHeroBlueDark else UnbarBlue
-
-// (1.0.5-beta5, H3) Error/warning text colour — see UnbarOnOrange
-// above for the numbers. Light theme: dark orange #9A3D00; dark
-// theme: the orange error token itself, which is light enough there.
-val UnbarErrorText: Color
-    @Composable
-    @ReadOnlyComposable
-    get() = if (LocalUnbarDark.current) UnbarOrangeDark else Color(0xFF9A3D00)
 
 val UnbarCapsuleBlue: Color
     @Composable
@@ -110,9 +86,6 @@ private val LightColors = lightColorScheme(
     surfaceDim = Color(0xFFDCE5F0),
     surfaceBright = Color(0xFFFFFFFF),
     outline = Color(0xFFDCE5F0),
-    // (1.0.5-beta5, H3) Orange stays the `error` slot for fills and
-    // borders only — never for text (2.51:1 on white). Error and
-    // warning TEXT uses UnbarErrorText instead.
     error = UnbarOrange,
     onError = Color.White
 )

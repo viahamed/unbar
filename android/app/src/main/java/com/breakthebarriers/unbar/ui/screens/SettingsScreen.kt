@@ -53,7 +53,6 @@ import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
-import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -663,7 +662,7 @@ private fun ResolversSection(
                         dropped.joinToString(", ")
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = UnbarErrorText
+                    color = MaterialTheme.colorScheme.error
                 )
             }
             // (1.0.33): warn about ranges too large to scan
@@ -678,7 +677,7 @@ private fun ResolversSection(
                         oversize.joinToString(", ")
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = UnbarErrorText
+                    color = MaterialTheme.colorScheme.error
                 )
             }
             Text(
@@ -815,7 +814,7 @@ private fun ProxySection(
             Text(
                 text = stringResource(R.string.socks_password_needs_username),
                 style = MaterialTheme.typography.bodySmall,
-                color = UnbarErrorText
+                color = MaterialTheme.colorScheme.error
             )
         }
     }
@@ -1217,7 +1216,7 @@ private fun ResolversHealthSection(
             Text(
                 text = stringResource(R.string.resolver_list_check_dropped, check.dropped),
                 style = MaterialTheme.typography.bodySmall,
-                color = UnbarErrorText
+                color = UnbarOrange
             )
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column {
@@ -1243,7 +1242,7 @@ private fun ResolversHealthSection(
         Text(
             text = stringResource(R.string.resolver_list_trimmed_warning, scanStatus.resolverListDropped),
             style = MaterialTheme.typography.bodySmall,
-            color = UnbarErrorText
+            color = MaterialTheme.colorScheme.error
         )
     }
 
@@ -1414,7 +1413,7 @@ private fun ScanStageRow(
                     ScanStageState.DONE -> Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = null,
-                        tint = UnbarErrorText,
+                        tint = UnbarOrange,
                         modifier = Modifier.size(13.dp)
                     )
                     ScanStageState.ACTIVE -> CircularProgressIndicator(
@@ -2117,15 +2116,12 @@ private fun NavigationRow(
 // on the blue container, "TCP" on the orange container, "UDP·TCP"
 // on blue with orange text (blue and orange only in this UI). Pill
 // radius 8dp (InnerPanelRadius) with 6/1dp padding; text centred.
-// (1.0.5-beta5, H3) The orange text uses UnbarErrorText, not the
-// raw orange: orange on the tinted containers was 2.22:1 in the
-// light theme; the dark token is 5.41:1+ there (5.18:1+ dark).
 @Composable private fun TransportTag(transport: String) {
     val t = transport.lowercase().replace(" ", "")
     val (label, container, content) = when (t) {
         "udp" -> Triple("UDP", UnbarBlue.copy(alpha = 0.16f), MaterialTheme.colorScheme.primary)
-        "tcp" -> Triple("TCP", UnbarOrange.copy(alpha = 0.20f), UnbarErrorText)
-        "udp+tcp", "tcp+udp" -> Triple("UDP·TCP", UnbarBlue.copy(alpha = 0.16f), UnbarErrorText)
+        "tcp" -> Triple("TCP", UnbarOrange.copy(alpha = 0.20f), UnbarOrange)
+        "udp+tcp", "tcp+udp" -> Triple("UDP·TCP", UnbarBlue.copy(alpha = 0.16f), UnbarOrange)
         else -> return
     }
     Box(
@@ -2257,7 +2253,7 @@ private fun ShareSection(
             Text(
                 text = status,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (error != null) UnbarErrorText else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (state.running) {
                 state.addresses.forEach { a ->
@@ -2421,7 +2417,7 @@ private fun GeoFilesRow(
                 Text(
                     text = stringResource(R.string.geo_files_failed, stringResource(geoErrorRes(i.errorCode))),
                     style = MaterialTheme.typography.bodySmall,
-                    color = UnbarErrorText
+                    color = MaterialTheme.colorScheme.error
                 )
             }
         }

@@ -96,8 +96,6 @@ import com.breakthebarriers.unbar.ui.components.ExportConfigDialog
 import com.breakthebarriers.unbar.ui.components.ImportConfigForm
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
-import com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.DateFormat
 import java.util.Date
@@ -184,9 +182,7 @@ fun ServersScreen(
                     showAddSheet = true
                 },
                 containerColor = UnbarOrange,
-                // (1.0.5-beta5, H1) White on orange is 2.51:1; the
-                // dark on-orange colour is 7.54:1.
-                contentColor = UnbarOnOrange
+                contentColor = Color.White
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.add_sheet_title))
             }
@@ -384,7 +380,7 @@ fun ServersScreen(
                                                 Text(
                                                     text = stringResource(R.string.subscription_badge),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = UnbarErrorText,
+                                                    color = UnbarOrange,
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
@@ -442,7 +438,7 @@ fun ServersScreen(
                                         server.lastHealthy == false -> Text(
                                             text = "Unreachable",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = UnbarErrorText
+                                            color = UnbarOrange
                                         )
                                     }
                                 }
@@ -472,7 +468,7 @@ fun ServersScreen(
                                     Icon(
                                         Icons.Rounded.Delete,
                                         contentDescription = stringResource(R.string.delete),
-                                        tint = UnbarErrorText
+                                        tint = MaterialTheme.colorScheme.error
                                     )
                                 }
                             }
@@ -853,7 +849,7 @@ private fun SubscriptionAddForm(
                 enabled = url.isNotBlank() && !isUpdating,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = UnbarOrange,
-                    contentColor = UnbarOnOrange
+                    contentColor = Color.White
                 ),
                 modifier = Modifier.weight(1f)
             ) {
@@ -861,7 +857,7 @@ private fun SubscriptionAddForm(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = UnbarOnOrange
+                        color = Color.White
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
@@ -944,7 +940,7 @@ private fun SubscriptionCard(
                 Icon(
                     painterResource(R.drawable.ic_subscription),
                     contentDescription = null,
-                    tint = UnbarErrorText,
+                    tint = UnbarOrange,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
@@ -962,7 +958,7 @@ private fun SubscriptionCard(
                 Text(
                     text = subscriptionErrorMessage(status),
                     style = MaterialTheme.typography.bodySmall,
-                    color = UnbarErrorText
+                    color = MaterialTheme.colorScheme.error
                 )
             }
 
@@ -1034,7 +1030,7 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
                 Text(
                     text = stringResource(R.string.subscription_updating),
                     style = MaterialTheme.typography.bodySmall,
-                    color = UnbarErrorText,
+                    color = UnbarOrange,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
                 )
@@ -1049,7 +1045,7 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
                     text = stringResource(R.string.subscription_status_pill, status.serverCount),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = UnbarOnOrange,
+                    color = Color.White,
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
@@ -1105,7 +1101,7 @@ private fun SubscriptionStatusLine(status: SubscriptionStatus) {
                 Text(
                     text = stringResource(R.string.subscription_updating),
                     style = MaterialTheme.typography.bodySmall,
-                    color = UnbarErrorText,
+                    color = UnbarOrange,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -1131,7 +1127,7 @@ private fun SubscriptionStatusLine(status: SubscriptionStatus) {
             Text(
                 text = subscriptionErrorMessage(status),
                 style = MaterialTheme.typography.bodySmall,
-                color = UnbarErrorText
+                color = MaterialTheme.colorScheme.error
             )
         }
     }
@@ -1227,7 +1223,7 @@ private fun SubscriptionRowCard(
                     Icon(
                         imageVector = Icons.Rounded.Delete,
                         contentDescription = stringResource(R.string.delete),
-                        tint = UnbarErrorText
+                        tint = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -1306,7 +1302,7 @@ private fun ServerEditorForm(
             Text(
                 text = errorText!!,
                 style = MaterialTheme.typography.labelSmall,
-                color = UnbarErrorText
+                color = MaterialTheme.colorScheme.error
             )
         }
         Row(

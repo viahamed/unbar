@@ -51,7 +51,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
-import com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -170,7 +169,7 @@ fun QrScannerScreen(
                     )
                     Button(
                         onClick = onBack,
-                        colors = ButtonDefaults.buttonColors(containerColor = UnbarOrange, contentColor = UnbarOnOrange),
+                        colors = ButtonDefaults.buttonColors(containerColor = UnbarOrange),
                         modifier = Modifier.padding(top = 16.dp)
                     ) {
                         Text(stringResource(R.string.cancel))

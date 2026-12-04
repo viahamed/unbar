@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
+import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
 // One tutorial topic: a title row that expands to show one short paragraph.
 data class TutorialTopic(
@@ -79,7 +79,7 @@ fun TutorialAccordion(
                 Icon(
                     Icons.Rounded.MenuBook,
                     contentDescription = null,
-                    tint = UnbarErrorText,
+                    tint = UnbarOrange,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.size(8.dp))
@@ -87,13 +87,13 @@ fun TutorialAccordion(
                     text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = UnbarErrorText,
+                    color = UnbarOrange,
                     modifier = Modifier.weight(1f)
                 )
                 Icon(
                     if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = UnbarErrorText
+                    tint = UnbarOrange
                 )
             }
             if (expanded) {
@@ -105,7 +105,7 @@ fun TutorialAccordion(
                             text = stringResource(groupTitleRes),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = UnbarErrorText,
+                            color = UnbarOrange,
                             modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
                         )
                     }

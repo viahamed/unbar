@@ -84,7 +84,7 @@ import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarDarkBg
 import com.breakthebarriers.unbar.ui.theme.UnbarHeroBlue
-import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
+import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.delay
 
 // (1.0.3) About redesign — the user-approved final mockup ("F"):
@@ -381,7 +381,7 @@ private fun AboutDonationCard() {
             Icon(
                 Icons.Rounded.Favorite,
                 contentDescription = null,
-                tint = UnbarErrorText,
+                tint = UnbarOrange,
                 modifier = Modifier.size(22.dp)
             )
             Text(
