@@ -372,6 +372,15 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 	remote, err := s.dial(ctx, "tcp", addr)
 	socksLog(sess.id, "soar_dial_return", fmt.Sprintf("elapsed_ms=%d err=%v", time.Since(dialStart).Milliseconds(), err))
 	if err != nil {
+		if errors.Is(err, errIPv6Unavailable) {
+			// (2026-12-04, IPv6): the server has no IPv6 egress.
+			// "Network unreachable" at once makes the bridge reset
+			// the app's connection so it falls back to IPv4; not a
+			// dial error worth logging (it is the expected answer).
+			_ = writeReply(c, 0x03, nil) // network unreachable
+			reason = "ipv6_unavailable"
+			return
+		}
 		// DIAGNOSTIC (1.0.7): remember the failure (destination +
 		// full error) so the app can show WHY the tunnel cannot
 		// establish the connection (timeout/DNS/refused). One entry
@@ -938,7 +947,7 @@ func (s *socksServer) handleUDPPacket(pc *net.UDPConn, src *net.UDPAddr, pkt []b
 	// (e.g. the TUN DNS server, 8.8.8.8); resolveViaDoH maps it to a DoH
 	// endpoint (unknown hosts fall back to the public DoH endpoint) and sends the
 	// query over HTTPS through the DNS tunnel.
-	resp := s.tunnel.resolveViaDoH(dst, query)
+	resp := s.resolveDNS(dst, query)
 	if resp == nil {
 		return
 	}
@@ -951,7 +960,17 @@ func (s *socksServer) handleUDPPacket(pc *net.UDPConn, src *net.UDPAddr, pkt []b
 
 // resolveDNS answers one DNS query via DoH through the tunnel (or
 // via the test stub in dohResolve, when set).
+//
+// (2026-12-04, IPv6): an AAAA question is answered locally with NODATA
+// while IPv6 does not work through the tunnel (Tunnel.localDNSAnswer),
+// so apps never get an IPv6 address they could not reach; once the IPv6
+// check passes, AAAA is resolved like any other question.
 func (s *socksServer) resolveDNS(dst string, query []byte) []byte {
+	if s.tunnel != nil {
+		if resp := s.tunnel.localDNSAnswer(query); resp != nil {
+			return resp
+		}
+	}
 	if s.dohResolve != nil {
 		return s.dohResolve(dst, query)
 	}

@@ -145,6 +145,14 @@ data class TunnelStats(
     // pool minus evicted resolvers. The sync drops evicted entries
     // from the stored pool. Empty on an older core.
     val probeResolvers: List<String> = emptyList(),
+    // (2026-12-04): this session's network DNS servers (Stats()
+    // "networkResolvers") — session-only, never stored in the pool.
+    val networkResolvers: List<String> = emptyList(),
+    // (2026-12-04): IPv6 through the tunnel — "ok" | "no" | "unknown"
+    // (Stats() "ipv6"), and whether the phone has an IPv6 route
+    // ("deviceIpv6"). For the log; no UI. "" / false on an older core.
+    val ipv6State: String = "",
+    val deviceIpv6: Boolean = false,
     // (1.0.3): what the core left out of the custom/imported resolver
     // list on the last Start / SetProbeResolvers — Stats()
     // "resolverListWarnings" (English reasons, for the log) and

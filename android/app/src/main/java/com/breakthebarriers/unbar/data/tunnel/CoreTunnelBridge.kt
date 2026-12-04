@@ -494,6 +494,18 @@ class CoreTunnelBridge {
         runCatching { t.setDiscoveryCandidates(addrs.joinToString(",")) }
     }
 
+    // (2026-12-04) The underlying network's own DNS servers ("ip:53",
+    // "[v6]:53"), for THIS session only; [preferred] is the subset a
+    // network test on this network found carrying the tunnel. Must be
+    // called BEFORE start(), like setDiscoveryCandidates. The core adds
+    // them to the Soar lists (Built-in mode) and its 30s probe, and
+    // never to anything persisted (see Tunnel.SetNetworkResolvers).
+    @Synchronized
+    fun setNetworkResolvers(all: List<String>, preferred: List<String>) {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return
+        runCatching { t.setNetworkResolvers(all.joinToString(","), preferred.joinToString(",")) }
+    }
+
     // (1.0.38, g): fail-fast probe for the loopback SOCKS5
     // listener. startSocks() returning without a Go error only
     // proves the listen call did not fail at once; a plain TCP
@@ -705,6 +717,11 @@ class CoreTunnelBridge {
                 // sync can drop evicted resolvers from the pool.
                 // Missing on an older core — defaults empty.
                 probeResolvers = stringListOf("probeResolvers"),
+                // (2026-12-04): session-only network DNS servers and
+                // the IPv6 state. Missing on an older core.
+                networkResolvers = stringListOf("networkResolvers"),
+                ipv6State = strOf("ipv6"),
+                deviceIpv6 = boolOf("deviceIpv6"),
                 // (1.0.3): resolver-list warnings (ranges > /20
                 // skipped, 5000 cap). Missing on an older core.
                 resolverListWarnings = stringListOf("resolverListWarnings"),

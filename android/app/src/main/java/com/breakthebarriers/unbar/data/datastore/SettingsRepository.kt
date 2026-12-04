@@ -448,6 +448,8 @@ fun normalizeResolvers(raw: String): List<String> {
 // The Custom field's count used to count TOKENS (a /24 showed
 // "1 resolvers"), which read as "one IP" — now it shows the
 // real expanded count.
+// (2026-12-04, IPv6): an IPv6 range counts 2^(128-prefix), with the
+// same /20-sized (4096-address) cap as IPv4 — i.e. /116 or narrower.
 fun expandedResolverCount(raw: String): Int {
     var total = 0
     for (token in normalizeResolvers(raw)) {
@@ -455,7 +457,7 @@ fun expandedResolverCount(raw: String): Int {
             total += 1
         } else {
             val prefix = token.substringAfter('/').toIntOrNull() ?: continue
-            val hostBits = 32 - prefix
+            val hostBits = resolverRangeBits(token) - prefix
             if (hostBits > 12) continue // skipped by the core
             total += 1 shl hostBits
         }
@@ -463,6 +465,11 @@ fun expandedResolverCount(raw: String): Int {
     }
     return total
 }
+
+// (2026-12-04): address size in bits of a normalized range token:
+// 128 for an IPv6 range ("2001:db8::/120"), 32 for IPv4.
+private fun resolverRangeBits(token: String): Int =
+    if (token.substringBefore('/').contains(':')) 128 else 32
 
 // oversizeResolverRanges (1.0.33): the CIDR ranges in the raw
 // input that are too large to scan (>4096 addresses, prefix
@@ -474,7 +481,7 @@ fun oversizeResolverRanges(raw: String): List<String> {
         if (!token.contains('/')) return@mapNotNull null
         val cleaned = cleanResolverToken(token) ?: return@mapNotNull null
         val prefix = cleaned.substringAfter('/').toIntOrNull() ?: return@mapNotNull null
-        if (32 - prefix > 12) cleaned else null
+        if (resolverRangeBits(cleaned) - prefix > 12) cleaned else null
     }.distinct()
 }
 
@@ -585,8 +592,18 @@ internal fun rangeToCidrs(start: Long, end: Long): List<String> {
 // (IPv4 + prefix 0-32, no leading zeros, no port) and returned
 // as-is — the Go core expands it to every address in the range
 // (each with :53) when scanning/connecting.
+//
+// (2026-12-04, IPv6): a token that looks like IPv6 (starts with "[" or
+// has two or more ":") is cleaned by cleanIpv6ResolverToken instead:
+// "2001:db8::1", "[2001:db8::1]" and "[2001:db8::1]:53" become
+// "[2001:db8::1]:53" (canonical RFC 5952 form, bracketed, the form the
+// Go core and the Soar client accept), and "2001:db8::/120" a range
+// with its host bits cleared. IPv4 handling is unchanged.
 private fun cleanResolverToken(token: String): String? {
     val trimmed = token.trim()
+    if (trimmed.startsWith('[') || trimmed.count { it == ':' } >= 2) {
+        return cleanIpv6ResolverToken(trimmed)
+    }
     if (trimmed.contains('/')) {
         val cidrParts = trimmed.split('/')
         if (cidrParts.size != 2) return null
@@ -610,6 +627,144 @@ private fun cleanResolverToken(token: String): String? {
     return "$ip:$portNum"
 }
 
+// (2026-12-04) IPv6 resolver token -> "[addr]:port" or "addr/prefix",
+// or null. No zone (a user-typed resolver never needs one).
+private fun cleanIpv6ResolverToken(t: String): String? {
+    if (t.contains('/')) {
+        val parts = t.split('/')
+        if (parts.size != 2) return null
+        val groups = parseIpv6Groups(parts[0].trim().removePrefix("[").removeSuffix("]")) ?: return null
+        val p = parts[1].trim()
+        if (p.isEmpty() || p.length > 3 || !p.all { it in '0'..'9' }) return null
+        val prefix = p.toInt()
+        if (prefix !in 0..128) return null
+        return "${formatIpv6(cidrNetworkIpv6(groups, prefix))}/$prefix"
+    }
+    var host = t
+    var port = 53
+    if (t.startsWith('[')) {
+        val close = t.indexOf(']')
+        if (close < 0) return null
+        host = t.substring(1, close)
+        val rest = t.substring(close + 1)
+        if (rest.isNotEmpty()) {
+            if (!rest.startsWith(':')) return null
+            val ps = rest.substring(1)
+            if (ps.isEmpty() || ps.length > 5 || !ps.all { it in '0'..'9' }) return null
+            port = ps.toInt()
+            if (port !in 1..65535) return null
+        }
+    }
+    val canon = canonicalIpv6(host) ?: return null
+    return "[$canon]:$port"
+}
+
+// (2026-12-04) An IPv6 address in canonical RFC 5952 form
+// ("2001:db8::1"), or null. Accepts "::" compression and an IPv4 tail
+// ("::ffff:1.2.3.4"); no brackets, no zone. Parsed by hand on purpose:
+// InetAddress.getByName would fall back to a DNS lookup for text that
+// is not a literal.
+internal fun canonicalIpv6(ip: String): String? {
+    val groups = parseIpv6Groups(ip) ?: return null
+    return formatIpv6(groups)
+}
+
+// The eight 16-bit groups of an IPv6 address, or null.
+internal fun parseIpv6Groups(raw: String): IntArray? {
+    var text = raw.trim().lowercase()
+    if (!text.contains(':')) return null
+    for (ch in text) {
+        if (!(ch in '0'..'9' || ch in 'a'..'f' || ch == ':' || ch == '.')) return null
+    }
+    // An IPv4 tail ("::ffff:1.2.3.4") becomes two hex groups.
+    val lastColon = text.lastIndexOf(':')
+    val after = text.substring(lastColon + 1)
+    if (after.contains('.')) {
+        val v4 = canonicalIpv4(after) ?: return null
+        val n = ipv4ToLong(v4)
+        text = text.substring(0, lastColon + 1) +
+            java.lang.Long.toHexString((n shr 16) and 0xFFFF) + ":" +
+            java.lang.Long.toHexString(n and 0xFFFF)
+    }
+    val dbl = text.indexOf("::")
+    if (dbl >= 0 && dbl != text.lastIndexOf("::")) return null
+    val groups = ArrayList<Int>(8)
+    if (dbl >= 0) {
+        val head = ipv6GroupList(text.substring(0, dbl)) ?: return null
+        val tail = ipv6GroupList(text.substring(dbl + 2)) ?: return null
+        val missing = 8 - head.size - tail.size
+        if (missing < 1) return null
+        groups.addAll(head)
+        repeat(missing) { groups.add(0) }
+        groups.addAll(tail)
+    } else {
+        val all = ipv6GroupList(text) ?: return null
+        if (all.size != 8) return null
+        groups.addAll(all)
+    }
+    return groups.toIntArray()
+}
+
+// "1:db8:0" -> [1, 0xdb8, 0]; "" -> []; null for an empty or >4-digit group.
+private fun ipv6GroupList(part: String): List<Int>? {
+    if (part.isEmpty()) return emptyList()
+    val out = ArrayList<Int>()
+    for (g in part.split(':')) {
+        if (g.isEmpty() || g.length > 4) return null
+        out.add(g.toIntOrNull(16) ?: return null)
+    }
+    return out
+}
+
+// RFC 5952: lower-case hex, no leading zeros, the longest run of two or
+// more zero groups (the first one on a tie) written as "::".
+internal fun formatIpv6(g: IntArray): String {
+    var bestStart = -1
+    var bestLen = 0
+    var i = 0
+    while (i < 8) {
+        if (g[i] == 0) {
+            var j = i
+            while (j < 8 && g[j] == 0) j++
+            if (j - i >= 2 && j - i > bestLen) {
+                bestStart = i
+                bestLen = j - i
+            }
+            i = j
+        } else {
+            i++
+        }
+    }
+    val sb = StringBuilder()
+    i = 0
+    while (i < 8) {
+        if (i == bestStart) {
+            sb.append("::")
+            i += bestLen
+            continue
+        }
+        if (sb.isNotEmpty() && sb[sb.length - 1] != ':') sb.append(':')
+        sb.append(Integer.toHexString(g[i]))
+        i++
+    }
+    return sb.toString()
+}
+
+// The network address of an IPv6 range: host bits past prefix cleared.
+internal fun cidrNetworkIpv6(groups: IntArray, prefix: Int): IntArray {
+    val out = IntArray(8)
+    for (k in 0 until 8) {
+        val bitsLeft = prefix - k * 16
+        val mask = when {
+            bitsLeft >= 16 -> 0xFFFF
+            bitsLeft <= 0 -> 0
+            else -> (0xFFFF shl (16 - bitsLeft)) and 0xFFFF
+        }
+        out[k] = groups[k] and mask
+    }
+    return out
+}
+
 internal fun cidrNetwork(ip: String, prefix: Int): String {
     val mask = if (prefix == 0) 0L else (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
     return longToIpv4(ipv4ToLong(ip) and mask)
@@ -617,8 +772,9 @@ internal fun cidrNetwork(ip: String, prefix: Int): String {
 
 /**
  * The resolver entries the user typed that normalization DROPS
- * (B5, 1.0.15): IPv6 addresses and hostnames are not valid
- * resolvers for this app (IPv4 only), so they are ignored. Returns
+ * (B5, 1.0.15): hostnames and malformed addresses are not valid
+ * resolvers, so they are ignored. (2026-12-04: IPv6 addresses and
+ * ranges are accepted now, see cleanResolverToken.) Returns
  * the ORIGINAL tokens (what the user typed), so the Settings screen
  * can show them as a warning instead of dropping them silently.
  */

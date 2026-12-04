@@ -129,7 +129,7 @@
     <string name="discovery_builtin_note">Uses the built-in Iran IP ranges list.</string>
     <string name="custom_resolvers_label">Custom resolvers</string>
     <string name="custom_resolvers_count">%1$d resolvers</string>
-    <string name="custom_resolvers_ignored">Ignored (IPv4 resolvers only): %1$s</string>
+    <string name="custom_resolvers_ignored">Ignored (not an IPv4/IPv6 address or range): %1$s</string>
     <string name="custom_resolvers_range_too_large">Range too large to scan (max /20, 4096 addresses): %1$s</string>
     <string name="custom_resolvers_format_note">Type resolvers in any format, the app standardizes them (adds :53, removes extra spaces and symbols) and saves automatically.</string>
     <string name="test_resolvers">Scan resolvers</string>
@@ -275,7 +275,7 @@
     <string name="tutorial_home_download_upload_title">Download and upload</string>
     <string name="tutorial_home_download_upload_body">Live speeds on the wire, as actually sent through the tunnel.</string>
     <string name="tutorial_home_latency_title">Latency</string>
-    <string name="tutorial_home_latency_body">Latency is the round-trip time to your server, measured through the tunnel. It is measured again every 10 seconds. Lower is better; under 200 ms feels fast.</string>
+    <string name="tutorial_home_latency_body">Latency is the round-trip time to your server, measured through the tunnel. It is measured again every 10 seconds. Lower is better.</string>
     <string name="tutorial_home_quality_title">Connection quality</string>
     <string name="tutorial_home_quality_body">A score from 0 to 100 built from path health, latency and loss. The shield shows the same score in five bars: more lit bars, a better connection.</string>
     <string name="tutorial_home_active_resolvers_title">Active resolvers</string>

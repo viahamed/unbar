@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/binary"
+	"net/netip"
 	"os"
 	"testing"
 	"time"
@@ -85,7 +86,7 @@ func TestTunAnswerDNSStripsAAAA(t *testing.T) {
 	d, r := newPipeTunDevice(t)
 	src := [4]byte{10, 8, 0, 2}
 	dst := [4]byte{10, 8, 0, 1}
-	d.answerDNS(src, 5353, dst, "10.8.0.1:53", append([]byte(nil), testAAAAQuery...))
+	d.answerDNS(netip.AddrFrom4(src), 5353, netip.AddrFrom4(dst), "10.8.0.1:53", append([]byte(nil), testAAAAQuery...))
 	pkt := readPacket(t, r)
 	if pkt[9] != 17 || !bytes.Equal(pkt[12:16], dst[:]) || !bytes.Equal(pkt[16:20], src[:]) {
 		t.Fatal("reply is not a UDP packet from the resolver to the app")
@@ -102,8 +103,8 @@ func TestTunAnswerDNSStripsAAAA(t *testing.T) {
 // An A query still goes through the shared cache unchanged.
 func TestTunAnswerDNSPassesAThrough(t *testing.T) {
 	d, r := newPipeTunDevice(t)
-	src := [4]byte{10, 8, 0, 2}
-	dst := [4]byte{10, 8, 0, 1}
+	src := netip.AddrFrom4([4]byte{10, 8, 0, 2})
+	dst := netip.AddrFrom4([4]byte{10, 8, 0, 1})
 	resolver := "10.8.0.1:53"
 	old := sharedDNSCache
 	sharedDNSCache = newDNSCache(16)

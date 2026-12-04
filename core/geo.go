@@ -147,7 +147,8 @@ func (g *geoBypass) isIranianDomain(h string) bool {
 	return false
 }
 
-// learnFromDNS records the IPv4 addresses in resp when the query asked
+// learnFromDNS records the IPv4 and IPv6 addresses (A and AAAA records,
+// 2026-12-04) in resp when the query asked
 // for an Iranian domain, so a later connect to that IP (VPN mode sees
 // only the IP) is bypassed too. Called on the TUN DNS path when geo
 // bypass is on.
@@ -156,7 +157,7 @@ func (g *geoBypass) learnFromDNS(query, resp []byte) {
 	if !ok || !g.isIranianDomain(name) {
 		return
 	}
-	addrs, ttl := dnsAnswerA(resp)
+	addrs, ttl := dnsAnswerAddrs(resp)
 	if len(addrs) == 0 {
 		return
 	}
@@ -248,9 +249,10 @@ func dnsQuestionName(query []byte) (string, bool) {
 	return name, ok && name != ""
 }
 
-// dnsAnswerA returns the A records in the answer section and their
-// smallest TTL.
-func dnsAnswerA(resp []byte) ([]netip.Addr, uint32) {
+// dnsAnswerAddrs returns the A and AAAA records in the answer section
+// and their smallest TTL. (2026-12-04): AAAA too, so an Iranian domain's
+// IPv6 address is geo-bypassed like its IPv4 one.
+func dnsAnswerAddrs(resp []byte) ([]netip.Addr, uint32) {
 	if len(resp) < 12 {
 		return nil, 0
 	}
@@ -278,8 +280,16 @@ func dnsAnswerA(resp []byte) ([]netip.Addr, uint32) {
 		if rd+rdl > len(resp) {
 			break
 		}
-		if typ == 1 && rdl == 4 {
+		switch {
+		case typ == 1 && rdl == 4:
 			out = append(out, netip.AddrFrom4([4]byte{resp[rd], resp[rd+1], resp[rd+2], resp[rd+3]}))
+			if minTTL == 0 || ttl < minTTL {
+				minTTL = ttl
+			}
+		case typ == dnsTypeAAAA && rdl == 16:
+			var a [16]byte
+			copy(a[:], resp[rd:rd+16])
+			out = append(out, netip.AddrFrom16(a).Unmap())
 			if minTTL == 0 || ttl < minTTL {
 				minTTL = ttl
 			}

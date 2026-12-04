@@ -39,6 +39,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -70,11 +71,48 @@ var irResolversData string
 // (1.0.33): the merged file carries 33 duplicate IPs; the loader
 // dedupes them, so the list is 2391 entries, not 2424.
 // (1.0.35): 71 global/cloud resolvers removed (see the test comment);
-// the built-in list is Iranian-only.
-var bundledIRResolvers = func() []string {
+// this file is Iranian-only. (2026-12-04): public unfiltered resolvers
+// are kept in a separate file behind it — see bundledResolvers.
+var bundledIRResolvers = parseBundledResolverList(irResolversData)
+
+//go:embed public-resolvers.txt
+var publicResolversData string
+
+// bundledPublicResolvers (2026-12-04, Hamed's request) is the short list
+// of public, UNFILTERED resolvers (Google, Cloudflare, Quad9 unsecured,
+// AdGuard non-filtering, DNS.SB, Control D unfiltered), IPv4 and IPv6,
+// each checked against the provider's documentation (see the file). It
+// reverses the 1.0.35 "Iranian-only" rule on purpose, but only behind
+// the Iranian list: see bundledResolvers.
+var bundledPublicResolvers = parseBundledResolverList(publicResolversData)
+
+// bundledResolvers is the full built-in list: the Iranian list first (in
+// file order, so Iranian resolvers are still tried and scanned first),
+// then the public unfiltered resolvers. Entries in both lists appear
+// once, at their Iranian position. This is what Discovery-OFF mode and
+// the Test scan use as "the built-in list".
+var bundledResolvers = func() []string {
+	out := append([]string(nil), bundledIRResolvers...)
+	seen := make(map[string]struct{}, len(out))
+	for _, e := range out {
+		seen[e] = struct{}{}
+	}
+	for _, e := range bundledPublicResolvers {
+		if _, dup := seen[e]; !dup {
+			seen[e] = struct{}{}
+			out = append(out, e)
+		}
+	}
+	return out
+}()
+
+// parseBundledResolverList reads one embedded resolver file: one
+// "IP:port" (IPv6 as "[addr]:port") per line, "#" comments and blank
+// lines skipped, duplicates dropped (first occurrence wins).
+func parseBundledResolverList(data string) []string {
 	var out []string
 	seen := make(map[string]struct{})
-	for _, line := range strings.Split(irResolversData, "\n") {
+	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -92,15 +130,27 @@ var bundledIRResolvers = func() []string {
 		out = append(out, entry)
 	}
 	return out
-}()
+}
 
 // normalizeResolverEntry appends the default DNS port (:53) to a resolver
 // entry that has no port. Entries that already carry one (any ":" present,
 // e.g. "1.1.1.1:53" or an IPv6 "[::1]:53") are returned unchanged.
+//
+// (2026-12-04, IPv6): a bare IPv6 address ("2001:4860:4860::8888", which
+// also contains ":") or a bracketed one without a port ("[2a09::]") gets
+// brackets and :53 — "2001:4860:4860::8888" alone is not a valid UDP
+// address (net.ResolveUDPAddr: "too many colons"). A zone on a
+// link-local address ("fe80::1%wlan0") is kept.
 func normalizeResolverEntry(entry string) string {
 	entry = strings.TrimSpace(entry)
 	if entry == "" {
 		return entry
+	}
+	if strings.HasPrefix(entry, "[") && strings.HasSuffix(entry, "]") {
+		return entry + ":53"
+	}
+	if a, err := netip.ParseAddr(entry); err == nil {
+		return netip.AddrPortFrom(a, 53).String()
 	}
 	if strings.Contains(entry, ":") {
 		return entry
@@ -160,7 +210,9 @@ func expandResolverEntriesWarn(resolvers string) (out []string, warnings []strin
 			continue
 		}
 		if !strings.Contains(entry, "/") {
-			add(entry)
+			// (2026-12-04): normalized, so a bare IPv4/IPv6 address
+			// gets its :53 (IPv6 bracketed) like the Kotlin side does.
+			add(normalizeResolverEntry(entry))
 			continue
 		}
 		_, ipnet, err := net.ParseCIDR(entry)
@@ -194,7 +246,10 @@ func expandResolverEntriesWarn(resolvers string) (out []string, warnings []strin
 			if skipEdges && (ip[3] == 0 || ip[3] == 255) {
 				continue
 			}
-			add(ip.String() + ":53")
+			// JoinHostPort brackets IPv6 ("[2001:db8::1]:53"); plain
+			// concatenation produced "2001:db8::1:53", which is not
+			// a valid UDP address (2026-12-04).
+			add(net.JoinHostPort(ip.String(), "53"))
 		}
 	}
 	if cappedOut > 0 {
@@ -493,13 +548,37 @@ type Tunnel struct {
 	soarSnapMu      sync.Mutex
 	soarSnap        *soarSnapshot
 	soarRefreshing  atomic.Bool
+	// IPv6 (2026-12-04, ipv6.go). ipv6State is whether IPv6
+	// destinations work THROUGH the tunnel (the server's IPv6 egress):
+	// ipv6StateUnknown until the first check, then ipv6StateOK or
+	// ipv6StateNo. Only OK lets the data planes hand out AAAA records
+	// and forward IPv6; Unknown and No keep the fast-fail behaviour.
+	// ipv6CheckedAt is the unix-ms time of the last verdict,
+	// ipv6Fails the run of IPv6 tunnel dials that failed while OK,
+	// ipv6Kick asks the check loop for an early re-check.
+	ipv6State     atomic.Int32
+	ipv6CheckedAt atomic.Int64
+	ipv6Fails     atomic.Int32
+	ipv6Kick      chan struct{}
+	// deviceIPv6 is whether the phone itself has a usable IPv6 route
+	// on its physical network (deviceHasIPv6), read at Start and by
+	// every background probe round: IPv6 resolvers are skipped without
+	// it, and geo-bypassed IPv6 destinations can only go direct with it.
+	deviceIPv6 atomic.Bool
+	// networkResolvers / networkResolversPreferred (2026-12-04) are the
+	// physical network's own DNS servers for THIS session only (see
+	// SetNetworkResolvers). Never part of the stored pool: Stats lists
+	// them under "networkResolvers" so the app can keep them out.
+	// Guarded by mu.
+	networkResolvers          []string
+	networkResolversPreferred []string
 }
 
 // NewTunnel creates a Tunnel. It is not started; call Start.
 // (1.0.4, M6): geo bypass defaults OFF — .ir traffic goes
 // through the tunnel unless the user explicitly opts in.
 func NewTunnel() *Tunnel {
-	t := &Tunnel{geoOn: false, mtu: 1400, stopCh: make(chan struct{}), startupSem: make(chan struct{}, maxStartupStreams)}
+	t := &Tunnel{geoOn: false, mtu: 1400, stopCh: make(chan struct{}), startupSem: make(chan struct{}, maxStartupStreams), ipv6Kick: make(chan struct{}, 1)}
 	t.state.Store("stopped")
 	t.geo = newGeoBypass()
 	return t
@@ -644,9 +723,23 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// static mode needs its own copy). Discovery ON with an empty list
 	// keeps it empty — the tunnel client then uses its bundled lists via discovery.
 	if !discoveryEnabled && len(res) == 0 {
-		res = append([]string(nil), bundledIRResolvers...)
+		res = append([]string(nil), bundledResolvers...)
 	}
-	cfg := clientConfig(zone, ed25519.PublicKey(keyBytes), res, discoveryEnabled, country, tcpMode, t.maxAnswer, t.discoveryCandidates)
+	v6 := deviceHasIPv6()
+	t.deviceIPv6.Store(v6)
+	if !v6 {
+		log.Printf("event=ipv6_device available=false")
+	}
+	var candidates []string
+	res, candidates = t.sessionResolverListsLocked(res, discoveryEnabled, v6)
+	t.ipv6State.Store(ipv6StateUnknown)
+	t.ipv6CheckedAt.Store(0)
+	if netRes := t.sessionNetworkResolversLocked(); len(netRes) > 0 {
+		t.healthyProbeMu.Lock()
+		t.mergeNetworkProbeLocked(netRes)
+		t.healthyProbeMu.Unlock()
+	}
+	cfg := clientConfig(zone, ed25519.PublicKey(keyBytes), res, discoveryEnabled, country, tcpMode, t.maxAnswer, candidates)
 	t.maxStreams = soarMaxStreams
 	// (1.0.33): keep the server credentials so a later scan can
 	// Soar-vet its responders even when this client is gone
@@ -662,10 +755,10 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// Strictly per-mode (1.0.32): in Custom mode the probe list is
 	// the custom list even when it is empty (scan nothing) — it does
 	// NOT inherit `res`' bundled fallback, so Test never silently
-	// scans the built-in 2,462 in Custom mode.
+	// scans the built-in 2,486 (2,462 Iranian + 24 public) in Custom mode.
 	probeList := expanded
 	if discoveryEnabled {
-		probeList = append([]string(nil), bundledIRResolvers...)
+		probeList = append([]string(nil), bundledResolvers...)
 	}
 	t.probeList = probeList
 	t.resolverTotal = len(probeList)
@@ -693,6 +786,9 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// reality instead of assuming all healthy. The full list is
 	// scanned ONLY by the manual Test button.
 	go t.probeResolversLoop()
+	// (2026-12-04) Is IPv6 usable through the tunnel? Checked once
+	// connected, then re-checked (ipv6.go).
+	go t.ipv6CheckLoop()
 	return nil
 }
 
@@ -1192,7 +1288,13 @@ func (t *Tunnel) probeResolversLoop() {
 // means the loop has nothing to probe until a full scan supplies
 // one. It also resets every miss counter and the rotation cursor
 // to 0, since a fresh list is healthy by definition.
+//
+// (2026-12-04): the session's network DNS servers (SetNetworkResolvers)
+// are re-appended, so a handoff never drops them from the probe.
 func (t *Tunnel) SetHealthyProbeResolvers(addrsCsv string) {
+	t.mu.Lock()
+	netRes := t.sessionNetworkResolversLocked()
+	t.mu.Unlock()
 	t.healthyProbeMu.Lock()
 	defer t.healthyProbeMu.Unlock()
 	var addrs []string
@@ -1205,6 +1307,7 @@ func (t *Tunnel) SetHealthyProbeResolvers(addrsCsv string) {
 	t.healthyProbeMiss = make(map[string]int, len(addrs))
 	t.healthyProbeCursor = 0
 	t.healthyProbeGen++
+	t.mergeNetworkProbeLocked(netRes)
 }
 
 // SetDiscoveryCandidates sets the extra resolvers the Soar client
@@ -1262,8 +1365,15 @@ func (t *Tunnel) probeHealthyOnce() {
 	mode := normalizeScanTransport(t.scanTransport)
 	t.mu.Unlock()
 	window := make([]string, 0, count)
+	// (2026-12-04, IPv6): without an IPv6 route on the phone an IPv6
+	// resolver is skipped this round — neither a hit nor a miss — so a
+	// spell on an IPv4-only network never evicts it from the pool.
+	v6 := deviceHasIPv6()
+	t.deviceIPv6.Store(v6)
 	for i := 0; i < count; i++ {
-		window = append(window, list[(start+i)%n])
+		if a := list[(start+i)%n]; v6 || !resolverIsIPv6(a) {
+			window = append(window, a)
+		}
 	}
 	// 1.0.3: the cursor is set AFTER the round, from the post-eviction
 	// list. It used to be advanced up front by count on the
@@ -1342,7 +1452,7 @@ func nextHealthyCursor(prev []string, start, count int, cur []string) int {
 // per-mode (1.0.32): an empty custom list means an empty probe list
 // (the scan is a no-op) — it no longer falls back to the bundled
 // list, so Test in Custom mode never silently scans the built-in
-// 2,462. A fresh tunnel object has an empty probe list (only Start
+// 2,486. A fresh tunnel object has an empty probe list (only Start
 // sets it), so without this the Test button on a never-connected
 // tunnel would be a no-op.
 func (t *Tunnel) SetProbeResolvers(resolvers string, discoveryEnabled bool) {
@@ -1352,7 +1462,7 @@ func (t *Tunnel) SetProbeResolvers(resolvers string, discoveryEnabled bool) {
 	t.setResolverListWarningsLocked(listWarnings, listDropped)
 	probeList := res
 	if discoveryEnabled {
-		probeList = append([]string(nil), bundledIRResolvers...)
+		probeList = append([]string(nil), bundledResolvers...)
 	}
 	t.probeList = probeList
 	t.resolverTotal = len(probeList)
@@ -1377,7 +1487,7 @@ func (t *Tunnel) TestResolvers() {
 }
 
 // scanWorkers is the full scan's fixed probe concurrency: with a 2s
-// per-probe deadline the worst case for the 2,462 built-in list is
+// per-probe deadline the worst case for the 2,486 built-in list is
 // ~2.5 min.
 const scanWorkers = 32
 
@@ -1711,7 +1821,7 @@ func probeResolver(addr string) (bool, time.Duration) {
 	}
 	defer conn.Close()
 	// 2s deadline (was 3s): with 32 concurrent probes the worst
-	// case for the 2,462 built-in list is ~2.5 min instead of ~15.
+	// case for the 2,486 built-in list is ~2.5 min instead of ~15.
 	_ = conn.SetDeadline(time.Now().Add(probeResolverTimeout))
 	id := uint16(rand.Intn(0x10000))
 	query := buildDNSQuery(id, "example.com")
@@ -2028,6 +2138,20 @@ func (t *Tunnel) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 		log.Printf("event=bypass_fallback direct_err=%v", derr)
 		// Fall through to the tunnel dial below.
 	}
+	// (2026-12-04, IPv6): an IPv6 destination while the IPv6 check
+	// says the server has no IPv6 egress fails at once, so the app
+	// falls back to IPv4 instead of waiting on a stream the server
+	// will refuse. Unknown (check still running) still tries.
+	if isIPv6Literal(host) && t.ipv6State.Load() == ipv6StateNo {
+		return nil, errIPv6Unavailable
+	}
+	return t.dialTunnel(ctx, client, network, addr)
+}
+
+// dialTunnel opens a stream to addr through the tunnel, never direct
+// (no geo bypass). Dial's tunnel half; the IPv6 check uses it directly
+// so its verdict is always about the tunnel.
+func (t *Tunnel) dialTunnel(ctx context.Context, client *soar.Client, network, addr string) (net.Conn, error) {
 	// Bound concurrent stream starts (1.0.11): acquire a startup
 	// slot before opening the stream. Direct (bypassed) dials never
 	// touch the tunnel, so they take no slot.
@@ -2668,6 +2792,9 @@ func (t *Tunnel) Stats() string {
 	t.probeMu.Lock()
 	scanVerified := append([]verifiedResolver{}, t.scanVerified...)
 	t.probeMu.Unlock()
+	t.mu.Lock()
+	networkResolvers := append([]string{}, t.sessionNetworkResolversLocked()...)
+	t.mu.Unlock()
 	b, _ := json.Marshal(map[string]interface{}{
 		"up":   t.up.Load(),
 		"down": t.down.Load(),
@@ -2722,6 +2849,17 @@ func (t *Tunnel) Stats() string {
 		// bytes/s (0 = unlimited).
 		"upLimit":   upLimit,
 		"downLimit": downLimit,
+		// (2026-12-04, IPv6) "ipv6": whether IPv6 works through the
+		// tunnel ("ok" | "no" | "unknown" until checked), "ipv6Ok"
+		// the same as a bool, "deviceIpv6" whether the phone has an
+		// IPv6 route, "ipv6CheckedAt" unix ms of the last verdict.
+		"ipv6":          ipv6StateName(t.ipv6State.Load()),
+		"ipv6Ok":        t.ipv6Usable(),
+		"deviceIpv6":    t.deviceIPv6.Load(),
+		"ipv6CheckedAt": t.ipv6CheckedAt.Load(),
+		// (2026-12-04) This session's network DNS servers
+		// (SetNetworkResolvers): never to be stored in the pool.
+		"networkResolvers": networkResolvers,
 	})
 	return string(b)
 }

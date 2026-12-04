@@ -25,6 +25,7 @@ class NetworkSettingsStore(context: Context) {
         const val MAX_NETWORKS = 16
         private const val PREFS = "network_settings"
         private const val KEY = "entries_json"
+        private const val DNS_OK_KEY = "network_dns_ok_json"
     }
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -58,6 +59,59 @@ class NetworkSettingsStore(context: Context) {
         prefs.edit().putString(KEY, o.toString()).apply()
         _entries.value = map.toMap()
     }
+
+    // ---- (2026-12-04) Network DNS servers that carried the tunnel ----
+    //
+    // After a network test, the network's own DNS servers whose tunnel
+    // stage passed are remembered per network (same keyed hash, same
+    // MAX_NETWORKS cap), so the next connect on that network starts
+    // with them in the seed. Recorded automatically, since it changes
+    // no setting — only the order resolvers are tried in — and replaced
+    // by every later test on the same network (a failing row drops out).
+    // Only the network's own servers are kept here, never pool entries.
+
+    private val dnsOk = MutableStateFlow(loadDnsOk())
+
+    /** Network DNS servers ("ip:53" / "[v6]:53") the last test on [networkKey] verified. */
+    fun networkDnsOk(networkKey: String?): Set<String> =
+        networkKey?.let { dnsOk.value[it]?.addrs } ?: emptySet()
+
+    @Synchronized
+    fun putNetworkDnsOk(networkKey: String, addrs: Set<String>) {
+        val map = dnsOk.value.toMutableMap()
+        if (addrs.isEmpty()) {
+            if (map.remove(networkKey) == null) return
+        } else {
+            map[networkKey] = DnsOk(addrs, System.currentTimeMillis())
+        }
+        while (map.size > MAX_NETWORKS) {
+            val oldest = map.minByOrNull { it.value.savedAtMs }?.key ?: break
+            map.remove(oldest)
+        }
+        val o = JSONObject()
+        map.forEach { (k, e) ->
+            o.put(k, JSONObject().put("addrs", org.json.JSONArray(e.addrs.toList())).put("savedAt", e.savedAtMs))
+        }
+        prefs.edit().putString(DNS_OK_KEY, o.toString()).apply()
+        dnsOk.value = map.toMap()
+    }
+
+    private data class DnsOk(val addrs: Set<String>, val savedAtMs: Long)
+
+    private fun loadDnsOk(): Map<String, DnsOk> = runCatching {
+        val o = JSONObject(prefs.getString(DNS_OK_KEY, null) ?: return emptyMap())
+        o.keys().asSequence().associateWith { k ->
+            val e = o.getJSONObject(k)
+            val arr = e.optJSONArray("addrs")
+            val addrs = HashSet<String>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { addrs.add(it) }
+                }
+            }
+            DnsOk(addrs, e.optLong("savedAt"))
+        }
+    }.getOrDefault(emptyMap())
 
     private fun load(): Map<String, Entry> = runCatching {
         val o = JSONObject(prefs.getString(KEY, null) ?: return emptyMap())

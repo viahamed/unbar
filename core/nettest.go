@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -645,8 +646,14 @@ func splitResolverCsv(s string) []string {
 		if p == "" {
 			continue
 		}
-		if net.ParseIP(strings.Trim(p, "[]")) == nil {
-			if h, _, err := net.SplitHostPort(p); err != nil || net.ParseIP(h) == nil {
+		// netip (2026-12-04): accepts a zoned link-local IPv6 network
+		// DNS server ("[fe80::1%wlan0]:53"), which net.ParseIP rejects.
+		if _, err := netip.ParseAddr(strings.Trim(p, "[]")); err != nil {
+			h, _, err := net.SplitHostPort(p)
+			if err != nil {
+				continue
+			}
+			if _, err := netip.ParseAddr(h); err != nil {
 				continue
 			}
 		}

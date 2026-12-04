@@ -409,6 +409,25 @@ class UnbarVpnService : VpnService() {
                 // reason. Custom mode has no pool: empty.
                 bridge.setDiscoveryCandidates(container.tunnelManager.candidateListForSettings(settings))
 
+                // (2026-12-04): the underlying network's own DNS servers
+                // (IPv4 and IPv6) as extra resolvers for THIS session —
+                // also before start(). The ones a network test on this
+                // network found carrying the tunnel go first. The core
+                // keeps them out of the stored pool (session-only) and
+                // drops IPv6 ones when the phone has no IPv6 route. A
+                // network change reconnects, so this follows the network.
+                val networkDns = container.tunnelManager.networkDnsServers(currentNetwork)
+                val networkDnsOk = container.tunnelManager.networkSettings.networkDnsOk(
+                    com.breakthebarriers.unbar.data.datastore.ResolverHealthStore.currentNetworkKey.value
+                )
+                bridge.setNetworkResolvers(networkDns, networkDns.filter { it in networkDnsOk })
+                if (networkDns.isNotEmpty()) {
+                    container.logStore.info(
+                        TAG,
+                        "Network DNS added for this session: ${networkDns.size} (${networkDns.count { it.startsWith("[") }} IPv6, ${networkDns.count { it in networkDnsOk }} tested OK)"
+                    )
+                }
+
                 // (1.0.4, H7): the Go core follows the Diagnostic
                 // logs setting — off means no dial destinations in
                 // Stats() (see Tunnel.SetDiagnosticLogging).

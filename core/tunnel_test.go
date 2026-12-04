@@ -44,6 +44,13 @@ func TestNormalizeResolverEntry(t *testing.T) {
 // includes all 192 IPs received on 2026-11-20 (33 were already in
 // ir.txt; the other 159 were merged in, 75 of them only after a
 // 2026-11-21 audit found the first merge had dropped them).
+// (2026-12-04, Hamed's request): the 1.0.35 Iranian-only rule is
+// relaxed — 24 public, UNFILTERED resolvers (Google, Cloudflare,
+// Quad9 unsecured, AdGuard non-filtering, DNS.SB, Control D
+// unfiltered; IPv4 and IPv6) now ship in public-resolvers.txt. They
+// are kept out of this file and appended BEHIND it (bundledResolvers),
+// so the Iranian list stays 2,462 entries and is still tried first;
+// TestBundledResolversIncludePublic checks the combined list.
 func TestBundledIRResolversHavePorts(t *testing.T) {
 	if len(bundledIRResolvers) == 0 {
 		t.Fatal("bundledIRResolvers is empty")
@@ -58,6 +65,105 @@ func TestBundledIRResolversHavePorts(t *testing.T) {
 		if _, err := net.ResolveUDPAddr("udp", r); err != nil {
 			t.Fatalf("resolver %q does not resolve as UDP addr: %v", r, err)
 		}
+	}
+}
+
+// TestBundledResolversIncludePublic (2026-12-04): the built-in list is
+// the Iranian list first, in order, then the 24 public unfiltered
+// resolvers; every entry parses as a UDP address (IPv6 bracketed), the
+// IPv6 ones are real IPv6, and no filtering variant slipped in.
+func TestBundledResolversIncludePublic(t *testing.T) {
+	if len(bundledPublicResolvers) != 24 {
+		t.Fatalf("bundledPublicResolvers has %d entries, want 24", len(bundledPublicResolvers))
+	}
+	if len(bundledResolvers) != 2462+24 {
+		t.Fatalf("bundledResolvers has %d entries, want %d", len(bundledResolvers), 2462+24)
+	}
+	for i, r := range bundledIRResolvers {
+		if bundledResolvers[i] != r {
+			t.Fatalf("bundledResolvers[%d] = %q, want the Iranian entry %q (Iranian list must come first)", i, bundledResolvers[i], r)
+		}
+	}
+	v6 := 0
+	for _, r := range bundledResolvers[2462:] {
+		ua, err := net.ResolveUDPAddr("udp", r)
+		if err != nil {
+			t.Fatalf("public resolver %q does not resolve as UDP addr: %v", r, err)
+		}
+		if ua.Port != 53 {
+			t.Fatalf("public resolver %q: port %d, want 53", r, ua.Port)
+		}
+		if resolverIsIPv6(r) {
+			v6++
+			if !strings.HasPrefix(r, "[") || ua.IP.To4() != nil {
+				t.Fatalf("IPv6 resolver %q must be bracketed IPv6", r)
+			}
+		}
+	}
+	if v6 != 12 {
+		t.Fatalf("%d IPv6 public resolvers, want 12", v6)
+	}
+	for _, want := range []string{"8.8.8.8:53", "[2001:4860:4860::8888]:53", "1.1.1.1:53", "[2606:4700:4700::1001]:53",
+		"9.9.9.10:53", "[2620:fe::fe:10]:53", "94.140.14.140:53", "[2a10:50c0::2:ff]:53",
+		"185.222.222.222:53", "[2a09::]:53", "76.76.2.0:53", "[2606:1a40:1::]:53"} {
+		found := false
+		for _, r := range bundledPublicResolvers {
+			found = found || r == want
+		}
+		if !found {
+			t.Fatalf("public list is missing %s", want)
+		}
+	}
+	// Filtering variants must never be in the list.
+	for _, bad := range []string{"9.9.9.9:53", "1.1.1.2:53", "1.1.1.3:53", "94.140.14.14:53", "76.76.2.1:53", "[2620:fe::fe]:53"} {
+		for _, r := range bundledResolvers {
+			if r == bad {
+				t.Fatalf("filtering resolver %s is in the built-in list", bad)
+			}
+		}
+	}
+}
+
+// TestResolverListIPv6 (2026-12-04): bare, bracketed and CIDR IPv6
+// entries normalise to "[addr]:53" (the only form net.ResolveUDPAddr
+// and the Soar client accept), and IPv6 ranges expand with brackets.
+func TestResolverListIPv6(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"2001:4860:4860::8888", "[2001:4860:4860::8888]:53"},
+		{"[2a09::]", "[2a09::]:53"},
+		{"[2a09::]:5353", "[2a09::]:5353"},
+		{"fe80::1%wlan0", "[fe80::1%wlan0]:53"},
+		{"1.1.1.1", "1.1.1.1:53"},
+	}
+	for _, tc := range cases {
+		if got := normalizeResolverEntry(tc.in); got != tc.want {
+			t.Errorf("normalizeResolverEntry(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if _, err := net.ResolveUDPAddr("udp", normalizeResolverEntry(tc.in)); err != nil {
+			t.Errorf("%q does not resolve: %v", tc.in, err)
+		}
+	}
+	got := expandResolverEntries("2001:db8::/126, 2606:4700:4700::1111, [2a09::]:53, 8.8.8.8")
+	want := []string{"[2001:db8::]:53", "[2001:db8::1]:53", "[2001:db8::2]:53", "[2001:db8::3]:53",
+		"[2606:4700:4700::1111]:53", "[2a09::]:53", "8.8.8.8:53"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("expandResolverEntries(v6) = %v, want %v", got, want)
+	}
+	for _, r := range got {
+		if _, err := net.ResolveUDPAddr("udp", r); err != nil {
+			t.Fatalf("expanded %q does not resolve: %v", r, err)
+		}
+	}
+	// A /64 is far beyond the range cap: skipped with a warning.
+	out, warns, dropped := expandResolverEntriesWarn("2001:db8::/64")
+	if len(out) != 0 || len(warns) != 1 || dropped == 0 {
+		t.Fatalf("v6 /64: out=%d warns=%v dropped=%d", len(out), warns, dropped)
+	}
+	if !resolverIsIPv6("[2a09::]:53") || resolverIsIPv6("8.8.8.8:53") || !resolverIsIPv6("[fe80::1%wlan0]:53") {
+		t.Fatal("resolverIsIPv6 misclassifies")
+	}
+	if got := dropIPv6Resolvers([]string{"8.8.8.8:53", "[2a09::]:53"}, false); len(got) != 1 || got[0] != "8.8.8.8:53" {
+		t.Fatalf("dropIPv6Resolvers = %v", got)
 	}
 }
 
@@ -427,8 +533,8 @@ func TestTestResolversRunsStage1Scan(t *testing.T) {
 func TestSetProbeResolversDerivesList(t *testing.T) {
 	tun := NewTunnel()
 	tun.SetProbeResolvers("", true)
-	if len(tun.probeList) != len(bundledIRResolvers) {
-		t.Fatalf("discovery on: probeList = %d entries, want %d (bundled)", len(tun.probeList), len(bundledIRResolvers))
+	if len(tun.probeList) != len(bundledResolvers) {
+		t.Fatalf("discovery on: probeList = %d entries, want %d (bundled)", len(tun.probeList), len(bundledResolvers))
 	}
 	tun.SetProbeResolvers("", false)
 	if len(tun.probeList) != 0 {
@@ -537,7 +643,7 @@ func TestClientConfigDefaults(t *testing.T) {
 		{"two resolvers, Discovery off", false, []string{"1.1.1.1:53", "8.8.8.8:53"}, 0},
 		{"Discovery on, single resolver", true, []string{"1.1.1.1:53"}, 0},
 		{"Discovery on, many resolvers", true, []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"}, 0},
-		{"Discovery off, bundled list", false, bundledIRResolvers, 0},
+		{"Discovery off, bundled list", false, bundledResolvers, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

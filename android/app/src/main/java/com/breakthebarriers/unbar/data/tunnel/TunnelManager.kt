@@ -611,7 +611,7 @@ fun isDiscoveryEnabled(settings: AppSettings): Boolean =
 // false: wait up to 5s for it to be observed running, then
 // until it stops, with a 240s cap so the state never sticks
 // if the scan never starts or never reports back. (240s covers
-// the 1.0.33 worst case: 2,462 resolvers / 32 concurrent x 2s
+// the 1.0.33 worst case: 2,486 resolvers / 32 concurrent x 2s
 // per-probe deadline is ~2.5 min for stage 1, plus up to 15s
 // for the stage-2 Soar vetting.)
 fun testResolvers() {
@@ -852,7 +852,13 @@ private fun refreshStatsAfterScan() {
 // RTT reordering does not rewrite the store on every tick. Shared
 // by the connected stats loop and the post-scan refresh.
 private fun syncVerifiedResolvers(stats: TunnelStats) {
-    val verifiedAddrs = stats.verifiedResolvers.map { it.addr }.toSet()
+    // (2026-12-04): the network's own DNS servers are session-only
+    // resolvers (Tunnel.SetNetworkResolvers) — they must never enter the
+    // stored pool, which is shared across networks (the global pool) and
+    // outlives this network. The core lists them in Stats().
+    val sessionOnly = stats.networkResolvers.toSet()
+    val verifiedLive = stats.verifiedResolvers.filter { it.addr !in sessionOnly }
+    val verifiedAddrs = verifiedLive.map { it.addr }.toSet()
     val probeAddrs = stats.probeResolvers.toSet()
     if (verifiedAddrs.isEmpty() ||
         (verifiedAddrs == lastSyncedVerifiedAddrs && probeAddrs == lastSeenProbeAddrs)
@@ -882,7 +888,7 @@ private fun syncVerifiedResolvers(stats: TunnelStats) {
             // time) are dropped by the store. The returned list is
             // the effective pool: this network's, else the global.
             val merged = healthStore.mergeVerified(
-                verified = stats.verifiedResolvers.map { v -> RememberedResolver(v.addr, v.rttMs, nowMs, v.transport) },
+                verified = verifiedLive.map { v -> RememberedResolver(v.addr, v.rttMs, nowMs, v.transport) },
                 evicted = evicted
             )
             rememberedAddrs = merged.map { it.addr }
@@ -951,12 +957,22 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
         val latencyPingIntervalMs = 10_000L
         var lastLatencyPingMs = android.os.SystemClock.elapsedRealtime()
         launchLatencyPing()
+        // (2026-12-04): the IPv6 state last logged ("ok" | "no" |
+        // "unknown"), so each change is logged once.
+        var lastIpv6State = ""
         while (isActive) {
             // One Stats() fetch, parsed once into counters + paths
             // (bridge.statsSnapshot): the paths feed the Home
             // quality score below, so the loop needs both.
             val snap = bridge.statsSnapshot()
             val stats = snap.stats
+            if (stats.ipv6State.isNotEmpty() && stats.ipv6State != lastIpv6State) {
+                lastIpv6State = stats.ipv6State
+                logStore.info(
+                    "TunnelManager",
+                    "IPv6 through the tunnel: ${stats.ipv6State} (phone IPv6: ${if (stats.deviceIpv6) "yes" else "no"})"
+                )
+            }
             // (1.0.16, items 4/5): remember the Soar-verified
             // resolvers (Model A). Runs only while connected —
             // the stats loop does not run when disconnected.
@@ -1253,7 +1269,7 @@ fun currentNetworkKeyForTest(): String? =
  */
 fun startNetworkTest(): Boolean {
     if (networkTestJob?.isActive == true || _testScanRunning.value) return false
-    val system = systemDnsServers()
+    val system = networkDnsServers()
     networkTestJob = scope.launch {
         val settings = settingsRepo.current()
         runCatching {
@@ -1283,6 +1299,20 @@ fun startNetworkTest(): Boolean {
         }
         _networkTest.value?.let {
             logStore.info("TunnelManager", "Network test: ${it.summary.verdict} (verified ${it.summary.verified}/${it.summary.tested})")
+            // (2026-12-04): remember which of this network's own DNS
+            // servers carried the tunnel, so the next connect on this
+            // network puts them first (see connect: setNetworkResolvers).
+            // Only a finished, uncancelled test with server credentials
+            // counts; a later test replaces the set.
+            if (!it.running && !it.canceled && !it.noServer && it.stage >= 4) {
+                currentNetworkKeyForTest()?.let { key ->
+                    val ok = it.rows.filter { r -> r.system && r.verified }.map { r -> r.resolver }.toSet()
+                    networkSettings.putNetworkDnsOk(key, ok)
+                    if (ok.isNotEmpty()) {
+                        logStore.info("TunnelManager", "Network DNS carrying the tunnel on this network: ${ok.size}")
+                    }
+                }
+            }
         }
     }
     return true
@@ -1292,23 +1322,41 @@ fun stopNetworkTest() {
     bridge.stopNetworkTest()
 }
 
-/** The underlying (non-VPN) network's DNS servers, as "ip:53". */
-private fun systemDnsServers(): List<String> = runCatching {
+/**
+ * The underlying (non-VPN) network's DNS servers, as "ip:53" or
+ * "[v6]:53" (2026-12-04: public so the connect can hand them to the core
+ * as session-only resolvers). [network] is the network to read (the VPN
+ * service's current underlying network); null picks the first non-VPN
+ * network with internet. Private, ULA and link-local servers are kept —
+ * they are reachable on that network and the core's health probe
+ * decides; a link-local IPv6 server keeps its zone ("[fe80::1%wlan0]:53"),
+ * without which it cannot be reached at all. At most 4.
+ */
+fun networkDnsServers(network: android.net.Network? = null): List<String> = runCatching {
     val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return emptyList()
-    val networks = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        listOfNotNull(cm.activeNetwork) + cm.allNetworks.toList()
+    val underlying = if (network != null) {
+        network
     } else {
-        cm.allNetworks.toList()
+        val networks = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            listOfNotNull(cm.activeNetwork) + cm.allNetworks.toList()
+        } else {
+            cm.allNetworks.toList()
+        }
+        networks.distinct().firstOrNull { n ->
+            val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
+            !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } ?: return emptyList()
     }
-    val underlying = networks.distinct().firstOrNull { n ->
-        val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
-        !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
-            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    } ?: return emptyList()
     cm.getLinkProperties(underlying)?.dnsServers.orEmpty().mapNotNull { addr ->
-        val host = addr.hostAddress?.substringBefore('%') ?: return@mapNotNull null
-        if (host.contains(':')) "[$host]:53" else "$host:53"
-    }.take(4)
+        val full = addr.hostAddress ?: return@mapNotNull null
+        if (addr is java.net.Inet6Address) {
+            val host = if (addr.isLinkLocalAddress) full else full.substringBefore('%')
+            "[$host]:53"
+        } else {
+            "${full.substringBefore('%')}:53"
+        }
+    }.distinct().take(4)
 }.getOrDefault(emptyList())
 
 /**

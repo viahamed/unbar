@@ -652,8 +652,8 @@ private fun ResolversSection(
                     .fillMaxWidth()
                     .onFocusChanged { customFocused = it.isFocused }
             )
-            // (B5, 1.0.15): warn about dropped entries (IPv6 /
-            // hostnames) instead of silently ignoring them.
+            // (B5, 1.0.15): warn about dropped entries (hostnames,
+            // malformed addresses) instead of silently ignoring them.
             val dropped = droppedResolverTokens(customText)
             if (dropped.isNotEmpty()) {
                 Text(

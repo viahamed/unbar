@@ -12,22 +12,30 @@
 // congestion control or selective acknowledgement. That is correct for a
 // local TUN and is the standard simplification for a userspace VPN.
 //
-// Supported: IPv4 TCP (proxied through the DNS tunnel, or direct when
-// geo-bypassed) and IPv4 UDP port 53 (DNS: DoH only, through the tunnel,
-// answers cached). Other UDP is
-// answered ICMP Port Unreachable so apps fall back to TCP at once.
-// IPv6 is never forwarded (1.0.5, H4): the platform routes IPv6 into the
-// TUN so it cannot leak around the tunnel, a TCP SYN is answered with a
-// RST and UDP with ICMPv6 Port Unreachable so apps fall back to IPv4 at
-// once, and AAAA queries get an empty NOERROR answer so apps are not
-// handed IPv6 addresses in the first place.
+// Supported: TCP over IPv4 and IPv6 (proxied through the DNS tunnel,
+// or direct when geo-bypassed) and UDP port 53 over IPv4 and IPv6 (DNS:
+// DoH only, through the tunnel, answers cached). Other UDP is answered
+// ICMP / ICMPv6 Port Unreachable so apps fall back to TCP at once.
+//
+// IPv6 (2026-12-04, ipv6.go) works like IPv4 whenever it can: the
+// platform routes IPv6 into the TUN, so it never leaks around the
+// tunnel, and the core checks after connect whether IPv6 destinations
+// are reachable THROUGH the tunnel (the server's IPv6 egress). While
+// they are, AAAA queries get real answers and IPv6 TCP is forwarded like
+// IPv4. While they are not (or not checked yet) the 1.0.5 (H4) fast-fail
+// stays: a new IPv6 TCP connection gets a RST, AAAA an empty NOERROR, so
+// apps fall back to IPv4 at once instead of waiting. Geo-bypassed
+// (Iranian) IPv6 destinations go direct whenever the phone has IPv6 —
+// the same single exception as IPv4.
 package core
 
 import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"io"
 	"net"
+	"net/netip"
 	"os"
 	"sync"
 	"syscall"
@@ -38,18 +46,26 @@ import (
 // in by the platform (Android VpnService or iOS NEPacketTunnelProvider).
 //
 // maxTCPPayload caps one TCP segment's payload so the whole IP packet fits
-// the TUN MTU (20 IP + 20 TCP + payload). The return path used to hand
+// the TUN MTU (IP header + 20 TCP + payload; the IP header is 20 bytes
+// for IPv4 and 40 for IPv6). The return path used to hand
 // pumpRemote a 32 KiB buffer and send it as ONE segment; a >MTU packet is
 // dropped by the platform, so data went out (upload counted) and nothing
 // ever came back (download 0) — the VPN looked connected but had no
 // internet. Every segment now fits the MTU. The MTU comes from
 // Tunnel.mtu (set via SetMTU, default 1400); 0 means "not set yet".
-func (d *tunDevice) maxTCPPayload() int {
-	mtu := d.tunnel.mtu
+func (d *tunDevice) maxTCPPayload(v6 bool) int {
+	mtu := 0
+	if d.tunnel != nil {
+		mtu = d.tunnel.mtu
+	}
 	if mtu <= 0 {
 		mtu = 1400
 	}
-	payload := mtu - 20 - 20
+	ipHdr := 20
+	if v6 {
+		ipHdr = 40
+	}
+	payload := mtu - ipHdr - 20
 	if payload < 576 {
 		payload = 576
 	}
@@ -67,9 +83,12 @@ type tunDevice struct {
 	// DNS answers are cached in the shared sharedDNSCache (dnscache.go).
 }
 
+// connKey identifies one app TCP connection. Addresses are netip.Addr
+// (2026-12-04) so IPv4 and IPv6 share one map; an IPv4 key always holds
+// a 4-byte address, an IPv6 key a 16-byte one.
 type connKey struct {
-	srcIP   [4]byte
-	dstIP   [4]byte
+	srcIP   netip.Addr
+	dstIP   netip.Addr
 	srcPort uint16
 	dstPort uint16
 }
@@ -160,8 +179,8 @@ func (d *tunDevice) readLoop() {
 	}
 }
 
-// handlePacket dispatches one IPv4 packet. IPv6 is refused (see
-// handleIPv6); anything else is dropped.
+// handlePacket dispatches one IPv4 or IPv6 packet (see handleIPv6);
+// anything else is dropped.
 func (d *tunDevice) handlePacket(pkt []byte) {
 	if len(pkt) >= 40 && pkt[0]>>4 == 6 {
 		d.handleIPv6(pkt)
@@ -171,15 +190,17 @@ func (d *tunDevice) handlePacket(pkt []byte) {
 		return // not IPv4
 	}
 	ihl := int(pkt[0]&0x0F) * 4
-	if len(pkt) < ihl {
+	if ihl < 20 || len(pkt) < ihl {
 		return
 	}
+	src := netip.AddrFrom4([4]byte(pkt[12:16]))
+	dst := netip.AddrFrom4([4]byte(pkt[16:20]))
 	proto := pkt[9]
 	switch proto {
 	case 6: // TCP
-		d.handleTCP(pkt, ihl)
+		d.handleTCP(pkt, ihl, src, dst)
 	case 17: // UDP
-		d.handleUDP(pkt, ihl)
+		d.handleUDP(pkt, ihl, src, dst)
 	}
 }
 
@@ -205,6 +226,8 @@ type tcpConn struct {
 	pending [][]byte
 	mu      sync.Mutex
 	closed  bool
+	// gotData is set once the remote sent its first byte (pumpRemote).
+	gotData bool
 }
 
 const (
@@ -215,7 +238,7 @@ const (
 	stClosed
 )
 
-func (d *tunDevice) handleTCP(pkt []byte, ihl int) {
+func (d *tunDevice) handleTCP(pkt []byte, ihl int, srcIP, dstIP netip.Addr) {
 	if len(pkt) < ihl+20 {
 		return
 	}
@@ -226,15 +249,13 @@ func (d *tunDevice) handleTCP(pkt []byte, ihl int) {
 	ack := binary.BigEndian.Uint32(tcp[8:12])
 	doff := int(tcp[12]>>4) * 4
 	flags := tcp[13]
-	if len(tcp) < doff {
+	if doff < 20 || len(tcp) < doff {
 		return
 	}
 	payload := tcp[doff:]
 
-	var srcIP, dstIP [4]byte
-	copy(srcIP[:], pkt[12:16])
-	copy(dstIP[:], pkt[16:20])
 	key := connKey{srcIP: srcIP, dstIP: dstIP, srcPort: srcPort, dstPort: dstPort}
+	v6 := srcIP.Is6()
 
 	d.mu.Lock()
 	c, ok := d.conns[key]
@@ -251,8 +272,16 @@ func (d *tunDevice) handleTCP(pkt []byte, ihl int) {
 	}
 
 	if !ok {
-		// New connection: only a SYN starts one.
-		if flags&tcpSyn == 0 {
+		// New connection: only a SYN starts one. (2026-12-04) An IPv6
+		// one only while IPv6 can actually be carried (acceptIPv6);
+		// otherwise it is refused at once, as in 1.0.5 (H4).
+		if flags&tcpSyn == 0 || (v6 && !d.acceptIPv6(dstIP)) {
+			if v6 {
+				if out := ipv6TCPReset(pkt); out != nil {
+					_, _ = d.tun.Write(out)
+				}
+				return
+			}
 			d.sendRST(key, ack)
 			return
 		}
@@ -285,7 +314,8 @@ func (d *tunDevice) handleTCP(pkt []byte, ihl int) {
 		// read loop (and every other connection) for that whole time.
 		if flags&tcpAck != 0 && ack == c.mySeq {
 			c.state = stDialing
-			dst := net.JoinHostPort(net.IP(key.dstIP[:]).String(), itoa(int(key.dstPort)))
+			// JoinHostPort brackets IPv6: "[2001:db8::1]:443".
+			dst := net.JoinHostPort(key.dstIP.String(), itoa(int(key.dstPort)))
 			go c.dialRemote(dst)
 		}
 	case stDialing:
@@ -408,8 +438,19 @@ func (c *tcpConn) dialRemote(dst string) {
 // Each read is capped at maxTCPPayload so one TCP segment never exceeds
 // the TUN MTU (see maxTCPPayload); an oversized segment is dropped by
 // the platform and the app sees no data at all.
+//
+// (2026-12-04): a stream that fails before sending a single byte with
+// anything but a clean EOF — the tunnel server could not reach the
+// destination (Soar RESET) — is answered with a RST, not a FIN, so the
+// app sees "connection refused" and moves on (for IPv6: falls back to
+// IPv4) instead of treating it as an empty reply. Such failures of
+// tunnelled IPv6 connections also feed the IPv6 check (a run of them
+// re-checks whether the server still has IPv6).
 func (c *tcpConn) pumpRemote() {
-	buf := make([]byte, c.d.maxTCPPayload())
+	v6 := c.key.dstIP.Is6()
+	_, tunneled := c.remote.(*countingConn)
+	buf := make([]byte, c.d.maxTCPPayload(v6))
+	var rerr error
 	for {
 		n, err := c.remote.Read(buf)
 		if n > 0 {
@@ -418,21 +459,44 @@ func (c *tcpConn) pumpRemote() {
 				c.mu.Unlock()
 				return
 			}
+			if !c.gotData {
+				c.gotData = true
+				if v6 && tunneled {
+					c.d.tunnel.noteIPv6DialResult(true)
+				}
+			}
 			c.sendTCP(tcpPsh|tcpAck, c.mySeq, c.peerSeq, buf[:n])
 			c.mySeq += uint32(n)
 			c.mu.Unlock()
 		}
 		if err != nil {
+			rerr = err
 			break
 		}
 	}
-	// Remote closed. Send FIN if we are still established.
 	c.mu.Lock()
-	if !c.closed && c.state == stEstablished {
-		c.sendTCP(tcpFin|tcpAck, c.mySeq, c.peerSeq, nil)
-		c.mySeq++
-		c.state = stClosing
+	if c.closed || c.state != stEstablished {
+		c.mu.Unlock()
+		return
 	}
+	if !c.gotData && !errors.Is(rerr, io.EOF) {
+		// Refused before any data: reset, and drop the connection.
+		c.sendTCP(tcpRst|tcpAck, c.mySeq, c.peerSeq, nil)
+		c.closed = true
+		if c.remote != nil {
+			_ = c.remote.Close()
+		}
+		c.mu.Unlock()
+		c.d.removeConn(c.key)
+		if v6 && tunneled {
+			c.d.tunnel.noteIPv6DialResult(false)
+		}
+		return
+	}
+	// Remote closed. Send FIN.
+	c.sendTCP(tcpFin|tcpAck, c.mySeq, c.peerSeq, nil)
+	c.mySeq++
+	c.state = stClosing
 	c.mu.Unlock()
 }
 
@@ -452,56 +516,87 @@ func (c *tcpConn) close() {
 // segment appears to come from the destination the app dialled.
 func (c *tcpConn) sendTCP(flags byte, seq, ack uint32, payload []byte) {
 	key := c.key
-	// IPv4 header (20 bytes).
-	total := 20 + 20 + len(payload)
-	pkt := make([]byte, total)
-	pkt[0] = 0x45 // version 4, IHL 5
-	binary.BigEndian.PutUint16(pkt[2:4], uint16(total))
-	pkt[8] = 64 // TTL
-	pkt[9] = 6  // TCP
-	copy(pkt[12:16], key.dstIP[:])
-	copy(pkt[16:20], key.srcIP[:])
-	putIPv4Checksum(pkt[:20])
-	// TCP header (20 bytes).
-	tcp := pkt[20:]
-	binary.BigEndian.PutUint16(tcp[0:2], key.dstPort)
-	binary.BigEndian.PutUint16(tcp[2:4], key.srcPort)
+	pkt := buildTCPPacket(key.dstIP, key.srcIP, key.dstPort, key.srcPort, flags, seq, ack, 65535, payload)
+	_, _ = c.d.tun.Write(pkt)
+}
+
+// sendRST answers a stray IPv4 segment with a reset. (IPv6 strays are
+// answered by ipv6TCPReset, which follows RFC 793 from the segment.)
+func (d *tunDevice) sendRST(key connKey, ack uint32) {
+	pkt := buildTCPPacket(key.dstIP, key.srcIP, key.dstPort, key.srcPort, tcpRst, 0, ack, 0, nil)
+	_, _ = d.tun.Write(pkt)
+}
+
+// buildTCPPacket builds one IPv4 or IPv6 packet (by the family of src;
+// src and dst must be the same family) carrying a 20-byte TCP header
+// and payload, with both checksums filled in.
+func buildTCPPacket(src, dst netip.Addr, sport, dport uint16, flags byte, seq, ack uint32, window uint16, payload []byte) []byte {
+	pkt, tcp := newIPPacket(src, dst, 6, 20+len(payload))
+	binary.BigEndian.PutUint16(tcp[0:2], sport)
+	binary.BigEndian.PutUint16(tcp[2:4], dport)
 	binary.BigEndian.PutUint32(tcp[4:8], seq)
 	binary.BigEndian.PutUint32(tcp[8:12], ack)
 	tcp[12] = 0x50 // data offset 5
 	tcp[13] = flags
-	binary.BigEndian.PutUint16(tcp[14:16], 65535) // window
+	binary.BigEndian.PutUint16(tcp[14:16], window)
 	copy(tcp[20:], payload)
-	putTCPChecksum(pkt, key.dstIP, key.srcIP, tcp)
-	_, _ = c.d.tun.Write(pkt)
+	putTCPChecksum(src, dst, tcp)
+	return pkt
 }
 
-// sendRST answers a stray segment with a reset.
-func (d *tunDevice) sendRST(key connKey, ack uint32) {
-	total := 40
-	pkt := make([]byte, total)
-	pkt[0] = 0x45
+// newIPPacket allocates an IPv4 (20-byte header, checksum set) or IPv6
+// (40-byte header) packet from src to dst carrying an upper-layer
+// message of bodyLen bytes with protocol / next header proto, and
+// returns the packet and its (zeroed) body.
+func newIPPacket(src, dst netip.Addr, proto byte, bodyLen int) (pkt, body []byte) {
+	if src.Is6() {
+		pkt = make([]byte, 40+bodyLen)
+		pkt[0] = 0x60 // version 6, traffic class 0, flow label 0
+		binary.BigEndian.PutUint16(pkt[4:6], uint16(bodyLen))
+		pkt[6] = proto
+		pkt[7] = 64 // hop limit
+		s16, d16 := src.As16(), dst.As16()
+		copy(pkt[8:24], s16[:])
+		copy(pkt[24:40], d16[:])
+		return pkt, pkt[40:]
+	}
+	total := 20 + bodyLen
+	pkt = make([]byte, total)
+	pkt[0] = 0x45 // version 4, IHL 5
 	binary.BigEndian.PutUint16(pkt[2:4], uint16(total))
-	pkt[8] = 64
-	pkt[9] = 6
-	copy(pkt[12:16], key.dstIP[:])
-	copy(pkt[16:20], key.srcIP[:])
+	pkt[8] = 64 // TTL
+	pkt[9] = proto
+	s4, d4 := src.As4(), dst.As4()
+	copy(pkt[12:16], s4[:])
+	copy(pkt[16:20], d4[:])
 	putIPv4Checksum(pkt[:20])
-	tcp := pkt[20:]
-	binary.BigEndian.PutUint16(tcp[0:2], key.dstPort)
-	binary.BigEndian.PutUint16(tcp[2:4], key.srcPort)
-	binary.BigEndian.PutUint32(tcp[4:8], 0)
-	binary.BigEndian.PutUint32(tcp[8:12], ack)
-	tcp[12] = 0x50
-	tcp[13] = tcpRst
-	binary.BigEndian.PutUint16(tcp[14:16], 0)
-	putTCPChecksum(pkt, key.dstIP, key.srcIP, tcp)
-	_, _ = d.tun.Write(pkt)
+	return pkt, pkt[20:]
+}
+
+// acceptIPv6 decides whether a new IPv6 TCP connection to dst is taken
+// (2026-12-04): when IPv6 works through the tunnel, or when dst is
+// geo-bypassed (Iranian / user bypass) and the phone has IPv6 to dial
+// it directly. Otherwise it is refused at once so the app uses IPv4.
+func (d *tunDevice) acceptIPv6(dst netip.Addr) bool {
+	t := d.tunnel
+	if t == nil {
+		return false
+	}
+	if t.ipv6Usable() {
+		return true
+	}
+	if !t.deviceIPv6.Load() {
+		return false
+	}
+	t.mu.Lock()
+	geoOn, bypass := t.geoOn, t.bypass
+	t.mu.Unlock()
+	return t.shouldBypass(dst.String(), geoOn, bypass)
 }
 
 // --- UDP / DNS ---
 
-func (d *tunDevice) handleUDP(pkt []byte, ihl int) {
+func (d *tunDevice) handleUDP(pkt []byte, ihl int, srcIP, dstIP netip.Addr) {
 	if len(pkt) < ihl+8 {
 		return
 	}
@@ -512,15 +607,18 @@ func (d *tunDevice) handleUDP(pkt []byte, ihl int) {
 		// dropping the packet made apps that use UDP — QUIC/HTTP3,
 		// WhatsApp, VoIP — wait out a timeout before falling back
 		// to TCP; an unreachable reply makes them fall back instantly.
+		if srcIP.Is6() {
+			if out := ipv6PortUnreachable(pkt); out != nil {
+				_, _ = d.tun.Write(out)
+			}
+			return
+		}
 		d.sendICMPUnreachable(pkt, ihl)
 		return
 	}
-	var srcIP, dstIP [4]byte
-	copy(srcIP[:], pkt[12:16])
-	copy(dstIP[:], pkt[16:20])
 	srcPort := binary.BigEndian.Uint16(udp[0:2])
 	payload := udp[8:]
-	resolver := net.JoinHostPort(net.IP(dstIP[:]).String(), "53")
+	resolver := net.JoinHostPort(dstIP.String(), "53")
 	query := append([]byte(nil), payload...)
 	go d.answerDNS(srcIP, srcPort, dstIP, resolver, query)
 }
@@ -544,7 +642,7 @@ func (d *tunDevice) handleUDP(pkt []byte, ihl int) {
 // DoH is slower (a TLS handshake plus HTTP through the DNS tunnel),
 // which is why answers are cached: apps re-query the same names
 // constantly, and a cache hit answers instantly from memory.
-func (d *tunDevice) answerDNS(srcIP [4]byte, srcPort uint16, dstIP [4]byte, resolver string, query []byte) {
+func (d *tunDevice) answerDNS(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, resolver string, query []byte) {
 	if len(query) < 12 {
 		return // malformed: a DNS header alone is 12 bytes
 	}
@@ -556,16 +654,20 @@ func (d *tunDevice) answerDNS(srcIP [4]byte, srcPort uint16, dstIP [4]byte, reso
 	if d.tunnel != nil {
 		doh = d.tunnel.fetchDoH
 	}
-	// (1.0.5, H4) AAAA is answered locally with an empty NOERROR
-	// (NODATA) reply: the tunnel carries IPv4 only, and an IPv6 address
-	// handed to an app is one it could reach around the tunnel (or, now
-	// that IPv6 is routed into the TUN, one that only gets a RST). This
-	// is done here on the TUN path only; the shared cache and the SOCKS5
-	// data plane are untouched. No upstream query is made for it.
-	if qtype, ok := dnsQueryType(query); ok && qtype == dnsTypeAAAA {
-		if resp := emptyDNSReply(query); resp != nil {
-			d.writeDNSReply(srcIP, srcPort, dstIP, resp)
-		}
+	// (1.0.5, H4; 2026-12-04) AAAA is answered locally with an empty
+	// NOERROR (NODATA) reply while IPv6 does not work through the
+	// tunnel (Tunnel.localDNSAnswer): an IPv6 address handed to an app
+	// then would only get a RST. Once the IPv6 check passes, AAAA is
+	// resolved like A. No upstream query is made for a local answer.
+	// A device without a tunnel (tests) always answers locally.
+	var local []byte
+	if d.tunnel != nil {
+		local = d.tunnel.localDNSAnswer(query)
+	} else if qtype, ok := dnsQueryType(query); ok && qtype == dnsTypeAAAA {
+		local = emptyDNSReply(query)
+	}
+	if local != nil {
+		d.writeDNSReply(srcIP, srcPort, dstIP, local)
 		return
 	}
 	resp := sharedDNSCache.resolveCached(resolver, query, doh)
@@ -586,23 +688,15 @@ func (d *tunDevice) answerDNS(srcIP [4]byte, srcPort uint16, dstIP [4]byte, reso
 }
 
 // writeDNSReply builds the UDP reply for a DNS response and writes it to
-// the TUN. Source is the resolver the query was addressed to.
-func (d *tunDevice) writeDNSReply(srcIP [4]byte, srcPort uint16, dstIP [4]byte, resp []byte) {
-	total := 20 + 8 + len(resp)
-	pkt := make([]byte, total)
-	pkt[0] = 0x45
-	binary.BigEndian.PutUint16(pkt[2:4], uint16(total))
-	pkt[8] = 64
-	pkt[9] = 17 // UDP
-	copy(pkt[12:16], dstIP[:])
-	copy(pkt[16:20], srcIP[:])
-	putIPv4Checksum(pkt[:20])
-	u := pkt[20:]
+// the TUN, over IPv4 or IPv6 like the query. Source is the resolver the
+// query was addressed to.
+func (d *tunDevice) writeDNSReply(srcIP netip.Addr, srcPort uint16, dstIP netip.Addr, resp []byte) {
+	pkt, u := newIPPacket(dstIP, srcIP, 17, 8+len(resp))
 	binary.BigEndian.PutUint16(u[0:2], 53)
 	binary.BigEndian.PutUint16(u[2:4], srcPort)
 	binary.BigEndian.PutUint16(u[4:6], uint16(8+len(resp)))
 	copy(u[8:], resp)
-	putUDPChecksum(pkt, dstIP, srcIP, u)
+	putUDPChecksum(dstIP, srcIP, u)
 	_, _ = d.tun.Write(pkt)
 }
 
@@ -637,7 +731,7 @@ func (d *tunDevice) sendICMPUnreachable(pkt []byte, ihl int) {
 	_, _ = d.tun.Write(out)
 }
 
-// --- DNS: AAAA suppression (1.0.5, H4) ---
+// --- DNS: AAAA suppression (1.0.5, H4; while IPv6 is unusable) ---
 
 const dnsTypeAAAA = 28
 
@@ -691,15 +785,17 @@ func emptyDNSReply(query []byte) []byte {
 	return resp
 }
 
-// --- IPv6: refused, never forwarded (1.0.5, H4) ---
+// --- IPv6 (1.0.5, H4; forwarded since 2026-12-04 when usable) ---
 
-// handleIPv6 refuses one IPv6 packet. The platform routes IPv6 into the
-// TUN (iOS: NEIPv6Settings with the default route) so it can never take
-// the physical interface around the tunnel; the tunnel itself carries
-// IPv4 only. Refusing loudly instead of dropping makes apps fall back to
-// IPv4 at once instead of waiting out a connect timeout:
-//   - TCP: any segment other than a RST is answered with a RST;
-//   - UDP: ICMPv6 Destination Unreachable / Port Unreachable;
+// handleIPv6 handles one IPv6 packet. The platform routes IPv6 into the
+// TUN (Android ::/0, iOS NEIPv6Settings with the default route) so it
+// can never take the physical interface around the tunnel.
+//   - TCP: forwarded like IPv4 when IPv6 works through the tunnel or the
+//     destination is geo-bypassed (see acceptIPv6); otherwise any
+//     segment other than a RST is answered with a RST, so the app falls
+//     back to IPv4 at once instead of waiting out a connect timeout;
+//   - UDP port 53: DNS, answered like IPv4 DNS (DoH through the tunnel);
+//   - other UDP: ICMPv6 Destination Unreachable / Port Unreachable;
 //   - everything else (ICMPv6 including Neighbor Discovery, extension
 //     headers, multicast destinations) is dropped silently.
 func (d *tunDevice) handleIPv6(pkt []byte) {
@@ -714,15 +810,16 @@ func (d *tunDevice) handleIPv6(pkt []byte) {
 	if pkt[24] == 0xFF { // multicast destination: never answer
 		return
 	}
+	src := netip.AddrFrom16([16]byte(pkt[8:24]))
+	dst := netip.AddrFrom16([16]byte(pkt[24:40]))
+	if src.Is4In6() || dst.Is4In6() {
+		return // IPv4-mapped on the wire is bogus: drop
+	}
 	switch pkt[6] {
 	case 6:
-		if out := ipv6TCPReset(pkt); out != nil {
-			_, _ = d.tun.Write(out)
-		}
+		d.handleTCP(pkt, 40, src, dst)
 	case 17:
-		if out := ipv6PortUnreachable(pkt); out != nil {
-			_, _ = d.tun.Write(out)
-		}
+		d.handleUDP(pkt, 40, src, dst)
 	}
 }
 
@@ -834,35 +931,49 @@ func readFull(c net.Conn, b []byte) (int, error) {
 
 func putIPv4Checksum(hdr []byte) {
 	binary.BigEndian.PutUint16(hdr[10:12], 0)
-	binary.BigEndian.PutUint16(hdr[10:12], checksum(hdr))
+	binary.BigEndian.PutUint16(hdr[10:12], ^checksum(hdr))
 }
 
-func putTCPChecksum(pkt []byte, src, dst [4]byte, tcp []byte) {
+// putTCPChecksum writes the TCP checksum over the IPv4 or IPv6
+// pseudo-header (by the family of src) and the segment.
+func putTCPChecksum(src, dst netip.Addr, tcp []byte) {
 	binary.BigEndian.PutUint16(tcp[16:18], 0)
-	// Pseudo-header: src, dst, zero, protocol(6), TCP length.
-	pseudo := make([]byte, 12)
-	copy(pseudo[0:4], src[:])
-	copy(pseudo[4:8], dst[:])
-	pseudo[9] = 6
-	binary.BigEndian.PutUint16(pseudo[10:12], uint16(len(tcp)))
-	sum := checksum(pseudo)
-	sum = addChecksum(sum, tcp)
+	sum := addChecksum(pseudoHeaderSum(src, dst, 6, len(tcp)), tcp)
 	binary.BigEndian.PutUint16(tcp[16:18], ^sum)
 }
 
-func putUDPChecksum(pkt []byte, src, dst [4]byte, udp []byte) {
+// putUDPChecksum writes the UDP checksum over the IPv4 or IPv6
+// pseudo-header and the datagram. A computed 0 is sent as 0xFFFF (0
+// means "no checksum", which IPv6 forbids).
+func putUDPChecksum(src, dst netip.Addr, udp []byte) {
 	binary.BigEndian.PutUint16(udp[6:8], 0)
-	pseudo := make([]byte, 12)
-	copy(pseudo[0:4], src[:])
-	copy(pseudo[4:8], dst[:])
-	pseudo[9] = 17
-	binary.BigEndian.PutUint16(pseudo[10:12], uint16(len(udp)))
-	sum := checksum(pseudo)
-	sum = addChecksum(sum, udp)
+	sum := ^addChecksum(pseudoHeaderSum(src, dst, 17, len(udp)), udp)
 	if sum == 0 {
 		sum = 0xFFFF
 	}
-	binary.BigEndian.PutUint16(udp[6:8], ^sum)
+	binary.BigEndian.PutUint16(udp[6:8], sum)
+}
+
+// pseudoHeaderSum is the raw sum of the transport pseudo-header: for
+// IPv4 src, dst, zero, protocol, 16-bit length (RFC 793); for IPv6 src,
+// dst, 32-bit length, three zero bytes, next header (RFC 8200 §8.1).
+func pseudoHeaderSum(src, dst netip.Addr, proto byte, length int) uint16 {
+	if src.Is6() {
+		pseudo := make([]byte, 40)
+		s16, d16 := src.As16(), dst.As16()
+		copy(pseudo[0:16], s16[:])
+		copy(pseudo[16:32], d16[:])
+		binary.BigEndian.PutUint32(pseudo[32:36], uint32(length))
+		pseudo[39] = proto
+		return checksum(pseudo)
+	}
+	pseudo := make([]byte, 12)
+	s4, d4 := src.As4(), dst.As4()
+	copy(pseudo[0:4], s4[:])
+	copy(pseudo[4:8], d4[:])
+	pseudo[9] = proto
+	binary.BigEndian.PutUint16(pseudo[10:12], uint16(length))
+	return checksum(pseudo)
 }
 
 // putICMPChecksum writes the Internet checksum over an ICMP message.
