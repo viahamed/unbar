@@ -21,9 +21,12 @@ import (
 
 // getDoHClient returns the shared DNS-over-HTTPS client. Its connections
 // are dialled through the DNS tunnel, so DNS stays inside the tunnel.
-// The transport keeps idle connections (keep-alive, 60s) and reuses
+// The transport keeps idle connections (keep-alive, 15s) and reuses
 // them, so repeated DoH requests to the same endpoint share ONE tunnel
 // stream instead of opening a new one for every query.
+// (1.0.5-beta4, battery) Idle timeout 60s -> 15s: an idle DoH
+// connection holds a tunnel stream open, and any open stream keeps
+// Soar in its busy poll floor. 15s still covers a burst of lookups.
 func (t *Tunnel) getDoHClient() *http.Client {
 	t.dohOnce.Do(func() {
 		tr := &http.Transport{
@@ -32,7 +35,7 @@ func (t *Tunnel) getDoHClient() *http.Client {
 			},
 			MaxIdleConns:        2,
 			MaxIdleConnsPerHost: 2,
-			IdleConnTimeout:     60 * time.Second,
+			IdleConnTimeout:     15 * time.Second,
 			TLSHandshakeTimeout: 10 * time.Second,
 		}
 		t.dohClient = &http.Client{Transport: tr, Timeout: 20 * time.Second}

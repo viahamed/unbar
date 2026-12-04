@@ -4,7 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -13,9 +16,12 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
@@ -32,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -186,11 +193,40 @@ class UnbarVpnService : VpnService() {
 
     private val container by lazy { (application as UnbarApplication).container }
 
+    // (1.0.5-beta4, battery) Screen on/off. Registered for the
+    // service's lifetime (dynamic: these broadcasts cannot be declared
+    // in the manifest) and initialised from PowerManager.isInteractive.
+    // TunnelManager slows the stats loop, latency ping and notification
+    // with the screen off and forwards the state to the Go core.
+    private var screenReceiver: BroadcastReceiver? = null
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         registerNetworkCallback()
+        registerScreenReceiver()
+    }
+
+    private fun registerScreenReceiver() {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        container.tunnelManager.setScreenOn(pm?.isInteractive ?: true)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_ON -> container.tunnelManager.setScreenOn(true)
+                    Intent.ACTION_SCREEN_OFF -> container.tunnelManager.setScreenOn(false)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            screenReceiver = receiver
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -240,6 +276,11 @@ class UnbarVpnService : VpnService() {
             networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
         }
         networkCallback = null
+        // (1.0.5-beta4): the screen receiver goes with the service; with
+        // no service nothing slows down, so the state goes back to on.
+        runCatching { screenReceiver?.let { unregisterReceiver(it) } }
+        screenReceiver = null
+        container.tunnelManager.setScreenOn(true)
         // Stop the bridge FIRST (it owns the TUN fd in VPN mode), then the Go
         // core, then close the platform TUN fd — never the reverse.
         // (1.0.12/1.0.13) Fire-and-forget: onDestroy runs on the main
@@ -501,7 +542,15 @@ class UnbarVpnService : VpnService() {
                         // Bridge C-log file (1.0.14): the bridge writes its own
                         // diagnostic logs here; the tailer feeds them
                         // into LogStore. Fresh file per session.
-                        logFilePath = java.io.File(filesDir, "hev.log").absolutePath
+                        // (1.0.5-beta4, battery) Only with diagnostic logs on:
+                        // the tailer's lines are WARN, which LogStore drops
+                        // when they are off, so the file and the 1.5s tailer
+                        // were wasted work. Toggling applies on the next connect.
+                        logFilePath = if (settings.diagnosticLogsEnabled) {
+                            java.io.File(filesDir, "hev.log").absolutePath
+                        } else {
+                            null
+                        }
                     )
                     if (hevResult.isFailure) {
                         runCatching { bridge.stopSocks() }
@@ -547,7 +596,7 @@ class UnbarVpnService : VpnService() {
                 // status card via markConnected.
                 notifServerName = server.name.ifBlank { null }
                 updateNotification(getString(R.string.status_protected))
-                container.logStore.info(TAG, "Connected to ${server.zone} ($serverIp)")
+                container.logStore.info(TAG, if (serverIp.isBlank()) "Connected to ${server.zone}" else "Connected to ${server.zone} ($serverIp)")
 
                 startNotificationUpdates(settings)
                 startWatchdog(settings, server)
@@ -852,8 +901,15 @@ class UnbarVpnService : VpnService() {
             // every notify() rebuilds the notification, even when
             // the displayed speeds are identical.
             var lastText: String? = null
-            container.tunnelManager.snapshot.collect { snap ->
+            // (1.0.5-beta4, battery) No updates while the screen is off
+            // (nobody sees them); when it turns back on the combine
+            // re-emits and the notification is refreshed once at once.
+            combine(container.tunnelManager.snapshot, container.tunnelManager.screenOn) { snap, on -> snap to on }.collect { (snap, on) ->
                 if (!isActive || userRequestedStop) return@collect
+                if (!on) {
+                    lastText = null
+                    return@collect
+                }
                 val up = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedUpBps)
                 val down = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedDownBps)
                 // No server IP here: the notification must never show
@@ -906,6 +962,10 @@ class UnbarVpnService : VpnService() {
             // (1.0.38, c): consecutive failed health checks —
             // teardown needs two in a row (see below).
             var consecutiveFailures = 0
+            // (1.0.5-beta4, battery) When test() last ran (elapsed
+            // realtime): with the screen off it runs every 60s, not on
+            // every 20s tick. 0 = not yet, so the first tick tests.
+            var lastHealthTestMs = 0L
 
             while (isActive && !userRequestedStop) {
                 delay(20_000L)
@@ -951,7 +1011,12 @@ class UnbarVpnService : VpnService() {
                 // (TUN/app side), not in the bridge. getStats() is null
                 // when the bridge is not running (e.g. SOCKS mode), so this
                 // is a no-op there.
-                if (settings.connectionMode == ConnectionMode.VPN) {
+                // (1.0.5-beta4, battery) The HevStats / GoStats /
+                // PipeStats / SoarPath dumps are built only with
+                // diagnostic logs on: LogStore drops INFO/WARN when they
+                // are off, but the strings (a ~2.4 KB per-path line among
+                // them) were still built every 20s.
+                if (settings.connectionMode == ConnectionMode.VPN && container.logStore.enabled) {
                     HevSocks5Tunnel.getStats()?.let { hs ->
                         container.logStore.info(
                             "HevStats",
@@ -1104,6 +1169,16 @@ class UnbarVpnService : VpnService() {
                 // The "no download bytes" diagnostic above stays
                 // the fast stall signal — it only logs, it never
                 // disconnects.
+                // (1.0.5-beta4, battery) Screen off: test() at most every
+                // 60s (each is a tunnel dial and a short busy-poll burst).
+                // Failover above keeps its own 20s liveness check.
+                val testNowMs = SystemClock.elapsedRealtime()
+                if (!container.tunnelManager.isScreenOn && lastHealthTestMs != 0L &&
+                    testNowMs - lastHealthTestMs < 60_000L
+                ) {
+                    continue
+                }
+                lastHealthTestMs = testNowMs
                 val rtt = runCatching { container.tunnelManager.bridge.test() }.getOrDefault(-1L)
                 if (rtt < 0L && !userRequestedStop) {
                     consecutiveFailures++

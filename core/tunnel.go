@@ -401,8 +401,13 @@ type Tunnel struct {
 	// app sets this from its Diagnostic logs setting via
 	// SetDiagnosticLogging before connecting.
 	diagnosticLogs atomic.Bool
-	dialErrMu      sync.Mutex
-	dialErrSeq     int64
+	// (1.0.5-beta4, battery) screenOff is true while the phone's
+	// screen is off (SetScreenOn). The zero value means "screen on",
+	// so a host that never calls SetScreenOn (iOS, tests) keeps the
+	// screen-on behaviour. Read by probeResolversLoop.
+	screenOff  atomic.Bool
+	dialErrMu  sync.Mutex
+	dialErrSeq int64
 	// dialErrs is the last dialErrCap failed SOCKS dials (oldest
 	// first), each with a sequence number. DIAGNOSTIC (1.0.7): the
 	// SOCKS handler logs nothing, so without this the reason a dial
@@ -535,7 +540,7 @@ type Tunnel struct {
 	startupSem chan struct{}
 	// Network test (1.0.5, nettest.go): created on first use.
 	// Geo files (1.0.5, geofiles.go).
-	geoFiles geoFilesState
+	geoFiles    geoFilesState
 	netTestOnce sync.Once
 	netTest     *netTestState
 	// soarSnap (1.0.5) caches the last PathStats/Established/Liveness
@@ -545,9 +550,9 @@ type Tunnel struct {
 	// the failover policy) used to block with it. Stats now waits at
 	// most soarSnapWait for a fresh read and otherwise returns the
 	// last snapshot; one refresh runs at a time.
-	soarSnapMu      sync.Mutex
-	soarSnap        *soarSnapshot
-	soarRefreshing  atomic.Bool
+	soarSnapMu     sync.Mutex
+	soarSnap       *soarSnapshot
+	soarRefreshing atomic.Bool
 	// IPv6 (2026-12-04, ipv6.go). ipv6State is whether IPv6
 	// destinations work THROUGH the tunnel (the server's IPv6 egress):
 	// ipv6StateUnknown until the first check, then ipv6StateOK or
@@ -812,12 +817,18 @@ func (t *Tunnel) probe() {
 // tunnelHTTPClient returns an HTTP client whose connections are dialled
 // through the DNS tunnel (t.Dial), so the request exits from the server.
 // Shared by the IP-echo, geo and latency lookups.
+//
+// (1.0.5-beta4, battery) Keep-alives are off: these are one-shot
+// requests, and an idle keep-alive connection held its tunnel stream
+// open until the far server closed it, which kept Soar in its busy
+// poll floor while the phone was otherwise idle.
 func (t *Tunnel) tunnelHTTPClient(timeout time.Duration) *http.Client {
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return t.Dial(ctx, network, addr)
 		},
 		TLSHandshakeTimeout: 15 * time.Second,
+		DisableKeepAlives:   true,
 	}
 	return &http.Client{Transport: tr, Timeout: timeout}
 }
@@ -1139,11 +1150,13 @@ func (t *Tunnel) TestLatency() int64 {
 // every echo service fails, it falls back to the NS lookup, which works
 // for zones that do publish NS records.
 func (t *Tunnel) resolveServerIP() {
+	// (1.0.5-beta4, battery) No keep-alive: see tunnelHTTPClient.
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return t.Dial(ctx, network, addr)
 		},
 		TLSHandshakeTimeout: 15 * time.Second,
+		DisableKeepAlives:   true,
 	}
 	client := &http.Client{Transport: tr, Timeout: 20 * time.Second}
 	for i := 0; i < 20; i++ {
@@ -1264,19 +1277,36 @@ const healthyProbeEvictMisses = 3
 // (TestResolvers). A resolver that misses 3 probes in a row is
 // evicted from the healthy list, so the healthy count shrinks
 // and the user knows to re-run Test for replacements.
+//
+// (1.0.5-beta4, battery) With the screen off (SetScreenOn) a round
+// runs only every probeIntervalScreenOff (2 min) and over UDP only;
+// the 30s tick keeps running so the normal cadence resumes within
+// 30s of the screen turning on. Screen on is unchanged.
 func (t *Tunnel) probeResolversLoop() {
 	t.probeHealthyOnce()
-	ticker := time.NewTicker(30 * time.Second)
+	lastRound := time.Now()
+	ticker := time.NewTicker(probeIntervalScreenOn)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-t.stopCh:
 			return
 		case <-ticker.C:
+			if t.screenOff.Load() && time.Since(lastRound) < probeIntervalScreenOff-time.Second {
+				continue
+			}
+			lastRound = time.Now()
 			t.probeHealthyOnce()
 		}
 	}
 }
+
+// Background probe cadence (1.0.5-beta4): 30s with the screen on,
+// 2 min with it off. Vars so tests can shorten them.
+var (
+	probeIntervalScreenOn  = 30 * time.Second
+	probeIntervalScreenOff = 2 * time.Minute
+)
 
 // SetHealthyProbeResolvers sets the pool the background 30s
 // loop re-probes: the remembered verified resolvers (the whole
@@ -1364,6 +1394,14 @@ func (t *Tunnel) probeHealthyOnce() {
 	t.mu.Lock()
 	mode := normalizeScanTransport(t.scanTransport)
 	t.mu.Unlock()
+	// (1.0.5-beta4, battery) Screen off: UDP only, no TCP connects.
+	// A resolver that misses over UDP in a UDP+TCP-mode round like
+	// this is neither a hit nor a miss (it may answer only over TCP),
+	// so a screen-off spell never evicts a TCP-only resolver.
+	udpOnlyRound := mode == scanTransportUDPTCP && t.screenOff.Load()
+	if udpOnlyRound {
+		mode = scanTransportUDP
+	}
 	window := make([]string, 0, count)
 	// (2026-12-04, IPv6): without an IPv6 route on the phone an IPv6
 	// resolver is skipped this round — neither a hit nor a miss — so a
@@ -1404,6 +1442,9 @@ func (t *Tunnel) probeHealthyOnce() {
 			if healthy {
 				t.healthyProbeMiss[addr] = 0
 				return
+			}
+			if udpOnlyRound {
+				return // UDP miss in a UDP-only round: not counted (see above)
 			}
 			t.healthyProbeMiss[addr]++
 			if t.healthyProbeMiss[addr] >= healthyProbeEvictMisses {
@@ -2427,6 +2468,18 @@ func (t *Tunnel) SetBandwidthLimit(upBytesPerSec, downBytesPerSec int64) {
 // entries in Stats() carry the destination again.
 func (t *Tunnel) SetDiagnosticLogging(enabled bool) {
 	t.diagnosticLogs.Store(enabled)
+	// (1.0.5-beta4, battery) The D3 per-op timing lines (logConnOp)
+	// follow the same switch. Package-wide: logConnOp has no tunnel.
+	connOpLogEnabled.Store(enabled)
+}
+
+// SetScreenOn tells the core whether the phone's screen is on
+// (1.0.5-beta4, battery). With the screen off the background resolver
+// probe runs every 2 min instead of 30s, over UDP only. The default is
+// on, so a host that never calls this keeps the screen-on behaviour.
+// Safe to call at any time, before or after Start.
+func (t *Tunnel) SetScreenOn(on bool) {
+	t.screenOff.Store(!on)
 }
 
 // SetGeoBypass enables or disables bypassing Iranian domains and IPs.

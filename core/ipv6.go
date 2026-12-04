@@ -287,12 +287,13 @@ var ipv4Controls = []struct{ addr, name string }{
 
 // Check timing. A var block so tests can shorten it.
 var (
-	ipv6CheckTimeout  = 25 * time.Second // one TLS handshake through the tunnel
-	ipv6RecheckOK     = 10 * time.Minute
-	ipv6RecheckNoMin  = 2 * time.Minute
-	ipv6RecheckNoMax  = 10 * time.Minute
-	ipv6RecheckRetry  = 30 * time.Second // after an unknown verdict
-	ipv6ConnectedPoll = time.Second
+	ipv6CheckTimeout    = 25 * time.Second // one TLS handshake through the tunnel
+	ipv6RecheckOK       = 10 * time.Minute
+	ipv6RecheckNoMin    = 2 * time.Minute
+	ipv6RecheckNoMax    = 10 * time.Minute
+	ipv6RecheckRetry    = 30 * time.Second // after an unknown verdict, doubling
+	ipv6RecheckRetryMax = 10 * time.Minute // (1.0.5-beta4) cap of that backoff
+	ipv6ConnectedPoll   = time.Second
 )
 
 // ipv6FailsToRecheck is how many IPv6 tunnel dials in a row may fail
@@ -362,7 +363,8 @@ func (t *Tunnel) checkIPv6Once() int32 {
 // it, and re-checks: every ipv6RecheckOK while it works; after
 // ipv6RecheckNoMin doubling to ipv6RecheckNoMax while it does not (a
 // server can gain IPv6, and a reconnect starts a new loop anyway);
-// after ipv6RecheckRetry when the tunnel itself could not answer; and
+// after ipv6RecheckRetry, doubling to ipv6RecheckRetryMax, when the
+// tunnel itself could not answer; and
 // at once when a run of IPv6 dials failed (ipv6Kick). Ends on Stop.
 func (t *Tunnel) ipv6CheckLoop() {
 	for {
@@ -376,18 +378,29 @@ func (t *Tunnel) ipv6CheckLoop() {
 		}
 	}
 	noWait := ipv6RecheckNoMin
+	// (1.0.5-beta4, battery) An unknown verdict backs off 30s -> 60s
+	// -> 120s ... capped at ipv6RecheckRetryMax, instead of a flat
+	// 30s: unknown means the tunnel itself is struggling, and each
+	// check costs up to 4 tunnelled TLS handshakes. Any other verdict
+	// resets it; a network change restarts the tunnel and this loop.
+	unknownWait := ipv6RecheckRetry
 	for {
 		var wait time.Duration
 		switch t.checkIPv6Once() {
 		case ipv6StateOK:
 			wait, noWait = ipv6RecheckOK, ipv6RecheckNoMin
+			unknownWait = ipv6RecheckRetry
 		case ipv6StateNo:
 			wait = noWait
 			if noWait *= 2; noWait > ipv6RecheckNoMax {
 				noWait = ipv6RecheckNoMax
 			}
+			unknownWait = ipv6RecheckRetry
 		default:
-			wait = ipv6RecheckRetry
+			wait = unknownWait
+			if unknownWait *= 2; unknownWait > ipv6RecheckRetryMax {
+				unknownWait = ipv6RecheckRetryMax
+			}
 		}
 		select {
 		case <-t.stopCh:

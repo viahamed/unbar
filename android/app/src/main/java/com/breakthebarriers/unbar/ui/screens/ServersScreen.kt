@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
@@ -73,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -848,7 +848,7 @@ private fun SubscriptionCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Header (V1 compact banner): book icon + "Subscription"
+            // Header (V1 compact banner): servers+download icon + "Subscription"
             // + the status on the right. Updated shows as an orange
             // pill; Updating a spinner + text; NeverUpdated muted
             // text. Error is long, so it gets its own row below.
@@ -858,7 +858,7 @@ private fun SubscriptionCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    Icons.Rounded.MenuBook,
+                    painterResource(R.drawable.ic_subscription),
                     contentDescription = null,
                     tint = UnbarOrange,
                     modifier = Modifier.size(22.dp)

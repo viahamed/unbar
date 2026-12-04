@@ -315,6 +315,11 @@ fun disconnect() {
     tunnelManager.requestDisconnect()
 }
 
+// (1.0.5-beta4, battery): Home visibility for the latency re-ping.
+fun setHomeVisible(visible: Boolean) {
+    tunnelManager.setHomeVisible(visible)
+}
+
 // (1.0.3): live per-path stats for Settings > Path diagnostics.
 // A Go Stats() call — the panel calls it off the main thread.
 fun currentPathStats(): List<com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge.SoarPathStat> =

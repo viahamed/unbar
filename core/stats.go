@@ -138,6 +138,11 @@ func (l *limiter) wait(up bool, n int) error {
 // shows a baseline without logging every packet.
 var connOpLogCount atomic.Int64
 
+// connOpLogEnabled gates logConnOp (1.0.5-beta4): set with the
+// diagnostic logging switch (Tunnel.SetDiagnosticLogging), off by
+// default.
+var connOpLogEnabled atomic.Bool
+
 const (
 	// connOpSlowThreshold is the total-op duration above which every
 	// countingConn Read/Write is logged (same 250ms stall threshold
@@ -158,7 +163,15 @@ const (
 // (D2/D3/D4 Go lines are logcat-only: there is no Go→LogStore
 // bridge, so they never reach the in-app Logs screen. The in-app
 // log carries [SoarPath], HevStats, GoStats and PipeStats.)
+//
+// (1.0.5-beta4, battery) Nothing is logged unless diagnostic logging
+// is on (SetDiagnosticLogging): a Read's time includes waiting for
+// data, so nearly every tunnel Read counted as "slow" and went to
+// logcat even with diagnostics off.
 func logConnOp(dialID int64, op string, requested int, limiterWait, soarDur, total time.Duration, written int, err error) {
+	if !connOpLogEnabled.Load() {
+		return
+	}
 	n := connOpLogCount.Add(1)
 	if total < connOpSlowThreshold && err == nil && n%connOpLogSampleNth != 0 {
 		return

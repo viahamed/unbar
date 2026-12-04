@@ -50,6 +50,12 @@ class UnbarApplication : MultiDexApplication() {
         super.onCreate()
         ForegroundTracker.register(this)
         container = AppContainer(this)
+        // (1.0.5-beta4, battery) The connected stats loop ticks every
+        // 10s while nobody watches; the app coming to the foreground
+        // wakes it so the UI gets fresh numbers at once.
+        ForegroundTracker.onForegroundChanged = { foreground ->
+            if (foreground) container.tunnelManager.wakeStatsLoop()
+        }
         // (1.0.5) Geo lists live in app storage, downloaded after install.
         container.coreBridge.setGeoDir(java.io.File(filesDir, "geo").absolutePath)
         // Route bridge lifecycle/failure messages into the in-app
@@ -95,6 +101,9 @@ object ForegroundTracker : Application.ActivityLifecycleCallbacks {
     var isForeground: Boolean = false
         private set
     private var startedCount = 0
+    // (1.0.5-beta4): called on the main thread when isForeground flips.
+    @Volatile
+    var onForegroundChanged: ((Boolean) -> Unit)? = null
 
     fun register(app: Application) {
         app.registerActivityLifecycleCallbacks(this)
@@ -102,12 +111,17 @@ object ForegroundTracker : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityStarted(activity: Activity) {
         startedCount++
+        val was = isForeground
         isForeground = true
+        if (!was) onForegroundChanged?.invoke(true)
     }
 
     override fun onActivityStopped(activity: Activity) {
         startedCount = (startedCount - 1).coerceAtLeast(0)
-        if (startedCount == 0) isForeground = false
+        if (startedCount == 0 && isForeground) {
+            isForeground = false
+            onForegroundChanged?.invoke(false)
+        }
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

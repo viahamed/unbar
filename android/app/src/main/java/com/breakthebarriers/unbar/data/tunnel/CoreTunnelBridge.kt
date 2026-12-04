@@ -77,12 +77,32 @@ class CoreTunnelBridge {
     @Volatile
     private var geoDir: String? = null
 
+    // (1.0.5-beta4, battery) Whether the screen is on, applied to
+    // every tunnel object this bridge creates (like geoDir), so a
+    // reconnect keeps the screen-off probe cadence.
+    @Volatile
+    private var screenOn: Boolean = true
+
     @Synchronized
     fun ensureCreated(): Tunnel {
         return tunnel ?: Core.newTunnel().also { t ->
             geoDir?.let { runCatching { t.setGeoDir(it) } }
             tunnel = t
+            // After the publish: pairs with setScreenOn (both fields
+            // volatile), so a change racing this create is never lost.
+            runCatching { t.setScreenOn(screenOn) }
         }
+    }
+
+    // (1.0.5-beta4, battery): Tunnel.SetScreenOn — with the screen off
+    // the core's background resolver probe runs every 2 min, UDP only.
+    // Not @Synchronized: it is called from the screen receiver on the
+    // main thread and must never wait behind a blocking start(); the Go
+    // setter is a lock-free atomic store. runCatching: a no-op against
+    // an older .aar without the symbol.
+    fun setScreenOn(on: Boolean) {
+        screenOn = on
+        tunnel?.let { runCatching { it.setScreenOn(on) } }
     }
 
     @Synchronized

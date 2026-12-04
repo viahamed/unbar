@@ -53,6 +53,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +75,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -296,7 +299,24 @@ UnbarTheme(themeMode = themeMode) {
                     exitTransition = fadeThroughExit,
                     popEnterTransition = fadeThroughEnter,
                     popExitTransition = fadeThroughExit
-                ) {
+                ) { homeEntry ->
+                    // (1.0.5-beta4, battery) Home is "visible" while its
+                    // destination is STARTED (on top, Activity started):
+                    // the latency re-ping runs only then.
+                    DisposableEffect(homeEntry) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            when (event) {
+                                Lifecycle.Event.ON_START -> viewModel.setHomeVisible(true)
+                                Lifecycle.Event.ON_STOP -> viewModel.setHomeVisible(false)
+                                else -> Unit
+                            }
+                        }
+                        homeEntry.lifecycle.addObserver(observer)
+                        onDispose {
+                            homeEntry.lifecycle.removeObserver(observer)
+                            viewModel.setHomeVisible(false)
+                        }
+                    }
                     val servers by viewModel.servers.collectAsStateWithLifecycle()
                     // (1.0.21, lag fix): Home collects the settings
                     // itself, inside its destination — a settings
