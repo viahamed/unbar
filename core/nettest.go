@@ -51,8 +51,8 @@ const (
 	netTestVetTimeout   = 25 * time.Second
 	netTestParallel     = 6
 
-	dnsTypeA    = 1
-	dnsTypeTXT  = 16
+	dnsTypeA   = 1
+	dnsTypeTXT = 16
 )
 
 // Outcome of one DNS query in the network test.
@@ -79,6 +79,7 @@ type NetTestRow struct {
 	Transport   string `json:"transport,omitempty"`  // "udp" / "tcp" of the verified path
 	RecordType  string `json:"recordType,omitempty"` // "TXT" / "AAAA"
 	AnswerLimit int    `json:"answerLimit,omitempty"`
+	SizeFailed  bool   `json:"sizeFailed,omitempty"` // a bigger answer size failed on this path (1.0.5-beta5)
 	TunnelRTTMs int64  `json:"tunnelRttMs,omitempty"`
 }
 
@@ -172,12 +173,18 @@ func (t *Tunnel) StartNetworkTest(systemCsv, resolversCsv string) bool {
 	zone := t.zone
 	key := t.serverKey
 	country := t.vetCountry
+	// (1.0.5-beta5, claim 14): the user's manual answer-size setting,
+	// for capping the SUGGESTION below — the probe itself still runs
+	// at Auto. t.maxAnswer is what the app last applied (global
+	// setting, or the per-network saved value at connect time);
+	// 0 = Auto, i.e. no cap.
+	userMaxAnswer := t.maxAnswer
 	t.mu.Unlock()
 	// Probe at Auto (Soar's full size) so the answer limit each path
 	// settles on is this network's real ceiling, whatever the user set.
 	maxAnswer := 0
 
-	go t.runNetworkTest(ctx, cancel, list, zone, key, country, maxAnswer)
+	go t.runNetworkTest(ctx, cancel, list, zone, key, country, maxAnswer, userMaxAnswer)
 	return true
 }
 
@@ -212,7 +219,7 @@ func (t *Tunnel) netTestState() *netTestState {
 	return t.netTest
 }
 
-func (t *Tunnel) runNetworkTest(ctx context.Context, cancel context.CancelFunc, list []string, zone string, key []byte, country string, maxAnswer int) {
+func (t *Tunnel) runNetworkTest(ctx context.Context, cancel context.CancelFunc, list []string, zone string, key []byte, country string, maxAnswer int, userMaxAnswer int) {
 	st := t.netTestState()
 	defer cancel()
 	setStage := func(s int) {
@@ -288,6 +295,7 @@ func (t *Tunnel) runNetworkTest(ctx context.Context, cancel context.CancelFunc, 
 					r.Transport = p.Transport
 					r.RecordType = p.RecordType
 					r.AnswerLimit = p.AnswerLimit
+					r.SizeFailed = p.SizeFailed
 					r.TunnelRTTMs = max(1, p.RTT.Milliseconds())
 				}
 			}
@@ -301,7 +309,7 @@ func (t *Tunnel) runNetworkTest(ctx context.Context, cancel context.CancelFunc, 
 	st.res.FinishedAt = time.Now().UnixMilli()
 	st.res.Canceled = ctx.Err() != nil
 	st.res.NoServer = noServer
-	st.res.Summary = summarizeNetTest(st.res.Rows, noServer)
+	st.res.Summary = summarizeNetTest(st.res.Rows, noServer, userMaxAnswer)
 	st.res.Report = netTestReport(st.res)
 	st.cancel = nil
 	st.mu.Unlock()
@@ -360,7 +368,7 @@ func netTestVet(ctx context.Context, zone string, key []byte, country string, ma
 	}
 }
 
-func summarizeNetTest(rows []NetTestRow, noServer bool) NetTestSummary {
+func summarizeNetTest(rows []NetTestRow, noServer bool, userMaxAnswer int) NetTestSummary {
 	s := NetTestSummary{Tested: len(rows)}
 	type best struct {
 		addr string
@@ -369,6 +377,7 @@ func summarizeNetTest(rows []NetTestRow, noServer bool) NetTestSummary {
 	var verified []best
 	aaaaOnly := true
 	maxLimit := 0
+	anySizeFailed := false
 	for _, r := range rows {
 		if r.PlainUDP == ntOK || r.PlainTCP == ntOK {
 			s.PlainWorks++
@@ -395,6 +404,9 @@ func summarizeNetTest(rows []NetTestRow, noServer bool) NetTestSummary {
 			}
 			if r.AnswerLimit > maxLimit {
 				maxLimit = r.AnswerLimit
+			}
+			if r.SizeFailed {
+				anySizeFailed = true
 			}
 			verified = append(verified, best{r.Resolver, r.TunnelRTTMs})
 		}
@@ -432,7 +444,14 @@ func summarizeNetTest(rows []NetTestRow, noServer bool) NetTestSummary {
 		s.RecTCPMode = "auto"
 	}
 	if maxLimit > 0 {
-		s.RecMaxAnswer = recommendedAnswerSize(maxLimit)
+		s.RecMaxAnswer = recommendedAnswerSize(maxLimit, anySizeFailed)
+		// (1.0.5-beta5, claim 14): the suggestion must not exceed
+		// the user's manual setting — a manual 512 must never be
+		// answered with Auto (0) or a bigger class for this
+		// network. 0 here means the user is on Auto: no cap.
+		if userMaxAnswer > 0 && (s.RecMaxAnswer == 0 || s.RecMaxAnswer > userMaxAnswer) {
+			s.RecMaxAnswer = userMaxAnswer
+		}
 	}
 	s.HasRec = s.RecTCPMode != ""
 	return s
@@ -443,11 +462,18 @@ func summarizeNetTest(rows []NetTestRow, noServer bool) NetTestSummary {
 // Settings chip below it (1.0.5): rounding 1136 down to 992 threw
 // away up to 224 bytes per answer. 1232 (the top class) is Auto (0);
 // below 512 the smallest class is all that is left.
-func recommendedAnswerSize(limit int) int {
+// (1.0.5-beta5, 512 bug): a 512 limit with NO bigger size ever
+// failed means the vet ended before any size trial ran — nothing
+// about the ceiling was proven, so the answer is Auto (0), not 512.
+// Only when a bigger size actually failed is 512 a real ceiling.
+func recommendedAnswerSize(limit int, anySizeFailed bool) int {
 	switch {
 	case limit >= 1232:
 		return 0
 	case limit <= 512:
+		if !anySizeFailed {
+			return 0
+		}
 		return 512
 	default:
 		return 512 + (limit-512)/48*48

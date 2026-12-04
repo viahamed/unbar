@@ -29,10 +29,10 @@ func fakeResponse(query []byte, rcode byte, ansType uint16) []byte {
 func TestClassifyAnswer(t *testing.T) {
 	q := buildDNSQueryType(0x1234, "example.com", dnsTypeA)
 	cases := []struct {
-		name  string
-		resp  []byte
-		zone  bool
-		want  string
+		name string
+		resp []byte
+		zone bool
+		want string
 	}{
 		{"a answer", fakeResponse(q, 0, dnsTypeA), false, ntOK},
 		{"no answer", fakeResponse(q, 0, 0), false, ntError},
@@ -75,10 +75,22 @@ func TestBuildDNSQueryType(t *testing.T) {
 }
 
 func TestRecommendedAnswerSize(t *testing.T) {
+	// A bigger size failed: 512 is a proven ceiling.
 	for in, want := range map[int]int{300: 512, 512: 512, 559: 512, 560: 560, 760: 752, 900: 896, 992: 992, 1136: 1136, 1200: 1184, 1231: 1184, 1232: 0, 4096: 0} {
-		if got := recommendedAnswerSize(in); got != want {
-			t.Errorf("%d: got %d want %d", in, got, want)
+		if got := recommendedAnswerSize(in, true); got != want {
+			t.Errorf("%d (failed): got %d want %d", in, got, want)
 		}
+	}
+	// (1.0.5-beta5, 512 bug): nothing bigger ever failed, so a 512
+	// limit proves nothing about the ceiling — suggest Auto.
+	for _, in := range []int{300, 512} {
+		if got := recommendedAnswerSize(in, false); got != 0 {
+			t.Errorf("%d (never failed): got %d want 0 (Auto)", in, got)
+		}
+	}
+	// A proven larger size is unaffected by the failed flag.
+	if got := recommendedAnswerSize(800, false); got != 800 {
+		t.Errorf("800 (never failed): got %d want 800", got)
 	}
 }
 
@@ -95,42 +107,78 @@ func TestSplitResolverCsv(t *testing.T) {
 }
 
 func TestSummarizeNetTest(t *testing.T) {
-	if s := summarizeNetTest([]NetTestRow{{PlainUDP: ntOK}}, true); s.Verdict != "no_server" {
+	if s := summarizeNetTest([]NetTestRow{{PlainUDP: ntOK}}, true, 0); s.Verdict != "no_server" {
 		t.Errorf("no server: %s", s.Verdict)
 	}
-	if s := summarizeNetTest([]NetTestRow{{PlainUDP: ntTimeout, ZoneUDP: ntTimeout}}, false); s.Verdict != "dns_blocked" {
+	if s := summarizeNetTest([]NetTestRow{{PlainUDP: ntTimeout, ZoneUDP: ntTimeout}}, false, 0); s.Verdict != "dns_blocked" {
 		t.Errorf("dns blocked: %s", s.Verdict)
 	}
-	if s := summarizeNetTest([]NetTestRow{{PlainUDP: ntOK, ZoneUDP: ntServFail}}, false); s.Verdict != "zone_blocked" {
+	if s := summarizeNetTest([]NetTestRow{{PlainUDP: ntOK, ZoneUDP: ntServFail}}, false, 0); s.Verdict != "zone_blocked" {
 		t.Errorf("zone blocked: %s", s.Verdict)
 	}
-	if s := summarizeNetTest([]NetTestRow{{ZoneUDP: ntOK}}, false); s.Verdict != "zone_blocked" {
+	if s := summarizeNetTest([]NetTestRow{{ZoneUDP: ntOK}}, false, 0); s.Verdict != "zone_blocked" {
 		t.Errorf("no handshake: %s", s.Verdict)
 	}
-	tcp := summarizeNetTest([]NetTestRow{{Resolver: "a", ZoneTCP: ntOK, Verified: true, Transport: "tcp", RecordType: "TXT", AnswerLimit: 1100, TunnelRTTMs: 300}}, false)
+	tcp := summarizeNetTest([]NetTestRow{{Resolver: "a", ZoneTCP: ntOK, Verified: true, Transport: "tcp", RecordType: "TXT", AnswerLimit: 1100, TunnelRTTMs: 300}}, false, 0)
 	if tcp.Verdict != "tcp_only" || tcp.RecTCPMode != "only" || tcp.RecMaxAnswer != 1088 || !tcp.HasRec {
 		t.Errorf("tcp only: %+v", tcp)
 	}
 	ok := summarizeNetTest([]NetTestRow{
 		{Resolver: "slow", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "AAAA", AnswerLimit: 600, TunnelRTTMs: 900},
 		{Resolver: "fast", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "AAAA", AnswerLimit: 1232, TunnelRTTMs: 100},
-	}, false)
+	}, false, 0)
 	if ok.Verdict != "ok" || ok.RecTCPMode != "auto" || ok.RecMaxAnswer != 0 || !ok.HasRec || !ok.OnlyAAAA || ok.BestResolvers != "fast,slow" {
 		t.Errorf("ok: %+v", ok)
 	}
 	mixed := summarizeNetTest([]NetTestRow{
 		{Resolver: "u", Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 800},
 		{Resolver: "t", Verified: true, Transport: "tcp", RecordType: "TXT", AnswerLimit: 800},
-	}, false)
+	}, false, 0)
 	if mixed.RecTCPMode != "on" || mixed.OnlyAAAA || mixed.RecMaxAnswer != 800 {
 		t.Errorf("mixed: %+v", mixed)
+	}
+	// (1.0.5-beta5, 512 bug): 512 with no bigger size ever failed
+	// proves nothing — suggest Auto, not 512.
+	neverFailed := summarizeNetTest([]NetTestRow{
+		{Resolver: "a", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 512, TunnelRTTMs: 100},
+	}, false, 0)
+	if neverFailed.RecMaxAnswer != 0 {
+		t.Errorf("512 never failed: RecMaxAnswer %d, want 0 (Auto)", neverFailed.RecMaxAnswer)
+	}
+	// Same 512, but a bigger size did fail: 512 is a real ceiling.
+	failed := summarizeNetTest([]NetTestRow{
+		{Resolver: "a", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 512, SizeFailed: true, TunnelRTTMs: 100},
+	}, false, 0)
+	if failed.RecMaxAnswer != 512 {
+		t.Errorf("512 failed: RecMaxAnswer %d, want 512", failed.RecMaxAnswer)
+	}
+	// (1.0.5-beta5, claim 14): the suggestion never exceeds the
+	// user's manual setting — Auto (0) becomes the manual cap.
+	capped := summarizeNetTest([]NetTestRow{
+		{Resolver: "a", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 1232, TunnelRTTMs: 100},
+	}, false, 512)
+	if capped.RecMaxAnswer != 512 {
+		t.Errorf("capped Auto: RecMaxAnswer %d, want 512", capped.RecMaxAnswer)
+	}
+	capped2 := summarizeNetTest([]NetTestRow{
+		{Resolver: "a", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 800, TunnelRTTMs: 100},
+	}, false, 512)
+	if capped2.RecMaxAnswer != 512 {
+		t.Errorf("capped 800: RecMaxAnswer %d, want 512", capped2.RecMaxAnswer)
+	}
+	// A suggestion below the manual cap is untouched.
+	under := summarizeNetTest([]NetTestRow{
+		{Resolver: "a", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 800, SizeFailed: true, TunnelRTTMs: 100},
+	}, false, 992)
+	if under.RecMaxAnswer != 800 {
+		t.Errorf("under cap: RecMaxAnswer %d, want 800", under.RecMaxAnswer)
 	}
 }
 
 func TestNetTestReportHidesSecrets(t *testing.T) {
 	rows := []NetTestRow{{Resolver: "1.1.1.1:53", System: true, PlainUDP: ntOK, PlainTCP: ntOK, ZoneUDP: ntOK, ZoneTCP: ntOK,
 		Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 1232, TunnelRTTMs: 120}}
-	r := NetTestResult{StartedAt: 1764666000000, Rows: rows, Summary: summarizeNetTest(rows, false)}
+	r := NetTestResult{StartedAt: 1764666000000, Rows: rows, Summary: summarizeNetTest(rows, false, 0)}
 	rep := netTestReport(r)
 	for _, secret := range []string{"r.unbar.cc", "unbar.cc", "zone", "key"} {
 		if strings.Contains(strings.ToLower(rep), secret) {

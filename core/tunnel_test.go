@@ -1013,9 +1013,11 @@ func TestScanPauseHoldsQueuedProbes(t *testing.T) {
 
 // TestSetVetCredentials (1.0.35): the scan's vetting credentials can
 // be set from the selected server's config without starting the
-// tunnel, so a scan before the first connect can vet. Invalid
-// input (empty zone, malformed key) is ignored and leaves the
-// previous credentials untouched.
+// tunnel, so a scan before the first connect can vet. (1.0.5-beta5,
+// claim 3): invalid input (empty zone, malformed key) CLEARS the
+// stored credentials instead of leaving them — otherwise a test or
+// scan with no server selected would vet against the previous
+// server's zone/key.
 func TestSetVetCredentials(t *testing.T) {
 	tun := NewTunnel()
 	// No credentials yet: vetting is impossible.
@@ -1033,15 +1035,82 @@ func TestSetVetCredentials(t *testing.T) {
 	if tun.vetCountry != "IR" || tun.vetTCPMode != "auto" {
 		t.Fatalf("vetCountry/vetTCPMode = %q/%q, want IR/auto", tun.vetCountry, tun.vetTCPMode)
 	}
-	// Empty zone is ignored.
+	// Empty zone clears the stored credentials.
 	tun.SetVetCredentials("", "/DLDFevFsjU1wvPu3yll8Yn6P2KX9oZbd+N8UrkD84w=", "IR", "auto")
-	if tun.zone != "r.example.net" {
-		t.Fatalf("zone after empty SetVetCredentials = %q, want r.example.net", tun.zone)
+	if tun.zone != "" || len(tun.serverKey) != 0 || tun.vetCountry != "" || tun.vetTCPMode != "" {
+		t.Fatalf("credentials after empty SetVetCredentials = %q/%d/%q/%q, want cleared", tun.zone, len(tun.serverKey), tun.vetCountry, tun.vetTCPMode)
 	}
-	// Malformed key is ignored.
+	if got := tun.vetResolvers(context.Background(), []string{"1.2.3.4:53"}, nil); got != nil {
+		t.Fatalf("vetResolvers after clear = %v, want nil", got)
+	}
+	// Malformed key clears them too.
+	tun.SetVetCredentials("r.example.net", "/DLDFevFsjU1wvPu3yll8Yn6P2KX9oZbd+N8UrkD84w=", "IR", "auto")
 	tun.SetVetCredentials("other.zone", "not-base64!", "IR", "auto")
-	if tun.zone != "r.example.net" {
-		t.Fatalf("zone after bad-key SetVetCredentials = %q, want r.example.net", tun.zone)
+	if tun.zone != "" || len(tun.serverKey) != 0 {
+		t.Fatalf("credentials after bad-key SetVetCredentials = %q/%d, want cleared", tun.zone, len(tun.serverKey))
+	}
+}
+
+// TestRecordDialErrorRedacted (1.0.5-beta5, M1): with diagnostic
+// logging off, a stored dial error is only a fixed kind — the raw
+// error text is never stored, because dial errors embed the
+// destination. With diagnostic logging on, the destination and the
+// full error are stored, as before.
+func TestRecordDialErrorRedacted(t *testing.T) {
+	tun := NewTunnel()
+	addrErr := func() error {
+		_, _, err := net.SplitHostPort("a]b")
+		return err
+	}()
+	opErr := &net.OpError{
+		Op:   "dial",
+		Net:  "tcp",
+		Addr: &net.TCPAddr{IP: net.ParseIP("1.2.3.4"), Port: 80},
+		Err:  syscall.ECONNREFUSED,
+	}
+	tun.recordDialError("a]b", addrErr)
+	tun.recordDialError("example.com:443", opErr)
+	tun.recordDialError("example.com:443", context.DeadlineExceeded)
+	if len(tun.dialErrs) != 3 {
+		t.Fatalf("dialErrs = %d, want 3", len(tun.dialErrs))
+	}
+	want := []string{"invalid address", "connection refused", "dial timeout"}
+	for i, w := range want {
+		if tun.dialErrs[i].Msg != w {
+			t.Errorf("dialErrs[%d].Msg = %q, want %q", i, tun.dialErrs[i].Msg, w)
+		}
+	}
+	for i, leak := range []string{"a]b", "1.2.3.4", "example.com"} {
+		if strings.Contains(tun.dialErrs[i].Msg, leak) {
+			t.Errorf("dialErrs[%d].Msg %q leaks %q", i, tun.dialErrs[i].Msg, leak)
+		}
+	}
+	// Diagnostic logging on: destination + full error again.
+	tun.SetDiagnosticLogging(true)
+	tun.recordDialError("example.com:443", opErr)
+	last := tun.dialErrs[len(tun.dialErrs)-1]
+	if !strings.Contains(last.Msg, "example.com:443") || !strings.Contains(last.Msg, "1.2.3.4:80") {
+		t.Errorf("diagnostic dialErr = %q, want destination + full error", last.Msg)
+	}
+}
+
+// TestDialBadAddress (1.0.5-beta5, M1): Dial never returns the
+// SplitHostPort error itself — it embeds the requested address.
+func TestDialBadAddress(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(nil)
+	client, err := soar.NewClient(clientConfig("r.example.net", pub, []string{"127.0.0.1:9"}, false, "", "auto", 0, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	tun := NewTunnel()
+	tun.client = client
+	_, err = tun.Dial(context.Background(), "tcp", "a]b")
+	if err == nil || err.Error() != "soar: bad address" {
+		t.Fatalf("Dial(a]b) err = %v, want \"soar: bad address\"", err)
+	}
+	if strings.Contains(err.Error(), "a]b") {
+		t.Fatalf("Dial(a]b) err %q carries the address", err)
 	}
 }
 

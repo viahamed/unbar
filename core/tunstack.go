@@ -128,10 +128,18 @@ func (d *tunDevice) close() error {
 	}
 	d.closed = true
 	close(d.done)
+	// (1.0.5-beta5, H12): snapshot the connections under d.mu and
+	// close them OUTSIDE the lock. Closing them while holding d.mu
+	// takes d.mu then each c.mu, while handleTCP takes c.mu then
+	// d.mu — the opposite order deadlocks shutdown.
+	conns := make([]*tcpConn, 0, len(d.conns))
 	for _, c := range d.conns {
-		c.close()
+		conns = append(conns, c)
 	}
 	d.mu.Unlock()
+	for _, c := range conns {
+		c.close()
+	}
 	_ = d.tun.Close()
 	// (1.0.44, P1-6c): bound the wait for the read loop to exit.
 	// The loop normally notices the closed TUN fd at once; a
@@ -151,8 +159,11 @@ func (d *tunDevice) close() error {
 }
 
 // removeConn drops a connection from the map. It takes only the device
-// lock, so callers must NOT hold a connection lock when calling it
-// (close() takes d.mu then each c.mu — the opposite order would deadlock).
+// lock, so callers must NOT hold a connection lock when calling it:
+// close() snapshots under d.mu and closes outside it, and handleTCP
+// removes only after releasing c.mu (see the deferred unlock below) —
+// taking d.mu while holding c.mu would invert the order and deadlock
+// shutdown (1.0.5-beta5, H12).
 func (d *tunDevice) removeConn(key connKey) {
 	d.mu.Lock()
 	delete(d.conns, key)
@@ -302,7 +313,18 @@ func (d *tunDevice) handleTCP(pkt []byte, ihl int, srcIP, dstIP netip.Addr) {
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	// (1.0.5-beta5, H12): map removal must happen only AFTER c.mu is
+	// released — removeConn takes d.mu, and taking d.mu while holding
+	// c.mu inverts the lock order close() uses (d.mu, then c.mu via
+	// c.close()) and deadlocks shutdown. The deferred closure unlocks
+	// first and removes second, on every return path below.
+	remove := false
+	defer func() {
+		c.mu.Unlock()
+		if remove {
+			d.removeConn(key)
+		}
+	}()
 	if c.closed {
 		return
 	}
@@ -371,9 +393,10 @@ func (d *tunDevice) handleTCP(pkt []byte, ihl int, srcIP, dstIP netip.Addr) {
 				if werr != nil && !c.closed {
 					c.sendTCP(tcpRst|tcpAck, c.mySeq, c.peerSeq, nil)
 					c.closed = true
-					d.mu.Lock()
-					delete(d.conns, key)
-					d.mu.Unlock()
+					// (1.0.5-beta5, H12): do NOT take d.mu here —
+					// the deferred unlock above removes the map
+					// entry once c.mu is released.
+					remove = true
 					return
 				}
 			}
@@ -382,9 +405,9 @@ func (d *tunDevice) handleTCP(pkt []byte, ihl int, srcIP, dstIP netip.Addr) {
 		// Final ACK for our FIN.
 		if flags&tcpAck != 0 {
 			c.closed = true
-			d.mu.Lock()
-			delete(d.conns, key)
-			d.mu.Unlock()
+			// (1.0.5-beta5, H12): the deferred unlock above
+			// removes the map entry once c.mu is released.
+			remove = true
 		}
 	}
 }

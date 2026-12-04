@@ -44,6 +44,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/getlantern/soar"
@@ -395,11 +396,12 @@ type Tunnel struct {
 	rttMs     atomic.Int64
 	// dialErrMu guards dialErrSeq and dialErrs.
 	// (1.0.4, H7): diagnostic logging switch, off by default.
-	// When off, recordDialError stores only the error text —
-	// never the destination — so Stats() (and the in-app log
-	// fed from it) cannot leak visited destinations. The
-	// app sets this from its Diagnostic logs setting via
-	// SetDiagnosticLogging before connecting.
+	// When off, recordDialError stores only a fixed error kind —
+	// never the destination and never the raw error text, which
+	// can carry it — so Stats() (and the in-app log fed from it)
+	// cannot leak visited destinations. The app sets this from
+	// its Diagnostic logs setting via SetDiagnosticLogging
+	// before connecting.
 	diagnosticLogs atomic.Bool
 	// (1.0.5-beta4, battery) screenOff is true while the phone's
 	// screen is off (SetScreenOn). The zero value means "screen on",
@@ -596,16 +598,22 @@ func NewTunnel() *Tunnel {
 // so a scan in a fresh app session (before any connect) had no
 // credentials and vetting always returned empty. The app now calls
 // this from the selected server's config before TestResolvers, so
-// vetting works whether or not the tunnel ever started. Invalid
-// input (empty zone or a bad key) is ignored — vetting then
-// returns nil, exactly as before.
+// vetting works whether or not the tunnel ever started.
+// (1.0.5-beta5, claim 3): invalid input (empty zone or a bad key)
+// CLEARS the stored credentials instead of being ignored —
+// otherwise a test or scan with no server selected would run
+// stages 2-3 against the previous server's zone/key. The app must
+// call this with empty strings when no server is selected.
 func (t *Tunnel) SetVetCredentials(zone, serverKeyB64, country, tcpMode string) {
 	zone = strings.TrimSpace(zone)
-	if zone == "" {
-		return
-	}
 	keyBytes, err := base64.StdEncoding.DecodeString(serverKeyB64)
-	if err != nil || len(keyBytes) != ed25519.PublicKeySize {
+	if zone == "" || err != nil || len(keyBytes) != ed25519.PublicKeySize {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.zone = ""
+		t.serverKey = nil
+		t.vetCountry = ""
+		t.vetTCPMode = ""
 		return
 	}
 	t.mu.Lock()
@@ -2161,7 +2169,11 @@ func (t *Tunnel) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, err
+		// (1.0.5-beta5, M1): never return the SplitHostPort error
+		// itself — it embeds the requested address ("address
+		// <addr>: missing port in address") and recordDialError
+		// would store it. A fixed string carries the same meaning.
+		return nil, errors.New("soar: bad address")
 	}
 	if t.shouldBypass(host, geoOn, bypass) {
 		// (1.0.34): geo-bypassed dials go direct first, but a
@@ -2176,7 +2188,11 @@ func (t *Tunnel) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 		if derr == nil {
 			return conn, nil
 		}
-		log.Printf("event=bypass_fallback direct_err=%v", derr)
+		// (1.0.5-beta5, M3): log only the error kind, never the
+		// error itself — derr is a *net.OpError shaped "dial tcp
+		// <dst-ip>:<port>: connect: ...", so %v would put the
+		// bypassed destination in the log on every fallback.
+		log.Printf("event=bypass_fallback direct_err_kind=%s", dialErrKind(derr))
 		// Fall through to the tunnel dial below.
 	}
 	// (2026-12-04, IPv6): an IPv6 destination while the IPv6 check
@@ -2463,7 +2479,7 @@ func (t *Tunnel) SetBandwidthLimit(upBytesPerSec, downBytesPerSec int64) {
 // SetDiagnosticLogging enables or disables diagnostic logging that
 // names destinations (1.0.4, H7). Off by default: the unconditional
 // Go log lines never carry a destination, and recordDialError keeps
-// only the error text. The app calls this from its Diagnostic logs
+// only a fixed error kind. The app calls this from its Diagnostic logs
 // setting before connecting; turning it on is what makes dial-error
 // entries in Stats() carry the destination again.
 func (t *Tunnel) SetDiagnosticLogging(enabled bool) {
@@ -2602,10 +2618,61 @@ const vetPollInterval = 500 * time.Millisecond
 const dialErrCap = 20
 
 // dialError is one failed SOCKS dial, kept so the app can show it in
-// View logs (destination address + the full dial error).
+// View logs (the reason the dial failed: timeout/DNS/refused). With
+// diagnostic logging off the message is only a fixed error kind —
+// never the destination or the raw error text, which can carry it
+// (1.0.5-beta5, M1). With diagnostic logging on it is the destination
+// plus the full dial error, as before.
 type dialError struct {
 	Seq int64  `json:"seq"`
 	Msg string `json:"msg"`
+}
+
+// dialErrKind classifies a dial failure without naming the
+// destination: dial errors embed it ("dial tcp <ip>:<port>: ...",
+// "address <addr>: missing port in address"), so no caller may log
+// or store err.Error() when diagnostic logging is off. Only these
+// fixed kinds are ever stored or logged.
+func dialErrKind(err error) string {
+	var addrErr *net.AddrError
+	if errors.As(err, &addrErr) {
+		return "invalid address"
+	}
+	if errors.Is(err, errIPv6Unavailable) {
+		return "ipv6 unavailable"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "timeout"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "dns"
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return "refused"
+	}
+	return "error"
+}
+
+// redactedDialError is the message recordDialError stores when
+// diagnostic logging is off: a fixed string for the error kind, with
+// no host, port or address anywhere in it.
+func redactedDialError(err error) string {
+	switch dialErrKind(err) {
+	case "invalid address":
+		return "invalid address"
+	case "ipv6 unavailable":
+		return "ipv6 unavailable"
+	case "timeout":
+		return "dial timeout"
+	case "dns":
+		return "dns error"
+	case "refused":
+		return "connection refused"
+	default:
+		return "dial error"
+	}
 }
 
 // recordDialError remembers one failed SOCKS dial. DIAGNOSTIC (1.0.7):
@@ -2613,14 +2680,17 @@ type dialError struct {
 // a dial failed (timeout/DNS/refused) is invisible. One entry per
 // failed dial; Stats() exposes the last dialErrCap and the app logs
 // each one exactly once in View logs.
-// (1.0.4, H7): when diagnostic logging is off (the default) the
-// destination is NOT stored — only the error text — so the Stats()
-// path can never leak visited destinations into the in-app log.
+// (1.0.4, H7; 1.0.5-beta5, M1): when diagnostic logging is off (the
+// default) neither the destination nor the raw error text is stored
+// — only the fixed error kind — so the Stats() path can never leak
+// visited destinations into the in-app log. err.Error() itself can
+// carry the destination (a *net.AddrError, or a *net.OpError from a
+// direct dial), so it is never stored with diagnostic logging off.
 func (t *Tunnel) recordDialError(addr string, err error) {
 	t.dialErrMu.Lock()
 	defer t.dialErrMu.Unlock()
 	t.dialErrSeq++
-	msg := err.Error()
+	msg := redactedDialError(err)
 	if t.diagnosticLogs.Load() {
 		msg = addr + ": " + err.Error()
 	}

@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_IMPORT_MAX_BYTES
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_SCAN_CAP
 import com.breakthebarriers.unbar.data.datastore.ResolverImportResult
@@ -194,7 +195,7 @@ internal fun ResolverImportBlock(
                 showList = false
                 onClear()
             }) {
-                Text(stringResource(R.string.import_clear), color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.import_clear), color = UnbarErrorText)
             }
         }
         if (showList) {
@@ -230,7 +231,7 @@ internal fun ResolverImportBlock(
             Text(
                 text = stringResource(R.string.import_over_cap, addresses, RESOLVER_SCAN_CAP),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = UnbarErrorText
             )
         }
         val oversize = oversizeResolverRanges(importedResolvers.joinToString(","))
@@ -238,7 +239,7 @@ internal fun ResolverImportBlock(
             Text(
                 text = stringResource(R.string.custom_resolvers_range_too_large, oversize.joinToString(", ")),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = UnbarErrorText
             )
         }
     }
@@ -250,7 +251,7 @@ internal fun ResolverImportBlock(
         }
     }
     errorRes?.let {
-        Text(text = stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Text(text = stringResource(it), style = MaterialTheme.typography.bodySmall, color = UnbarErrorText)
     }
 
     // What the last import fixed (this session only).
@@ -277,7 +278,7 @@ internal fun ResolverImportBlock(
             Text(
                 text = stringResource(R.string.import_ignored, r.ignored.size, r.ignored.take(5).joinToString(", ")),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = UnbarErrorText
             )
         }
     }

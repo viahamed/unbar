@@ -78,7 +78,9 @@ import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.components.formatBytes
 import com.breakthebarriers.unbar.ui.components.formatElapsed
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
+import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
 import com.breakthebarriers.unbar.ui.theme.UnbarHeroBlue
+import com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -347,10 +349,12 @@ Column(
             // (1.0.5) Kill switch hold: a steady orange line (never
             // red/green) while traffic is blocked and the service
             // retries; the last failure reason sits small under it.
-            // Orange = the theme's error token (same as the latched
-            // error line below; #F7853A light / #F7954A dark). Radius
-            // 10 = hero 30 - 20 card padding (nested-radius rule, like
-            // the VPN/Proxy switch).
+            // (1.0.5-beta5, H3) The banner tint is still the theme's
+            // error token, but its TEXT uses UnbarErrorText: orange
+            // text on the tinted banner was 2.22:1 in the light
+            // theme; the dark token is 6.10:1 there (5.68:1 dark).
+            // Radius 10 = hero 30 - 20 card padding (nested-radius
+            // rule, like the VPN/Proxy switch).
             if (killSwitchHolding && snapshot.status != TunnelStatus.CONNECTED) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -368,14 +372,14 @@ Column(
                             Icon(
                                 imageVector = Icons.Rounded.GppBad,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
+                                tint = UnbarErrorText,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = stringResource(R.string.kill_switch_home_blocked),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.error
+                                color = UnbarErrorText
                             )
                         }
                         val reason = killSwitchReason
@@ -401,20 +405,23 @@ Column(
                 Text(
                     text = error,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = UnbarErrorText
                 )
             }
         }
         // (1.0.53, item 45, variant D): the big Connect button is
         // gone — the card footer connects/disconnects. The footer
         // follows the card's content color (item 46): white on the
-        // connected blue card, orange on the light disconnected
+        // connected blue card, dark orange on the light disconnected
         // card, dark on the pale-orange error card. The divider is
         // white 20% on the colored card, a hairline on light ones.
+        // (1.0.5-beta5, H3) The disconnected footer used the raw
+        // orange (2.51:1 on white); UnbarErrorText is 6.90:1 light
+        // and 7.22:1 dark.
         val footerColor = when (snapshot.status) {
             TunnelStatus.CONNECTED -> Color.White
             TunnelStatus.ERROR -> MaterialTheme.colorScheme.onSurface
-            else -> UnbarOrange
+            else -> UnbarErrorText
         }
         val footerDividerColor = when (snapshot.status) {
             TunnelStatus.CONNECTED -> Color.White.copy(alpha = 0.2f)
@@ -529,7 +536,7 @@ Column(
         StatCard(
             modifier = Modifier.weight(1f),
             icon = Icons.Rounded.ArrowUpward,
-            iconTint = UnbarOrange,
+            iconTint = UnbarErrorText,
             label = stringResource(R.string.speed_upload),
             value = formatSpeedBps(snapshot.stats.speedUpBps)
         )
@@ -938,7 +945,9 @@ private fun ScanStepNode(state: ScanStepState) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = Color.White,
+                    // (1.0.5-beta5, H1) White on the orange disc was
+                    // 2.51:1; the dark on-orange colour is 7.54:1.
+                    tint = UnbarOnOrange,
                     modifier = Modifier.size(11.dp)
                 )
             }
@@ -960,8 +969,16 @@ private fun ScanStepNode(state: ScanStepState) {
 // segment is filled with the mode color (blue for VPN, orange for
 // Proxy) and is not clickable; the inactive segment is plain text
 // and is the tap target. Inactive text is dimmed when connected
-// (white 70% on the translucent track) so the two states read
+// (white 85% on the translucent track) so the two states read
 // apart at a glance.
+// (1.0.5-beta5, H1/H2/B4-M5) The active label is never hardcoded
+// white: on the orange Proxy fill it is UnbarOnOrange (#1F0C00,
+// 7.54:1); on the blue VPN fill it is colorScheme.onPrimary (white
+// on #1A5BAA = 6.73:1 light, dark navy on #6E9FDB = 6.10:1 dark).
+// The inactive label was white 70% (4.18:1 on the card blue, worse
+// on the lighter translucent track) — it is now full white on the
+// track (4.72:1 light / 5.16:1 dark). Active and inactive still
+// read apart from the segment fill, not the label dimming.
 @Composable
 private fun ModeSegment(
     label: String,
@@ -984,9 +1001,10 @@ private fun ModeSegment(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             color = if (active) {
-                Color.White
+                if (activeColor == UnbarOrange) UnbarOnOrange
+                else MaterialTheme.colorScheme.onPrimary
             } else if (isConnected) {
-                Color.White.copy(alpha = 0.7f)
+                Color.White
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             }

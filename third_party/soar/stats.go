@@ -17,6 +17,7 @@ type PathStat struct {
 	Window      float64       `json:"window"`
 	NameLen     int           `json:"name_len"`     // current query-name cap
 	AnswerLimit int           `json:"answer_limit"` // answer size cap sizing has accepted for this path; 0 until verified
+	SizeFailed  bool          `json:"size_failed"`  // a bigger answer size failed on this path, so its ceiling is real (1.0.5-beta5)
 	RecordType  string        `json:"record_type"`
 	Successes   int           `json:"successes"`
 	LastSuccess time.Time     `json:"last_success,omitzero"`
@@ -82,6 +83,13 @@ func (c *Client) PathStats() []PathStat {
 		if p.verified {
 			s.AnswerLimit = 512 + 48*p.sizeOK
 		}
+		// sizeCeil starts one past the largest class and only ever
+		// moves down, when a class fails to arrive (sizeFailed): a
+		// ceiling at or below the largest class means some bigger
+		// size was tried and failed. The network test needs this
+		// to tell "512 is the proven ceiling" from "the vet ended
+		// before any size trial ran" (1.0.5-beta5, 512 bug).
+		s.SizeFailed = p.sizeCeil <= p.maxClass
 		if p.qtype == typeAAAA {
 			s.RecordType = "AAAA"
 		}

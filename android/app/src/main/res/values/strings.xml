@@ -37,6 +37,15 @@
     <string name="share">Share</string>
     <string name="close">Close</string>
 
+    <!-- Delete confirmation (1.0.5-beta5, H5) -->
+    <string name="delete_server_title">Delete server?</string>
+    <string name="delete_server_message">%1$s will be deleted.</string>
+    <string name="delete_server_active_switch">It is the active server. %1$s will become the active server instead.</string>
+    <string name="delete_server_active_last">It is the active server. There will be no active server afterwards.</string>
+    <string name="delete_subscription_title">Delete subscription?</string>
+    <string name="delete_subscription_message">The subscription %1$s and all %2$d of its servers will be deleted.</string>
+    <string name="delete_subscription_active_note">The active server belongs to this subscription and will be removed.</string>
+
     <!-- Live Stats -->
     <string name="speed_upload">Upload</string>
     <string name="speed_download">Download</string>

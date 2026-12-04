@@ -78,6 +78,10 @@ class UnbarApplication : MultiDexApplication() {
             }
             // (1.0.3): stored DNS answer size 768/1024/1232 -> 752/992/Auto.
             runCatching { container.settingsRepository.migrateMaxAnswer() }
+            // (1.0.5-beta5, 11c): saved per-network 512 -> Auto (see
+            // NetworkSettingsStore.migrate512ToAuto for why this is
+            // safe — the global manual 512 is a different store).
+            runCatching { container.tunnelManager.networkSettings.migrate512ToAuto() }
         }
         // (1.0.15, L4/B3/C2): no WorkManager health worker is scheduled
         // on cold start anymore. The periodic worker reconnected

@@ -46,6 +46,7 @@ import com.breakthebarriers.unbar.data.datastore.NetworkSettingsStore
 import com.breakthebarriers.unbar.model.NetTestResult
 import com.breakthebarriers.unbar.model.NetTestRow
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 
 /**
@@ -71,7 +72,7 @@ fun NetworkTestScreen(
     var noNetwork by remember { mutableStateOf(false) }
     val running = result?.running == true
     val blue = MaterialTheme.colorScheme.primary
-    val orange = MaterialTheme.colorScheme.error
+    val orange = UnbarErrorText
 
     Scaffold(
         topBar = {
@@ -226,7 +227,7 @@ private fun NtCard(content: @Composable () -> Unit) {
 @Composable
 private fun NtRow(row: NetTestRow, noServer: Boolean) {
     val blue = MaterialTheme.colorScheme.primary
-    val orange = MaterialTheme.colorScheme.error
+    val orange = UnbarErrorText
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(InnerPanelRadius),

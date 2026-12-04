@@ -53,6 +53,89 @@ func originServer(t *testing.T) string {
 
 func basic(u, p string) string { return "Basic " + base64.StdEncoding.EncodeToString([]byte(u+":"+p)) }
 
+func TestSplitAuthority(t *testing.T) {
+	cases := []struct {
+		in   string
+		port string
+		want string
+		ok   bool
+	}{
+		{"example.com:443", "443", "example.com:443", true},
+		{"example.com", "443", "example.com:443", true},
+		{"1.2.3.4", "80", "1.2.3.4:80", true},
+		{"1.2.3.4:8080", "80", "1.2.3.4:8080", true},
+		{"[::1]:443", "443", "[::1]:443", true},
+		{"[::1]", "443", "[::1]:443", true}, // bracketed IPv6, no port (was "[[::1]]:443")
+		{"[2001:db8::1]", "80", "[2001:db8::1]:80", true},
+		{"a]b", "443", "", false},         // stray bracket: malformed
+		{"[::1", "443", "", false},        // unclosed bracket
+		{"[not-an-ip]", "443", "", false}, // brackets, not an IP
+		{"2001:db8::1", "443", "", false}, // bare IPv6: ambiguous with a port
+		{"1.2.3.4:", "443", "", false},    // empty port
+		{"", "443", "", false},
+		{"exa mple.com", "443", "", false},         // space in hostname
+		{"example.com:bad port", "443", "", false}, // space after the port
+	}
+	for _, c := range cases {
+		got, ok := splitAuthority(c.in, c.port)
+		if ok != c.ok || got != c.want {
+			t.Errorf("splitAuthority(%q, %q) = (%q, %v), want (%q, %v)", c.in, c.port, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// TestShareHTTPExpect100Continue (1.0.5-beta5, H9): a POST with
+// "Expect: 100-continue" used to deadlock — the client waits for
+// "100 Continue" while req.Write waits for the body, with no
+// deadline left. The proxy must answer 100 after the dial, then
+// forward the body. The client-side deadline keeps a regression a
+// fast failure instead of a hung suite.
+func TestShareHTTPExpect100Continue(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := ln.Addr().String()
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		fmt.Fprintf(w, "got:%s", body)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+
+	s := startShareTest(t, "unbar", "secret", allowAll)
+	proxy := s.ln.Addr().String()
+
+	c, err := net.Dial("tcp", proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	// Headers only: the body goes out only after the interim 100.
+	fmt.Fprintf(c, "POST http://%s/upload HTTP/1.1\r\nHost: %s\r\nProxy-Authorization: %s\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n",
+		origin, origin, basic("unbar", "secret"))
+	br := bufio.NewReader(c)
+	line, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(line, "100") {
+		t.Fatalf("interim response = %q, %v; want HTTP/1.1 100 Continue", line, err)
+	}
+	if blank, err := br.ReadString('\n'); err != nil || strings.TrimSpace(blank) != "" {
+		t.Fatalf("after 100: %q, %v; want blank line", blank, err)
+	}
+	if _, err := fmt.Fprint(c, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("final response: %v %v", resp, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "got:hello" {
+		t.Fatalf("body %q, want got:hello", body)
+	}
+}
+
 func TestShareHTTPForwardAndAuth(t *testing.T) {
 	origin := originServer(t)
 	s := startShareTest(t, "unbar", "secret", allowAll)

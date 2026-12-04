@@ -30,6 +30,7 @@ import com.breakthebarriers.unbar.model.VerifiedResolver
 import com.breakthebarriers.unbar.service.UnbarTileService
 import com.breakthebarriers.unbar.service.UnbarVpnService
 import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -241,7 +242,15 @@ val resolverScanStatus: StateFlow<ResolverScanStatus> = combine(
 // session byte totals accumulated across watchdog reconnects
 // (the Go core restarts on a reconnect, so its per-leg counters
 // reset — the accumulators keep the whole session's total).
+// (1.0.5-beta5, H6) The row's start time lives here too, in
+// sessionStartedAtMs — NOT in the UI snapshot. The snapshot is
+// rebuilt from scratch by markConnecting, which used to reset
+// connectedSinceMs to null on every reconnect and let
+// finishCurrentSession return early without clearing
+// currentSessionId, leaking the open row so the next server's bytes
+// were attributed to the first server.
 private var currentSessionId: Long? = null
+private var sessionStartedAtMs: Long? = null
 private var sessionBytesUp = 0L
 private var sessionBytesDown = 0L
 
@@ -322,7 +331,12 @@ fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
         mode = mode,
         connectedServerName = server.name,
         connectedServerZone = server.zone,
-        connectedServerIp = server.lastServerIp.orEmpty()
+        connectedServerIp = server.lastServerIp.orEmpty(),
+        // (1.0.5-beta5, H6) A fresh snapshot, but NOT a fresh session:
+        // when a session row is still open (watchdog reconnect), its
+        // start time survives the rebuild; a genuinely new connect
+        // has none yet, so this stays null until markConnected.
+        connectedSinceMs = sessionStartedAtMs
     )
     UnbarWidgetUpdater.update(context)
 }
@@ -339,11 +353,13 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
             connectedServerZone = server.zone,
             connectedServerIp = resolvedIp,
             errorMessage = null,
-            // A watchdog reconnect re-enters markConnected for
-            // the same logical session — keep the original start
-            // time (and the open history row) instead of
-            // restarting both.
-            connectedSinceMs = it.connectedSinceMs ?: nowMs
+            // (1.0.5-beta5, H6) The session start comes from
+            // sessionStartedAtMs, not from the snapshot: a watchdog
+            // reconnect re-enters markConnected for the same logical
+            // session and keeps the original start time (and the open
+            // history row) instead of restarting both. A fresh
+            // connect has none yet, so it starts now.
+            connectedSinceMs = sessionStartedAtMs ?: nowMs
         )
     }
     startStatsLoop(server.id, resolvedIp, server.zone)
@@ -351,19 +367,30 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
     TunnelHttp.route = bridge
     // (1.0.15, C8): open a history session only if none is open
     // (a reconnect reuses the existing row); reset the byte
-    // accumulators for a genuinely new session.
-    if (currentSessionId == null) {
+    // accumulators for a genuinely new session. The start time is
+    // recorded synchronously, before the insert lands, so a
+    // disconnect in between cannot leave a row adopted by a later
+    // session.
+    if (currentSessionId == null && sessionStartedAtMs == null) {
         sessionBytesUp = 0L
         sessionBytesDown = 0L
+        sessionStartedAtMs = nowMs
         scope.launch {
             runCatching {
-                currentSessionId = dao.insertSession(
+                val id = dao.insertSession(
                     SessionEntity(
                         serverName = server.name,
                         serverZone = server.zone,
                         startedAtMs = nowMs
                     )
                 )
+                // Adopt the row only if this session is still the
+                // current one: a disconnect that landed before the
+                // insert finished clears sessionStartedAtMs, and the
+                // orphaned row stays unfinished for the next app
+                // start to drop (deleteUnfinishedSessions) instead
+                // of being adopted by a later session.
+                if (sessionStartedAtMs == nowMs) currentSessionId = id
             }
         }
     }
@@ -397,8 +424,7 @@ fun markDisconnected() {
     flushPendingPoolWrite()
     // (1.0.15, C8): close the open history session with the final
     // totals before the snapshot is reset (which clears them).
-    val last = _snapshot.value
-    finishCurrentSession(last.connectedSinceMs)
+    finishCurrentSession()
     _snapshot.value = TunnelUiSnapshot(status = TunnelStatus.DISCONNECTED)
     // (1.0.15, C1/C7): refresh the tile and widget (tile
     // guard at the call site — TileService is API 24+).
@@ -423,10 +449,7 @@ fun markError(message: String) {
     flushPendingPoolWrite()
     // (1.0.15, C8): an error after a real session closes it too;
     // a failed connect (never connected) has no session to close.
-    val last = _snapshot.value
-    if (last.connectedSinceMs != null) {
-        finishCurrentSession(last.connectedSinceMs)
-    }
+    finishCurrentSession()
     _snapshot.update {
         it.copy(
             status = TunnelStatus.ERROR,
@@ -455,10 +478,9 @@ fun markKillSwitchHolding(reason: String?) {
     statsJob = null
     flushPendingUsage()
     flushPendingPoolWrite()
-    val last = _snapshot.value
-    if (last.connectedSinceMs != null) {
-        finishCurrentSession(last.connectedSinceMs)
-    }
+    // (1.0.5-beta5, H6) The hold ends the session row like an error
+    // does: the next markConnected opens a new one.
+    finishCurrentSession()
     _snapshot.update {
         it.copy(
             status = TunnelStatus.CONNECTING,
@@ -475,15 +497,23 @@ fun markKillSwitchHolding(reason: String?) {
     UnbarWidgetUpdater.update(context)
 }
 
-// (1.0.15, C8): close the open history session row with the
-// accumulated byte totals and the duration, then prune to the
-// last 30. No-op when no session is open.
-private fun finishCurrentSession(startedAtMs: Long?) {
-    val sessionId = currentSessionId ?: return
-    if (startedAtMs == null) return
+// (1.0.15, C8) + (1.0.5-beta5, H6): close the open history session
+// row with the accumulated byte totals and the duration, then prune
+// to the last 30. No-op when no session is open. The start time
+// comes from sessionStartedAtMs — the session's own state, not the
+// UI snapshot — and BOTH ids are cleared up front, before the Room
+// write lands, so the close is idempotent and a row can never leak
+// with a stale id. A missing start time closes the row with a 0
+// duration instead of leaving it open (the old code returned early
+// in that case, leaking the row).
+private fun finishCurrentSession() {
+    val sessionId = currentSessionId
+    val startedAtMs = sessionStartedAtMs
     currentSessionId = null
+    sessionStartedAtMs = null
+    if (sessionId == null) return
     val endedAtMs = System.currentTimeMillis()
-    val durationMs = (endedAtMs - startedAtMs).coerceAtLeast(0L)
+    val durationMs = if (startedAtMs != null) (endedAtMs - startedAtMs).coerceAtLeast(0L) else 0L
     val bytesUp = sessionBytesUp
     val bytesDown = sessionBytesDown
     sessionBytesUp = 0L
@@ -494,6 +524,16 @@ private fun finishCurrentSession(startedAtMs: Long?) {
             dao.pruneOldSessions()
         }
     }
+}
+
+// (1.0.5-beta5, H6) Close the open session row WITHOUT ending the
+// connection state: a failover switch to another server ends the old
+// server's session here, so the new server's bytes are never
+// attributed to the old one. The next markConnected opens a fresh row
+// for the new server. No-op when no session is open.
+fun closeCurrentSession() {
+    finishCurrentSession()
+    _snapshot.update { it.copy(connectedSinceMs = null) }
 }
 
 fun applyLiveSettings(settings: AppSettings) {
@@ -710,9 +750,9 @@ private fun launchFullScan(manual: Boolean) {
                 // to the scan's stage-2 vetting, so it can Soar-vet
                 // its responders even before the first connect in
                 // this app session (the Go core used to get them
-                // only from Start()). No active server → the Go
-                // side keeps whatever it has (or nothing) and
-                // vetting returns empty, as before.
+                // only from Start()). No active server → clear the
+                // stored credentials, so the scan cannot vet against
+                // a previous server's zone/key (1.0.5-beta5, claim 3).
                 runCatching {
                     val activeId = settings.activeServerId
                     val active = if (activeId != null) dao.getServerById(activeId) else null
@@ -723,6 +763,8 @@ private fun launchFullScan(manual: Boolean) {
                             settings.discoveryCountry,
                             settings.tcpMode
                         )
+                    } else {
+                        bridge.setVetCredentials("", "", "", settings.tcpMode)
                     }
                 }
                 bridge.setProbeResolvers(resolversCsv, discovery)
@@ -1062,6 +1104,14 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
         // "unknown"), so each change is logged once.
         var lastIpv6State = ""
         while (isActive) {
+            // (1.0.5-beta5, H7) One Room error used to kill the whole
+            // loop — live speeds and usage recording died silently
+            // with it. Each tick is guarded: the error is logged and
+            // the loop paces itself (1.5s) and ticks on. Cancellation
+            // is rethrown, never swallowed. (The tick body below is
+            // intentionally not re-indented, so the diff stays small.)
+            var tickFailed = false
+            runCatching {
             // One Stats() fetch, parsed once into counters + paths
             // (bridge.statsSnapshot): the paths feed the Home
             // quality score below, so the loop needs both.
@@ -1260,14 +1310,30 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 if (resolvedIp != lastPersistedServerIp || nowMs - lastServerPersistMs >= 300_000L) {
                     lastPersistedServerIp = resolvedIp
                     lastServerPersistMs = nowMs
-                    // The live latency here is the generate_204
-                    // probe (stats.latencyMs is set from
-                    // testLatency() above), so it is labelled
-                    // "204" — the same probe as the server badge.
+                    // (1.0.5-beta5, H9) The persisted latency is the
+                    // REAL generate_204 ping the loop already measures
+                    // (liveLatencyMs, re-pinged every 10s while Home is
+                    // visible) — labelled "204", like the badge. The
+                    // old code persisted stats.latencyMs, the Go
+                    // connect-time rttMs set once in probe(), under
+                    // the same "204" label, so the badge showed a
+                    // stale connect-time number as a fresh
+                    // measurement. When no live ping exists yet (Home
+                    // never visible), the connect-time value is still
+                    // persisted, but labelled "dial" — the badge
+                    // already shows "(dial)" for that probe — so it
+                    // is never mistaken for a real RTT.
+                    val livePingMs = liveLatencyMs.get().takeIf { it > 0L }
+                    val persistedLatencyMs = livePingMs
+                        ?: stats.latencyMs.takeIf { it > 0L }
                     dao.updateServerTestResult(
                         id = serverId,
-                        latencyMs = stats.latencyMs.takeIf { it > 0L },
-                        latencyProbe = if (stats.latencyMs > 0L) "204" else null,
+                        latencyMs = persistedLatencyMs,
+                        latencyProbe = when {
+                            livePingMs != null -> "204"
+                            persistedLatencyMs != null -> "dial"
+                            else -> null
+                        },
                         healthy = true,
                         serverIp = resolvedIp,
                         testedAtMs = nowMs
@@ -1285,6 +1351,14 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
             } else {
                 withTimeoutOrNull(10_000L) { statsLoopWake.receive() }
             }
+            }.onFailure { e ->
+                if (e is CancellationException) throw e
+                tickFailed = true
+                logStore.warn("TunnelManager", "Stats tick failed: ${e.message}")
+            }
+            // A tick that died before its own wait must not spin: pace
+            // the retry. A healthy tick already waited above.
+            if (tickFailed) delay(1500L)
         }
     }
 }
@@ -1355,7 +1429,14 @@ private suspend fun flushPendingUsageNow() {
 // negligible for daily usage totals.
 private fun flushPendingUsage() {
     if (pendingUsageUp <= 0L && pendingUsageDown <= 0L) return
-    scope.launch { flushPendingUsageNow() }
+    // (1.0.5-beta5, H7) A Room error here used to go to the scope's
+    // uncaught handler with no log; guard it like the stats tick.
+    scope.launch {
+        runCatching { flushPendingUsageNow() }.onFailure {
+            if (it is CancellationException) throw it
+            logStore.warn("TunnelManager", "Usage flush failed: ${it.message}")
+        }
+    }
 }
 
 private suspend fun recordUsageDelta(deltaUp: Long, deltaDown: Long) {
@@ -1402,6 +1483,12 @@ fun currentNetworkKeyForTest(): String? =
 fun startNetworkTest(): Boolean {
     if (networkTestJob?.isActive == true || _testScanRunning.value) return false
     val system = networkDnsServers()
+    // (1.0.5-beta5, B4-M1) Capture the network key NOW, at test start
+    // — the DNS list above is this network's, and the result must be
+    // filed under the same network. Reading the key at write time
+    // (after up to 180s of polling) filed network A's DNS under
+    // network B's key when the user switched Wi-Fi mid-test.
+    val testNetworkKey = currentNetworkKeyForTest()
     networkTestJob = scope.launch {
         val settings = settingsRepo.current()
         runCatching {
@@ -1409,12 +1496,24 @@ fun startNetworkTest(): Boolean {
             val active = if (activeId != null) dao.getServerById(activeId) else null
             if (active != null) {
                 bridge.setVetCredentials(active.zone, active.publicKeyB64, settings.discoveryCountry, settings.tcpMode)
+            } else {
+                // (1.0.5-beta5, claim 3): no server selected — clear
+                // any stale vet credentials, so the test cannot run
+                // stages 2-3 against the previous server's zone/key.
+                bridge.setVetCredentials("", "", "", settings.tcpMode)
             }
         }
         val pool = runCatching { healthStore.load() }.getOrDefault(emptyList()).map { it.addr }
         val custom = normalizeResolvers(settings.userResolvers().joinToString(","))
             .filter { !it.contains('/') }
         val others = (pool.take(8) + custom).distinct()
+        // (1.0.5-beta5, claim 14): apply this network's effective
+        // answer-size cap before the test, so the suggestion cap uses
+        // this network's value — not whatever the last connect left
+        // in the core. Harmless for a running tunnel: SetMaxAnswer
+        // takes effect on the next connect only, and connect
+        // re-applies the effective value anyway.
+        bridge.setMaxAnswer(networkSettings.get(testNetworkKey)?.maxAnswer ?: settings.maxAnswer)
         val started = bridge.startNetworkTest(system.joinToString(","), others.joinToString(","))
         if (!started) {
             logStore.warn("TunnelManager", "Network test did not start (no resolvers, or a scan is running)")
@@ -1437,11 +1536,19 @@ fun startNetworkTest(): Boolean {
             // Only a finished, uncancelled test with server credentials
             // counts; a later test replaces the set.
             if (!it.running && !it.canceled && !it.noServer && it.stage >= 4) {
-                currentNetworkKeyForTest()?.let { key ->
-                    val ok = it.rows.filter { r -> r.system && r.verified }.map { r -> r.resolver }.toSet()
-                    networkSettings.putNetworkDnsOk(key, ok)
-                    if (ok.isNotEmpty()) {
-                        logStore.info("TunnelManager", "Network DNS carrying the tunnel on this network: ${ok.size}")
+                // (1.0.5-beta5, B4-M1) Write under the key captured at
+                // test start; if the network changed mid-test, skip
+                // the write instead of corrupting the new network's
+                // record with the old network's DNS.
+                if (currentNetworkKeyForTest() != testNetworkKey) {
+                    logStore.warn("TunnelManager", "Network test: network changed mid-test; not saving network DNS")
+                } else {
+                    testNetworkKey?.let { key ->
+                        val ok = it.rows.filter { r -> r.system && r.verified }.map { r -> r.resolver }.toSet()
+                        networkSettings.putNetworkDnsOk(key, ok)
+                        if (ok.isNotEmpty()) {
+                            logStore.info("TunnelManager", "Network DNS carrying the tunnel on this network: ${ok.size}")
+                        }
                     }
                 }
             }

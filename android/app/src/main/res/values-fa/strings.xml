@@ -37,6 +37,15 @@
     <string name="share">اشتراک‌گذاری</string>
     <string name="close">بستن</string>
 
+    <!-- Delete confirmation (1.0.5-beta5, H5) -->
+    <string name="delete_server_title">این سرور حذف شود؟</string>
+    <string name="delete_server_message">%1$s حذف خواهد شد.</string>
+    <string name="delete_server_active_switch">این سرور فعال است. %1$s به‌جای آن سرور فعال می‌شود.</string>
+    <string name="delete_server_active_last">این سرور فعال است. پس از آن هیچ سرور فعالی نخواهد بود.</string>
+    <string name="delete_subscription_title">این اشتراک حذف شود؟</string>
+    <string name="delete_subscription_message">اشتراک %1$s و همهٔ %2$d سرور آن حذف خواهند شد.</string>
+    <string name="delete_subscription_active_note">سرور فعال متعلق به این اشتراک است و حذف خواهد شد.</string>
+
     <!-- Live Stats -->
     <string name="speed_upload">آپلود</string>
     <string name="speed_download">دانلود</string>

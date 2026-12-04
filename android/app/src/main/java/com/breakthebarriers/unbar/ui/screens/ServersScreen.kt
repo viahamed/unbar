@@ -96,7 +96,8 @@ import com.breakthebarriers.unbar.ui.components.ExportConfigDialog
 import com.breakthebarriers.unbar.ui.components.ImportConfigForm
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarBlue
+import com.breakthebarriers.unbar.ui.theme.UnbarErrorText
+import com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.DateFormat
 import java.util.Date
@@ -139,6 +140,11 @@ fun ServersScreen(
     var editingServer by remember { mutableStateOf<ServerEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showAddSheet by remember { mutableStateOf(false) }
+    // (1.0.5-beta5, H5) Server / subscription waiting for the user to
+    // confirm deletion (null: no dialog). Nothing is deleted until
+    // the dialog's Delete is tapped.
+    var serverPendingDelete by remember { mutableStateOf<ServerEntity?>(null) }
+    var subscriptionPendingDelete by remember { mutableStateOf<SubscriptionEntity?>(null) }
     var addSheetPage by remember { mutableStateOf(AddSheetPage.Cards) }
     var exportingServer by remember { mutableStateOf<ServerEntity?>(null) }
     // Text pre-filled into the Import page of the Add sheet (from a
@@ -178,7 +184,9 @@ fun ServersScreen(
                     showAddSheet = true
                 },
                 containerColor = UnbarOrange,
-                contentColor = Color.White
+                // (1.0.5-beta5, H1) White on orange is 2.51:1; the
+                // dark on-orange colour is 7.54:1.
+                contentColor = UnbarOnOrange
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.add_sheet_title))
             }
@@ -244,7 +252,7 @@ fun ServersScreen(
                             addSheetPage = AddSheetPage.Subscription
                             showAddSheet = true
                         },
-                        onDelete = { onDeleteSubscription(subscription) },
+                        onDelete = { subscriptionPendingDelete = subscription },
                         modifier = Modifier.animateItemPlacement(tween(250))
                     )
                 }
@@ -256,8 +264,9 @@ fun ServersScreen(
             // when turned on); "Auto switch" is the automatic server
             // switch. Their explanations live in the tutorial.
             // Selected fill = theme primary (#1A5BAA light / #6E9FDB
-            // dark, like the 1.0.4 switches), white label; unselected
-            // and shape (8dp) are the 1.0.4 UnbarFilterChip defaults.
+            // dark, like the 1.0.4 switches), onPrimary label (6.73:1
+            // light / 6.10:1 dark); unselected and shape (8dp) are the
+            // 1.0.4 UnbarFilterChip defaults.
             item(key = "server_actions") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -343,18 +352,19 @@ fun ServersScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        // Selection dot (V1): filled blue
-                                        // when selected, hollow grey
+                                        // Selection dot (V1): filled
+                                        // with the theme primary when
+                                        // selected, hollow grey
                                         // otherwise — replaces the
                                         // checkmark icon.
                                         Box(
                                             modifier = Modifier
                                                 .size(10.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isSelected) UnbarBlue else Color.Transparent)
+                                                .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
                                                 .border(
                                                     1.5.dp,
-                                                    if (isSelected) UnbarBlue else MaterialTheme.colorScheme.outline,
+                                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                                                     CircleShape
                                                 )
                                         )
@@ -374,7 +384,7 @@ fun ServersScreen(
                                                 Text(
                                                     text = stringResource(R.string.subscription_badge),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = UnbarOrange,
+                                                    color = UnbarErrorText,
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
@@ -390,10 +400,10 @@ fun ServersScreen(
                                 }
 
                                 // Health / latency (1.0.15, C6): the ms is
-                                // the generate_204 probe — the same probe
-                                // the Home latency shows — so the two are
-                                // comparable. A dial-based fallback is
-                                // labelled "(dial)" so it is never
+                                // the live generate_204 ping while Home is
+                                // visible (persisted every 5 min); before
+                                // any live ping it is the connect-time dial
+                                // value, labelled "(dial)" so it is never
                                 // mistaken for a real RTT. Healthy +
                                 // measured shows as a light-blue pill (V1).
                                 Row(
@@ -408,7 +418,7 @@ fun ServersScreen(
                                         )
                                         server.lastHealthy == true && server.lastLatencyMs != null -> {
                                             Surface(
-                                                color = UnbarBlue.copy(alpha = 0.12f),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                                 shape = RoundedCornerShape(12.dp)
                                             ) {
                                                 Text(
@@ -416,7 +426,7 @@ fun ServersScreen(
                                                     text = "\u200E${server.lastLatencyMs} ms",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = UnbarBlue,
+                                                    color = MaterialTheme.colorScheme.primary,
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                 )
@@ -432,7 +442,7 @@ fun ServersScreen(
                                         server.lastHealthy == false -> Text(
                                             text = "Unreachable",
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = UnbarOrange
+                                            color = UnbarErrorText
                                         )
                                     }
                                 }
@@ -458,11 +468,11 @@ fun ServersScreen(
                                 }) {
                                     Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.edit))
                                 }
-                                IconButton(onClick = { onDeleteServer(server) }) {
+                                IconButton(onClick = { serverPendingDelete = server }) {
                                     Icon(
                                         Icons.Rounded.Delete,
                                         contentDescription = stringResource(R.string.delete),
-                                        tint = MaterialTheme.colorScheme.error
+                                        tint = UnbarErrorText
                                     )
                                 }
                             }
@@ -525,6 +535,80 @@ fun ServersScreen(
             serverName = server.name,
             exportUri = onExportUri(server),
             onDismiss = { exportingServer = null }
+        )
+    }
+
+    // (1.0.5-beta5, H5) Delete confirmations. The server dialog names
+    // the server and says what happens to the active server (the
+    // ViewModel silently moves activeServerId to the first remaining
+    // server, or to none); the subscription dialog names the URL and
+    // the number of servers that go with it, and says so when the
+    // active server belongs to it.
+    serverPendingDelete?.let { server ->
+        val nextActive = servers.firstOrNull { it.id != server.id }
+        AlertDialog(
+            onDismissRequest = { serverPendingDelete = null },
+            title = { Text(stringResource(R.string.delete_server_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.delete_server_message, server.name))
+                    if (server.id == activeServerId) {
+                        Text(
+                            if (nextActive != null) {
+                                stringResource(R.string.delete_server_active_switch, nextActive.name)
+                            } else {
+                                stringResource(R.string.delete_server_active_last)
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    serverPendingDelete = null
+                    onDeleteServer(server)
+                }) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { serverPendingDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    subscriptionPendingDelete?.let { subscription ->
+        val activeBelongsToSubscription = servers.any {
+            it.subscriptionId == subscription.id && it.id == activeServerId
+        }
+        AlertDialog(
+            onDismissRequest = { subscriptionPendingDelete = null },
+            title = { Text(stringResource(R.string.delete_subscription_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.delete_subscription_message,
+                            subscription.url,
+                            subscription.serverCount
+                        )
+                    )
+                    if (activeBelongsToSubscription) {
+                        Text(stringResource(R.string.delete_subscription_active_note))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    subscriptionPendingDelete = null
+                    onDeleteSubscription(subscription)
+                }) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { subscriptionPendingDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 }
@@ -670,7 +754,7 @@ private fun AddSheetCard(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = UnbarBlue,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -769,7 +853,7 @@ private fun SubscriptionAddForm(
                 enabled = url.isNotBlank() && !isUpdating,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = UnbarOrange,
-                    contentColor = Color.White
+                    contentColor = UnbarOnOrange
                 ),
                 modifier = Modifier.weight(1f)
             ) {
@@ -777,7 +861,7 @@ private fun SubscriptionAddForm(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = Color.White
+                        color = UnbarOnOrange
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
@@ -860,7 +944,7 @@ private fun SubscriptionCard(
                 Icon(
                     painterResource(R.drawable.ic_subscription),
                     contentDescription = null,
-                    tint = UnbarOrange,
+                    tint = UnbarErrorText,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
@@ -878,7 +962,7 @@ private fun SubscriptionCard(
                 Text(
                     text = subscriptionErrorMessage(status),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = UnbarErrorText
                 )
             }
 
@@ -950,7 +1034,7 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
                 Text(
                     text = stringResource(R.string.subscription_updating),
                     style = MaterialTheme.typography.bodySmall,
-                    color = UnbarOrange,
+                    color = UnbarErrorText,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
                 )
@@ -965,7 +1049,7 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
                     text = stringResource(R.string.subscription_status_pill, status.serverCount),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White,
+                    color = UnbarOnOrange,
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
@@ -1021,7 +1105,7 @@ private fun SubscriptionStatusLine(status: SubscriptionStatus) {
                 Text(
                     text = stringResource(R.string.subscription_updating),
                     style = MaterialTheme.typography.bodySmall,
-                    color = UnbarOrange,
+                    color = UnbarErrorText,
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -1039,7 +1123,7 @@ private fun SubscriptionStatusLine(status: SubscriptionStatus) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
-                color = UnbarBlue,
+                color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Medium
             )
         }
@@ -1047,7 +1131,7 @@ private fun SubscriptionStatusLine(status: SubscriptionStatus) {
             Text(
                 text = subscriptionErrorMessage(status),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = UnbarErrorText
             )
         }
     }
@@ -1111,7 +1195,7 @@ private fun SubscriptionRowCard(
                     Text(
                         text = stringResource(R.string.subscription_server_count, subscription.serverCount),
                         style = MaterialTheme.typography.labelSmall,
-                        color = UnbarBlue,
+                        color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
                     )
@@ -1143,7 +1227,7 @@ private fun SubscriptionRowCard(
                     Icon(
                         imageVector = Icons.Rounded.Delete,
                         contentDescription = stringResource(R.string.delete),
-                        tint = MaterialTheme.colorScheme.error
+                        tint = UnbarErrorText
                     )
                 }
             }
@@ -1222,7 +1306,7 @@ private fun ServerEditorForm(
             Text(
                 text = errorText!!,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error
+                color = UnbarErrorText
             )
         }
         Row(

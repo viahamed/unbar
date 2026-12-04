@@ -381,11 +381,13 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 			reason = "ipv6_unavailable"
 			return
 		}
-		// DIAGNOSTIC (1.0.7): remember the failure (destination +
-		// full error) so the app can show WHY the tunnel cannot
-		// establish the connection (timeout/DNS/refused). One entry
-		// per failed dial; Stats() exposes them and the app logs
-		// each one exactly once in View logs.
+		// DIAGNOSTIC (1.0.7): remember the failure so the app can
+		// show WHY the tunnel cannot establish the connection
+		// (timeout/DNS/refused). One entry per failed dial; Stats()
+		// exposes them and the app logs each one exactly once in
+		// View logs. With diagnostic logging off the entry is only
+		// a fixed error kind, never the destination (1.0.5-beta5,
+		// M1); with it on, the destination and full error.
 		s.tunnel.recordDialError(addr, err)
 		_ = writeReply(c, 0x05, nil) // host unreachable
 		reason = "dial_error"

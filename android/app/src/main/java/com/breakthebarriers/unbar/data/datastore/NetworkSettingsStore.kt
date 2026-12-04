@@ -51,6 +51,25 @@ class NetworkSettingsStore(context: Context) {
         if (map.remove(networkKey) != null) save(map)
     }
 
+    // (1.0.5-beta5, 11c) One-off migration: saved 512 answers go back
+    // to Auto (0). The network test used to suggest 512 even when the
+    // network could carry 1232 (its vetting never moved enough data to
+    // prove a bigger size), so a saved 512 is "unproven", not a
+    // measured ceiling — Auto probes up to 1232 in normal use. SAFE
+    // by construction: entries in THIS store come only from the test
+    // button (the only put() caller is rememberForThisNetwork), so
+    // this cannot undo a manual global 512 — that lives in
+    // SettingsRepository's own store and is untouched.
+    @Synchronized
+    fun migrate512ToAuto() {
+        val map = _entries.value
+        if (map.values.none { it.maxAnswer == 512 }) return
+        val migrated = map.mapValues { (_, e) ->
+            if (e.maxAnswer == 512) e.copy(maxAnswer = 0) else e
+        }
+        save(migrated)
+    }
+
     private fun save(map: Map<String, Entry>) {
         val o = JSONObject()
         map.forEach { (k, e) ->

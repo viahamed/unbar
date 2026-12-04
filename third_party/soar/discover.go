@@ -235,7 +235,7 @@ func (c *Client) wantsCandidateLocked(now time.Time) bool {
 // failed reports whether candidate p failed without ever answering in time (upstream Soar
 // v0.2.6, #20). One with no RTT estimate yet gets a lateGrace first: its queries may only have
 // expired too soon for it, and a late answer in that time verifies it and teaches it its round
-// trip (onLateSuccess). A dead one is pruned that much later, however many probes it sends
+// trip (onLate, before onLateSuccess). A dead one is pruned that much later, however many probes it sends
 // meanwhile.
 func (p *path) failed(now time.Time) bool {
 	if p.outN < 3 {

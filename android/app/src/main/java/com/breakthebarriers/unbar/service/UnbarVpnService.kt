@@ -369,7 +369,17 @@ class UnbarVpnService : VpnService() {
             val servers = container.dao.getAllServers()
             // (1.0.5) A failover switch names its server; reconnects
             // stay on the session's server; otherwise the user's own.
-            if (switchToServerId != null) sessionServerId = switchToServerId
+            // (1.0.5-beta5, H6) A switch ends the old server's history
+            // row here — before the new tunnel starts — so the new
+            // server's bytes are never attributed to the old one. A
+            // same-server reconnect (switchToServerId == null) keeps
+            // the row open; a failed connect that never opened one is
+            // a no-op. markKillSwitchHolding already closed the row
+            // in the hold path, so this is idempotent there.
+            if (switchToServerId != null) {
+                sessionServerId = switchToServerId
+                container.tunnelManager.closeCurrentSession()
+            }
             val sessionServer = sessionServerId?.let { id -> servers.firstOrNull { it.id == id } }
             if (sessionServerId != null && sessionServer == null) sessionServerId = null // deleted meanwhile
             // (1.0.5) "Fastest" on the Servers screen: a manual connect

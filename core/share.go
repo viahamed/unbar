@@ -237,17 +237,20 @@ func (s *socksServer) handleHTTP(sess *socksSession, c *peekConn) string {
 	var target string
 	if req.Method == http.MethodConnect {
 		target = req.Host
-		if _, _, err := net.SplitHostPort(target); err != nil {
-			target = net.JoinHostPort(target, "443")
+		var ok bool
+		if target, ok = splitAuthority(target, "443"); !ok {
+			httpError(c, http.StatusBadRequest, "")
+			return "http_bad_request"
 		}
 	} else {
 		if req.URL == nil || !strings.EqualFold(req.URL.Scheme, "http") || req.URL.Host == "" {
 			httpError(c, http.StatusBadRequest, "")
 			return "http_bad_request"
 		}
-		target = req.URL.Host
-		if _, _, err := net.SplitHostPort(target); err != nil {
-			target = net.JoinHostPort(target, "80")
+		var ok bool
+		if target, ok = splitAuthority(req.URL.Host, "80"); !ok {
+			httpError(c, http.StatusBadRequest, "")
+			return "http_bad_request"
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -277,12 +280,82 @@ func (s *socksServer) handleHTTP(sess *socksSession, c *peekConn) string {
 	req.Header.Set("Connection", "close")
 	req.RequestURI = ""
 	req.Close = true
+	// (1.0.5-beta5, H9): a client that sent "Expect: 100-continue"
+	// waits for "100 Continue" before sending the body, while
+	// req.Write waits for the body — without the interim response
+	// both sides wait forever (and the deadline was cleared above).
+	// Answer it here, after the dial succeeded, and bound the body
+	// upload with a deadline so a client that never sends the body
+	// cannot hang the session. The Expect header is dropped before
+	// forwarding: the origin gets the body at once with the headers.
+	expectContinue := strings.EqualFold(req.Header.Get("Expect"), "100-continue")
+	req.Header.Del("Expect")
+	if expectContinue {
+		if _, err := io.WriteString(c, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
+			httpError(c, http.StatusBadGateway, "")
+			return "http_forward_error"
+		}
+	}
+	_ = c.SetDeadline(time.Now().Add(60 * time.Second))
 	if err := req.Write(remote); err != nil {
+		_ = c.SetDeadline(time.Time{})
 		httpError(c, http.StatusBadGateway, "")
 		return "http_forward_error"
 	}
+	_ = c.SetDeadline(time.Time{})
 	_, _ = io.Copy(c, remote)
 	return "http_done"
+}
+
+// splitAuthority validates a proxy target authority (host[:port])
+// and fills in defaultPort when no port is present. It returns
+// ok=false for a malformed authority instead of letting
+// net.JoinHostPort build a broken "[[::1]]:443" (1.0.5-beta4, H11):
+// a bracketed IPv6 without a port gets its brackets stripped first,
+// a bare host or IP gets the default port, and anything else — a
+// stray bracket, a colon that is neither a port nor IPv6, or
+// characters no hostname carries — is rejected before any dial, so
+// it can never produce a destination-bearing dial error.
+func splitAuthority(target, defaultPort string) (string, bool) {
+	if _, p, err := net.SplitHostPort(target); err == nil {
+		// Host and port are present, but SplitHostPort does not
+		// check the port: an empty port ("1.2.3.4:") or one with
+		// spaces ("example.com:bad port") would only fail at dial
+		// time. A service name ("http") still passes — dial
+		// resolves it — and any failure there is redacted by
+		// recordDialError, so the port only needs to be plausible.
+		if p == "" {
+			return "", false
+		}
+		for _, r := range p {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+				return "", false
+			}
+		}
+		return target, true
+	}
+	if strings.HasPrefix(target, "[") {
+		// Bracketed IPv6 without a port, or garbage in brackets.
+		if strings.HasSuffix(target, "]") {
+			if ip := net.ParseIP(target[1 : len(target)-1]); ip != nil {
+				return net.JoinHostPort(ip.String(), defaultPort), true
+			}
+		}
+		return "", false
+	}
+	if target == "" || strings.ContainsAny(target, ":[]/\\ \t\r\n") {
+		return "", false
+	}
+	if ip := net.ParseIP(target); ip != nil {
+		return net.JoinHostPort(ip.String(), defaultPort), true
+	}
+	// Plain hostname: labels of letters, digits and hyphens.
+	for _, r := range target {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+			return "", false
+		}
+	}
+	return net.JoinHostPort(target, defaultPort), true
 }
 
 // CloseWrite half-closes the underlying connection (the pipe uses it).
