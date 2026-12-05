@@ -129,6 +129,24 @@ const (
 	// maxInflightCap caps MaxInflight whatever it's set to. With expired queries kept for
 	// lateGrace too, pending queries stay far below the 65,536 DNS IDs.
 	maxInflightCap = 1024
+	// adaptedMaxInflightHigh is the ceiling the adaptive MaxInflight cap may
+	// rise to: 512, the value that collapsed the tunnel in the 1.0.49 field
+	// test when raised blindly — so the cap only ever rises to it under the
+	// rise rule in updateAdaptedMaxInflightLocked (pinned at the current cap
+	// on a clean network), and falls back at once when the median loss
+	// spikes. (1.0.5-beta10)
+	adaptedMaxInflightHigh = 512
+	// adaptRiseLoss / adaptFallLoss are the median-loss thresholds (over
+	// verified paths) for the adaptive MaxInflight cap: rise only below
+	// 0.15, fall at once above 0.30. The gap between them is hysteresis,
+	// so the cap does not flap on a network hovering at one threshold.
+	// (1.0.5-beta10)
+	adaptRiseLoss = 0.15
+	adaptFallLoss = 0.30
+	// adaptRiseFrac is the fraction of the current effective cap that must
+	// be live before the cap may rise: live >= 90% of the cap means the
+	// download is actually pinned at it, not merely busy. (1.0.5-beta10)
+	adaptRiseFrac = 0.9
 	// maxPending is a hard ceiling on pending queries (live and expired), so a free DNS ID
 	// always exists and newTxnLocked's random pick always terminates.
 	maxPending = 60000
@@ -199,6 +217,12 @@ type Client struct {
 	// (1.0.5-beta8)
 	lastWarmup    bool
 	lastLivePolls int
+	// adaptedMaxInflight is the adaptive cap on queries outstanding across
+	// all paths: it starts at cfg.MaxInflight and may rise to 512 only when
+	// pinned on a clean network, falling back at once on loss (see
+	// updateAdaptedMaxInflightLocked). Guarded by Client.mu.
+	// (1.0.5-beta10)
+	adaptedMaxInflight int
 	// lastIdleSweep is the last run() pass that closed idle streams; the sweep runs at
 	// most once every 10 s. Guarded by Client.mu.
 	lastIdleSweep time.Time
@@ -484,6 +508,7 @@ func NewClient(cfg Config) (*Client, error) {
 	}
 	c := &Client{cfg: cfg, z: z, pc: pc, pending: make(map[uint16]*pendingQuery),
 		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), started: time.Now()}
+	c.adaptedMaxInflight = cfg.MaxInflight // (1.0.5-beta10) base cap; rises only via updateAdaptedMaxInflightLocked
 	for _, r := range cfg.Resolvers {
 		if err := c.addPathLocked(r); err != nil {
 			cfg.Logger.Warn("bad resolver", "resolver", r, "err", err)
@@ -1402,6 +1427,9 @@ func (cs *clientSession) decayPollCredit(now time.Time) {
 }
 
 func (c *Client) fillLocked(now time.Time) {
+	// (1.0.5-beta10) Adapt the MaxInflight cap once per fill pass, before
+	// any send decision reads it below.
+	c.updateAdaptedMaxInflightLocked()
 	cs := c.sess
 	if cs == nil || len(c.pending) >= maxPending {
 		return
@@ -1456,7 +1484,7 @@ func (c *Client) fillLocked(now time.Time) {
 		if !busy {
 			break
 		}
-		if c.liveQueriesLocked() >= c.cfg.MaxInflight || len(c.pending) >= maxPending {
+		if c.liveQueriesLocked() >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			break
 		}
 		if !p.verified && p.inflight == 0 && p.usable(now) {
@@ -1480,7 +1508,7 @@ func (c *Client) fillLocked(now time.Time) {
 		}
 		// 1.0.5-beta8: keep the last pass's live poll count for the SOAR_DEBUG dump.
 		c.lastLivePolls = livePolls
-		if inflight >= c.cfg.MaxInflight || len(c.pending) >= maxPending {
+		if inflight >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			return
 		}
 		cs.mu.Lock()
@@ -1527,6 +1555,65 @@ func (c *Client) fillLocked(now time.Time) {
 	}
 }
 
+// medianLossRateLocked is the median lossRate over verified paths, and how
+// many verified paths contributed. With fewer than 3 verified paths the
+// median is untrustworthy (same threshold as adaptiveLossCapLocked).
+// Caller must hold Client.mu. (1.0.5-beta10)
+func (c *Client) medianLossRateLocked() (median float64, n int) {
+	var rates []float64
+	for _, p := range c.paths {
+		if p.verified {
+			rates = append(rates, p.lossRate())
+		}
+	}
+	n = len(rates)
+	if n == 0 {
+		return 0, 0
+	}
+	return medianFloat64(rates), n
+}
+
+// effectiveMaxInflightLocked is the cap fillLocked and the hello/duplicate
+// sends enforce: the adapted cap, clamped to [cfg.MaxInflight, 512]. When
+// cfg.MaxInflight is already >= 512 (some tests set 1024) the effective cap
+// is cfg.MaxInflight, never lower. Caller must hold Client.mu.
+// (1.0.5-beta10)
+func (c *Client) effectiveMaxInflightLocked() int {
+	if c.cfg.MaxInflight >= adaptedMaxInflightHigh {
+		return c.cfg.MaxInflight
+	}
+	return min(max(c.adaptedMaxInflight, c.cfg.MaxInflight), adaptedMaxInflightHigh)
+}
+
+// updateAdaptedMaxInflightLocked moves the adapted cap once per fill pass
+// (called from fillLocked, under Client.mu):
+//   - Rise: live queries at >= 90% of the current effective cap, with the
+//     median loss over at least 3 verified paths below 0.15 — the download
+//     is actually pinned at the cap on a clean network — raises the cap
+//     to 512. Beta9 field telemetry (liveQ 5-8 against maxQ 256) showed
+//     the 256 cap is not binding on a lossy network, so an unpinned
+//     client never rises.
+//   - Fall: median loss over at least 3 verified paths above 0.30, or
+//     fewer than 3 verified paths left to trust, drops the cap back to
+//     cfg.MaxInflight at once. The fast fallback is the guard against
+//     the 1.0.49 collapse, where a blind 512 drove mass consecutive
+//     losses, path suspensions and cwnd floors.
+//
+// The base cap cfg.MaxInflight is never modified. (1.0.5-beta10)
+func (c *Client) updateAdaptedMaxInflightLocked() {
+	if c.cfg.MaxInflight >= adaptedMaxInflightHigh {
+		return
+	}
+	median, n := c.medianLossRateLocked()
+	if n < 3 || median > adaptFallLoss {
+		c.adaptedMaxInflight = c.cfg.MaxInflight
+		return
+	}
+	if median < adaptRiseLoss && float64(c.liveQueriesLocked()) >= adaptRiseFrac*float64(c.effectiveMaxInflightLocked()) {
+		c.adaptedMaxInflight = adaptedMaxInflightHigh
+	}
+}
+
 // adaptiveLossCapLocked is the loss penalty cap for pickPathLocked: the median loss
 // rate over verified paths, shifted and clamped to [0.5, 0.9]. Healthy (median ~0)
 // caps at 0.5 (max 2x penalty); lossy (median >= 0.4) caps at 0.9 (max 10x); a
@@ -1534,16 +1621,11 @@ func (c *Client) fillLocked(now time.Time) {
 // the median is untrustworthy and the cap is the beta7 value, 0.8.
 // (1.0.5-beta8)
 func (c *Client) adaptiveLossCapLocked() float64 {
-	var rates []float64
-	for _, p := range c.paths {
-		if p.verified {
-			rates = append(rates, p.lossRate())
-		}
-	}
-	if len(rates) < 3 {
+	median, n := c.medianLossRateLocked()
+	if n < 3 {
 		return 0.8
 	}
-	return min(max(0.5+medianFloat64(rates), 0.5), 0.9)
+	return min(max(0.5+median, 0.5), 0.9)
 }
 
 // medianFloat64 is the median of v (sorted in place); 0 for an empty slice.
@@ -1702,7 +1784,7 @@ func (c *Client) sendHellosLocked(cs *clientSession, now time.Time) {
 	order := slices.Clone(c.paths)
 	slices.SortStableFunc(order, func(a, b *path) int { return a.lastHello.Compare(b.lastHello) })
 	for _, p := range order {
-		if sent >= maxHelloPaths || c.liveQueriesLocked() >= c.cfg.MaxInflight || len(c.pending) >= maxPending {
+		if sent >= maxHelloPaths || c.liveQueriesLocked() >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			break
 		}
 		if !p.usable(now) || p.inflight > 0 || now.Sub(p.lastHello) < helloRetry {
@@ -1794,7 +1876,7 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 		if p2 == nil || !p2.verified {
 			p2 = c.pickPathLocked(now, nil)
 		}
-		if p2 != nil && p2.verified && c.liveQueriesLocked() < c.cfg.MaxInflight {
+		if p2 != nil && p2.verified && c.liveQueriesLocked() < c.effectiveMaxInflightLocked() {
 			cs.mu.Lock()
 			ok := cs.requeue(pkt)
 			cs.mu.Unlock()

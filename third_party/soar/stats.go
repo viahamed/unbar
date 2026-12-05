@@ -37,7 +37,7 @@ type PathStat struct {
 	LiveQueries int `json:"liveQueries"` // DNS queries outstanding now (non-expired)
 	WantQueries int `json:"wantQueries"` // polls fillLocked wants outstanding (beta7 floor + credit + backlog)
 	Backlog     int `json:"backlog"`     // data the server has queued for this session
-	MaxInflight int `json:"maxInflight"` // Config.MaxInflight cap the want is bounded by
+	MaxInflight int `json:"maxInflight"` // effective (adapted) MaxInflight cap the want is bounded by (1.0.5-beta10: rises to 512 when pinned on a clean network, falls back at once on loss)
 }
 
 // PathStats returns a snapshot of every path, in the order paths were added: configured
@@ -89,7 +89,10 @@ func (c *Client) PathStats() []PathStat {
 			LiveQueries: live,
 			WantQueries: want,
 			Backlog:     backlog,
-			MaxInflight: c.cfg.MaxInflight,
+			// (1.0.5-beta10) Report the EFFECTIVE cap, so a field test can
+			// see 512 when the adaptive cap has engaged (and 256 when it
+			// has fallen back) instead of the static configured base.
+			MaxInflight: c.effectiveMaxInflightLocked(),
 		}
 		if p.tcp != nil {
 			s.Transport = "tcp"
