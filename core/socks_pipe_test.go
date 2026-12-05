@@ -404,6 +404,59 @@ func TestPipeRateReaperKeepsUploadingPipe(t *testing.T) {
 	}
 }
 
+// TestAdaptPipeGraceTimeout (1.0.5-beta8): the grace scales with
+// RTT and loss and clamps to [5s, 30s].
+func TestAdaptPipeGraceTimeout(t *testing.T) {
+	cases := []struct {
+		name  string
+		base  time.Duration
+		rttMs int64
+		loss  float64
+		want  time.Duration
+	}{
+		{"clean fast link stays at base", 10 * time.Second, 0, 0, 10 * time.Second},
+		{"100ms RTT adds 200ms", 10 * time.Second, 100, 0, 10*time.Second + 200*time.Millisecond},
+		{"1s RTT + 50% loss", 10 * time.Second, 1000, 0.5, 22 * time.Second},
+		{"slow lossy link clamps at 30s", 10 * time.Second, 5000, 0.9, 30 * time.Second},
+		{"tiny base clamps at 5s floor", 200 * time.Millisecond, 0, 0, 5 * time.Second},
+		{"full loss reaches 30s", 10 * time.Second, 0, 1, 30 * time.Second},
+		{"negative RTT and over-1 loss are clamped", 10 * time.Second, -50, 2, 30 * time.Second},
+	}
+	for _, c := range cases {
+		if got := adaptPipeGraceTimeout(c.base, c.rttMs, c.loss); got != c.want {
+			t.Errorf("%s: adaptPipeGraceTimeout(%v, %d, %v) = %v, want %v", c.name, c.base, c.rttMs, c.loss, got, c.want)
+		}
+	}
+}
+
+// TestEffectivePipeGraceTimeoutNoTunnel (1.0.5-beta8): with no
+// tunnel the effective grace is the var unchanged, so the
+// var-mutation tests keep working.
+func TestEffectivePipeGraceTimeoutNoTunnel(t *testing.T) {
+	oldGrace := pipeGraceTimeout
+	pipeGraceTimeout = 200 * time.Millisecond
+	defer func() { pipeGraceTimeout = oldGrace }()
+	s := &socksServer{}
+	if got := s.effectivePipeGraceTimeout(); got != 200*time.Millisecond {
+		t.Fatalf("effectivePipeGraceTimeout with no tunnel = %v, want 200ms", got)
+	}
+}
+
+// TestEffectivePipeGraceTimeoutUsesTunnelRtt (1.0.5-beta8): with a
+// tunnel but no client yet, the grace adapts from the connect-time
+// probe RTT (Tunnel.rttMs): 2s RTT stretches the 10s base to 14s.
+func TestEffectivePipeGraceTimeoutUsesTunnelRtt(t *testing.T) {
+	oldGrace := pipeGraceTimeout
+	pipeGraceTimeout = 10 * time.Second
+	defer func() { pipeGraceTimeout = oldGrace }()
+	tun := NewTunnel()
+	tun.rttMs.Store(2000)
+	s := &socksServer{tunnel: tun}
+	if got := s.effectivePipeGraceTimeout(); got != 14*time.Second {
+		t.Fatalf("effectivePipeGraceTimeout with rttMs=2000 = %v, want 14s", got)
+	}
+}
+
 // tcpPair returns a connected pair of TCP loopback connections.
 func tcpPair(t *testing.T) (net.Conn, net.Conn) {
 	t.Helper()

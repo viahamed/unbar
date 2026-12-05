@@ -30,7 +30,9 @@ type Config struct {
 	// SafeQName is the name length every path starts at; some networks drop longer names (Iran
 	// ~101). Paths probe up to MaxQName. Defaults 101 and 253.
 	SafeQName, MaxQName int
-	// Hold is how long the server may hold an idle poll. Default 500ms.
+	// Hold is how long the server may hold an idle poll before a path has an RTT
+	// estimate. Once a path has one, each poll holds clamp(2*effRTT, 200ms, 1s)
+	// instead; see path.adaptiveHold. Default 500ms.
 	Hold time.Duration
 	// MaxInflight caps queries outstanding across all paths. Default 128; at most 1,024, which
 	// keeps pending queries well inside the DNS ID space.
@@ -139,10 +141,26 @@ const (
 	// lossWindow is how far back lossRate looks: long enough to usually hold at least
 	// ~100 outcomes on a busy path, short enough that one loss burst stops dominating
 	// the rate once it ages out. See lossRate.
-	lossWindow    = 10 * time.Second
-	lateGrace     = 3 * time.Second
-	helloRetry    = time.Second
-	maxHelloPaths = 16
+	lossWindow = 10 * time.Second
+	// lossMemoryHalfLife is how fast a path's last measured loss rate decays once its
+	// 10 s outcome window has emptied: halved per interval, so a burst stops
+	// dominating the rate instead of the path reading as healthy at once.
+	// See lossRate. (1.0.5-beta8)
+	lossMemoryHalfLife = 30 * time.Second
+	// probeBudget is how many queries may be in flight on probe-class paths
+	// (lossRate >= 0.5, or any path but the best-scoring one) at once: enough to
+	// keep their loss rates fresh, few enough that traffic still concentrates
+	// on the best path. See pickPathLocked. (1.0.5-beta8)
+	probeBudget = 2
+	// pollCreditMax caps the poll credit bucket: wantQueries counts at most 32 of
+	// it, so the bucket can ride out a burst of data answers without growing
+	// without bound. pollCreditDecay is how fast the bucket halves with no data
+	// answers. (1.0.5-beta8)
+	pollCreditMax   = 64
+	pollCreditDecay = 5 * time.Second
+	lateGrace       = 3 * time.Second
+	helloRetry      = time.Second
+	maxHelloPaths   = 16
 	// idlePollFirst is the first gap between slow polls while no data is flowing; the
 	// gap doubles after each idle poll, to idlePollMax. See fillLocked.
 	idlePollFirst = 500 * time.Millisecond
@@ -176,6 +194,11 @@ type Client struct {
 	cacheDone      chan struct{} // closed once storeCache has flushed and exited
 
 	lastDump time.Time
+	// lastWarmup/lastLivePolls are the previous fillLocked pass's warm-up flag and
+	// live poll count, for the SOAR_DEBUG dump in run(). Guarded by Client.mu.
+	// (1.0.5-beta8)
+	lastWarmup    bool
+	lastLivePolls int
 	// lastIdleSweep is the last run() pass that closed idle streams; the sweep runs at
 	// most once every 10 s. Guarded by Client.mu.
 	lastIdleSweep time.Time
@@ -244,6 +267,13 @@ type path struct {
 	outcomes   [outcomeWindow]lossOutcome // one fate per query, with when it was recorded
 	outIdx     int
 	outN       int
+	// lastRate/lastAt are the last loss rate the outcome window actually measured, and
+	// when: once the 10 s window has emptied, lossRate returns this rate decayed
+	// (halved per lossMemoryHalfLife) instead of 0, so a path that went quiet after
+	// a loss burst doesn't read as healthy the moment its window empties.
+	// (1.0.5-beta8)
+	lastRate float64
+	lastAt   time.Time
 	// outSeq counts every record() write, monotonically: it lets a late answer tell
 	// whether the outcome slot its loss went into is still that loss, or has since
 	// been reused by the ring (see onLateSuccess). outEpoch counts the times the
@@ -330,6 +360,10 @@ type pendingQuery struct {
 	errRcode int  // an error answer arrived (-1: none); it may be forged, so we keep waiting
 	errTC    bool // that answer was truncated
 	class    int  // the answer-size class this query asked for
+	// hold is the server hold this query asked for (the path's adaptiveHold at send
+	// time): the deadline, the early-expiry margin and the holdClass byte all read
+	// this one value, so they can never disagree. (1.0.5-beta8)
+	hold time.Duration
 	// lossIdx/lossSeq/lossEpoch locate the outcome slot failLocked's onLoss wrote for
 	// this query (the pre-call p.outIdx and p.outSeq, and the window epoch), so a
 	// late answer can overwrite that loss instead of appending a new success.
@@ -364,6 +398,14 @@ type clientSession struct {
 	dataSinceFill int
 	idleAt        time.Time
 	idleGap       time.Duration
+	// 1.0.5-beta8 poll credit bucket, guarded by Client.mu (see wantQueries):
+	// each data-carrying answer earns 1/(1-lossBest) credit (capped at 5 per
+	// answer, bucket capped at pollCreditMax), each poll sent spends 1. The
+	// bucket lets a busy session poll above the 32 floor, up to 64, while it
+	// is earning data answers; it decays (halved per pollCreditDecay with no
+	// data answers) and resets to 0 when the session retires idle.
+	pollCredit float64
+	lastDataAt time.Time // when the last data-carrying answer arrived; zero if none yet
 }
 
 // errSessionIdle ends a session retired for idling; see Config.SessionIdle.
@@ -406,6 +448,7 @@ func (cs *clientSession) retireIfIdle(now time.Time, limit time.Duration) {
 		}
 	}
 	if !cs.closed && now.Sub(since) >= limit && !cs.busyLocked() {
+		cs.pollCredit = 0 // 1.0.5-beta8: a retired session earns nothing again
 		cs.closeLocked(errSessionIdle)
 	}
 }
@@ -640,8 +683,11 @@ func (c *Client) run() {
 				if p.heldN > 0 {
 					meanHeld = p.heldSum / time.Duration(p.heldN)
 				}
-				line += fmt.Sprintf(" [%s/%s cw=%.1f in=%d rtt=%v loss=%.2f v=%v succ=%d late=%d exp=%d never=%d held=%v/%v]", p.addr.IP, tr, p.cwnd, p.inflight, p.srtt.Round(time.Millisecond), p.lossRate(), p.verified, p.successes-p.lateArrivals, p.lateArrivals, p.expPoll+p.expData, p.neverArrived, meanHeld.Round(time.Millisecond), p.heldMax.Round(time.Millisecond))
+				line += fmt.Sprintf(" [%s/%s cw=%.1f in=%d rtt=%v loss=%.2f v=%v succ=%d late=%d exp=%d never=%d held=%v/%v size=%d/%d/%d]", p.addr.IP, tr, p.cwnd, p.inflight, p.srtt.Round(time.Millisecond), p.lossRate(), p.verified, p.successes-p.lateArrivals, p.lateArrivals, p.expPoll+p.expData, p.neverArrived, meanHeld.Round(time.Millisecond), p.heldMax.Round(time.Millisecond), p.sizeOK, p.sizeCeil, p.test)
 			}
+			// 1.0.5-beta8: the last fill pass's warm-up flag and live poll count, so a
+			// stalled dump line shows whether polls were capped by warm-up or by want.
+			line += fmt.Sprintf(" warmup=%v livePolls=%d", c.lastWarmup, c.lastLivePolls)
 			if c.sess != nil && c.sess.session != nil {
 				c.sess.mu.Lock()
 				line += fmt.Sprintf(" backlog=%d sent=%d lostQ=%d dataAns=%d emptyAns=%d downBytes=%d upBytes=%d", c.sess.backlog, len(c.sess.sent), len(c.sess.lostQ), c.ansData, c.ansEmpty, c.downBytes, c.upBytes.Load())
@@ -715,6 +761,27 @@ func (p *path) effRTT() (srtt, rttvar time.Duration) {
 	return srtt, rttvar
 }
 
+// adaptiveHold is how long the server may hold an idle poll on p: twice the path's
+// effective RTT, so a fast path's polls turn around quickly instead of waiting out
+// the fixed 500 ms, clamped to [200ms, 1s]. The 200 ms floor is below it a poll
+// returns empty before the server can attach data; the 1 s ceiling is below the
+// server's 1.5 s MaxHold, and longer holds occupy cwnd/inflight slots and the
+// server's held queue while delaying poll loss detection. A path with no RTT
+// estimate yet falls back to the configured Hold. (1.0.5-beta8)
+func (p *path) adaptiveHold(fallback time.Duration) time.Duration {
+	if !p.hasRTT && !p.hasLateRTT {
+		return fallback
+	}
+	srtt, _ := p.effRTT()
+	return min(max(2*srtt, 200*time.Millisecond), time.Second)
+}
+
+// holdClassOf is the hold-class byte a hold encodes in the query header: units of
+// 100 ms, capped at 15 (SPEC §7.2).
+func holdClassOf(hold time.Duration) int {
+	return min(int(hold/(100*time.Millisecond)), 15)
+}
+
 // rto is how long a query on p may take before it's presumed lost, excluding any hold.
 func (p *path) rto() time.Duration {
 	if !p.hasRTT && !p.hasLateRTT {
@@ -734,10 +801,14 @@ const maxRTO = 6 * time.Second
 // successes, because the ring held only the burst; a time window counts every
 // outcome in the window, so bursts age out and long-lived paths report their real
 // rate. With fewer than 100 outcomes in the window it uses all of them; with none
-// in the window (or no outcomes at all) it returns 0.
+// in the window it returns the last measured rate decayed (halved per
+// lossMemoryHalfLife) instead of 0: a path that went quiet after a loss burst must
+// not read as healthy the moment its window empties, or the pick-path score would
+// pile traffic onto it and the suspension trigger would trust a stale 0.
+// (1.0.5-beta8 amnesia fix.) With no outcomes at all it returns 0.
 func (p *path) lossRate() float64 {
 	if p.outN == 0 {
-		return 0
+		return p.decayedLastRate()
 	}
 	now := time.Now()
 	n, lost := 0, 0
@@ -751,9 +822,20 @@ func (p *path) lossRate() float64 {
 		}
 	}
 	if n == 0 {
+		return p.decayedLastRate()
+	}
+	rate := float64(lost) / float64(n)
+	p.lastRate, p.lastAt = rate, now
+	return rate
+}
+
+// decayedLastRate is the last window rate, halved per lossMemoryHalfLife since it
+// was measured; 0 when no rate was ever measured.
+func (p *path) decayedLastRate() float64 {
+	if p.lastAt.IsZero() {
 		return 0
 	}
-	return float64(lost) / float64(n)
+	return p.lastRate * math.Pow(0.5, float64(time.Since(p.lastAt))/float64(lossMemoryHalfLife))
 }
 
 func (p *path) record(lost bool) {
@@ -893,6 +975,7 @@ func (p *path) onLate(sent time.Time, rtt time.Duration) {
 		p.sampleRTT(rtt)
 		if first && p.hasRTT && !p.verified {
 			p.outN, p.outIdx, p.consec = 0, 0, 0
+			p.lastRate, p.lastAt = 0, time.Time{} // the losses were timeouts, not loss
 		}
 	}
 }
@@ -926,8 +1009,16 @@ func (p *path) onLoss(now time.Time) {
 	// quarter window, and the parked paths shrank the total window
 	// until the tunnel decayed 35 -> 3 KB/s. A genuinely dead path
 	// still suspends once its window fills with losses.
-	if p.consec >= 5 && p.lossRate() > 0.5 && now.Sub(p.lastSuccess) > 2*time.Second {
-		backoff := min(time.Duration(1<<min(p.consec-5, 4))*time.Second, 15*time.Second)
+	// 1.0.5-beta8: the backoff cap scales with the loss rate at trigger,
+	// 5 s at 0.5 rising linearly to 15 s at 1.0: a barely-failing path is
+	// retried sooner than a dead one. The first suspension is usually
+	// consec 5, so 1 s either way; the cap only bites on repeat
+	// suspensions, where the old fixed 15 s kept a recovering path
+	// parked longest.
+	lr := p.lossRate()
+	if p.consec >= 5 && lr > 0.5 && now.Sub(p.lastSuccess) > 2*time.Second {
+		capBackoff := min(max(5*time.Second+time.Duration((lr-0.5)*20*float64(time.Second)), 5*time.Second), 15*time.Second)
+		backoff := min(time.Duration(1<<min(p.consec-5, 4))*time.Second, capBackoff)
 		p.suspended = now.Add(backoff)
 		// No window cut on suspension: the loss here is the network
 		// dropping packets, not congestion, and cutting a healthy
@@ -1128,7 +1219,7 @@ func (c *Client) expireLocked(now time.Time) {
 			}
 			continue
 		}
-		// Packet threshold: a query overtaken by seven or more later answers on this path
+		// Packet threshold: a query overtaken by three or more later answers on this path
 		// was answered. For a poll, that later query must itself be a poll: the server
 		// answers data queries at once while it holds polls, so being overtaken by those
 		// is no sign of loss, but it releases held polls in arrival order, so a later poll
@@ -1140,17 +1231,19 @@ func (c *Client) expireLocked(now time.Time) {
 			answered = q.p.maxPollAnswered
 		}
 		// The time margin matches the query's deadline: a poll may be held by the server
-		// for up to Hold, so the margin adds it, as the deadline does. Without it a held
+		// for up to its hold, so the margin adds it, as the deadline does. Without it a held
 		// poll is declared lost while the server is still entitled to hold it.
 		// The margin uses the effective RTT (see effRTT): with the
 		// on-time estimate alone, a query on a slow-but-alive path is
-		// expired early as soon as eight later answers overtake it.
+		// expired early as soon as four later answers overtake it.
 		srtt, rttvar := q.p.effRTT()
 		margin := srtt + 2*rttvar
 		if q.poll {
-			margin += c.cfg.Hold
+			margin += q.hold
 		}
-		early := q.p.hasRTT && answered >= q.seq+8 && now.Sub(q.sent) > margin
+		// 1.0.5-beta8: back to upstream's four (v0.2.6): eight let a lost query sit
+		// through twice as many answers before its slot freed.
+		early := q.p.hasRTT && answered >= q.seq+4 && now.Sub(q.sent) > margin
 		if now.Before(q.deadline) && !early {
 			continue
 		}
@@ -1222,7 +1315,8 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 		// Some resolvers refuse TXT (seen in Iran): carry answers in AAAA records instead.
 		p.qtype = typeAAAA
 		p.outN, p.outIdx, p.consec, p.suspended = 0, 0, 0, time.Time{}
-		p.outEpoch++ // the window was reset: any outstanding loss slot is stale
+		p.lastRate, p.lastAt = 0, time.Time{} // the window was reset: no rate survives it
+		p.outEpoch++                          // the window was reset: any outstanding loss slot is stale
 	} else {
 		if refused {
 			p.consec += 2
@@ -1276,14 +1370,35 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 // 1.0.5-beta7: floor raised to 32 for the field test, to lift the
 // poll-rate limit on downloads on lossy networks. If the upload
 // regresses, the floor goes back to 16.
-func (cs *clientSession) wantQueries(dataAnswers int) int {
+// 1.0.5-beta8: the floor is a credit bucket, not a fixed count. Each
+// data-carrying answer earns 1/(1-lossBest) credit (see earnPollCreditLocked),
+// each poll sent spends 1, so a session earning data answers may poll up to
+// 32 above the floor — 64 in all — while a session earning nothing stays at
+// the beta7 floor of 32. Only the bucket's contribution is clamped to 32:
+// the backlog term (2+backlog) can exceed 64 when the server has data queued
+// and must stay as-is, still bounded by MaxInflight. With no streams the want
+// stays 0-1 exactly as before: an idle session never earns credit.
+func (cs *clientSession) wantQueries() int {
 	if len(cs.streams) == 0 {
 		if len(cs.toAck) > 0 || cs.dataInFlight() {
 			return 1
 		}
 		return 0
 	}
-	return max(32, 2+cs.backlog, dataAnswers)
+	return max(32, 2+cs.backlog, 32+min(int(cs.pollCredit), 32))
+}
+
+// decayPollCredit halves the poll bucket per pollCreditDecay with no data answers.
+// Called once per fillLocked pass; lastDataAt advances to now so the decay
+// compounds correctly across passes. (1.0.5-beta8)
+func (cs *clientSession) decayPollCredit(now time.Time) {
+	if cs.pollCredit <= 0 || cs.lastDataAt.IsZero() {
+		return
+	}
+	if elapsed := now.Sub(cs.lastDataAt); elapsed >= pollCreditDecay {
+		cs.pollCredit *= math.Pow(0.5, float64(elapsed)/float64(pollCreditDecay))
+		cs.lastDataAt = now
+	}
 }
 
 func (c *Client) fillLocked(now time.Time) {
@@ -1299,11 +1414,15 @@ func (c *Client) fillLocked(now time.Time) {
 		return
 	}
 	// 1.0.44 ack-clocking: read and reset the data-answer credit once per fill, so
-	// the whole pass shares one count (wantQueries takes it as an argument). A pass
-	// that sends nothing loses the credit; the session recovers through the idle
-	// poll below, or at once if it has data to send or the server reports backlog.
+	// the whole pass shares one count. A pass that sends nothing loses the credit;
+	// the session recovers through the idle poll below, or at once if it has data
+	// to send or the server reports backlog. (The credit still paces the idle
+	// poll below; the poll floor itself now comes from the pollCredit bucket,
+	// see wantQueries.)
 	credit := cs.dataSinceFill
 	cs.dataSinceFill = 0
+	// 1.0.5-beta8: the bucket decays with no data answers, once per pass.
+	cs.decayPollCredit(now)
 	// 1.0.44 warm-up priority: while any path is unverified, or the session is still
 	// in its first seconds, polls must not crowd data and verification out of the
 	// path windows. Hellos already go first (sendHellosLocked above, before the
@@ -1319,6 +1438,8 @@ func (c *Client) fillLocked(now time.Time) {
 	if !warmup && !cs.firstHello.IsZero() && now.Sub(cs.firstHello) < warmupWindow {
 		warmup = true
 	}
+	// 1.0.5-beta8: keep the last pass's warm-up flag for the SOAR_DEBUG dump.
+	c.lastWarmup = warmup
 	// Keep one probe on each unverified path, so new and recovering resolvers get vetted, but
 	// only while there's real traffic: a lost probe's ack and LOST bookkeeping mustn't count, or
 	// it would beget another probe and an idle session would never go quiet.
@@ -1357,12 +1478,14 @@ func (c *Client) fillLocked(now time.Time) {
 				}
 			}
 		}
+		// 1.0.5-beta8: keep the last pass's live poll count for the SOAR_DEBUG dump.
+		c.lastLivePolls = livePolls
 		if inflight >= c.cfg.MaxInflight || len(c.pending) >= maxPending {
 			return
 		}
 		cs.mu.Lock()
 		hasData := cs.hasData()
-		want := cs.wantQueries(credit)
+		want := cs.wantQueries()
 		backlog := cs.backlog
 		cs.mu.Unlock()
 		if !hasData && polls >= want {
@@ -1404,10 +1527,75 @@ func (c *Client) fillLocked(now time.Time) {
 	}
 }
 
+// adaptiveLossCapLocked is the loss penalty cap for pickPathLocked: the median loss
+// rate over verified paths, shifted and clamped to [0.5, 0.9]. Healthy (median ~0)
+// caps at 0.5 (max 2x penalty); lossy (median >= 0.4) caps at 0.9 (max 10x); a
+// median ~0.3 lands at ~0.8, the beta7 behaviour. With fewer than 3 verified paths
+// the median is untrustworthy and the cap is the beta7 value, 0.8.
+// (1.0.5-beta8)
+func (c *Client) adaptiveLossCapLocked() float64 {
+	var rates []float64
+	for _, p := range c.paths {
+		if p.verified {
+			rates = append(rates, p.lossRate())
+		}
+	}
+	if len(rates) < 3 {
+		return 0.8
+	}
+	return min(max(0.5+medianFloat64(rates), 0.5), 0.9)
+}
+
+// medianFloat64 is the median of v (sorted in place); 0 for an empty slice.
+func medianFloat64(v []float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	slices.Sort(v)
+	mid := len(v) / 2
+	if len(v)%2 == 1 {
+		return v[mid]
+	}
+	return (v[mid-1] + v[mid]) / 2
+}
+
+// bestLossRateLocked is the lowest lossRate over verified paths; 0 when none is
+// verified. The poll credit earn rate keys off the best path, not the answering
+// one: a data answer proves the best path is delivering, whatever path carried it.
+// (1.0.5-beta8)
+func (c *Client) bestLossRateLocked() float64 {
+	best := 0.0
+	found := false
+	for _, p := range c.paths {
+		if p.verified {
+			if lr := p.lossRate(); !found || lr < best {
+				best, found = lr, true
+			}
+		}
+	}
+	return best
+}
+
+// earnPollCreditLocked credits the poll bucket for one data-carrying answer: the
+// answer earns 1/(1-lossBest) polls, capped at 5 per answer (a near-dead best
+// path would otherwise mint unbounded credit), with the bucket capped at
+// pollCreditMax. (1.0.5-beta8)
+func (c *Client) earnPollCreditLocked(cs *clientSession, now time.Time) {
+	earn := 1 / (1 - c.bestLossRateLocked())
+	cs.pollCredit = min(cs.pollCredit+min(earn, 5), pollCreditMax)
+	cs.lastDataAt = now
+}
+
 // pickPathLocked returns the path with a free slot and the earliest expected answer.
 func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
-	var best *path
-	var bestScore float64
+	capLoss := c.adaptiveLossCapLocked()
+	type cand struct {
+		p     *path
+		score float64
+		loss  float64
+	}
+	var cands []cand
+	bestIdx := -1
 	for _, p := range c.paths {
 		if p == exclude {
 			continue
@@ -1420,20 +1608,67 @@ func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
 		// mostly arrive late, so scoring by it picks slow paths as if
 		// they were fast.
 		rtt := p.rto()
-		// 1.0.42: cap the loss penalty at 0.5 (max 2x) instead of 0.9 (10x).
-		// At 10x, a high-loss path is almost never picked, so it records no
-		// new outcomes and its lossRate stays frozen while traffic piles
-		// onto the few lowest-loss paths. A 2x cap still prefers good paths
-		// but keeps the whole healthy set in play.
-		// 1.0.5-beta7: cap raised to 0.8 (max 5x) for the field test, to
-		// concentrate polls on low-loss paths on lossy networks. Revert to
-		// 0.5 if resolver rate-limiting / mass consecutive losses appear.
-		score := float64(rtt) * (1 + float64(p.inflight)/p.cwnd) / (1 - min(p.lossRate(), 0.8))
-		if best == nil || score < bestScore {
-			best, bestScore = p, score
+		// 1.0.5-beta8: the loss penalty cap adapts to the median loss over
+		// verified paths (see adaptiveLossCapLocked): 0.5 when healthy, up
+		// to 0.9 when lossy, 0.8 with too few proven paths. A fixed cap
+		// either freezes high-loss paths out (0.9: their lossRate stops
+		// updating while traffic piles onto the few lowest-loss paths) or
+		// spreads traffic too thinly (0.5: a 2x cap barely prefers good
+		// paths on a lossy network).
+		loss := p.lossRate()
+		score := float64(rtt) * (1 + float64(p.inflight)/p.cwnd) / (1 - min(loss, capLoss))
+		cands = append(cands, cand{p, score, loss})
+		if bestIdx < 0 || score < cands[bestIdx].score {
+			bestIdx = len(cands) - 1
 		}
 	}
-	return best
+	if bestIdx < 0 {
+		return nil
+	}
+	best := cands[bestIdx]
+	// Probe reserve (1.0.5-beta8): keep at most probeBudget queries in flight on
+	// probe-class paths — lossRate >= 0.5, or any path but the best-scoring one —
+	// so their loss rates stay measured instead of freezing while all traffic
+	// concentrates on the best path. While fewer than probeBudget probe queries
+	// are out, the next pick goes to the best probe-class path with a free slot;
+	// once the budget is full, the best path overall wins. With no proven
+	// (verified) path the reserve does not apply: verification traffic must
+	// flow unimpeded.
+	proven := false
+	for _, cd := range cands {
+		if cd.p.verified {
+			proven = true
+			break
+		}
+	}
+	if !proven {
+		return best.p
+	}
+	isProbe := func(cd cand) bool { return cd.loss >= 0.5 || cd.p != best.p }
+	probeSet := make(map[*path]bool, len(cands))
+	for _, cd := range cands {
+		if isProbe(cd) {
+			probeSet[cd.p] = true
+		}
+	}
+	probeInflight := 0
+	for _, q := range c.pending {
+		if !q.expired && probeSet[q.p] {
+			probeInflight++
+		}
+	}
+	if probeInflight < probeBudget {
+		probeBestIdx := -1
+		for i := range cands {
+			if isProbe(cands[i]) && (probeBestIdx < 0 || cands[i].score < cands[probeBestIdx].score) {
+				probeBestIdx = i
+			}
+		}
+		if probeBestIdx >= 0 {
+			return cands[probeBestIdx].p
+		}
+	}
+	return best.p
 }
 
 func (c *Client) newTxnLocked() uint16 {
@@ -1511,7 +1746,11 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 	if !p.verified {
 		budget = minPlain // probe: don't strand data on a path that may be dead
 	}
-	holdClass := min(int(c.cfg.Hold/(100*time.Millisecond)), 15)
+	// 1.0.5-beta8: the hold is per-path and per-query — twice this path's effective
+	// RTT, clamped — and the one value stored on the query feeds the holdClass byte,
+	// the deadline and the early-expiry margin, so they can never disagree.
+	hold := p.adaptiveHold(c.cfg.Hold)
+	holdClass := holdClassOf(hold)
 	class := p.nextClass()
 	hdr := byte(holdClass<<4 | class)
 
@@ -1536,12 +1775,18 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 
 	timeout := p.rto()
 	if !data {
-		timeout += c.cfg.Hold
+		timeout += hold
 	}
 	if cs.unanswered.IsZero() {
 		cs.unanswered = now
 	}
-	c.sendLocked(p, &pendingQuery{p: p, sess: cs, pn: pn, probe: probe, scout: !p.verified, poll: !data, class: class}, payload, now, timeout)
+	q := &pendingQuery{p: p, sess: cs, pn: pn, probe: probe, scout: !p.verified, poll: !data, class: class, hold: hold}
+	c.sendLocked(p, q, payload, now, timeout)
+	// 1.0.5-beta8: one poll out spends one credit (only when the query actually
+	// went out: a skipped send keeps its credit).
+	if !data && c.pending[q.txn] == q {
+		cs.pollCredit = max(cs.pollCredit-1, 0)
+	}
 	// The tail of an upload (often a whole request) goes out twice, on another path if there is one.
 	if dup {
 		// A different resolver, so the copies don't share a failure; the same one if it's all we have.
@@ -1714,6 +1959,10 @@ func (c *Client) onAnswer(msg []byte) {
 		// so a session that goes quiet after data starts its slow poll at
 		// idlePollFirst instead of mid-backoff.
 		cs.dataSinceFill++
+		// 1.0.5-beta8: a data answer also earns poll credit (see
+		// earnPollCreditLocked), so a session earning data may poll above
+		// the 32 floor.
+		c.earnPollCreditLocked(cs, now)
 		cs.idleGap = 0
 		cs.idleAt = time.Time{}
 	} else {

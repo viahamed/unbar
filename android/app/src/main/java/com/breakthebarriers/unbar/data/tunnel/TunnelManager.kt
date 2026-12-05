@@ -769,7 +769,21 @@ private fun launchFullScan(manual: Boolean) {
                 }
                 bridge.setProbeResolvers(resolversCsv, discovery)
                 // (1.0.3): scan over UDP or UDP + TCP (Settings).
-                bridge.setScanTransport(settings.scanUdpTcp)
+                // (1.0.5-beta8): auto-enable UDP+TCP for THIS scan
+                // only when the stored pool already proves TCP-only
+                // resolvers exist on this network — a stored
+                // transport=="tcp" entry means UDP never answered
+                // there, so a UDP-only scan would miss it. The
+                // Settings toggle is NEVER written (no
+                // setScanUdpTcp call): the stored OFF value still
+                // applies on the next connect / live apply.
+                val scanUdpTcp = settings.scanUdpTcp || runCatching {
+                    healthStore.load().any { it.transport == "tcp" }
+                }.getOrDefault(false)
+                if (scanUdpTcp && !settings.scanUdpTcp) {
+                    logStore.info("TunnelManager", "Scan transport: UDP+TCP for this scan (stored TCP-only resolvers found)")
+                }
+                bridge.setScanTransport(scanUdpTcp)
                 bridge.testResolvers()
             }.onFailure {
                 logStore.warn("TunnelManager", "Test resolvers failed: ${it.message}")
@@ -839,11 +853,45 @@ private fun maybeBackgroundRescan() {
             val fresh = healthStore.load()
             val lastTest = healthStore.lastTestMs()
             val nowMs = System.currentTimeMillis()
-            val thin = fresh.size < BACKGROUND_RESCAN_MIN_FRESH
+            // (1.0.5-beta8): adapt the thin-pool threshold (16-64)
+            // and the re-scan interval (12-48h) to the pool's
+            // health, recomputed on every check (at most once a
+            // minute) — pure locals, no restart. A critically thin
+            // pool or a near-failed last scan raises the threshold
+            // to 64 and shortens the interval to 12h so the pool
+            // refills sooner; a healthy pool lowers the threshold
+            // to 16 (SEED_COUNT) and lengthens the interval to 48h
+            // so the radio stays quiet. The yield is the last
+            // scan's responding/tested from the snapshot (the Go
+            // core keeps the last scan's counts in Stats); tested
+            // < 100 means no usable scan on record (e.g. a tiny
+            // custom scan), so the yield is assumed healthy and
+            // the pool size alone drives the ladder.
+            val lastStats = _snapshot.value.stats
+            val lastYield = if (lastStats.testedResolvers >= 100) {
+                lastStats.respondingResolvers.toDouble() / lastStats.testedResolvers.toDouble()
+            } else {
+                1.0
+            }
+            val poolCritical = fresh.size < ResolverHealthStore.SEED_COUNT
+            val poolLow = fresh.size < BACKGROUND_RESCAN_MIN_FRESH
+            val yieldPoor = lastYield < 0.05
+            val yieldWeak = lastYield < 0.2
+            val rescanMinFresh = when {
+                poolCritical || yieldPoor -> 64
+                poolLow || yieldWeak -> BACKGROUND_RESCAN_MIN_FRESH
+                else -> ResolverHealthStore.SEED_COUNT
+            }
+            val rescanIntervalMs = when {
+                poolCritical || yieldPoor -> 12L * 60L * 60L * 1000L
+                poolLow || yieldWeak -> 24L * 60L * 60L * 1000L
+                else -> 48L * 60L * 60L * 1000L
+            }
+            val thin = fresh.size < rescanMinFresh
             val stale = nowMs - lastTest > ResolverHealthStore.STALE_AFTER_MS
             if (!thin && !stale) return@runCatching
             val lastBg = healthStore.lastBackgroundScanMs()
-            if (nowMs - lastBg < 24L * 60L * 60L * 1000L) return@runCatching
+            if (nowMs - lastBg < rescanIntervalMs) return@runCatching
             val connected = _snapshot.value.status == TunnelStatus.CONNECTED
             if (connected && (ForegroundTracker.isForeground || !isCharging(context))) return@runCatching
             // An active server is needed for stage-2 vetting.
@@ -851,7 +899,7 @@ private fun maybeBackgroundRescan() {
             val active = if (activeId != null) dao.getServerById(activeId) else null
             if (active == null) return@runCatching
             healthStore.markBackgroundScan(nowMs)
-            logStore.info("TunnelManager", "Background re-scan: pool thin=$thin stale=$stale (${fresh.size} fresh)")
+            logStore.info("TunnelManager", "Background re-scan: pool thin=$thin stale=$stale (${fresh.size} fresh, threshold=$rescanMinFresh, interval=${rescanIntervalMs / 3600000L}h, yield=${"%.2f".format(lastYield)})")
             launchFullScan(manual = false)
         }.onFailure {
             logStore.warn("TunnelManager", "Background re-scan check failed: ${it.message}")
@@ -1075,6 +1123,13 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
         // skipped, and the wait is bounded at 30s in Kotlin so a
         // stuck ping can never wedge the guard itself. The child
         // job belongs to this stats loop, so it dies on disconnect.
+        // (1.0.5) Home latency re-ping interval (was 30s).
+        // (1.0.5-beta8): a var — launchLatencyPing backs it off to
+        // 60s while the latency is stable, back to 10s on a jump.
+        // Declared before launchLatencyPing: its child job reads
+        // and writes it, and a lambda may not reference a local
+        // declared after it.
+        var latencyPingIntervalMs = 10_000L
         val loopScope = this
         var latencyPingJob: Job? = null
         fun launchLatencyPing() {
@@ -1083,7 +1138,27 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 val pingMs = withTimeoutOrNull(30_000L) {
                     runCatching { bridge.testLatency() }.getOrNull()
                 }
-                if (pingMs != null && pingMs > 0L) liveLatencyMs.set(pingMs)
+                if (pingMs != null && pingMs > 0L) {
+                    val prevMs = liveLatencyMs.getAndSet(pingMs)
+                    // (1.0.5-beta8): back the ping interval off while
+                    // the latency is stable, back to 10s on a jump.
+                    // Each ping is an HTTPS GET through the tunnel
+                    // and opens a tunnel stream, so a stable line
+                    // saves up to 5 of 6 pings (battery). Stable =
+                    // successive readings within ~±20%; a jump is
+                    // 2x or +200ms. Logged once per change.
+                    val stable = prevMs > 0L && kotlin.math.abs(pingMs - prevMs) * 100L <= prevMs * 20L
+                    val jumped = prevMs > 0L && (pingMs >= prevMs * 2L || pingMs - prevMs >= 200L)
+                    val nextIntervalMs = when {
+                        jumped -> 10_000L
+                        stable -> 60_000L
+                        else -> latencyPingIntervalMs
+                    }
+                    if (nextIntervalMs != latencyPingIntervalMs) {
+                        latencyPingIntervalMs = nextIntervalMs
+                        logStore.info("TunnelManager", "Latency ping interval: ${nextIntervalMs / 1000L}s (last=${pingMs}ms prev=${prevMs}ms)")
+                    }
+                }
             }
         }
         // Initial latency (1.0.10): measure once right after
@@ -1092,8 +1167,6 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
         // established tunnel session reads ~1ms). Same child-job
         // pattern as the 30s re-ping below, so a slow tunnel
         // never stalls the stats loop.
-        // (1.0.5) Home latency re-ping interval (was 30s).
-        val latencyPingIntervalMs = 10_000L
         var lastLatencyPingMs = android.os.SystemClock.elapsedRealtime()
         launchLatencyPing()
         // (1.0.5-beta4, battery) Real time since the previous tick, so

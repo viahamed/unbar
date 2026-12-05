@@ -60,7 +60,8 @@ type socksServer struct {
 	// millisecond timestamps of the last counted byte in each
 	// direction (0 = no byte yet). Stats() exposes the totals, and
 	// pipeStall() reports a direction that has made no progress for
-	// >10s while a connection is still open — the two together
+	// longer than the (auto-adapted, 1.0.5-beta8) pipe grace while a
+	// connection is still open — the two together
 	// pinpoint whether a stall is on the bridge side or the Go side.
 	pipeUp   atomic.Int64
 	pipeDown atomic.Int64
@@ -421,18 +422,20 @@ func (s *socksServer) pipeTotals() (up, down int64) {
 }
 
 // pipeStall reports, per direction, whether bytes have stopped
-// flowing for more than 10s while a connection is still open
-// (DIAGNOSTIC 1.0.12). A direction that never carried a byte is
-// not a stall — an idle connection is not a stuck one.
+// flowing for more than the (auto-adapted, 1.0.5-beta8) pipe grace
+// while a connection is still open (DIAGNOSTIC 1.0.12). A direction
+// that never carried a byte is not a stall — an idle connection is
+// not a stuck one.
 func (s *socksServer) pipeStall() (up, down bool) {
 	if s.activeConns() == 0 {
 		return false, false
 	}
+	stallMs := s.effectivePipeGraceTimeout().Milliseconds()
 	now := time.Now().UnixMilli()
-	if s.pipeUp.Load() > 0 && now-s.lastUp.Load() > 10_000 {
+	if s.pipeUp.Load() > 0 && now-s.lastUp.Load() > stallMs {
 		up = true
 	}
-	if s.pipeDown.Load() > 0 && now-s.lastDown.Load() > 10_000 {
+	if s.pipeDown.Load() > 0 && now-s.lastDown.Load() > stallMs {
 		down = true
 	}
 	return up, down
@@ -515,6 +518,89 @@ func (s *socksServer) pipe(local, remote net.Conn) {
 // the pipeStall diagnostic (1.0.12). A var, not a const, so tests
 // can shorten it.
 var pipeGraceTimeout = 10 * time.Second
+
+// pipeGraceMin / pipeGraceMax (1.0.5-beta8) bound the auto-adapted
+// grace: below 5s kills slow-but-alive pipes on lossy links (the
+// rate-reaper comment below: data answers arrive only ~every 5s on
+// a wedged link); above 30s lets dead streams pile toward the 256
+// cap.
+const (
+	pipeGraceMin = 5 * time.Second
+	pipeGraceMax = 30 * time.Second
+)
+
+// adaptPipeGraceTimeout (1.0.5-beta8) scales the pipe grace with the
+// live link: the base (pipeGraceTimeout, 10s) plus twice the
+// round-trip time plus up to 20s for loss, clamped to
+// [pipeGraceMin, pipeGraceMax]. A clean fast link stays at ~10s; a
+// slow (2s RTT) or lossy (50% loss) link gets ~22s so a pipe that
+// is still moving bytes is never cut off, and a dead link never
+// waits more than 30s. Pure, so tests can cover the bounds without
+// a live tunnel.
+func adaptPipeGraceTimeout(base time.Duration, rttMs int64, loss float64) time.Duration {
+	if rttMs < 0 {
+		rttMs = 0
+	}
+	if loss < 0 {
+		loss = 0
+	}
+	if loss > 1 {
+		loss = 1
+	}
+	grace := base + 2*time.Duration(rttMs)*time.Millisecond + time.Duration(loss*20*float64(time.Second))
+	if grace < pipeGraceMin {
+		return pipeGraceMin
+	}
+	if grace > pipeGraceMax {
+		return pipeGraceMax
+	}
+	return grace
+}
+
+// effectivePipeGraceTimeout (1.0.5-beta8) is the grace the pipe
+// watchdog and waitPipeDone actually use: pipeGraceTimeout adapted
+// to the tunnel's live RTT and worst healthy-path loss, recomputed
+// at every use — so it takes effect on LIVE connections, no
+// reconnect, and no background updater goroutine is needed. No
+// tunnel (tests, or the server before Start) returns the var
+// unchanged, so the existing var-mutation tests keep working.
+// The RTT is the fastest healthy path's effective RTT (live,
+// per-path), falling back to the connect-time probe RTT
+// (Tunnel.rttMs) when no path has answered yet; the loss is the
+// worst loss among healthy paths — the paths actually carrying
+// traffic — so one lossy path in use stretches the grace instead
+// of killing its pipes.
+func (s *socksServer) effectivePipeGraceTimeout() time.Duration {
+	base := pipeGraceTimeout
+	t := s.tunnel
+	if t == nil {
+		return base
+	}
+	rttMs := t.rttMs.Load()
+	var loss float64
+	t.mu.Lock()
+	client := t.client
+	t.mu.Unlock()
+	if client != nil {
+		snap := t.readSoarSnapshot(client)
+		var bestRTT int64 = -1
+		for _, ps := range snap.paths {
+			if !ps.Healthy || ps.RTT <= 0 {
+				continue
+			}
+			if bestRTT < 0 || ps.RTT.Milliseconds() < bestRTT {
+				bestRTT = ps.RTT.Milliseconds()
+			}
+			if ps.Loss > loss {
+				loss = ps.Loss
+			}
+		}
+		if bestRTT >= 0 {
+			rttMs = bestRTT
+		}
+	}
+	return adaptPipeGraceTimeout(base, rttMs, loss)
+}
 
 // pipeMinWindow / pipeMinDownBytes / pipeMinUpBytes (1.0.48, 1.0.52) are
 // the rate-based reaper's floor: a connection whose upstream has flowed
@@ -630,7 +716,11 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 			case <-stallDone:
 				return
 			case now := <-ticker.C:
-				if upLast.Load() > start && time.Since(time.UnixMilli(downLast.Load())) >= pipeGraceTimeout {
+				// (1.0.5-beta8): the grace is re-read every tick,
+				// so a link that degrades (or recovers) changes
+				// the stall verdict on LIVE pipes, no reconnect.
+				grace := s.effectivePipeGraceTimeout()
+				if upLast.Load() > start && time.Since(time.UnixMilli(downLast.Load())) >= grace {
 					if id != 0 {
 						socksLog(id, "pipe_downstream_stall", fmt.Sprintf("idle_ms=%d", time.Since(time.UnixMilli(downLast.Load())).Milliseconds()))
 					}
@@ -680,7 +770,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 			<-downDone
 			return
 		}
-		waitPipeDone(id, downDone, &downLast, local, remote)
+		s.waitPipeDone(id, downDone, &downLast, local, remote)
 	case err := <-downDone:
 		if err != nil {
 			local.Close()
@@ -688,19 +778,22 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 			<-upDone
 			return
 		}
-		waitPipeDone(id, upDone, &upLast, local, remote)
+		s.waitPipeDone(id, upDone, &upLast, local, remote)
 	}
 }
 
 // waitPipeDone waits for the remaining pipe direction, but only
-// while it keeps moving bytes: if it goes quiet for
-// pipeGraceTimeout, both sides are force-closed so the Soar stream
-// slot is freed instead of leaking until "too many streams".
-func waitPipeDone(id uint64, done chan error, last *atomic.Int64, local, remote net.Conn) {
+// while it keeps moving bytes: if it goes quiet for the
+// (auto-adapted, 1.0.5-beta8) grace, both sides are force-closed so
+// the Soar stream slot is freed instead of leaking until "too many
+// streams". The grace is re-read every loop, so a live link change
+// takes effect mid-wait.
+func (s *socksServer) waitPipeDone(id uint64, done chan error, last *atomic.Int64, local, remote net.Conn) {
 	for {
 		// Time left before the remaining direction counts as stuck.
+		grace := s.effectivePipeGraceTimeout()
 		idle := time.Since(time.UnixMilli(last.Load()))
-		if idle >= pipeGraceTimeout {
+		if idle >= grace {
 			if id != 0 {
 				socksLog(id, "pipe_grace_timeout", fmt.Sprintf("idle_ms=%d", idle.Milliseconds()))
 			}
@@ -709,7 +802,7 @@ func waitPipeDone(id uint64, done chan error, last *atomic.Int64, local, remote 
 			<-done
 			return
 		}
-		timer := time.NewTimer(pipeGraceTimeout - idle)
+		timer := time.NewTimer(grace - idle)
 		select {
 		case <-done:
 			timer.Stop()

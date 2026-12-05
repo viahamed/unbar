@@ -260,7 +260,19 @@ func TestPickPathUsesEffectiveRTO(t *testing.T) {
 	p2.srtt, p2.rttvar, p2.hasRTT = 300*time.Millisecond, 50*time.Millisecond, true
 	// p1's answers mostly arrive late: one 800 ms old late answer.
 	p1.onLateSuccess(now, &pendingQuery{sent: now.Add(-800 * time.Millisecond)}, 0)
-	// p1 rto 2400ms vs p2 rto 500ms — the steadily slower path wins.
+	// p1 rto 2400ms vs p2 rto 500ms — the steadily slower path wins. p1 is
+	// probe-class (not best-scoring), so with the probe budget unfilled the
+	// reserve spends a pick on it first; once the budget is full the
+	// effective-RTO score decides, and p2 wins.
+	if got := c.pickPathLocked(now, nil); got != p1 {
+		addr := "<nil>"
+		if got != nil {
+			addr = got.addr.String()
+		}
+		t.Fatalf("pickPathLocked with an empty probe budget picked %s, want %s (probe)", addr, p1.addr.String())
+	}
+	c.pending[1] = &pendingQuery{p: p1}
+	c.pending[2] = &pendingQuery{p: p1}
 	got := c.pickPathLocked(now, nil)
 	if got != p2 {
 		addr := "<nil>"

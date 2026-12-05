@@ -26,6 +26,7 @@ import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
 import com.breakthebarriers.unbar.data.datastore.NetworkIdentity
+import com.breakthebarriers.unbar.data.datastore.ResolverHealthStore
 import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.ConnectionMode
@@ -385,8 +386,18 @@ class UnbarVpnService : VpnService() {
             // (1.0.5) "Fastest" on the Servers screen: a manual connect
             // first tests the saved servers and makes the fastest the
             // user's server. Never on reconnects or failover switches.
+            // (1.0.5-beta8): when the stored setting is OFF, still
+            // auto-test ONLY when the stored results say it is worth
+            // it — shouldAutoSelectFastest below. The setting itself
+            // is never persisted (no setAutoSelectOnConnect call):
+            // this is a one-connect decision from stored RTTs.
             var activeId = settings.activeServerId
-            if (pickFastest && sessionServer == null && settings.autoSelectOnConnect && servers.size > 1) {
+            val autoSelectWorthIt = !settings.autoSelectOnConnect &&
+                servers.size > 1 && shouldAutoSelectFastest(servers, activeId)
+            if (pickFastest && sessionServer == null && (settings.autoSelectOnConnect || autoSelectWorthIt) && servers.size > 1) {
+                if (autoSelectWorthIt) {
+                    container.logStore.info(TAG, "Connect: auto-testing servers (setting off: wide stored RTT spread or active server unhealthy)")
+                }
                 selectServer(activeId, servers)?.let {
                     container.tunnelManager.markConnecting(settings.connectionMode, it)
                 }
@@ -1461,6 +1472,40 @@ class UnbarVpnService : VpnService() {
             @Suppress("DEPRECATION")
             cm.activeNetworkInfo?.isConnected == true
         }
+    }
+
+    // (1.0.5-beta8): narrow trigger for auto-testing servers on a
+    // manual connect when the stored auto-select setting is OFF.
+    // True only when (a) at least two servers have fresh (<= 7
+    // days, STALE_AFTER_MS) stored RTTs with a wide spread — the
+    // best under half the worst, or a spread over 500 ms — so
+    // picking the fastest actually matters; or (b) the active
+    // server's last test failed (lastHealthy == false), so staying
+    // on it is a bad default. Stored RTTs only — no probe runs
+    // here; the probe round itself (pickFastestServer, one
+    // testServer per server) is what this gates, so the cost stays
+    // bounded to connects where the stored data says it pays.
+    private fun shouldAutoSelectFastest(servers: List<ServerEntity>, activeId: Long?): Boolean {
+        val nowMs = System.currentTimeMillis()
+        val freshRtts = servers.mapNotNull { server ->
+            val rtt = server.lastLatencyMs
+            val testedAt = server.lastTestedAtMs
+            if (rtt != null && rtt > 0L && testedAt != null &&
+                nowMs - testedAt < ResolverHealthStore.STALE_AFTER_MS
+            ) {
+                rtt
+            } else {
+                null
+            }
+        }
+        if (freshRtts.size >= 2) {
+            val best = freshRtts.min()
+            val worst = freshRtts.max()
+            if (best * 2L < worst || worst - best > 500L) return true
+        }
+        val active = activeId?.let { id -> servers.firstOrNull { it.id == id } }
+        if (active?.lastHealthy == false) return true
+        return false
     }
 
     // (1.0.5) Tests each server in turn (parallel probes fight over the
