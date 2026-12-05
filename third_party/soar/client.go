@@ -194,9 +194,11 @@ const (
 	// gap doubles after each idle poll, to idlePollMax. See fillLocked.
 	idlePollFirst = 500 * time.Millisecond
 	idlePollMax   = 10 * time.Second
-	// warmupPollCap caps outstanding polls while a session is warming up (any path
-	// unverified, or the first warmupWindow after the first hello), so polls can't
-	// crowd data and verification out of the path windows. See fillLocked.
+	// warmupPollCap caps outstanding polls while a session is warming up (no
+	// verified path yet, or the first warmupWindow after the first hello), so
+	// polls can't crowd data and verification out of the path windows. See
+	// fillLocked. (1.0.5-beta12: the old "any path unverified" rule never ended
+	// when dead resolvers never verified.)
 	warmupPollCap = 4
 	warmupWindow  = 3 * time.Second
 )
@@ -1509,20 +1511,25 @@ func (c *Client) fillLocked(now time.Time) {
 	cs.dataSinceFill = 0
 	// 1.0.5-beta8: the bucket decays with no data answers, once per pass.
 	cs.decayPollCredit(now)
-	// 1.0.44 warm-up priority: while any path is unverified, or the session is still
-	// in its first seconds, polls must not crowd data and verification out of the
-	// path windows. Hellos already go first (sendHellosLocked above, before the
-	// session exists) and verification probes go next (the loop below); the poll
-	// cap in the main loop is the remaining piece — data queries are unaffected.
-	warmup := false
-	for _, p := range c.paths {
-		if !p.verified {
-			warmup = true
-			break
+	// 1.0.5-beta12 warm-up priority: warm-up lasts only while the session is
+	// actually warming up — no verified path yet, or the first warmupWindow
+	// after the first hello. The old rule ("any path unverified") never ended:
+	// dead resolvers that never verify kept warmup true for the whole session,
+	// capping live polls at warmupPollCap (4) while want was 385 (field-proven
+	// in the beta11 Irancell test: liveQ stuck at 7-13). Dead stragglers still
+	// get their verification probes via the loop below, and the cap still
+	// applies while the session is young or unverified; data queries are
+	// unaffected either way.
+	warmup := !cs.firstHello.IsZero() && now.Sub(cs.firstHello) < warmupWindow
+	if !warmup {
+		verified := false
+		for _, p := range c.paths {
+			if p.verified {
+				verified = true
+				break
+			}
 		}
-	}
-	if !warmup && !cs.firstHello.IsZero() && now.Sub(cs.firstHello) < warmupWindow {
-		warmup = true
+		warmup = !verified
 	}
 	// 1.0.5-beta8: keep the last pass's warm-up flag for the SOAR_DEBUG dump.
 	c.lastWarmup = warmup
