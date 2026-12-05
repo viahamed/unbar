@@ -449,6 +449,7 @@ UnbarTheme(themeMode = themeMode) {
                         onSetShareEnabled = viewModel::setShareEnabled,
                         onSetSharePort = viewModel::setSharePort,
                         onSetShareCredentials = viewModel::setShareCredentials,
+                        onSetShareRequireAuth = viewModel::setShareRequireAuth,
                         onSetDiagnosticLogsEnabled = viewModel::setDiagnosticLogsEnabled,
                         onOpenPerAppRouting = { navController.navigate(Routes.PER_APP) },
                         onOpenNetworkTest = { navController.navigate(Routes.NETWORK_TEST) },

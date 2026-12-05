@@ -899,6 +899,13 @@ fun setShareCredentials(username: String, password: String) {
     viewModelScope.launch { settingsRepo.setShareCredentials(username, password) }
 }
 
+// (1.0.5-beta9) Whether sharing requires the username and password.
+// Off means no password on hotspot and Wi-Fi alike; the Settings
+// screen warns while it is off.
+fun setShareRequireAuth(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setShareRequireAuth(enabled) }
+}
+
 fun setAutoFailover(enabled: Boolean) {
     viewModelScope.launch { settingsRepo.setAutoFailover(enabled) }
 }

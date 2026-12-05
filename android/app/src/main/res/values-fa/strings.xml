@@ -379,6 +379,9 @@
     <string name="share_password">رمز</string>
     <string name="share_username_invalid">۱ تا ۶۴ نویسه: حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط.</string>
     <string name="share_password_invalid">دست‌کم %1$d نویسه از حروف انگلیسی، عدد و نماد، بدون فاصله.</string>
+    <string name="share_require_auth">نام کاربری و رمز عبور لازم باشد</string>
+    <string name="share_require_auth_sub">وقتی خاموش باشد، هر دستگاهی روی هات‌اسپات یا Wi‑Fi بدون رمز از اتصال شما استفاده می‌کند.</string>
+    <string name="share_no_auth_warning">بدون رمز: هر دستگاهی روی هات‌اسپات یا Wi‑Fi شما می‌تواند بدون رمز از اتصال شما استفاده کند. فقط در شبکه‌ای که به آن اعتماد دارید خاموش کنید.</string>
     <string name="share_show_qr">کد QR</string>
     <string name="share_qr_title">وصل کردن دستگاه</string>
     <string name="share_qr_telegram">تلگرام</string>
@@ -386,7 +389,7 @@
     <string name="share_qr_manual">دستی</string>
     <string name="share_manual_type">نوع پروکسی</string>
     <string name="share_manual_server">سرور</string>
-    <string name="share_manual_note">همین مقادیر را در مرورگر یا یک اپ پروکسی وارد کنید. تنظیمات پروکسی Wi‑Fi خود اندروید جای رمز ندارد، پس آن‌جا از یک اپ پروکسی استفاده کنید.</string>
+    <string name="share_manual_note">همین مقادیر را در مرورگر یا یک اپ پروکسی وارد کنید. اگر رمز خاموش باشد، تنظیمات پروکسی Wi‑Fi خود اندروید هم مستقیم کار می‌کند؛ اگر رمز روشن باشد، تنظیمات Wi‑Fi اندروید جای رمز ندارد، پس آن‌جا از یک اپ پروکسی استفاده کنید.</string>
     <string name="share_kind_hotspot">هات‌اسپات</string>
     <string name="share_kind_wifi">Wi‑Fi</string>
     <string name="share_kind_usb">USB</string>
@@ -394,7 +397,7 @@
     <string name="share_kind_ethernet">اترنت</string>
     <string name="share_kind_other">شبکه</string>
     <string name="tutorial_settings_share_title">اشتراک اتصال</string>
-    <string name="tutorial_settings_share_body">به لپ‌تاپ، تلویزیون یا گوشی دیگری روی هات‌اسپات یا Wi‑Fi شما اجازه می‌دهد بدون روت از آنبار استفاده کند. یک پورت (پیش‌فرض 8090) هم SOCKS5 و هم HTTP را سرویس می‌دهد. روشنش کنید و آنبار را وصل کنید. بعد «کد QR» را بزنید و روی دستگاه دیگر، زبانهٔ «تلگرام» را در تلگرام یا زبانهٔ «SOCKS5» را در اپ‌هایی مثل v2rayNG اسکن کنید، یا از زبانهٔ «دستی» استفاده کنید: سرور، پورت، نام کاربری و رمزی را که این‌جا نشان داده می‌شود (می‌توانید خودتان هم بنویسید؛ خودکار ذخیره می‌شوند) به‌عنوان پروکسی SOCKS5 یا HTTP وارد کنید. فقط دستگاه‌های روی هات‌اسپات یا Wi‑Fi شما به آن دسترسی دارند، نه سمت اینترنت همراه یا VPN، و رمز همیشه لازم است. اشتراک با قطع آنبار متوقف می‌شود و بعد از اتصال دوباره خودش دوباره شروع می‌شود.</string>
+    <string name="tutorial_settings_share_body">به لپ‌تاپ، تلویزیون یا گوشی دیگری روی هات‌اسپات یا Wi‑Fi شما اجازه می‌دهد بدون روت از آنبار استفاده کند. یک پورت (پیش‌فرض 8090) هم SOCKS5 و هم HTTP را سرویس می‌دهد. روشنش کنید و آنبار را وصل کنید. بعد «کد QR» را بزنید و روی دستگاه دیگر، زبانهٔ «تلگرام» را در تلگرام یا زبانهٔ «SOCKS5» را در اپ‌هایی مثل v2rayNG اسکن کنید، یا از زبانهٔ «دستی» استفاده کنید: سرور، پورت، نام کاربری و رمزی را که این‌جا نشان داده می‌شود (می‌توانید خودتان هم بنویسید؛ خودکار ذخیره می‌شوند) به‌عنوان پروکسی SOCKS5 یا HTTP وارد کنید. فقط دستگاه‌های روی هات‌اسپات یا Wi‑Fi شما به آن دسترسی دارند، نه سمت اینترنت همراه یا VPN، و رمز لازم است مگر آن‌که در همین بخش خاموشش کنید؛ بدون رمز، هر دستگاهی روی هات‌اسپات یا Wi‑Fi شما می‌تواند از اتصال شما استفاده کند. اشتراک با قطع آنبار متوقف می‌شود و بعد از اتصال دوباره خودش دوباره شروع می‌شود.</string>
     <string name="auto_select_short">انتخاب سریع‌ترین</string>
     <string name="auto_failover_short">تعویض خودکار</string>
     <!-- (1.0.5) Protection: Always-on VPN + Kill switch -->

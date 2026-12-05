@@ -101,6 +101,7 @@ class SettingsRepository(
         val KILL_SWITCH = booleanPreferencesKey("kill_switch")
         val SHARE_ENABLED = booleanPreferencesKey("share_enabled")
         val SHARE_PORT = intPreferencesKey("share_port")
+        val SHARE_REQUIRE_AUTH = booleanPreferencesKey("share_require_auth")
         val SHARE_PASSWORD = stringPreferencesKey("share_password")
         val SHARE_USERNAME = stringPreferencesKey("share_username")
         val DIAGNOSTIC_LOGS_ENABLED = booleanPreferencesKey("diagnostic_logs_enabled")
@@ -163,6 +164,7 @@ class SettingsRepository(
             killSwitch = prefs[Keys.KILL_SWITCH] ?: true,
             shareEnabled = prefs[Keys.SHARE_ENABLED] ?: false,
             sharePort = (prefs[Keys.SHARE_PORT] ?: 8090).coerceIn(1024, 65535),
+            shareRequireAuth = prefs[Keys.SHARE_REQUIRE_AUTH] ?: true,
             shareUsername = prefs[Keys.SHARE_USERNAME]?.takeIf { ShareCredentials.validUsername(it) }
                 ?: ShareCredentials.DEFAULT_USERNAME,
             sharePassword = prefs[Keys.SHARE_PASSWORD].orEmpty(),
@@ -248,6 +250,15 @@ class SettingsRepository(
 
     suspend fun setSharePort(port: Int) {
         context.unbarDataStore.edit { it[Keys.SHARE_PORT] = port.coerceIn(1024, 65535) }
+    }
+
+    // (1.0.5-beta9) Whether sharing requires the username and password.
+    // Default true (the 1.0.5 behaviour). When false, sharing runs with
+    // no password at all — for a hotspot or Wi-Fi the user trusts — and
+    // the Settings screen warns while it is off. The stored credentials
+    // stay saved, so turning it back on needs no retyping.
+    suspend fun setShareRequireAuth(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.SHARE_REQUIRE_AUTH] = enabled }
     }
 
     /**

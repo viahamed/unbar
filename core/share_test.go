@@ -283,8 +283,10 @@ func TestShareStartChecks(t *testing.T) {
 	if err := tun.StartShare(8090, "u", "p", "192.168.43.1"); err == nil {
 		t.Fatal("started without a tunnel")
 	}
-	if err := tun.StartShare(8090, "", "", ""); err == nil {
-		t.Fatal("share without credentials accepted")
+	// (1.0.5-beta9) No password is allowed now, so empty credentials
+	// pass validation and fail here only for the missing tunnel.
+	if err := tun.StartShare(8090, "", "", ""); err == nil || !strings.Contains(err.Error(), "tunnel not started") {
+		t.Fatalf("empty credentials: %v", err)
 	}
 	if err := tun.StartShare(8090, "u", "", ""); err == nil {
 		t.Fatal("username without password accepted")
@@ -294,6 +296,62 @@ func TestShareStartChecks(t *testing.T) {
 	}
 	if n := tun.ShareClients(); n != -1 {
 		t.Fatalf("ShareClients with sharing off = %d", n)
+	}
+}
+
+// (1.0.5-beta9) No password: HTTP forwards with no Proxy-Authorization
+// header, and SOCKS5 accepts the no-auth method and connects.
+func TestShareNoAuth(t *testing.T) {
+	origin := originServer(t)
+	s := startShareTest(t, "", "", allowAll)
+	proxy := s.ln.Addr().String()
+
+	c, _ := net.Dial("tcp", proxy)
+	fmt.Fprintf(c, "GET http://%s/x HTTP/1.1\r\nHost: %s\r\n\r\n", origin, origin)
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("http without auth: %v %v", resp, err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "hello GET /x" {
+		t.Fatalf("http without auth body %q", body)
+	}
+	c.Close()
+
+	c, err = net.Dial("tcp", proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if _, err := c.Write([]byte{5, 1, 0}); err != nil { // SOCKS5, no-auth only
+		t.Fatal(err)
+	}
+	r := make([]byte, 2)
+	if _, err := io.ReadFull(c, r); err != nil || r[0] != 5 || r[1] != 0 {
+		t.Fatalf("socks no-auth method: %v %v", r, err)
+	}
+	host, portS, _ := net.SplitHostPort(origin)
+	var port int
+	fmt.Sscan(portS, &port)
+	req := []byte{5, 1, 0, 1}
+	req = append(req, net.ParseIP(host).To4()...)
+	req = binary.BigEndian.AppendUint16(req, uint16(port))
+	if _, err := c.Write(req); err != nil {
+		t.Fatal(err)
+	}
+	rep := make([]byte, 10)
+	if _, err := io.ReadFull(c, rep); err != nil || rep[1] != 0 {
+		t.Fatalf("socks no-auth connect rep=%v %v", rep, err)
+	}
+	fmt.Fprintf(c, "GET /y HTTP/1.1\r\nHost: %s\r\n\r\n", origin)
+	br := bufio.NewReader(c)
+	resp, err = http.ReadResponse(br, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	if string(body) != "hello GET /y" {
+		t.Fatalf("socks no-auth body %q", body)
 	}
 }
 

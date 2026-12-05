@@ -1087,6 +1087,10 @@ class UnbarVpnService : VpnService() {
                     // lists every path — the 1.0.44 field tests were blind
                     // because per-path lines only print for unhealthy paths
                     // and the healthy sessions showed no counters at all.
+                    // (1.0.5-beta9) The summary also carries the session-wide
+                    // poll telemetry (liveQ/wantQ/backlog/maxQ): live == want
+                    // == max means the download is pinned at MaxInflight;
+                    // live < want means the network isn't answering.
                     // The detailed per-path lines below still print only for
                     // UNHEALTHY paths (suspended, loss > 0.5, window <= 1.0,
                     // or not verified). Missing or empty pathStats
@@ -1106,7 +1110,7 @@ class UnbarVpnService : VpnService() {
                             val first = paths.first()
                             container.logStore.info(
                                 "SoarPath",
-                                "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes}"
+                                "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight}"
                             )
                             // (1.0.48) name_len rides on the compact line for EVERY
                             // path, not just the unhealthy ones below: the field

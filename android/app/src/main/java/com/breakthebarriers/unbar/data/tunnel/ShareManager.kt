@@ -54,8 +54,12 @@ class ShareManager(
         val port: Int = 8090,
         val username: String = USERNAME,
         val password: String = "",
-        // Always true (1.0.5): sharing never runs without a password,
-        // because it is reachable from anyone on the same Wi-Fi.
+        // (1.0.5-beta9) A real setting, default true: the password may be
+        // turned off, for a hotspot or Wi-Fi the user trusts — Android's
+        // and iOS's own Wi-Fi proxy settings have no password field, so
+        // a protected share can never work through the system proxy.
+        // The Settings screen warns while it is off, on hotspot and
+        // Wi-Fi alike.
         val requireAuth: Boolean = true,
         val addresses: List<Address> = emptyList(),
         val clients: Int = 0,
@@ -64,7 +68,7 @@ class ShareManager(
 
     private data class Config(
         val enabled: Boolean, val port: Int,
-        val username: String, val password: String
+        val username: String, val password: String, val requireAuth: Boolean
     )
 
     private val _state = MutableStateFlow(State())
@@ -79,11 +83,12 @@ class ShareManager(
             runCatching { settingsRepo.ensureSharePassword() }
             val connected = tunnelManager.snapshot.map { it.status == TunnelStatus.CONNECTED }.distinctUntilChanged()
             val config = settingsRepo.settingsFlow
-                .map { Config(it.shareEnabled, it.sharePort, it.shareUsername, it.sharePassword) }
+                .map { Config(it.shareEnabled, it.sharePort, it.shareUsername, it.sharePassword, it.shareRequireAuth) }
                 .distinctUntilChanged()
             combine(connected, config) { up, cfg -> up to cfg }.collectLatest { (up, cfg) ->
                 _state.value = State(
                     enabled = cfg.enabled, port = cfg.port, username = cfg.username, password = cfg.password,
+                    requireAuth = cfg.requireAuth,
                     addresses = lanAddresses()
                 )
                 if (!up || !cfg.enabled) {
@@ -97,10 +102,15 @@ class ShareManager(
 
     // Runs until the tunnel or the setting changes (collectLatest cancels it).
     private suspend fun runSharing(cfg: Config) {
-        val user = cfg.username
-        val pass = cfg.password
-        if (user.isEmpty() || pass.isEmpty()) {
-            // The install's password is made on first start; never share without one.
+        // (1.0.5-beta9) No password: empty credentials together. The core
+        // accepts that (StartShare) and serves SOCKS5 and HTTP with no
+        // auth; the stored username/password stay saved for when the
+        // user turns the password back on.
+        val user = if (cfg.requireAuth) cfg.username else ""
+        val pass = if (cfg.requireAuth) cfg.password else ""
+        if (cfg.requireAuth && (user.isEmpty() || pass.isEmpty())) {
+            // The install's password is made on first start; never share with
+            // a half-set pair when the password is required.
             _state.value = _state.value.copy(running = false, error = null)
             return
         }

@@ -257,11 +257,16 @@ data class AppSettings(
     // killed or the phone restarting.
     val killSwitch: Boolean = true,
     // (1.0.5) Connection sharing over a hotspot / Wi-Fi (ShareManager).
-    // Off by default; a password is always required. The password is a plain
+    // Off by default; a password is required by default. The password is a plain
     // per-install value shown in the app and its QR code (it guards a
     // LAN-only port, and app data is excluded from every backup).
+    // (1.0.5-beta9) The user may turn the password off, for a hotspot or
+    // Wi-Fi they trust: Android's and iOS's own Wi-Fi proxy settings
+    // have no password field, so a protected share can never work
+    // through the system proxy. The Settings screen warns while it is off.
     val shareEnabled: Boolean = false,
     val sharePort: Int = 8090,
+    val shareRequireAuth: Boolean = true,
     // The user may set their own username and password (autosaved like
     // every other field); the defaults are "unbar" and a generated one.
     val shareUsername: String = "unbar",

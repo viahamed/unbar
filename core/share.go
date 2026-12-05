@@ -25,9 +25,16 @@ package core
 //   - Exposure: the wildcard bind is safe because every connection is
 //     checked before a single byte is read: it must arrive on one of the
 //     LAN addresses the app allowed (never the mobile-data or VPN side)
-//     and come from a private address. A password is always required
-//     (1.0.5), and concurrent sessions are capped so shared devices can't
-//     starve the phone's own traffic of tunnel streams.
+//     and come from a private address. A password is required by default
+//     (1.0.5); since 1.0.5-beta9 the user may turn it off, for a hotspot
+//     or Wi-Fi they trust — Android's and iOS's own Wi-Fi proxy settings
+//     have no username/password field, so a password-protected share can
+//     never work through the system proxy, only through apps with their
+//     own proxy settings (Telegram, v2rayNG). With the password off, any
+//     device on that hotspot or Wi-Fi can use the connection, and the
+//     app warns about it wherever the switch lives. Concurrent sessions
+//     are capped so shared devices can't starve the phone's own traffic
+//     of tunnel streams.
 
 import (
 	"bufio"
@@ -106,12 +113,19 @@ func (a *shareAllowList) allows(local, remote net.Addr) bool {
 // StartShare starts the shared proxy on all interfaces at port.
 // allowedLocalCSV lists the phone's own LAN addresses (hotspot, Wi-Fi)
 // that may be used to reach it; the app refreshes it with
-// SetShareAllowedLocal. The proxy always requires the username and
-// password (SOCKS5 RFC 1929, HTTP Basic): it is reachable from anyone on
-// the same hotspot or Wi-Fi, including public Wi-Fi, so it never runs open.
+// SetShareAllowedLocal. The proxy requires the username and password by
+// default (SOCKS5 RFC 1929, HTTP Basic); an empty pair means no password
+// at all — only for a hotspot or Wi-Fi the user trusts, because then any
+// device on it can use the connection. A password without a username (or
+// the reverse) is refused: the proxy would look protected while accepting
+// everyone, the same trap newSocksServer guards against (1.0.4, M1).
 func (t *Tunnel) StartShare(port int, username, password, allowedLocalCSV string) error {
-	if username == "" || password == "" {
-		return errors.New("share needs a username and password")
+	// (1.0.5-beta9) No password: both empty together. One without the
+	// other is refused — with no username the handshake offers no-auth
+	// (socks.go) and HTTP Basic accepts anything (checkBasic), so the
+	// proxy would be open while looking protected.
+	if (username == "") != (password == "") {
+		return errors.New("share needs both a username and a password, or neither")
 	}
 	if port <= 0 || port > 65535 {
 		return errors.New("bad share port")

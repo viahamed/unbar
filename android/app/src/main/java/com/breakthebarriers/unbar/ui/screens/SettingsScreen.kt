@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
@@ -166,6 +167,7 @@ fun SettingsScreen(
     onSetShareEnabled: (Boolean) -> Unit,
     onSetSharePort: (Int) -> Unit,
     onSetShareCredentials: (String, String) -> Unit,
+    onSetShareRequireAuth: (Boolean) -> Unit,
     onSetDiagnosticLogsEnabled: (Boolean) -> Unit,
     onOpenPerAppRouting: () -> Unit,
     // (1.0.5) Network test screen.
@@ -317,7 +319,8 @@ fun SettingsScreen(
                 stateFlow = shareStateFlow,
                 onSetEnabled = onSetShareEnabled,
                 onSetPort = onSetSharePort,
-                onSetCredentials = onSetShareCredentials
+                onSetCredentials = onSetShareCredentials,
+                onSetRequireAuth = onSetShareRequireAuth
             )
         }
 
@@ -2200,7 +2203,8 @@ private fun ShareSection(
     stateFlow: StateFlow<ShareManager.State>,
     onSetEnabled: (Boolean) -> Unit,
     onSetPort: (Int) -> Unit,
-    onSetCredentials: (String, String) -> Unit
+    onSetCredentials: (String, String) -> Unit,
+    onSetRequireAuth: (Boolean) -> Unit
 ) {
     val state by stateFlow.collectAsStateWithLifecycle()
     // Username and password: typed by the user, autosaved 5 s after
@@ -2276,6 +2280,46 @@ private fun ShareSection(
                         OutlinedButton(onClick = { qrFor = a }) {
                             Text(stringResource(R.string.share_show_qr))
                         }
+                    }
+                }
+            }
+            // (1.0.5-beta9) The password may be turned off, for a hotspot
+            // or Wi-Fi the user trusts: Android's and iOS's own Wi-Fi
+            // proxy settings have no password field, so a protected share
+            // can never work through the system proxy. The warning below
+            // shows whenever it is off, on hotspot and Wi-Fi alike.
+            SwitchRow(
+                label = stringResource(R.string.share_require_auth),
+                subtitle = stringResource(R.string.share_require_auth_sub),
+                checked = state.requireAuth,
+                onCheckedChange = onSetRequireAuth
+            )
+            if (!state.requireAuth) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(InnerPanelRadius),
+                    colors = CardDefaults.cardColors(
+                        containerColor = UnbarOrange.copy(alpha = 0.12f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = UnbarOrange,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.share_no_auth_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             }

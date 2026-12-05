@@ -31,6 +31,13 @@ type PathStat struct {
 	EmptyAns    int           `json:"emptyAns"`   // empty (poll) answers, session-wide (same on every path)
 	DownBytes   uint64        `json:"downBytes"`  // payload bytes of data-carrying answers, session-wide
 	UpBytes     uint64        `json:"upBytes"`    // payload bytes the server acknowledged, session-wide (1.0.51)
+	// (1.0.5-beta9) Session-wide poll telemetry, same on every path:
+	// whether the download is pinned at the cap (live == want == max)
+	// or starved for answers (live < want, the network isn't answering).
+	LiveQueries int `json:"liveQueries"` // DNS queries outstanding now (non-expired)
+	WantQueries int `json:"wantQueries"` // polls fillLocked wants outstanding (beta7 floor + credit + backlog)
+	Backlog     int `json:"backlog"`     // data the server has queued for this session
+	MaxInflight int `json:"maxInflight"` // Config.MaxInflight cap the want is bounded by
 }
 
 // PathStats returns a snapshot of every path, in the order paths were added: configured
@@ -39,6 +46,15 @@ type PathStat struct {
 func (c *Client) PathStats() []PathStat {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// (1.0.5-beta9) Session-wide poll telemetry, computed once: the
+	// same lock order as run() — c.mu, then the session's mu.
+	live := c.liveQueriesLocked()
+	want, backlog := 0, 0
+	if cs := c.sess; cs != nil && cs.session != nil {
+		cs.mu.Lock()
+		want, backlog = cs.wantQueries(), cs.backlog
+		cs.mu.Unlock()
+	}
 	now := time.Now()
 	out := make([]PathStat, 0, len(c.paths))
 	for _, p := range c.paths {
@@ -70,6 +86,10 @@ func (c *Client) PathStats() []PathStat {
 			EmptyAns:    c.ansEmpty,
 			DownBytes:   c.downBytes,
 			UpBytes:     c.upBytes.Load(),
+			LiveQueries: live,
+			WantQueries: want,
+			Backlog:     backlog,
+			MaxInflight: c.cfg.MaxInflight,
 		}
 		if p.tcp != nil {
 			s.Transport = "tcp"

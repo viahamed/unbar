@@ -381,6 +381,9 @@
     <string name="share_password">Password</string>
     <string name="share_username_invalid">1 to 64 characters: English letters, digits, dot, dash or underscore.</string>
     <string name="share_password_invalid">At least %1$d characters, English letters, digits and symbols, no spaces.</string>
+    <string name="share_require_auth">Require username &amp; password</string>
+    <string name="share_require_auth_sub">When off, any device on your hotspot or Wi‑Fi can use your connection without a password.</string>
+    <string name="share_no_auth_warning">No password: anyone on your hotspot or Wi‑Fi can use your connection. Only turn this off on a network you trust.</string>
     <string name="share_show_qr">QR code</string>
     <string name="share_qr_title">Connect a device</string>
     <string name="share_qr_telegram">Telegram</string>
@@ -388,7 +391,7 @@
     <string name="share_qr_manual">Manual</string>
     <string name="share_manual_type">Proxy type</string>
     <string name="share_manual_server">Server</string>
-    <string name="share_manual_note">Use the same values in a browser or a proxy app. Android\'s own Wi‑Fi proxy setting has no password field, so use a proxy app there.</string>
+    <string name="share_manual_note">Use the same values in a browser or a proxy app. With the password off, Android\'s own Wi‑Fi proxy setting works directly; with it on, Android\'s Wi‑Fi proxy setting has no password field, so use a proxy app there.</string>
     <string name="share_kind_hotspot">Hotspot</string>
     <string name="share_kind_wifi">Wi‑Fi</string>
     <string name="share_kind_usb">USB</string>
@@ -396,7 +399,7 @@
     <string name="share_kind_ethernet">Ethernet</string>
     <string name="share_kind_other">Network</string>
     <string name="tutorial_settings_share_title">Share connection</string>
-    <string name="tutorial_settings_share_body">Lets a laptop, TV or another phone on your hotspot or Wi‑Fi use Unbar, without root. One port (default 8090) serves both SOCKS5 and HTTP. Turn it on and connect Unbar. Then tap QR code and, on the other device, scan the Telegram tab in Telegram or the SOCKS5 tab in apps like v2rayNG, or use the Manual tab: enter the server, port, username and password shown here (you can type your own; they save by themselves) as a SOCKS5 or HTTP proxy. Only devices on your hotspot or Wi‑Fi can reach it, never the mobile data or VPN side, and a password is always required. Sharing stops when Unbar disconnects and restarts by itself after a reconnect.</string>
+    <string name="tutorial_settings_share_body">Lets a laptop, TV or another phone on your hotspot or Wi‑Fi use Unbar, without root. One port (default 8090) serves both SOCKS5 and HTTP. Turn it on and connect Unbar. Then tap QR code and, on the other device, scan the Telegram tab in Telegram or the SOCKS5 tab in apps like v2rayNG, or use the Manual tab: enter the server, port, username and password shown here (you can type your own; they save by themselves) as a SOCKS5 or HTTP proxy. Only devices on your hotspot or Wi‑Fi can reach it, never the mobile data or VPN side, and a password is required unless you turn it off in the same section; without a password, anyone on your hotspot or Wi‑Fi can use your connection. Sharing stops when Unbar disconnects and restarts by itself after a reconnect.</string>
     <string name="auto_select_short">Fastest</string>
     <string name="auto_failover_short">Auto switch</string>
     <!-- (1.0.5) Protection: Always-on VPN + Kill switch -->

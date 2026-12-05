@@ -314,7 +314,16 @@ class CoreTunnelBridge {
         val downBytes: Long = 0,
         // (1.0.51) Upstream payload bytes the server acknowledged,
         // session-wide (same on every path).
-        val upBytes: Long = 0
+        val upBytes: Long = 0,
+        // (1.0.5-beta9) Session-wide poll telemetry from the Go core's
+        // PathStat (liveQueries/wantQueries/backlog/maxInflight): whether
+        // the download is pinned at MaxInflight (live == want == max) or
+        // starved for answers (live < want). Same on every path; missing
+        // on an older core defaults to 0.
+        val liveQueries: Int = 0,
+        val wantQueries: Int = 0,
+        val backlog: Int = 0,
+        val maxInflight: Int = 0
     )
 
     // DIAGNOSTIC (1.0.14, D1): parse the "pathStats" array out of
@@ -373,7 +382,14 @@ class CoreTunnelBridge {
                         dataAns = int("dataAns"),
                         emptyAns = int("emptyAns"),
                         downBytes = long("downBytes"),
-                        upBytes = long("upBytes")
+                        upBytes = long("upBytes"),
+                        // (1.0.5-beta9) Poll telemetry — keys match the
+                        // Go PathStat json tags exactly; missing on an
+                        // older core defaults to 0.
+                        liveQueries = int("liveQueries"),
+                        wantQueries = int("wantQueries"),
+                        backlog = int("backlog"),
+                        maxInflight = int("maxInflight")
                     )
                 }.getOrNull()
             }
