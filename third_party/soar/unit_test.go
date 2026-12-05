@@ -570,7 +570,10 @@ func TestAnswerSizeTrialThenDemotionWhenPolicingStarts(t *testing.T) {
 	}
 	// Policing starts: large answers vanish, 512-byte canaries still arrive.
 	drive(p, 200, now, func(c, _ int) bool { return c > 0 })
-	if p.sizeOK != 0 || p.sizeCeil != limitClasses-1 || !p.sizeBlocked.After(now) {
+	// (1.0.5-beta5, claim 23): a failed guard steps down ONE class,
+	// not to 512 — 200 policing sends step the path down from
+	// class 15 to class 6, with the last failed class as ceiling.
+	if p.sizeOK != 6 || p.sizeCeil != 7 || !p.sizeBlocked.After(now) {
 		t.Fatalf("not demoted: sizeOK=%d ceil=%d", p.sizeOK, p.sizeCeil)
 	}
 }

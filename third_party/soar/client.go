@@ -1273,6 +1273,9 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 // far less than they did at 101. The floor is 16: the midpoint between
 // the working 8 and the crowding 32. If the field test shows the upload
 // regressing, the floor goes back to 8.
+// 1.0.5-beta7: floor raised to 32 for the field test, to lift the
+// poll-rate limit on downloads on lossy networks. If the upload
+// regresses, the floor goes back to 16.
 func (cs *clientSession) wantQueries(dataAnswers int) int {
 	if len(cs.streams) == 0 {
 		if len(cs.toAck) > 0 || cs.dataInFlight() {
@@ -1280,7 +1283,7 @@ func (cs *clientSession) wantQueries(dataAnswers int) int {
 		}
 		return 0
 	}
-	return max(16, 2+cs.backlog, dataAnswers)
+	return max(32, 2+cs.backlog, dataAnswers)
 }
 
 func (c *Client) fillLocked(now time.Time) {
@@ -1422,7 +1425,10 @@ func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
 		// new outcomes and its lossRate stays frozen while traffic piles
 		// onto the few lowest-loss paths. A 2x cap still prefers good paths
 		// but keeps the whole healthy set in play.
-		score := float64(rtt) * (1 + float64(p.inflight)/p.cwnd) / (1 - min(p.lossRate(), 0.5))
+		// 1.0.5-beta7: cap raised to 0.8 (max 5x) for the field test, to
+		// concentrate polls on low-loss paths on lossy networks. Revert to
+		// 0.5 if resolver rate-limiting / mass consecutive losses appear.
+		score := float64(rtt) * (1 + float64(p.inflight)/p.cwnd) / (1 - min(p.lossRate(), 0.8))
 		if best == nil || score < bestScore {
 			best, bestScore = p, score
 		}

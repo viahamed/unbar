@@ -25,6 +25,25 @@ on:
   workflow_dispatch:
 
 jobs:
+  go-tests:
+    name: Go tests (core + vendored Soar)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: core/go.sum
+
+      - name: Test the shared core
+        run: cd core && go test ./... -count=1
+
+      - name: Test the vendored Soar client
+        run: cd core && go test github.com/getlantern/soar -count=1
+
   android:
     name: Android (debug APK)
     # Tag pushes run only the release job below.
