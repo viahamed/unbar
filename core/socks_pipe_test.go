@@ -331,20 +331,16 @@ func TestPipeRateReaperKeepsUploadingPipe(t *testing.T) {
 		close(done)
 	}()
 	time.Sleep(10 * time.Millisecond)
-	// Drain both sides so neither direction blocks on a full buffer:
-	// downstream trickle into a2, upstream flood out of b2.
+	// Drain the local side so the downstream trickle never blocks on a
+	// full buffer. The remote side (b2) is drained only AFTER the
+	// handshake below: a b2 drain running concurrently with the
+	// ReadFull would race it for the 2 handshake bytes, and when the
+	// drain wins the ReadFull blocks, the flood never starts, and the
+	// reaper fires on a 0-byte window (flaky EOF at line 357).
 	go func() {
 		buf := make([]byte, 4096)
 		for {
 			if _, err := a2.Read(buf); err != nil {
-				return
-			}
-		}
-	}()
-	go func() {
-		buf := make([]byte, 8192)
-		for {
-			if _, err := b2.Read(buf); err != nil {
 				return
 			}
 		}
@@ -356,6 +352,16 @@ func TestPipeRateReaperKeepsUploadingPipe(t *testing.T) {
 	if _, err := io.ReadFull(b2, buf); err != nil {
 		t.Fatalf("reading up bytes: %v", err)
 	}
+	// Drain the remote side so the upstream flood never blocks on a
+	// full buffer (started only now that the handshake is done).
+	go func() {
+		buf := make([]byte, 8192)
+		for {
+			if _, err := b2.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
 	stop := make(chan struct{})
 	defer close(stop)
 	// Upstream flood: 5 KB every 200 ms (~25 KB/s, ~50 KB per window,

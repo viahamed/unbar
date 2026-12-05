@@ -147,6 +147,16 @@ const (
 	// be live before the cap may rise: live >= 90% of the cap means the
 	// download is actually pinned at it, not merely busy. (1.0.5-beta10)
 	adaptRiseFrac = 0.9
+	// wantBonusMax is the bonus added to the backlog term in wantQueries
+	// when the server queue is saturated (backlog == saturatedBacklog):
+	// 2+255+128 = 385, still below the 512 effective MaxInflight cap.
+	// The bonus is loss-gated by updateWantBonusLocked, with the same
+	// thresholds as the adaptive MaxInflight cap. (1.0.5-beta11)
+	wantBonusMax = 128
+	// saturatedBacklog is the backlog value that means the server queue is
+	// saturated: the server reports queued packets in one byte, capped at
+	// 255, so 255 means "at least 255 packets queued". (1.0.5-beta11)
+	saturatedBacklog = 255
 	// maxPending is a hard ceiling on pending queries (live and expired), so a free DNS ID
 	// always exists and newTxnLocked's random pick always terminates.
 	maxPending = 60000
@@ -170,11 +180,12 @@ const (
 	// keep their loss rates fresh, few enough that traffic still concentrates
 	// on the best path. See pickPathLocked. (1.0.5-beta8)
 	probeBudget = 2
-	// pollCreditMax caps the poll credit bucket: wantQueries counts at most 32 of
+	// pollCreditMax caps the poll credit bucket: wantQueries counts at most 128 of
 	// it, so the bucket can ride out a burst of data answers without growing
 	// without bound. pollCreditDecay is how fast the bucket halves with no data
-	// answers. (1.0.5-beta8)
-	pollCreditMax   = 64
+	// answers. (1.0.5-beta8; beta11 raised the counted share 32 -> 128, so the
+	// credit term reaches 32+128 = 160.)
+	pollCreditMax   = 128
 	pollCreditDecay = 5 * time.Second
 	lateGrace       = 3 * time.Second
 	helloRetry      = time.Second
@@ -425,11 +436,16 @@ type clientSession struct {
 	// 1.0.5-beta8 poll credit bucket, guarded by Client.mu (see wantQueries):
 	// each data-carrying answer earns 1/(1-lossBest) credit (capped at 5 per
 	// answer, bucket capped at pollCreditMax), each poll sent spends 1. The
-	// bucket lets a busy session poll above the 32 floor, up to 64, while it
+	// bucket lets a busy session poll above the 32 floor, up to 160, while it
 	// is earning data answers; it decays (halved per pollCreditDecay with no
 	// data answers) and resets to 0 when the session retires idle.
 	pollCredit float64
 	lastDataAt time.Time // when the last data-carrying answer arrived; zero if none yet
+	// 1.0.5-beta11 saturated-backlog want bonus, guarded by Client.mu (see
+	// updateWantBonusLocked): 0 or wantBonusMax (128). wantQueries adds it
+	// to the backlog term only while the server queue is saturated
+	// (backlog == saturatedBacklog); with no streams it never applies.
+	wantBonus int
 }
 
 // errSessionIdle ends a session retired for idling; see Config.SessionIdle.
@@ -1398,11 +1414,17 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 // 1.0.5-beta8: the floor is a credit bucket, not a fixed count. Each
 // data-carrying answer earns 1/(1-lossBest) credit (see earnPollCreditLocked),
 // each poll sent spends 1, so a session earning data answers may poll up to
-// 32 above the floor — 64 in all — while a session earning nothing stays at
-// the beta7 floor of 32. Only the bucket's contribution is clamped to 32:
-// the backlog term (2+backlog) can exceed 64 when the server has data queued
+// 128 above the floor — 160 in all — while a session earning nothing stays at
+// the beta7 floor of 32. Only the bucket's contribution is clamped to 128:
+// the backlog term (2+backlog) can exceed 160 when the server has data queued
 // and must stay as-is, still bounded by MaxInflight. With no streams the want
 // stays 0-1 exactly as before: an idle session never earns credit.
+// 1.0.5-beta11: (A) when the server queue is saturated (backlog == 255, the
+// one-byte cap) the backlog term gains the loss-gated wantBonus (0 or 128),
+// so want reaches 2+255+128 = 385 — still below the 512 effective
+// MaxInflight cap. The bonus is computed once per fill pass by
+// updateWantBonusLocked and only takes effect while saturated. (B) The
+// credit term counts up to 128 of the bucket instead of 32.
 func (cs *clientSession) wantQueries() int {
 	if len(cs.streams) == 0 {
 		if len(cs.toAck) > 0 || cs.dataInFlight() {
@@ -1410,7 +1432,11 @@ func (cs *clientSession) wantQueries() int {
 		}
 		return 0
 	}
-	return max(32, 2+cs.backlog, 32+min(int(cs.pollCredit), 32))
+	backlogTerm := 2 + cs.backlog
+	if cs.backlog == saturatedBacklog {
+		backlogTerm += cs.wantBonus
+	}
+	return max(32, backlogTerm, 32+min(int(cs.pollCredit), 128))
 }
 
 // decayPollCredit halves the poll bucket per pollCreditDecay with no data answers.
@@ -1426,10 +1452,42 @@ func (cs *clientSession) decayPollCredit(now time.Time) {
 	}
 }
 
+// updateWantBonusLocked moves the saturated-backlog want bonus once per fill
+// pass (called from fillLocked, under Client.mu), with the same loss gating
+// as the adaptive MaxInflight cap (same thresholds, same hysteresis):
+//   - Rise: median loss over at least 3 verified paths below 0.15 raises
+//     the bonus to wantBonusMax (128). The bonus only takes effect in
+//     wantQueries while the server queue is saturated (backlog == 255),
+//     so a clean network arms it and the download uses it as soon as the
+//     server has data queued.
+//   - Fall: median loss above 0.30, or fewer than 3 verified paths to
+//     trust, drops the bonus to 0 at once.
+//   - Between 0.15 and 0.30 the bonus stays where it is.
+//
+// The bonus never applies with no streams (wantQueries returns 0/1 there).
+// (1.0.5-beta11)
+func (c *Client) updateWantBonusLocked() {
+	cs := c.sess
+	if cs == nil {
+		return
+	}
+	median, n := c.medianLossRateLocked()
+	if n < 3 || median > adaptFallLoss {
+		cs.wantBonus = 0
+		return
+	}
+	if median < adaptRiseLoss {
+		cs.wantBonus = wantBonusMax
+	}
+}
+
 func (c *Client) fillLocked(now time.Time) {
 	// (1.0.5-beta10) Adapt the MaxInflight cap once per fill pass, before
 	// any send decision reads it below.
 	c.updateAdaptedMaxInflightLocked()
+	// (1.0.5-beta11) Adapt the saturated-backlog want bonus on the same
+	// loss signal, before any send decision reads want below.
+	c.updateWantBonusLocked()
 	cs := c.sess
 	if cs == nil || len(c.pending) >= maxPending {
 		return

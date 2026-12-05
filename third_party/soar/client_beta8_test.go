@@ -176,8 +176,10 @@ func TestLossRateDecaysAfterWindowEmpties(t *testing.T) {
 }
 
 // The poll floor is a credit bucket: a busy session wants 32 with an empty
-// bucket and up to 64 with a full one, the backlog term is never clamped by
+// bucket and up to 160 with a full one, the backlog term is never clamped by
 // the bucket, and an idle session wants 0 whatever the bucket holds.
+// (1.0.5-beta11 raised the counted share 32 -> 128, so the credit term
+// reaches 32+128 = 160.)
 func TestPollCreditBucketWant(t *testing.T) {
 	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
 	c.mu.Lock()
@@ -197,9 +199,14 @@ func TestPollCreditBucketWant(t *testing.T) {
 		t.Fatalf("busy want with empty bucket = %d, want 32", got)
 	}
 	cs.pollCredit = 100
-	if got := cs.wantQueries(); got != 64 {
-		t.Fatalf("busy want with full bucket = %d, want 64", got)
+	if got := cs.wantQueries(); got != 132 {
+		t.Fatalf("busy want with bucket 100 = %d, want 132", got)
 	}
+	cs.pollCredit = 200
+	if got := cs.wantQueries(); got != 160 {
+		t.Fatalf("busy want with full bucket = %d, want 160", got)
+	}
+	cs.pollCredit = 0
 	cs.backlog = 100
 	if got := cs.wantQueries(); got != 102 {
 		t.Fatalf("busy want with backlog 100 = %d, want 102 (backlog term intact)", got)
@@ -212,8 +219,8 @@ func TestPollCreditBucketWant(t *testing.T) {
 }
 
 // Earn/spend/decay of the bucket: a data answer earns 1/(1-lossBest), capped at
-// 5 per answer and 64 in the bucket; one poll out spends 1; the bucket halves
-// per 5 s with no data answers.
+// 5 per answer and 128 in the bucket; one poll out spends 1; the bucket halves
+// per 5 s with no data answers. (1.0.5-beta11 raised the bucket cap 64 -> 128.)
 func TestPollCreditEarnSpendDecay(t *testing.T) {
 	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
 	c.mu.Lock()
@@ -233,10 +240,10 @@ func TestPollCreditEarnSpendDecay(t *testing.T) {
 	if cs.pollCredit != 6 {
 		t.Fatalf("credit after lossy earn = %v, want 6", cs.pollCredit)
 	}
-	cs.pollCredit = 63
+	cs.pollCredit = 123
 	c.earnPollCreditLocked(cs, now)
-	if cs.pollCredit != 64 {
-		t.Fatalf("credit after capped earn = %v, want 64", cs.pollCredit)
+	if cs.pollCredit != 128 {
+		t.Fatalf("credit after capped earn = %v, want 128", cs.pollCredit)
 	}
 	// Spend: one poll out costs 1.
 	p.srtt, p.rttvar, p.hasRTT = 300*time.Millisecond, 25*time.Millisecond, true
