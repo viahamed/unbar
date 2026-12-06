@@ -1015,11 +1015,16 @@ private fun ModeSegment(
         animationSpec = tween(200),
         label = "modeSegmentFill"
     )
+    // (1.0.5-beta18) The segments are small (~100dp wide), so
+    // the standard 0.95 press scale is invisible on a quick tap
+    // (~2px at partial spring travel, masked by the instant mode
+    // flip on release). Small elements use 0.85 — the same reason
+    // chevrons and icon-only buttons use 0.85.
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(fillColor)
-            .scaleOnPress(enabled = !active, onClick = onClick)
+            .scaleOnPress(enabled = !active, pressedScale = 0.85f, onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
