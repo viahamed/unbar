@@ -1,0 +1,100 @@
+package com.breakthebarriers.unbar.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+
+// (1.0.5-beta13) Switch model 2 blue as a custom composable, shared
+// by every switch in the app. The M3 Switch shrinks its thumb when
+// unchecked (16dp vs 24dp checked) — that is Material default
+// behaviour, and it is exactly the "white circle gets small when
+// off" bug Hamed reported. This switch is drawn by hand to match
+// the approved model-2 preview exactly:
+//   - 46x28 track; ON = brand-blue track, OFF = neutral grey track
+//     (#E3E7EA) with a grey border (#C9D2DA), grey by design.
+//   - a FIXED 21dp white thumb in both states, sliding on a spring
+//     (~200ms, like the preview); no size change, ever.
+// The API mirrors M3 Switch (checked / onCheckedChange / enabled /
+// interactionSource) so call sites only swap the component. The
+// interaction source is the caller's when given, so the existing
+// pressScale(0.95) wiring on the call sites keeps working; toggleable
+// (Role.Switch) emits the press to it and gives the switch proper
+// accessibility semantics.
+private val SwitchOffTrack = Color(0xFFE3E7EA)
+private val SwitchOffBorder = Color(0xFFC9D2DA)
+
+@Composable
+fun UnbarSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    interactionSource: MutableInteractionSource? = null
+) {
+    val fallbackSource = remember { MutableInteractionSource() }
+    val source = interactionSource ?: fallbackSource
+    val blue = MaterialTheme.colorScheme.primary
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) blue else SwitchOffTrack,
+        animationSpec = tween(200),
+        label = "switchTrack"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) blue else SwitchOffBorder,
+        animationSpec = tween(200),
+        label = "switchBorder"
+    )
+    // Thumb inset is 2dp on both sides: off at x=2dp, on at
+    // 46-2-21=23dp. Same spring length as the preview (~200ms).
+    val thumbX by animateDpAsState(
+        targetValue = if (checked) 23.dp else 2.dp,
+        animationSpec = spring(
+            stiffness = Spring.StiffnessMedium,
+            dampingRatio = Spring.DampingRatioNoBouncy
+        ),
+        label = "switchThumb"
+    )
+    Box(
+        modifier = modifier
+            .size(width = 46.dp, height = 28.dp)
+            .toggleable(
+                value = checked,
+                onValueChange = { onCheckedChange?.invoke(it) },
+                enabled = enabled,
+                role = Role.Switch,
+                interactionSource = source,
+                indication = null
+            )
+            .background(trackColor, CircleShape)
+            .border(1.5.dp, borderColor, CircleShape),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbX)
+                .size(21.dp)
+                .shadow(2.dp, CircleShape)
+                .background(Color.White, CircleShape)
+        )
+    }
+}

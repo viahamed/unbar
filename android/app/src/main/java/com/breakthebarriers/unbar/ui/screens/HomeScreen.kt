@@ -80,6 +80,7 @@ import com.breakthebarriers.unbar.ui.components.formatElapsed
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
+import com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarHeroBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.delay
@@ -320,6 +321,14 @@ Column(
                 // reconnects in the new mode (MainViewModel
                 // .switchMode); while disconnected it only stores
                 // the mode for the next connect.
+                // (1.0.5-beta13) The active VPN segment must NOT use
+                // colorScheme.primary while connected: the connected
+                // hero is UnbarHeroBlue, which IS primary in the
+                // light theme — a primary-filled segment vanished
+                // into the card, so the switch showed neither blue
+                // nor orange. While connected the VPN segment uses
+                // the lighter blue instead; disconnected it keeps
+                // the brand blue. Orange (Proxy) reads on both.
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = if (isConnected) Color.White.copy(alpha = 0.16f)
@@ -329,7 +338,8 @@ Column(
                         ModeSegment(
                             label = stringResource(R.string.mode_short_vpn),
                             active = settings.connectionMode == ConnectionMode.VPN,
-                            activeColor = MaterialTheme.colorScheme.primary,
+                            activeColor = if (isConnected) UnbarBlueLight
+                            else MaterialTheme.colorScheme.primary,
                             isConnected = isConnected,
                             onClick = { onSwitchMode(ConnectionMode.VPN) }
                         )

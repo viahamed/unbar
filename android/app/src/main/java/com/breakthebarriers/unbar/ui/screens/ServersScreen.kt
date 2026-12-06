@@ -56,7 +56,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,7 +91,7 @@ import com.breakthebarriers.unbar.ui.components.TutorialAccordion
 import com.breakthebarriers.unbar.ui.components.TutorialGroup
 import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.components.pressScale
-import com.breakthebarriers.unbar.ui.components.unbarSwitchColors
+import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.ExportConfigDialog
 import com.breakthebarriers.unbar.ui.components.ImportConfigForm
@@ -1037,13 +1036,12 @@ private fun SubscriptionCard(
                         .padding(end = 12.dp)
                 )
                 // (1.0.5-beta13) Switch model 2 blue (see
-                // unbarSwitchColors): ON = brand blue, OFF = neutral
+                // UnbarSwitch): ON = brand blue, OFF = neutral
                 // grey by design.
-                Switch(
+                UnbarSwitch(
                     checked = autoUpdateSubscriptions,
                     onCheckedChange = onSetAutoUpdate,
                     modifier = Modifier.pressScale(autoUpdateSource, 0.95f),
-                    colors = unbarSwitchColors(),
                     interactionSource = autoUpdateSource
                 )
             }

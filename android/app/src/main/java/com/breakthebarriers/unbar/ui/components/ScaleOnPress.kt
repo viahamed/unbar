@@ -19,6 +19,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 // keeps that choice while giving the press a feel again. One shared
 // interaction source drives both the scale and the click, so the
 // feedback and the action can never disagree.
+// The spring is deliberately STIFF (StiffnessHigh): the earlier
+// medium-low bouncy spring needed ~150ms to reach the target, so a
+// normal 50-100ms tap only shrank the element ~2-4% — invisible,
+// which is why the feedback "did not work in most places". The stiff
+// spring reaches 0.95 in ~30-40ms, so even a quick tap visibly
+// shrinks; the near-critical damping keeps the return clean.
 fun Modifier.scaleOnPress(
     enabled: Boolean = true,
     pressedScale: Float = 0.95f,
@@ -29,8 +35,8 @@ fun Modifier.scaleOnPress(
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
         animationSpec = spring(
-            stiffness = Spring.StiffnessMediumLow,
-            dampingRatio = Spring.DampingRatioMediumBouncy
+            stiffness = Spring.StiffnessHigh,
+            dampingRatio = 0.8f
         ),
         label = "pressScale"
     )
@@ -60,9 +66,11 @@ fun Modifier.pressScale(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
+        // Stiff spring, same reason as scaleOnPress above: a lazy
+        // bouncy spring is invisible on a quick tap.
         animationSpec = spring(
-            stiffness = Spring.StiffnessMediumLow,
-            dampingRatio = Spring.DampingRatioMediumBouncy
+            stiffness = Spring.StiffnessHigh,
+            dampingRatio = 0.8f
         ),
         label = "pressScale"
     )

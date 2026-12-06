@@ -2,7 +2,7 @@ package com.breakthebarriers.unbar.ui.screens
 
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressScale
-import com.breakthebarriers.unbar.ui.components.unbarSwitchColors
+import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -62,7 +62,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -2078,14 +2077,15 @@ private fun SettingsCard(
                 )
             }
         }
-        // (1.0.5-beta13) Switch model 2 blue (see unbarSwitchColors):
+        // (1.0.5-beta13) Switch model 2 blue (see UnbarSwitch):
         // ON = brand-blue track + white thumb; OFF = neutral grey
         // track with a grey border and a white thumb, by design.
-        Switch(
+        // Fixed 21dp thumb in both states — the M3 Switch shrinks
+        // its thumb when off, which read as a bug.
+        UnbarSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.pressScale(switchSource, 0.95f),
-            colors = unbarSwitchColors(),
             interactionSource = switchSource
         )
     }

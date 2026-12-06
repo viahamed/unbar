@@ -23,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -42,7 +41,7 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.model.LogEntry
 import com.breakthebarriers.unbar.model.LogLevel
 import com.breakthebarriers.unbar.ui.components.pressScale
-import com.breakthebarriers.unbar.ui.components.unbarSwitchColors
+import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -123,13 +122,12 @@ fun LogsScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     // (1.0.5-beta13) Switch model 2 blue (see
-                    // unbarSwitchColors): ON = brand blue, OFF =
+                    // UnbarSwitch): ON = brand blue, OFF =
                     // neutral grey by design.
-                    Switch(
+                    UnbarSwitch(
                         checked = showDetails,
                         onCheckedChange = { showDetails = it },
                         modifier = Modifier.pressScale(detailsSource, 0.95f),
-                        colors = unbarSwitchColors(),
                         interactionSource = detailsSource
                     )
                 }
