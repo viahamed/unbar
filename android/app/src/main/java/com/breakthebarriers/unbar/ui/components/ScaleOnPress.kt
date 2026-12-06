@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
 import androidx.compose.ui.input.pointer.pointerInput
 
 // (1.0.5-beta13) Press feedback is scale-only: the pressed element
@@ -62,6 +64,12 @@ fun Modifier.scaleOnPress(
     onClick: () -> Unit
 ): Modifier = composed {
     val pressed = remember { mutableStateOf(false) }
+    // The clickable needs an interaction source whenever indication
+    // is passed explicitly (this Compose version has no no-source
+    // clickable overload with indication). The source is only for
+    // the ripple contract — the scale itself is observed with
+    // pressObserver, and the theme already provides NoIndication.
+    val interactionSource = remember { MutableInteractionSource() }
     val scale by animateFloatAsState(
         targetValue = if (pressed.value && enabled) pressedScale else 1f,
         animationSpec = spring(
@@ -77,6 +85,7 @@ fun Modifier.scaleOnPress(
         }
         .pressObserver(pressed)
         .clickable(
+            interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
             onClick = onClick
