@@ -15,6 +15,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 
 // (1.0.5-beta13) Press feedback is scale-only: the pressed element
@@ -45,10 +46,14 @@ internal fun Modifier.pressObserver(pressed: MutableState<Boolean>): Modifier =
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 for (change in event.changes) {
                     if (change.changedToDown()) downCount++
-                    // No changedToUpOrCanceled() in this Compose version
-                    // (BOM 2024.11.00 = UI 1.7): up or canceled is
-                    // spelled out with the two APIs that exist here.
-                    else if (change.changedToUp() || change.isCanceled) downCount--
+                    // Up-or-canceled, in this Compose version (UI 1.7):
+                    // neither changedToUpOrCanceled() nor isCanceled
+                    // exists here — verified against the UI 1.7.6
+                    // sources. changedToUpIgnoreConsumed() is
+                    // previousPressed && !pressed, which covers both
+                    // a lift and a cancel, and the consumed check is
+                    // irrelevant for an observer that never consumes.
+                    else if (change.changedToUpIgnoreConsumed()) downCount--
                 }
                 if (downCount < 0) downCount = 0
                 pressed.value = downCount > 0
