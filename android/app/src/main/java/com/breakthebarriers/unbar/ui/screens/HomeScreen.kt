@@ -1020,11 +1020,18 @@ private fun ModeSegment(
     // (~2px at partial spring travel, masked by the instant mode
     // flip on release). Small elements use 0.85 — the same reason
     // chevrons and icon-only buttons use 0.85.
+    // (1.0.5-beta19) scaleOnPress MUST be outermost (first):
+    // its graphicsLayer scales only what sits inside it, and
+    // with background listed before it the fill stayed full-size
+    // while only the text shrank — the pill never scaled as a
+    // unit. Now clip + fill + text are all inside the scale, so
+    // the whole button shrinks together. The padding is still
+    // inside the clickable, so the rim stays tappable.
     Box(
         modifier = Modifier
+            .scaleOnPress(enabled = !active, pressedScale = 0.85f, onClick = onClick)
             .clip(RoundedCornerShape(8.dp))
             .background(fillColor)
-            .scaleOnPress(enabled = !active, pressedScale = 0.85f, onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
