@@ -774,7 +774,7 @@ private fun QualityStatCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_stat_shield_outline),
+                    imageVector = ImageVector.vectorResource(R.drawable.ic_stat_signal_bars),
                     contentDescription = null,
                     tint = Color.Unspecified,
                     modifier = Modifier.size(16.dp)
