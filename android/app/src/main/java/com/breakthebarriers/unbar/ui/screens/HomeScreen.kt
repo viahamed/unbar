@@ -82,6 +82,7 @@ import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
 import com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarHeroBlue
+import com.breakthebarriers.unbar.ui.theme.UnbarNavyOnBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -983,6 +984,24 @@ private fun ScanStepNode(state: ScanStepState) {
 // and is the tap target. Inactive text is dimmed when connected
 // (white 70% on the translucent track) so the two states read
 // apart at a glance.
+// (1.0.5-beta14) The fill is a composition-observed animated colour
+// (same pattern as UnbarSwitch's track): it always follows `active`
+// and can never go stale across the mode toggle. The chain is
+// structurally stable — the press handling is applied
+// unconditionally with enabled = !active. Before, the chain ended
+// with .then(if (active) Modifier else Modifier.scaleOnPress(...)),
+// which inserted/removed a composed modifier node exactly when the
+// fill had to change; the broken beta14 shot (Proxy active per its
+// white text, zero orange pixels in the pill) is that toggle going
+// stale — the text, a direct argument, updated in the same
+// composition while the background node did not. The target shots
+// prove the fill mechanism itself works, so the order is KEPT:
+// first-listed is outermost, so clip (first) rounds the fill,
+// background fills the whole segment incl. the padding (the padding
+// is inside it), and scaleOnPress covers padding + text, so the
+// whole segment incl. its rim is tappable. The active text is dark
+// navy on the light-blue fill (white on it is ~2.75:1) and white on
+// the brand-blue and orange fills.
 @Composable
 private fun ModeSegment(
     label: String,
@@ -991,11 +1010,16 @@ private fun ModeSegment(
     isConnected: Boolean,
     onClick: () -> Unit
 ) {
+    val fillColor by animateColorAsState(
+        targetValue = if (active) activeColor else Color.Transparent,
+        animationSpec = tween(200),
+        label = "modeSegmentFill"
+    )
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(if (active) activeColor else Color.Transparent)
-            .then(if (active) Modifier else Modifier.scaleOnPress(onClick = onClick))
+            .background(fillColor)
+            .scaleOnPress(enabled = !active, onClick = onClick)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1005,7 +1029,7 @@ private fun ModeSegment(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             color = if (active) {
-                Color.White
+                if (activeColor == UnbarBlueLight) UnbarNavyOnBlueLight else Color.White
             } else if (isConnected) {
                 Color.White.copy(alpha = 0.7f)
             } else {

@@ -12,7 +12,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -329,11 +328,12 @@ private fun AboutLinkRow(
     onClick: () -> Unit
 ) {
     val linkSource = remember { MutableInteractionSource() }
+    val linkPress = remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(InnerPanelRadius))
-            .plainClickable(onClick = onClick, interactionSource = linkSource),
+            .plainClickable(onClick = onClick, interactionSource = linkSource, pressState = linkPress),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -371,7 +371,7 @@ private fun AboutLinkRow(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp).pressScale(linkSource, 0.85f)
+            modifier = Modifier.size(18.dp).pressScale(linkPress, 0.85f)
         )
     }
 }
@@ -380,15 +380,16 @@ private fun AboutLinkRow(
 private fun AboutDonationCard() {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val headerSource = remember { MutableInteractionSource() }
+    val headerPress = remember { mutableStateOf(false) }
     AboutCard(modifier = Modifier.animateContentSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
+                .plainClickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
                     interactionSource = headerSource,
-                    indication = null
+                    pressState = headerPress
                 ) { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -410,7 +411,7 @@ private fun AboutDonationCard() {
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp).pressScale(headerSource, 0.85f)
+                modifier = Modifier.size(24.dp).pressScale(headerPress, 0.85f)
             )
         }
         if (expanded) {
@@ -432,6 +433,7 @@ private fun DonationAddress(label: String, address: String) {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
     val copySource = remember { MutableInteractionSource() }
+    val copyPress = remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
             delay(1_500L)
@@ -478,7 +480,7 @@ private fun DonationAddress(label: String, address: String) {
                     .size(44.dp)
                     .clip(RoundedCornerShape(InnerPanelRadius))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .plainClickable(interactionSource = copySource) {
+                    .plainClickable(interactionSource = copySource, pressState = copyPress) {
                         clipboard.setText(AnnotatedString(address))
                         copied = true
                         // Android 13+ shows its own clipboard
@@ -493,7 +495,7 @@ private fun DonationAddress(label: String, address: String) {
                     if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = stringResource(R.string.copy),
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp).pressScale(copySource, 0.85f)
+                    modifier = Modifier.size(16.dp).pressScale(copyPress, 0.85f)
                 )
             }
         }

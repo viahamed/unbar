@@ -14,7 +14,6 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1172,7 +1171,7 @@ private fun ResolversHealthSection(
             },
             enabled = !testing,
             interactionSource = testSource,
-            modifier = Modifier.pressScale(testSource, 0.95f)
+            modifier = Modifier.pressScale(testSource, 0.95f, enabled = !testing)
         ) {
             Text(stringResource(R.string.test_resolvers))
         }
@@ -1524,6 +1523,7 @@ private fun SystemDiagnosticsSection(
     var updateChecking by remember { mutableStateOf(false) }
     var updateDialog by remember { mutableStateOf<ReleaseInfo?>(null) }
     val updateRowSource = remember { MutableInteractionSource() }
+    val updatePress = remember { mutableStateOf(false) }
     val updateDownloadSource = remember { MutableInteractionSource() }
     val updateLaterSource = remember { MutableInteractionSource() }
     var pendingUpdateDownload by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -1709,7 +1709,7 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .plainClickable(enabled = !updateChecking, interactionSource = updateRowSource) { startUpdateCheck() }
+            .plainClickable(enabled = !updateChecking, interactionSource = updateRowSource, pressState = updatePress) { startUpdateCheck() }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1727,7 +1727,7 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
             Icon(
                 Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                modifier = Modifier.pressScale(updateRowSource, 0.85f)
+                modifier = Modifier.pressScale(updatePress, 0.85f)
             )
         }
     }
@@ -1865,6 +1865,7 @@ private fun PathDiagnosticsPanel(
     var expanded by remember { mutableStateOf(false) }
     var paths by remember { mutableStateOf<List<CoreTunnelBridge.SoarPathStat>>(emptyList()) }
     val headerSource = remember { MutableInteractionSource() }
+    val headerPress = remember { mutableStateOf(false) }
     val copySource = remember { MutableInteractionSource() }
     LaunchedEffect(expanded) {
         while (expanded) {
@@ -1878,11 +1879,11 @@ private fun PathDiagnosticsPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
+                .plainClickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
                     interactionSource = headerSource,
-                    indication = null
+                    pressState = headerPress
                 ) { expanded = !expanded }
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -1902,7 +1903,7 @@ private fun PathDiagnosticsPanel(
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.pressScale(headerSource, 0.85f)
+                modifier = Modifier.pressScale(headerPress, 0.85f)
             )
         }
         if (expanded) {
@@ -2097,10 +2098,11 @@ private fun NavigationRow(
     onClick: () -> Unit
 ) {
     val navSource = remember { MutableInteractionSource() }
+    val rowPress = remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .plainClickable(onClick = onClick, interactionSource = navSource)
+            .plainClickable(onClick = onClick, interactionSource = navSource, pressState = rowPress)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -2109,7 +2111,7 @@ private fun NavigationRow(
         Icon(
             Icons.Rounded.ChevronRight,
             contentDescription = null,
-            modifier = Modifier.pressScale(navSource, 0.85f)
+            modifier = Modifier.pressScale(rowPress, 0.85f)
         )
     }
 }

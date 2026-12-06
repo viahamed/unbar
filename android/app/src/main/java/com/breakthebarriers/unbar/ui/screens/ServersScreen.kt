@@ -469,7 +469,7 @@ fun ServersScreen(
                                     onClick = { onTestServer(server) },
                                     enabled = !isTesting,
                                     interactionSource = testSource,
-                                    modifier = Modifier.pressScale(testSource, 0.85f)
+                                    modifier = Modifier.pressScale(testSource, 0.85f, enabled = !isTesting)
                                 ) {
                                     Icon(Icons.Rounded.Speed, contentDescription = stringResource(R.string.test))
                                 }
@@ -907,7 +907,7 @@ private fun SubscriptionAddForm(
                     contentColor = Color.White
                 ),
                 interactionSource = addSource,
-                modifier = Modifier.weight(1f).pressScale(addSource, 0.95f)
+                modifier = Modifier.weight(1f).pressScale(addSource, 0.95f, enabled = url.isNotBlank() && !isUpdating)
             ) {
                 if (isUpdating) {
                     CircularProgressIndicator(
@@ -1259,7 +1259,7 @@ private fun SubscriptionRowCard(
                     onClick = onRefresh,
                     enabled = !isUpdating,
                     interactionSource = rowRefreshSource,
-                    modifier = Modifier.pressScale(rowRefreshSource, 0.85f)
+                    modifier = Modifier.pressScale(rowRefreshSource, 0.85f, enabled = !isUpdating)
                 ) {
                     if (isUpdating) {
                         CircularProgressIndicator(
@@ -1403,7 +1403,7 @@ private fun ServerEditorForm(
                 },
                 enabled = zone.isNotBlank() && pubKey.isNotBlank(),
                 interactionSource = editorSaveSource,
-                modifier = Modifier.pressScale(editorSaveSource, 0.95f)
+                modifier = Modifier.pressScale(editorSaveSource, 0.95f, enabled = zone.isNotBlank() && pubKey.isNotBlank())
             ) {
                 Text(stringResource(R.string.save))
             }

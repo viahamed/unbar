@@ -1,7 +1,6 @@
 package com.breakthebarriers.unbar.ui.components
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
@@ -60,6 +60,7 @@ fun TutorialAccordion(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val headerSource = remember { MutableInteractionSource() }
+    val headerPress = remember { mutableStateOf(false) }
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(OuterCardRadius),
@@ -69,12 +70,12 @@ fun TutorialAccordion(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(
-                    // (1.0.5) No grey press box on expand headers;
-                    // the chevron turning is the feedback.
-                    interactionSource = headerSource,
-                    indication = null
-                ) { expanded = !expanded },
+                    .plainClickable(
+                        // (1.0.5) No grey press box on expand headers;
+                        // the chevron turning is the feedback.
+                        interactionSource = headerSource,
+                        pressState = headerPress
+                    ) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -95,7 +96,7 @@ fun TutorialAccordion(
                     if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
                     tint = UnbarOrange,
-                    modifier = Modifier.pressScale(headerSource, 0.85f)
+                    modifier = Modifier.pressScale(headerPress, 0.85f)
                 )
             }
             if (expanded) {
@@ -124,15 +125,16 @@ fun TutorialAccordion(
 private fun TutorialTopicRow(topic: TutorialTopic) {
     var expanded by remember { mutableStateOf(false) }
     val headerSource = remember { MutableInteractionSource() }
+    val headerPress = remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
+                .plainClickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
                     interactionSource = headerSource,
-                    indication = null
+                    pressState = headerPress
                 ) { expanded = !expanded }
                 .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -147,7 +149,7 @@ private fun TutorialTopicRow(topic: TutorialTopic) {
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp).pressScale(headerSource, 0.85f)
+                modifier = Modifier.size(20.dp).pressScale(headerPress, 0.85f)
             )
         }
         if (expanded) {

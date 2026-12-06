@@ -30,6 +30,10 @@ val UnbarBlue = Color(0xFF1A5BAA)
 val UnbarBlueLight = Color(0xFF6E9FDB)
 val UnbarOrange = Color(0xFFF7853A)
 val UnbarOrangeDark = Color(0xFFF7954A)
+// Dark navy text on the light blue (#6E9FDB): white text on it is
+// too faint (~2.75:1). Same value as the dark theme's onPrimary,
+// which was chosen for exactly this fill.
+val UnbarNavyOnBlueLight = Color(0xFF0B1E36)
 val UnbarDarkBg = Color(0xFF101722)
 val UnbarDarkSurface = Color(0xFF18212E)
 val UnbarDarkSurfaceVariant = Color(0xFF202B3A)

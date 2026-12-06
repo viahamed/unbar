@@ -216,7 +216,7 @@ fun ImportConfigForm(
                 },
                 enabled = rawText.isNotBlank(),
                 interactionSource = importSource,
-                modifier = Modifier.pressScale(importSource, 0.95f)
+                modifier = Modifier.pressScale(importSource, 0.95f, enabled = rawText.isNotBlank())
             ) {
                 // This button imports the pasted/scanned config — it is
                 // an action, not a settings Save (the app has no Save
