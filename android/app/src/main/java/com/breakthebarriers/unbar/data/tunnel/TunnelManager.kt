@@ -56,9 +56,18 @@ import java.util.Date
 import java.util.Locale
 
 // (1.0.53): a silent background re-scan runs when the pool has
-// fewer fresh entries than this, or has not been refreshed in
+// fewer fresh entries than the ladder threshold (32-64, see
+// maybeBackgroundRescan), or has not been refreshed in
 // STALE_AFTER_MS (7 days).
+// (1.0.5-beta13 review fix S5): the healthy floor (32) keeps a
+// bench of 8 candidates above the SEED_COUNT (24), so the pool
+// can decay 32 -> 24 and Discovery still has candidates to
+// refill Want 24. The middle rung is BACKGROUND_RESCAN_LOW_FRESH.
 private const val BACKGROUND_RESCAN_MIN_FRESH = 32
+// (1.0.5-beta13 review fix S5): the middle ladder rung — a pool
+// below this is "low" and re-scans sooner. 48 = SEED_COUNT (24)
+// + a 24-entry bench.
+private const val BACKGROUND_RESCAN_LOW_FRESH = 48
 
 // (1.0.5-beta4, battery): the stats loop writes the resolver pool to
 // DataStore at most this often (see syncVerifiedResolvers).
@@ -179,13 +188,17 @@ private var lastDialErrorSeqSeen = 0L
 // The store is built here (not injected) so the app container
 // needs no change. rememberedAddrs is the in-memory cache
 // (fresh entries only), used by resolveListForSettings for the
-// fast reconnect; lastSyncedVerifiedAddrs is the verified set
-// already written to the store, so the store is not rewritten
-// on every 1.5s stats tick.
+// fast reconnect; lastSyncedVerifiedSnapshot is the verified
+// snapshot already written to the store — addr -> (rttMs, loss)
+// — so the store is not rewritten on every 1.5s stats tick
+// whose values did not change (1.0.5-beta13 review fix B1:
+// an address set alone froze the ranking, because a re-scan
+// returning the same resolvers with changed loss never reached
+// the store).
 private val healthStore = ResolverHealthStore(context.applicationContext)
 @Volatile
 private var rememberedAddrs: List<String> = emptyList()
-private var lastSyncedVerifiedAddrs: Set<String> = emptySet()
+private var lastSyncedVerifiedSnapshot: Map<String, Pair<Int, Double?>> = emptyMap()
 private var lastSeenProbeAddrs: Set<String> = emptySet()
 // (1.0.53): the probe list last handed to the Go core, so the
 // merge can tell which stored resolvers the 30s loop evicted
@@ -295,9 +308,9 @@ suspend fun onUnderlyingNetworkChanged(networkKey: String?) {
     val pool = runCatching { healthStore.load() }.getOrDefault(emptyList())
     rememberedAddrs = pool.map { it.addr }
     // A different network: the probe list handed to the core and
-    // the last-synced verified set belong to the old network.
+    // the last-synced verified snapshot belong to the old network.
     if (previous != networkKey) {
-        lastSyncedVerifiedAddrs = emptySet()
+        lastSyncedVerifiedSnapshot = emptyMap()
         lastSeenProbeAddrs = emptySet()
         val label = networkKey?.substringBefore(':') ?: "global"
         logStore.info("TunnelManager", "Resolver memory: network=$label pool=${pool.size}")
@@ -659,8 +672,8 @@ fun resolveListForSettings(settings: AppSettings): List<String> {
 }
 
 // (1.0.53): the rest of the remembered pool (pool minus the
-// fast-start seed), RTT-ordered — the Soar client vets them as
-// Discovery candidates at connect and keeps Want=16 healthy,
+// fast-start seed), quality-ordered — the Soar client vets them as
+// Discovery candidates at connect and keeps Want=24 healthy,
 // replacing dead ones itself. Custom mode has no pool: empty.
 fun candidateListForSettings(settings: AppSettings): List<String> {
     return when (settings.discoveryMode) {
@@ -830,6 +843,12 @@ private fun launchFullScan(manual: Boolean) {
                 refreshStatsAfterScan()
             } else {
                 logStore.warn("TunnelManager", "Test resolvers timed out after 240s")
+                // (1.0.5-beta13 review fix S6): the timeout path used
+                // to skip the refresh entirely — a scan that finished
+                // its vetting but never reported scanRunning=false
+                // lost its pool save and its live feed. Land whatever
+                // the core has.
+                refreshStatsAfterScan()
             }
         } finally {
             if (manual) _testScanRunning.value = false
@@ -838,8 +857,8 @@ private fun launchFullScan(manual: Boolean) {
 }
 
 // (1.0.53): silent background re-scan. Runs only in Built-in
-// mode, only when the pool is thin (fewer than
-// BACKGROUND_RESCAN_MIN_FRESH fresh entries) or stale (not
+// mode, only when the pool is thin (fewer than the ladder
+// threshold, 32-64 fresh entries) or stale (not
 // refreshed in 7 days), at most once a day, never while a manual
 // scan runs, and only when the tunnel is disconnected or the app
 // is backgrounded and charging — never while the user is watching
@@ -853,20 +872,21 @@ private fun maybeBackgroundRescan() {
             val fresh = healthStore.load()
             val lastTest = healthStore.lastTestMs()
             val nowMs = System.currentTimeMillis()
-            // (1.0.5-beta8): adapt the thin-pool threshold (16-64)
+            // (1.0.5-beta8): adapt the thin-pool threshold (32-64)
             // and the re-scan interval (12-48h) to the pool's
             // health, recomputed on every check (at most once a
             // minute) — pure locals, no restart. A critically thin
             // pool or a near-failed last scan raises the threshold
             // to 64 and shortens the interval to 12h so the pool
             // refills sooner; a healthy pool lowers the threshold
-            // to 16 (SEED_COUNT) and lengthens the interval to 48h
-            // so the radio stays quiet. The yield is the last
-            // scan's responding/tested from the snapshot (the Go
-            // core keeps the last scan's counts in Stats); tested
-            // < 100 means no usable scan on record (e.g. a tiny
-            // custom scan), so the yield is assumed healthy and
-            // the pool size alone drives the ladder.
+            // to 32 (BACKGROUND_RESCAN_MIN_FRESH: SEED_COUNT + an
+            // 8-entry candidate bench, review fix S5) and lengthens
+            // the interval to 48h so the radio stays quiet. The
+            // yield is the last scan's responding/tested from the
+            // snapshot (the Go core keeps the last scan's counts in
+            // Stats); tested < 100 means no usable scan on record
+            // (e.g. a tiny custom scan), so the yield is assumed
+            // healthy and the pool size alone drives the ladder.
             val lastStats = _snapshot.value.stats
             val lastYield = if (lastStats.testedResolvers >= 100) {
                 lastStats.respondingResolvers.toDouble() / lastStats.testedResolvers.toDouble()
@@ -874,13 +894,13 @@ private fun maybeBackgroundRescan() {
                 1.0
             }
             val poolCritical = fresh.size < ResolverHealthStore.SEED_COUNT
-            val poolLow = fresh.size < BACKGROUND_RESCAN_MIN_FRESH
+            val poolLow = fresh.size < BACKGROUND_RESCAN_LOW_FRESH
             val yieldPoor = lastYield < 0.05
             val yieldWeak = lastYield < 0.2
             val rescanMinFresh = when {
                 poolCritical || yieldPoor -> 64
-                poolLow || yieldWeak -> BACKGROUND_RESCAN_MIN_FRESH
-                else -> ResolverHealthStore.SEED_COUNT
+                poolLow || yieldWeak -> BACKGROUND_RESCAN_LOW_FRESH
+                else -> BACKGROUND_RESCAN_MIN_FRESH
             }
             val rescanIntervalMs = when {
                 poolCritical || yieldPoor -> 12L * 60L * 60L * 1000L
@@ -959,18 +979,32 @@ fun clearScanResults() {
 // of waiting for the next connected stats tick. Only the
 // scan-result fields are copied into the snapshot — the live
 // latency, speeds and session byte totals stay the stats
-// loop's own values. While disconnected there is no tunnel
-// client, so the verified list is empty by design and only
-// the stage-1 responding count lands; the remembered list
-// updates on a connected scan.
+// loop's own values.
 // (1.0.33): the scan now vets its own responders (stage 2),
 // so the remembered list updates from the SCAN's verified
-// list — not only from the live client's paths. syncVerifiedResolvers
-// below is given the scan's list when it is non-empty.
+// list — not only from the live client's paths, and NOT only
+// while connected: a disconnected scan's vetted list syncs
+// into the pool too (the live client's verified list is the
+// one that is empty while disconnected, by design).
+// syncVerifiedResolvers below is given the scan's list when
+// it is non-empty.
 private fun refreshStatsAfterScan() {
     val stats = runCatching { bridge.stats() }.getOrNull() ?: return
     if (stats.scanVerifiedResolvers.isNotEmpty()) {
         syncVerifiedResolvers(stats.copy(verifiedResolvers = stats.scanVerifiedResolvers, verifiedCount = stats.scanVerifiedCount), immediate = true)
+        // (1.0.5-beta13, scan #1) Live candidate feed: the scan just
+        // Soar-verified resolvers the running session has never
+        // tried — hand them to the client, so Discovery vets them
+        // instead of waiting for the next connect. The Go side
+        // dedups against its paths and queued candidates, and the
+        // fed candidates jump the unconsumed queue — but Discovery
+        // only vets them while healthy < Want, at its configured
+        // pace (review fix S7: not "at once"). Session-only network
+        // resolvers must never enter the client this way (same
+        // exclusion as the pool sync). Safe while disconnected:
+        // the Go side stages them for the next Start (review fix S6).
+        val sessionOnly = stats.networkResolvers.toSet()
+        bridge.addDiscoveryCandidates(stats.scanVerifiedResolvers.map { it.addr }.filter { it !in sessionOnly })
     } else {
         syncVerifiedResolvers(stats, immediate = true)
     }
@@ -998,9 +1032,13 @@ private fun refreshStatsAfterScan() {
 // drops out of the live set is NOT forgotten — it stays until the
 // 30s loop evicts it (3 missed probes) or it goes stale (7 days).
 // Built-in mode only: Custom-mode paths are the user's own
-// resolvers, not the built-in pool. Compared as a set, so a mere
-// RTT reordering does not rewrite the store on every tick. Shared
-// by the connected stats loop and the post-scan refresh.
+// resolvers, not the built-in pool. Compared as addr -> (rttMs,
+// loss), so a re-scan returning the same resolvers with changed
+// loss still reaches the store (1.0.5-beta13 review fix B1); a
+// tick whose values did not change does not rewrite it. (Live
+// RTTs drift, so the merge runs often while connected — the
+// 30s debounce below still bounds the DataStore writes.)
+// Shared by the connected stats loop and the post-scan refresh.
 //
 // (1.0.5-beta4, battery) Debounced: from the stats loop the pool is
 // written at most once per POOL_WRITE_MIN_INTERVAL_MS (path
@@ -1015,12 +1053,12 @@ private fun syncVerifiedResolvers(stats: TunnelStats, immediate: Boolean = false
     // outlives this network. The core lists them in Stats().
     val sessionOnly = stats.networkResolvers.toSet()
     val verifiedLive = stats.verifiedResolvers.filter { it.addr !in sessionOnly }
-    val verifiedAddrs = verifiedLive.map { it.addr }.toSet()
+    val verifiedSnapshot = verifiedLive.associate { it.addr to (it.rttMs to it.loss) }
     val probeAddrs = stats.probeResolvers.toSet()
-    if (verifiedAddrs.isEmpty() ||
-        (verifiedAddrs == lastSyncedVerifiedAddrs && probeAddrs == lastSeenProbeAddrs)
+    if (verifiedSnapshot.isEmpty() ||
+        (verifiedSnapshot == lastSyncedVerifiedSnapshot && probeAddrs == lastSeenProbeAddrs)
     ) return
-    lastSyncedVerifiedAddrs = verifiedAddrs
+    lastSyncedVerifiedSnapshot = verifiedSnapshot
     lastSeenProbeAddrs = probeAddrs
     val nowMs = android.os.SystemClock.elapsedRealtime()
     if (!immediate && lastPoolWriteMs != 0L && nowMs - lastPoolWriteMs < POOL_WRITE_MIN_INTERVAL_MS) {
@@ -1076,7 +1114,7 @@ private suspend fun writeVerifiedPoolNow(verifiedLive: List<VerifiedResolver>, p
         // time) are dropped by the store. The returned list is
         // the effective pool: this network's, else the global.
         val merged = healthStore.mergeVerified(
-            verified = verifiedLive.map { v -> RememberedResolver(v.addr, v.rttMs, nowMs, v.transport) },
+            verified = verifiedLive.map { v -> RememberedResolver(v.addr, v.rttMs, nowMs, v.transport, loss = v.loss) },
             evicted = evicted
         )
         rememberedAddrs = merged.map { it.addr }

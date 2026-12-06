@@ -13,6 +13,10 @@ func beta11Session(t *testing.T) (*Client, *clientSession) {
 	c.mu.Lock()
 	for _, p := range c.paths {
 		p.verified = true
+		// (1.0.5-beta13) The bonus gate reads the carrier median, so a
+		// fabricated verified path must also be a carrier: enough on-time
+		// successes plus the fresh outcomes setBeta11Loss writes.
+		p.successes = carrierMinSuccesses
 	}
 	cs := establish(c)
 	cs.mu.Lock()
@@ -185,6 +189,9 @@ func TestWantBonusNoStreams(t *testing.T) {
 	defer c.mu.Unlock()
 	for _, p := range c.paths {
 		p.verified = true
+		// (1.0.5-beta13) The bonus gate reads the carrier median: see
+		// beta11Session above.
+		p.successes = carrierMinSuccesses
 	}
 	cs := establish(c)
 	setBeta11Loss(t, c, 0, 10)

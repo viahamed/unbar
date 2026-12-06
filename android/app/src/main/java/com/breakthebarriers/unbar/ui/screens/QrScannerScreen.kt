@@ -13,6 +13,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.google.zxing.BarcodeFormat
@@ -85,6 +87,8 @@ fun QrScannerScreen(
     }
     var permissionDenied by remember { mutableStateOf(false) }
     var scanned by remember { mutableStateOf(false) }
+    val backSource = remember { MutableInteractionSource() }
+    val cancelSource = remember { MutableInteractionSource() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -102,7 +106,11 @@ fun QrScannerScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.scan_qr_code)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backSource,
+                        modifier = Modifier.pressScale(backSource, 0.85f)
+                    ) {
                         Icon(Icons.Rounded.ArrowBack, contentDescription = stringResource(R.string.cancel))
                     }
                 },
@@ -170,7 +178,8 @@ fun QrScannerScreen(
                     Button(
                         onClick = onBack,
                         colors = ButtonDefaults.buttonColors(containerColor = UnbarOrange),
-                        modifier = Modifier.padding(top = 16.dp)
+                        modifier = Modifier.padding(top = 16.dp).pressScale(cancelSource, 0.95f),
+                        interactionSource = cancelSource
                     ) {
                         Text(stringResource(R.string.cancel))
                     }

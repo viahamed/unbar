@@ -116,7 +116,8 @@ data class TunnelStats(
     // (1.0.16, items 4/5): two-stage resolver scan. respondingResolvers
     // is the stage-1 plain-DNS count (a weak signal — it never enters
     // the remembered list); verifiedResolvers / verifiedCount are the
-    // Soar-verified paths (sorted by rttMs, uncapped since 1.0.53),
+    // Soar-verified paths (sorted by effective RTT — RTT/(1-loss) —
+    // uncapped since 1.0.53),
     // the only ones that enter the remembered list; scanRunning is
     // true while a stage-1 full scan is in progress. Missing on an
     // older core — defaults are 0 / empty / false. healthyResolvers
@@ -184,7 +185,17 @@ data class VerifiedResolver(
     // (1.0.3): which transports carried this resolver — "udp",
     // "tcp" or "udp+tcp" (Go Stats "transport"); "" = unknown
     // (older core), shown with no tag.
-    val transport: String = ""
+    val transport: String = "",
+    // (1.0.5-beta13): share of the resolver's queries lost over
+    // the recent window (Go Stats "loss"); null = UNKNOWN — the
+    // path had too few outcomes to measure (Go omits it, review
+    // fix B2) or an older core sends no loss at all. A measured
+    // clean path sends "loss": 0 (non-null). Used for quality
+    // ranking, not display. A null loss keeps the stored loss in
+    // the pool (see mergeVerified); it never resets a measured
+    // loss to 0 — and a measured 0 DOES reset a stored lossy
+    // score.
+    val loss: Double? = null
 )
 
 // One failed SOCKS dial from the Go core (DIAGNOSTIC 1.0.7).

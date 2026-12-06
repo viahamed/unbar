@@ -1,8 +1,10 @@
 package com.breakthebarriers.unbar.ui.components
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
@@ -25,16 +27,31 @@ fun UnbarFilterChip(
     label: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     // (1.0.5) The Servers-screen toggle chips fill blue when on.
-    selectedColor: Color = UnbarOrange
+    selectedColor: Color = UnbarOrange,
+    // (1.0.5-beta13) Passed through so a call site can share the
+    // press state with Modifier.pressScale on the chip.
+    interactionSource: MutableInteractionSource? = null
 ) {
+    // (1.0.5-beta13) Fallback source so every chip scales on press
+    // even when the call site passes none — e.g. chips inside
+    // forEach loops, where a per-item source would mean
+    // restructuring the loop. The remember is unconditional (never
+    // inside a conditional branch) and the source is picked
+    // afterwards. Call sites that pass their own source already
+    // apply pressScale themselves, so the component only scales
+    // when it created the source; otherwise the chip would
+    // double-scale to 0.9025.
+    val fallbackSource = remember { MutableInteractionSource() }
+    val source = interactionSource ?: fallbackSource
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = label,
-        modifier = modifier,
+        modifier = if (interactionSource == null) modifier.pressScale(source, 0.95f) else modifier,
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = selectedColor,
             selectedLabelColor = Color.White
-        )
+        ),
+        interactionSource = source
     )
 }

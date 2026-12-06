@@ -431,7 +431,8 @@ type Tunnel struct {
 	// Iranian list in Built-in mode (discovery on), the custom list
 	// in Custom mode (discovery off). It is separate from
 	// `resolvers`, which is the working list handed to the client
-	// (the fast-start seed — top 16 by RTT — in Built-in mode, the custom list in
+	// (the fast-start seed — top 24 by quality (effective RTT) —
+	// in Built-in mode, the custom list in
 	// Custom mode, empty in Built-in mode with no memory — the
 	// client then uses its bundled lists via discovery). The
 	// background 30s loop NEVER probes this list (see
@@ -463,7 +464,7 @@ type Tunnel struct {
 	// discoveryCandidates is the rest of the remembered pool
 	// (pool minus the fast-start seed), handed to the Soar client
 	// as Discovery.Candidates at Start (1.0.53): Discovery vets
-	// them before the bundled lists and keeps Want=16 healthy,
+	// them before the bundled lists and keeps Want=24 healthy,
 	// replacing dead ones itself. Set via SetDiscoveryCandidates
 	// before Start, like setMaxAnswer.
 	discoveryCandidates []string
@@ -490,7 +491,8 @@ type Tunnel struct {
 	probeResults map[string]resolverProbe
 	// scanVerified is the stage-2 result of the last full scan
 	// (1.0.33): the resolvers the scan itself Soar-vetted (addr
-	// + RTT), ranked by RTT. (1.0.35): no longer capped at 16 —
+	// + RTT + loss), ranked by effective RTT (RTT/(1-loss)).
+	// (1.0.35): no longer capped at 16 —
 	// the whole responding list is vetted and every verified
 	// path is kept. (1.0.36): published LIVE — vetResolvers
 	// stores the current list on every poll, so Stats() shows
@@ -685,13 +687,23 @@ func (t *Tunnel) SetMTU(mtu int) {
 // against the "too many streams" wall, not a throttle. MaxInflight
 // is soarMaxInflight (1.0.49): the 1.0.48 field test showed the
 // upload query rate near the 128 default's ceiling (~700/s), so the
-// cap is raised to 512 — see the const's comment for why not 1024.
+// cap is raised from 128 to 256 — see the const's comment for why
+// not 512 (the adaptive cap may still rise to 512 under the loss
+// gate, 1.0.5-beta10).
 func clientConfig(zone string, key ed25519.PublicKey, res []string, discoveryEnabled bool, country, tcpMode string, maxAnswer int, candidates []string) soar.Config {
 	return soar.Config{
-		Zone:        zone,
-		ServerKey:   key,
-		Resolvers:   res,
-		Discovery:   soar.Discovery{Enabled: discoveryEnabled, Country: country, Candidates: candidates},
+		Zone:      zone,
+		ServerKey: key,
+		Resolvers: res,
+		Discovery: soar.Discovery{Enabled: discoveryEnabled, Country: country, Candidates: candidates,
+			// (1.0.5-beta13) Want 24 healthy paths, not the 16 default:
+			// the session keeps a deeper bench of carriers. At ~1-in-5
+			// clean (as the beta12 field log suggested), 24 gives
+			// ~89% odds of 3 clean carriers at once, vs ~65% at 16,
+			// for the same per-resolver load — the polls spread wider.
+			// Only read when Discovery is enabled; the vetting
+			// clients below pass discoveryEnabled=false and ignore it.
+			Want: 24},
 		TCP:         tcpMode,
 		MaxStreams:  soarMaxStreams, // 1.0.8: default 64 is too few for VPN mode
 		MaxInflight: soarMaxInflight,
@@ -764,7 +776,7 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// mode: the bundled Iranian list in Built-in mode, the custom list
 	// in Custom mode. It is separate from `res` (the working list for
 	// the client), so the Test button always scans the full list even
-	// when fast reconnect handed the client only the remembered 16.
+	// when fast reconnect handed the client only the remembered 24.
 	// Strictly per-mode (1.0.32): in Custom mode the probe list is
 	// the custom list even when it is empty (scan nothing) — it does
 	// NOT inherit `res`' bundled fallback, so Test never silently
@@ -794,7 +806,7 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// Find the server country alongside it; the IP display never
 	// waits on the geo lookup (see resolveServerCountry).
 	go t.resolveServerCountry()
-	// Re-probe the remembered healthy resolvers (top 16) with a
+	// Re-probe the remembered healthy resolvers (top 24) with a
 	// real DNS query, every 30s, so Resolver Health reflects
 	// reality instead of assuming all healthy. The full list is
 	// scanned ONLY by the manual Test button.
@@ -1278,7 +1290,7 @@ type resolverProbe struct {
 const healthyProbeEvictMisses = 3
 
 // probeResolversLoop re-probes the remembered healthy resolvers
-// (top 16) with a real DNS query every 30s, so Resolver Health
+// (top 24) with a real DNS query every 30s, so Resolver Health
 // reflects reality instead of assuming all healthy. This is the
 // cheap permanent probe: 16 queries per round, not the full
 // 2,307. The full list is scanned ONLY by the manual Test button
@@ -1364,6 +1376,64 @@ func (t *Tunnel) SetDiscoveryCandidates(addrsCsv string) {
 		}
 	}
 	t.discoveryCandidates = addrs
+}
+
+// AddDiscoveryCandidates feeds fresh resolvers into the RUNNING client
+// (1.0.5-beta13, scan #1 live candidate feed): a scan that lands
+// mid-session Soar-verifies resolvers the session has never tried, and
+// without this they only reach the client on the next connect — the
+// candidate list is otherwise fixed at Start. The client dedups
+// against its paths and queued candidates and vets the new ones when
+// healthy < Want. Safe while disconnected: with no client the feed is
+// staged in discoveryCandidates for the next Start (1.0.5-beta13
+// review fix S6) instead of silently dropping it. Safe to call
+// repeatedly: re-feeding an already-known resolver is a no-op.
+// The tunnel pointer is snapshotted under t.mu and the client is
+// called after releasing it, like Stats (D1) — never hold t.mu
+// during a client call.
+func (t *Tunnel) AddDiscoveryCandidates(addrsCsv string) {
+	var addrs []string
+	for _, a := range strings.Split(addrsCsv, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			addrs = append(addrs, a)
+		}
+	}
+	if len(addrs) == 0 {
+		return
+	}
+	t.mu.Lock()
+	client := t.client
+	if client == nil {
+		// No running client (scan landed while disconnected, or
+		// before Start): stage the feed in discoveryCandidates so
+		// the next Start picks it up. SetDiscoveryCandidates at
+		// connect replaces this list, so staged entries never
+		// outlive the pool they came from (the scan already saved
+		// them there). Dedup against the staged list and the input.
+		seen := make(map[string]bool, len(t.discoveryCandidates))
+		for _, a := range t.discoveryCandidates {
+			seen[a] = true
+		}
+		added := 0
+		for _, a := range addrs {
+			if !seen[a] {
+				seen[a] = true
+				t.discoveryCandidates = append(t.discoveryCandidates, a)
+				added++
+			}
+		}
+		total := len(t.discoveryCandidates)
+		t.mu.Unlock()
+		if added > 0 {
+			log.Printf("event=discovery_candidates_staged added=%d total=%d", added, total)
+		}
+		return
+	}
+	t.mu.Unlock()
+	added := client.AddDiscoveryCandidates(addrs)
+	if added > 0 {
+		log.Printf("event=discovery_candidates_fed added=%d", added)
+	}
 }
 
 // probeHealthyOnce is the background 30s round: one real DNS
@@ -1521,7 +1591,7 @@ func (t *Tunnel) SetProbeResolvers(resolvers string, discoveryEnabled bool) {
 // configured resolvers in the background and returns immediately;
 // Stats reports "scanRunning": true while it runs. This is the
 // ONLY full-scan trigger — the background 30s loop probes only
-// the remembered healthy 16 (see probeResolversLoop). Safe to
+// the remembered healthy 24 (see probeResolversLoop). Safe to
 // call when the tunnel is not started: with no configured
 // resolver list it is a no-op, and it never blocks the caller.
 // If a scan is already in progress the call is a no-op.
@@ -1682,6 +1752,11 @@ func (t *Tunnel) probeResolversOnce() {
 			}
 		}
 	}
+	// (1.0.5-beta13) Stage 1 still ranks by raw RTT: one probe per
+	// resolver carries no loss rate, so there is nothing to rank by
+	// quality here. Quality ranking happens at stage 2, in
+	// verifiedResolversFrom, where the vetting client's PathStats
+	// carry a recent loss per path.
 	sort.Slice(responding, func(i, j int) bool { return responding[i].RTTMs < responding[j].RTTMs })
 	addrs := make([]string, 0, len(responding))
 	for _, vr := range responding {
@@ -1697,13 +1772,13 @@ func (t *Tunnel) probeResolversOnce() {
 // handshake (stage 2): it spins up a short-lived Soar client
 // with exactly these resolvers (discovery OFF), waits until
 // paths verify or vetTimeout, and returns ALL the verified
-// ones (addr + RTT), ranked by RTT. Returns nil when vetting
+// ones (addr + RTT + loss), ranked by effective RTT. Returns nil when vetting
 // is impossible (no server credentials yet — neither Start
 // nor SetVetCredentials has run), when nothing verified, or
 // when the scan was stopped (ctx done). The client is always
 // closed before returning. (1.0.35): no 16 cap — the whole
 // responding list is vetted and every verified path is
-// returned; the app ranks them and saves the top 16.
+// returned; the app ranks them and saves the top 24.
 func (t *Tunnel) vetResolvers(ctx context.Context, addrs []string, tcpOnly map[string]bool) []verifiedResolver {
 	if len(addrs) == 0 {
 		return nil
@@ -1825,7 +1900,7 @@ func (t *Tunnel) ResumeScan() {
 // under probeMu, then sorted and marshalled outside the lock, so a
 // concurrent scan is never blocked by the (possibly large) marshal.
 // This is read-only: it never touches the connection logic or the
-// top-16 verified list.
+// verified list.
 func (t *Tunnel) LastScanResult() string {
 	t.probeMu.Lock()
 	total := len(t.probeResults)
@@ -2706,12 +2781,62 @@ func (t *Tunnel) recordDialError(addr string, err error) {
 type verifiedResolver struct {
 	Addr  string `json:"addr"`
 	RTTMs int64  `json:"rttMs"`
+	// Loss (1.0.5-beta13) is the share of the resolver's queries lost
+	// over the recent outcome window (PathStat.Loss), for quality
+	// ranking: a fast path that loses most queries ranks below a
+	// slower lossless one. Nil means UNKNOWN — the path had too few
+	// outcomes to measure (see lossMinOutcomes in
+	// verifiedResolversFrom) — and is omitted on the wire, so the
+	// Kotlin side can tell it from a measured clean 0.0, which IS
+	// emitted ("loss": 0). Unknown ranks by raw RTT, exactly like
+	// beta12. (1.0.5-beta13 review fix B2: a thin-sample loss must
+	// not overwrite a live-measured loss on the Kotlin side, and a
+	// measured clean 0 must still reset a stored lossy score.)
+	Loss *float64 `json:"loss,omitempty"`
 	// Transport (1.0.3) is which transports carried this resolver:
 	// "udp", "tcp" or "udp+tcp". For stage 2 it is the union of the
 	// resolver's verified Soar paths (PathStat.Transport); for the
 	// stage-1 LastScanResult list it is which probes answered.
 	// Omitted when unknown, so older readers see the old shape.
 	Transport string `json:"transport,omitempty"`
+}
+
+// effectiveRTTMs is the quality score a resolver is ranked by
+// (1.0.5-beta13): the measured RTT divided by the share of queries
+// that arrive, RTT/(1-loss) — the expected time per successful
+// answer. A 10ms path losing 90% of its queries scores 100ms, below
+// a lossless 50ms path, so the seed and the pool rank carriers by
+// delivered answers, not raw ping. Loss is clamped to [0, 0.95]: a
+// fully-lossy path scores 20x its RTT instead of infinity, and a
+// negative loss (never observed) counts as clean. Loss 0 scores
+// exactly the RTT, so clean pools rank as before.
+func effectiveRTTMs(rttMs int64, loss float64) float64 {
+	if loss < 0 {
+		loss = 0
+	}
+	if loss > 0.95 {
+		loss = 0.95
+	}
+	return float64(rttMs) / (1 - loss)
+}
+
+// lossMinOutcomes is the minimum number of outcomes (on-time +
+// late successes + expiries) a path needs before its Loss is
+// trusted for ranking (1.0.5-beta13 review fix B2). A vetting path
+// carries only a hello + a few probes, so a 2-outcome 0.5 loss
+// would demote a 50ms resolver below a lossless 90ms one on noise
+// — and a lucky 0 would erase a live-measured loss on the Kotlin
+// side. Below the floor the loss is unknown (nil on the wire),
+// and the resolver ranks by raw RTT.
+const lossMinOutcomes = 10
+
+// lossValue is the numeric loss for ranking: unknown (nil) counts as
+// clean (0), so a path without loss data ranks by raw RTT.
+func lossValue(loss *float64) float64 {
+	if loss == nil {
+		return 0
+	}
+	return *loss
 }
 
 // verifiedResolversFrom derives the Soar-verified resolver list from
@@ -2730,11 +2855,14 @@ type verifiedResolver struct {
 // from PathStat.RTT (the client's effective RTT for the path — the
 // on-time smoothed RTT, or the late-answer estimate when that is
 // slower). Paths with no usable address are skipped.
-// The list is ranked by RTT ascending. cap truncates it when > 0
-// (16 = the number of healthy paths the tunnel client spreads
-// traffic over, used for the live Stats healthy count); cap <= 0
-// returns the whole verified list (1.0.35: the scan's stage-2
-// vetting returns every verified path, not just 16). It is never
+// The list is ranked by effective RTT (RTT/(1-loss), see
+// effectiveRTTMs), not raw ping: a fast lossy resolver ranks below a
+// slower lossless one. Loss is only populated with at least
+// lossMinOutcomes outcomes (1.0.5-beta13 review fix B2); a thinner
+// path ranks by raw RTT (unknown loss, nil on the wire). cap truncates
+// it when > 0; cap <= 0 returns
+// the whole verified list (1.0.35: the scan's stage-2 vetting returns
+// every verified path). Both current callers pass 0. It is never
 // nil, so Stats always emits a JSON array.
 func verifiedResolversFrom(pathStats []soar.PathStat, cap int) []verifiedResolver {
 	verified := []verifiedResolver{}
@@ -2753,21 +2881,33 @@ func verifiedResolversFrom(pathStats []soar.PathStat, cap int) []verifiedResolve
 		// (or auto adding TCP siblings) a resolver has a UDP AND a
 		// TCP path; counting both double-counted healthy resolvers
 		// and broke vetResolvers' len(verified) >= len(addrs) early
-		// exit. Keep the faster path's RTT.
+		// exit. Keep the better path's RTT and loss (lowest
+		// effective RTT, 1.0.5-beta13 — not the fastest raw ping).
 		// The transport field carries which transports verified
 		// (union of the resolver's paths: udp, tcp or udp+tcp).
 		rtt := ps.RTT.Milliseconds()
+		// (1.0.5-beta13 review fix B2) Loss only with enough
+		// outcomes; below the floor it is unknown (nil), not 0.
+		var loss *float64
+		if ps.Succ+ps.Late+ps.Expired >= lossMinOutcomes {
+			v := ps.Loss
+			loss = &v
+		}
+		score := effectiveRTTMs(rtt, lossValue(loss))
 		if i, dup := index[ps.Resolver]; dup {
-			if rtt < verified[i].RTTMs {
+			if score < effectiveRTTMs(verified[i].RTTMs, lossValue(verified[i].Loss)) {
 				verified[i].RTTMs = rtt
+				verified[i].Loss = loss
 			}
 			verified[i].Transport = mergeTransport(verified[i].Transport, ps.Transport)
 			continue
 		}
 		index[ps.Resolver] = len(verified)
-		verified = append(verified, verifiedResolver{Addr: ps.Resolver, RTTMs: rtt, Transport: mergeTransport("", ps.Transport)})
+		verified = append(verified, verifiedResolver{Addr: ps.Resolver, RTTMs: rtt, Loss: loss, Transport: mergeTransport("", ps.Transport)})
 	}
-	sort.Slice(verified, func(i, j int) bool { return verified[i].RTTMs < verified[j].RTTMs })
+	sort.Slice(verified, func(i, j int) bool {
+		return effectiveRTTMs(verified[i].RTTMs, lossValue(verified[i].Loss)) < effectiveRTTMs(verified[j].RTTMs, lossValue(verified[j].Loss))
+	})
 	if cap > 0 && len(verified) > cap {
 		verified = verified[:cap]
 	}
@@ -2787,7 +2927,8 @@ func verifiedResolversFrom(pathStats []soar.PathStat, cap int) []verifiedResolve
 // respondingResolvers is the stage-1 count: how many of the explicit
 // resolvers answered a real DNS query on the last probe round.
 // verifiedResolvers is the Soar-verified path list (addr + the tunnel
-// client's own srtt in ms), ranked by RTT ascending, capped at 16;
+// client's own srtt in ms + recent loss), ranked by effective RTT
+// (RTT/(1-loss), 1.0.5-beta13), uncapped — both callers pass cap 0;
 // verifiedCount is its length. scanRunning is true while a stage-1
 // full scan is in progress. With no client (not connected),
 // verifiedResolvers is empty and verifiedCount is 0.
@@ -2905,8 +3046,9 @@ func (t *Tunnel) Stats() string {
 	probeResolvers := append([]string{}, t.healthyProbeList...)
 	t.healthyProbeMu.Unlock()
 	// Stage-2 result of the last full scan (1.0.33): the
-	// resolvers the scan itself Soar-vetted, ranked by RTT,
-	// uncapped — every verified resolver lands in the pool.
+	// resolvers the scan itself Soar-vetted, ranked by effective
+	// RTT (RTT/(1-loss), 1.0.5-beta13), uncapped — every verified
+	// resolver lands in the pool.
 	// This is what the scan UI's stage 2 shows
 	// and what gets saved to the remembered list — it is
 	// independent of whether the tunnel is currently connected,

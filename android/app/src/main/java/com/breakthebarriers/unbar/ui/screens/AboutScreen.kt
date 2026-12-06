@@ -1,6 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import com.breakthebarriers.unbar.ui.components.plainClickable
+import com.breakthebarriers.unbar.ui.components.pressScale
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -208,17 +209,29 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
                 }
             }
         }
-        Text(
-            text = stringResource(R.string.about_line_2),
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(UnbarHeroBlue)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 24.sp),
-            fontWeight = FontWeight.Medium,
-            color = Color.White,
-            textAlign = TextAlign.Start
-        )
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.about_line_2),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 24.sp),
+                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                textAlign = TextAlign.Start
+            )
+            // Model 1: the tagline sits under the hero lines, smaller and lighter.
+            Text(
+                text = stringResource(R.string.about_line_3),
+                modifier = Modifier.padding(top = 12.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                fontWeight = FontWeight.Normal,
+                color = Color(0xFFCFE0F0),
+                textAlign = TextAlign.Start
+            )
+        }
         Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
             HeroStat(versionName, stringResource(R.string.about_stat_app), Modifier.weight(1f))
             Box(Modifier.width(1.dp).fillMaxHeight().background(divider))
@@ -315,11 +328,12 @@ private fun AboutLinkRow(
     subtitle: String,
     onClick: () -> Unit
 ) {
+    val linkSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(InnerPanelRadius))
-            .plainClickable(onClick = onClick),
+            .plainClickable(onClick = onClick, interactionSource = linkSource),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -357,7 +371,7 @@ private fun AboutLinkRow(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(18.dp).pressScale(linkSource, 0.85f)
         )
     }
 }
@@ -365,6 +379,7 @@ private fun AboutLinkRow(
 @Composable
 private fun AboutDonationCard() {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val headerSource = remember { MutableInteractionSource() }
     AboutCard(modifier = Modifier.animateContentSize()) {
         Row(
             modifier = Modifier
@@ -372,7 +387,7 @@ private fun AboutDonationCard() {
                 .clickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = headerSource,
                     indication = null
                 ) { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically,
@@ -395,7 +410,7 @@ private fun AboutDonationCard() {
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(24.dp).pressScale(headerSource, 0.85f)
             )
         }
         if (expanded) {
@@ -416,6 +431,7 @@ private fun DonationAddress(label: String, address: String) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val copySource = remember { MutableInteractionSource() }
     LaunchedEffect(copied) {
         if (copied) {
             delay(1_500L)
@@ -462,7 +478,7 @@ private fun DonationAddress(label: String, address: String) {
                     .size(44.dp)
                     .clip(RoundedCornerShape(InnerPanelRadius))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .plainClickable {
+                    .plainClickable(interactionSource = copySource) {
                         clipboard.setText(AnnotatedString(address))
                         copied = true
                         // Android 13+ shows its own clipboard
@@ -477,7 +493,7 @@ private fun DonationAddress(label: String, address: String) {
                     if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = stringResource(R.string.copy),
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(16.dp).pressScale(copySource, 0.85f)
                 )
             }
         }

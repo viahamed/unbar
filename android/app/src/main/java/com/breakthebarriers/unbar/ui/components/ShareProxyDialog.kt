@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,6 +61,8 @@ fun ShareProxyDialog(
         content?.let { runCatching { ConfigShareCodec.generateQrBitmap(it, 560) }.getOrNull() }
     }
     var copied by remember(content) { mutableStateOf(false) }
+    val copySource = remember { MutableInteractionSource() }
+    val closeSource = remember { MutableInteractionSource() }
 
     AnimatedDialog(onDismiss = onDismiss) { dismiss ->
         AlertDialog(
@@ -132,16 +135,24 @@ fun ShareProxyDialog(
             },
             confirmButton = {
                 if (content != null) {
-                    Button(onClick = {
-                        clipboard.setText(AnnotatedString(content))
-                        copied = true
-                    }) {
+                    Button(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(content))
+                            copied = true
+                        },
+                        interactionSource = copySource,
+                        modifier = Modifier.pressScale(copySource, 0.95f)
+                    ) {
                         Text(if (copied) "✓ ${stringResource(R.string.copy)}" else stringResource(R.string.copy))
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = dismiss) { Text(stringResource(R.string.close)) }
+                TextButton(
+                    onClick = dismiss,
+                    interactionSource = closeSource,
+                    modifier = Modifier.pressScale(closeSource, 0.95f)
+                ) { Text(stringResource(R.string.close)) }
             }
         )
     }

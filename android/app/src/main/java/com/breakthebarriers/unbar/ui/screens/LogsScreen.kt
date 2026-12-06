@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.screens
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -32,7 +32,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
@@ -42,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.model.LogEntry
 import com.breakthebarriers.unbar.model.LogLevel
+import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.unbarSwitchColors
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -59,6 +60,10 @@ fun LogsScreen(
     val clipboard = LocalClipboardManager.current
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
     var showDetails by remember { mutableStateOf(false) }
+    val backSource = remember { MutableInteractionSource() }
+    val copySource = remember { MutableInteractionSource() }
+    val clearSource = remember { MutableInteractionSource() }
+    val detailsSource = remember { MutableInteractionSource() }
     // Display-time filter only: the periodic 20s path/stream lines
     // (tags "SoarPath" and "Streams") are hidden by default so they
     // cannot flood the buffer view. Copy/export still uses the full
@@ -73,15 +78,27 @@ fun LogsScreen(
             TopAppBar(
                 title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/500)") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backSource,
+                        modifier = Modifier.pressScale(backSource, 0.85f)
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
                     }
                 },
                 actions = {
-                    IconButton(onClick = { clipboard.setText(AnnotatedString(onExportText())) }) {
+                    IconButton(
+                        onClick = { clipboard.setText(AnnotatedString(onExportText())) },
+                        interactionSource = copySource,
+                        modifier = Modifier.pressScale(copySource, 0.85f)
+                    ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.copy))
                     }
-                    IconButton(onClick = onClear) {
+                    IconButton(
+                        onClick = onClear,
+                        interactionSource = clearSource,
+                        modifier = Modifier.pressScale(clearSource, 0.85f)
+                    ) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = stringResource(R.string.clear))
                     }
                 }
@@ -105,23 +122,15 @@ fun LogsScreen(
                         text = stringResource(R.string.logs_show_details),
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    // Same styled switch as the settings rows (SwitchRow):
-                    // brand-blue track when on, light-blue track with a
-                    // white thumb and blue border when off, so it never
-                    // reads as a greyed-out disabled control the way the
-                    // default Material switch does.
-                    val blue = MaterialTheme.colorScheme.primary
+                    // (1.0.5-beta13) Switch model 2 blue (see
+                    // unbarSwitchColors): ON = brand blue, OFF =
+                    // neutral grey by design.
                     Switch(
                         checked = showDetails,
                         onCheckedChange = { showDetails = it },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = blue,
-                            checkedThumbColor = Color.White,
-                            checkedBorderColor = blue,
-                            uncheckedTrackColor = blue.copy(alpha = 0.22f),
-                            uncheckedThumbColor = Color.White,
-                            uncheckedBorderColor = blue
-                        )
+                        modifier = Modifier.pressScale(detailsSource, 0.95f),
+                        colors = unbarSwitchColors(),
+                        interactionSource = detailsSource
                     )
                 }
             }

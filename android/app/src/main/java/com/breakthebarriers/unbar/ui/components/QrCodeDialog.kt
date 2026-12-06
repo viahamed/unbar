@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,8 @@ fun ExportConfigDialog(
         runCatching { ConfigShareCodec.generateQrBitmap(exportUri, 560) }.getOrNull()
     }
     var copied by remember { mutableStateOf(false) }
+    val copySource = remember { MutableInteractionSource() }
+    val closeSource = remember { MutableInteractionSource() }
 
     // (A4, 1.0.15): scale+fade enter/exit instead of popping in/out.
     AnimatedDialog(onDismiss = onDismiss) { dismiss ->
@@ -102,13 +105,19 @@ fun ExportConfigDialog(
                     onClick = {
                         clipboard.setText(AnnotatedString(exportUri))
                         copied = true
-                    }
+                    },
+                    interactionSource = copySource,
+                    modifier = Modifier.pressScale(copySource, 0.95f)
                 ) {
                     Text(if (copied) "✓ ${stringResource(R.string.copy)}" else stringResource(R.string.copy))
                 }
             },
             dismissButton = {
-                TextButton(onClick = dismiss) {
+                TextButton(
+                    onClick = dismiss,
+                    interactionSource = closeSource,
+                    modifier = Modifier.pressScale(closeSource, 0.95f)
+                ) {
                     Text(stringResource(R.string.close))
                 }
             }
@@ -126,6 +135,10 @@ fun ImportConfigForm(
     val clipboard = LocalClipboardManager.current
     var rawText by remember(initialText) { mutableStateOf(initialText) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    val scanSource = remember { MutableInteractionSource() }
+    val pasteSource = remember { MutableInteractionSource() }
+    val cancelSource = remember { MutableInteractionSource() }
+    val importSource = remember { MutableInteractionSource() }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -149,7 +162,11 @@ fun ImportConfigForm(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(onClick = onScanQr) {
+            OutlinedButton(
+                onClick = onScanQr,
+                interactionSource = scanSource,
+                modifier = Modifier.pressScale(scanSource, 0.95f)
+            ) {
                 Icon(
                     Icons.Rounded.QrCodeScanner,
                     contentDescription = null,
@@ -164,7 +181,9 @@ fun ImportConfigForm(
                         rawText = it
                         errorText = null
                     }
-                }
+                },
+                interactionSource = pasteSource,
+                modifier = Modifier.pressScale(pasteSource, 0.95f)
             ) {
                 Text("Paste")
             }
@@ -182,7 +201,11 @@ fun ImportConfigForm(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                interactionSource = cancelSource,
+                modifier = Modifier.pressScale(cancelSource, 0.95f)
+            ) {
                 Text(stringResource(R.string.cancel))
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -191,7 +214,9 @@ fun ImportConfigForm(
                     val err = onImport(rawText)
                     if (err == null) onDismiss() else errorText = err
                 },
-                enabled = rawText.isNotBlank()
+                enabled = rawText.isNotBlank(),
+                interactionSource = importSource,
+                modifier = Modifier.pressScale(importSource, 0.95f)
             ) {
                 // This button imports the pasted/scanned config — it is
                 // an action, not a settings Save (the app has no Save

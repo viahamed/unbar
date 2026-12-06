@@ -504,7 +504,7 @@ class CoreTunnelBridge {
         runCatching { t.setProbeResolvers(resolversCsv, discoveryEnabled) }
     }
 
-    // Background healthy probe (top 16): hand the Go core the
+    // Background healthy probe (top 24): hand the Go core the
     // remembered healthy resolvers so its 30s loop re-probes only
     // them — never the full 2,307. The Kotlin side calls this
     // after a Test scan lands (with the fresh verified list) and
@@ -528,6 +528,19 @@ class CoreTunnelBridge {
     fun setDiscoveryCandidates(addrs: List<String>) {
         val t = runCatching { ensureCreated() }.getOrNull() ?: return
         runCatching { t.setDiscoveryCandidates(addrs.joinToString(",")) }
+    }
+
+    // (1.0.5-beta13) Live candidate feed (scan #1): hand newly
+    // scan-verified resolvers to the RUNNING client, so Discovery
+    // vets them (while healthy < Want, at pace) instead of waiting
+    // for the next connect. Safe while disconnected — the Go side
+    // stages them for the next Start (review fix S6).
+    // Requires the Go core's AddDiscoveryCandidates().
+    @Synchronized
+    fun addDiscoveryCandidates(addrs: List<String>) {
+        if (addrs.isEmpty()) return
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return
+        runCatching { t.addDiscoveryCandidates(addrs.joinToString(",")) }
     }
 
     // (2026-12-04) The underlying network's own DNS servers ("ip:53",
@@ -649,10 +662,10 @@ class CoreTunnelBridge {
 
             // (1.0.16, items 4/5): the Soar-verified resolver paths
             // from the Go Stats() "verifiedResolvers" array
-            // ([{"addr": "IP:53", "rttMs": n}], sorted by rttMs,
-            // uncapped since 1.0.53). Missing/empty/malformed (e.g.
-            // an older core build) yields an empty list, never a
-            // crash.
+            // ([{"addr": "IP:53", "rttMs": n}], sorted by effective
+            // RTT — RTT/(1-loss) — uncapped since 1.0.53).
+            // Missing/empty/malformed (e.g. an older core build)
+            // yields an empty list, never a crash.
             // (1.0.33): the same shape carries "scanVerified" —
             // the last scan's own vetted list — so the parser
             // takes the key.
@@ -666,7 +679,13 @@ class CoreTunnelBridge {
                         // (1.0.3): "transport" — missing on an older
                         // core, then "" (no tag shown).
                         val transport = o["transport"]?.jsonPrimitive?.content?.trim().orEmpty()
-                        VerifiedResolver(addr = addr, rttMs = rttMs, transport = transport)
+                        // (1.0.5-beta13, review fix B2): "loss" —
+                        // null when ABSENT: unknown (too few outcomes
+                        // on the Go side) or an older core. A measured
+                        // clean path sends "loss": 0. Do NOT default
+                        // to 0.0 here: that would erase a stored loss.
+                        val loss = o["loss"]?.jsonPrimitive?.doubleOrNull
+                        VerifiedResolver(addr = addr, rttMs = rttMs, transport = transport, loss = loss)
                     }.getOrNull()
                 }
             }
@@ -746,7 +765,7 @@ class CoreTunnelBridge {
                 scanVerifiedResolvers = verifiedResolversOf("scanVerified"),
                 scanVerifiedCount = intOf("scanVerifiedCount", "scan_verified_count"),
                 // Background healthy probe: size of the Go core's
-                // background probe list (remembered 16 minus
+                // background probe list (the remembered pool minus
                 // evicted resolvers). Missing on an older core.
                 healthyProbeCount = intOf("healthyProbeCount", "healthy_probe_count"),
                 // (1.0.53): the Go core's current probe list, so the

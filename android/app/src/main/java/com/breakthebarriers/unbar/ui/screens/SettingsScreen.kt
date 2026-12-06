@@ -1,6 +1,8 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import com.breakthebarriers.unbar.ui.components.plainClickable
+import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.unbarSwitchColors
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -61,7 +63,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,7 +80,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -402,17 +402,23 @@ private fun ConnectionSection(
     pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
     autoMtuInUse: Int = 0
 ) {
+    val vpnSource = remember { MutableInteractionSource() }
+    val socksSource = remember { MutableInteractionSource() }
     SettingsCard(title = stringResource(R.string.section_connection)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = connectionMode == ConnectionMode.VPN,
                 onClick = { onSetConnectionMode(ConnectionMode.VPN) },
-                label = { Text(stringResource(R.string.mode_vpn)) }
+                label = { Text(stringResource(R.string.mode_vpn)) },
+                interactionSource = vpnSource,
+                modifier = Modifier.pressScale(vpnSource, 0.95f)
             )
             UnbarFilterChip(
                 selected = connectionMode == ConnectionMode.SOCKS,
                 onClick = { onSetConnectionMode(ConnectionMode.SOCKS) },
-                label = { Text(stringResource(R.string.mode_socks)) }
+                label = { Text(stringResource(R.string.mode_socks)) },
+                interactionSource = socksSource,
+                modifier = Modifier.pressScale(socksSource, 0.95f)
             )
         }
         SwitchRow(
@@ -955,6 +961,7 @@ private fun ProtectionSection(
 ) {
     val context = LocalContext.current
     val systemVpn by systemVpnProtectionFlow.collectAsStateWithLifecycle()
+    val vpnSettingsSource = remember { MutableInteractionSource() }
 
     SettingsCard(title = stringResource(R.string.section_protection)) {
         // Title + subtitle stacked with no gap, exactly like SwitchRow's
@@ -981,7 +988,11 @@ private fun ProtectionSection(
                 on = status.lockdown
             )
         }
-        OutlinedButton(onClick = { openVpnSettings(context) }) {
+        OutlinedButton(
+            onClick = { openVpnSettings(context) },
+            interactionSource = vpnSettingsSource,
+            modifier = Modifier.pressScale(vpnSettingsSource, 0.95f)
+        ) {
             Text(stringResource(R.string.always_on_open_settings))
         }
 
@@ -1087,9 +1098,16 @@ private fun ResolversHealthSection(
     }
     val scanStatus by resolverScanStatusFlow.collectAsStateWithLifecycle()
     val remembered by healthStore.entriesFlow.collectAsState(initial = emptyList())
-    val sortedRemembered = remember(remembered) { remembered.sortedBy { it.rttMs } }
+    val sortedRemembered = remember(remembered) { remembered.sortedBy { ResolverHealthStore.qualityScoreMs(it.rttMs, it.loss ?: 0.0) } }
 
     var isTesting by remember { mutableStateOf(false) }
+    val udpSource = remember { MutableInteractionSource() }
+    val udpTcpSource = remember { MutableInteractionSource() }
+    val testSource = remember { MutableInteractionSource() }
+    val stopSource = remember { MutableInteractionSource() }
+    val resumeSource = remember { MutableInteractionSource() }
+    val pauseSource = remember { MutableInteractionSource() }
+    val copyAllSource = remember { MutableInteractionSource() }
     LaunchedEffect(scanStatus.scanRunning) {
         if (!scanStatus.scanRunning) isTesting = false
     }
@@ -1121,12 +1139,16 @@ private fun ResolversHealthSection(
         UnbarFilterChip(
             selected = !scanUdpTcp,
             onClick = { if (!testing) onSetScanUdpTcp(false) },
-            label = { Text(stringResource(R.string.scan_over_udp)) }
+            label = { Text(stringResource(R.string.scan_over_udp)) },
+            interactionSource = udpSource,
+            modifier = Modifier.pressScale(udpSource, 0.95f)
         )
         UnbarFilterChip(
             selected = scanUdpTcp,
             onClick = { if (!testing) onSetScanUdpTcp(true) },
-            label = { Text(stringResource(R.string.scan_over_udp_tcp)) }
+            label = { Text(stringResource(R.string.scan_over_udp_tcp)) },
+            interactionSource = udpTcpSource,
+            modifier = Modifier.pressScale(udpTcpSource, 0.95f)
         )
     }
     Text(
@@ -1149,25 +1171,33 @@ private fun ResolversHealthSection(
                 isTesting = true
                 onTestResolvers()
             },
-            enabled = !testing
+            enabled = !testing,
+            interactionSource = testSource,
+            modifier = Modifier.pressScale(testSource, 0.95f)
         ) {
             Text(stringResource(R.string.test_resolvers))
         }
         if (testing) {
             OutlinedButton(
-                onClick = onStopScan
+                onClick = onStopScan,
+                interactionSource = stopSource,
+                modifier = Modifier.pressScale(stopSource, 0.95f)
             ) {
                 Text(stringResource(R.string.stop_scan))
             }
             if (scanStatus.scanPaused) {
                 OutlinedButton(
-                    onClick = onResumeScan
+                    onClick = onResumeScan,
+                    interactionSource = resumeSource,
+                    modifier = Modifier.pressScale(resumeSource, 0.95f)
                 ) {
                     Text(stringResource(R.string.resume_scan))
                 }
             } else {
                 OutlinedButton(
-                    onClick = onPauseScan
+                    onClick = onPauseScan,
+                    interactionSource = pauseSource,
+                    modifier = Modifier.pressScale(pauseSource, 0.95f)
                 ) {
                     Text(stringResource(R.string.pause_scan))
                 }
@@ -1265,7 +1295,9 @@ if (discoveryMode == DiscoveryMode.BUILTIN && sortedRemembered.isNotEmpty()) {
                 clipboard.setText(
                     AnnotatedString(sortedRemembered.joinToString(", ") { it.addr })
                 )
-            }
+            },
+            interactionSource = copyAllSource,
+            modifier = Modifier.pressScale(copyAllSource, 0.95f)
         ) {
             Text(stringResource(R.string.copy_all_resolvers, sortedRemembered.size))
         }
@@ -1282,10 +1314,11 @@ if (discoveryMode == DiscoveryMode.BUILTIN && sortedRemembered.isNotEmpty()) {
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         )
     ) {
-        // (1.0.53): shows the 16 fastest remembered resolvers —
-        // the pool can hold ~600 entries, so the full list is never
-        // composed eagerly here; the rest is counted below and the
-        // whole pool is still copied by "Copy all".
+        // (1.0.53): shows the SEED_COUNT best remembered resolvers
+        // (by quality score) — the pool can hold ~600 entries, so
+        // the full list is never composed eagerly here; the rest is
+        // counted below and the whole pool is still copied by
+        // "Copy all".
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1295,14 +1328,14 @@ if (discoveryMode == DiscoveryMode.BUILTIN && sortedRemembered.isNotEmpty()) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            sortedRemembered.take(16).forEach { entry ->
+            sortedRemembered.take(ResolverHealthStore.SEED_COUNT).forEach { entry ->
                 RememberedResolverRow(addr = entry.addr, rttMs = entry.rttMs, transport = entry.transport)
             }
         }
     }
-    if (sortedRemembered.size > 16) {
+    if (sortedRemembered.size > ResolverHealthStore.SEED_COUNT) {
         Text(
-            text = stringResource(R.string.remembered_resolvers_more, sortedRemembered.size - 16),
+            text = stringResource(R.string.remembered_resolvers_more, sortedRemembered.size - ResolverHealthStore.SEED_COUNT),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1491,6 +1524,9 @@ private fun SystemDiagnosticsSection(
     // version), never a stale file that happens to share the name.
     var updateChecking by remember { mutableStateOf(false) }
     var updateDialog by remember { mutableStateOf<ReleaseInfo?>(null) }
+    val updateRowSource = remember { MutableInteractionSource() }
+    val updateDownloadSource = remember { MutableInteractionSource() }
+    val updateLaterSource = remember { MutableInteractionSource() }
     var pendingUpdateDownload by remember { mutableStateOf<ReleaseInfo?>(null) }
     var pendingDownloadId by remember { mutableStateOf(-1L) }
     var pendingRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -1674,7 +1710,7 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .plainClickable(enabled = !updateChecking) { startUpdateCheck() }
+            .plainClickable(enabled = !updateChecking, interactionSource = updateRowSource) { startUpdateCheck() }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1689,7 +1725,11 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
                 strokeWidth = 2.dp
             )
         } else {
-            Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.pressScale(updateRowSource, 0.85f)
+            )
         }
     }
     }
@@ -1726,13 +1766,19 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
                         onClick = {
                             dismiss()
                             startUpdateDownload(release)
-                        }
+                        },
+                        interactionSource = updateDownloadSource,
+                        modifier = Modifier.pressScale(updateDownloadSource, 0.95f)
                     ) {
                         Text(stringResource(R.string.update_download))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = dismiss) {
+                    TextButton(
+                        onClick = dismiss,
+                        interactionSource = updateLaterSource,
+                        modifier = Modifier.pressScale(updateLaterSource, 0.95f)
+                    ) {
                         Text(stringResource(R.string.update_later))
                     }
                 }
@@ -1819,6 +1865,8 @@ private fun PathDiagnosticsPanel(
     val clipboard = LocalClipboardManager.current
     var expanded by remember { mutableStateOf(false) }
     var paths by remember { mutableStateOf<List<CoreTunnelBridge.SoarPathStat>>(emptyList()) }
+    val headerSource = remember { MutableInteractionSource() }
+    val copySource = remember { MutableInteractionSource() }
     LaunchedEffect(expanded) {
         while (expanded) {
             paths = withContext(Dispatchers.IO) {
@@ -1834,7 +1882,7 @@ private fun PathDiagnosticsPanel(
                 .clickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = headerSource,
                     indication = null
                 ) { expanded = !expanded }
                 .padding(vertical = 8.dp),
@@ -1854,7 +1902,8 @@ private fun PathDiagnosticsPanel(
             Icon(
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.pressScale(headerSource, 0.85f)
             )
         }
         if (expanded) {
@@ -1877,7 +1926,9 @@ private fun PathDiagnosticsPanel(
                     onClick = {
                         clipboard.setText(AnnotatedString(pathDiagnosticsReport(paths)))
                         Toast.makeText(context, context.getString(R.string.path_diag_copied), Toast.LENGTH_SHORT).show()
-                    }
+                    },
+                    interactionSource = copySource,
+                    modifier = Modifier.pressScale(copySource, 0.95f)
                 ) {
                     Icon(
                         Icons.Rounded.ContentCopy,
@@ -2008,6 +2059,7 @@ private fun SettingsCard(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val switchSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2026,21 +2078,15 @@ private fun SettingsCard(
                 )
             }
         }
-        // The OFF state must still read as an interactive switch, not a
-        // greyed-out disabled control: a light-blue track and a white
-        // thumb with a blue border. The ON state is the brand blue.
-        val blue = MaterialTheme.colorScheme.primary
+        // (1.0.5-beta13) Switch model 2 blue (see unbarSwitchColors):
+        // ON = brand-blue track + white thumb; OFF = neutral grey
+        // track with a grey border and a white thumb, by design.
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = blue,
-                checkedThumbColor = Color.White,
-                checkedBorderColor = blue,
-                uncheckedTrackColor = blue.copy(alpha = 0.22f),
-                uncheckedThumbColor = Color.White,
-                uncheckedBorderColor = blue
-            )
+            modifier = Modifier.pressScale(switchSource, 0.95f),
+            colors = unbarSwitchColors(),
+            interactionSource = switchSource
         )
     }
 }
@@ -2050,16 +2096,21 @@ private fun NavigationRow(
     label: String,
     onClick: () -> Unit
 ) {
+    val navSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .plainClickable(onClick = onClick)
+            .plainClickable(onClick = onClick, interactionSource = navSource)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium)
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.pressScale(navSource, 0.85f)
+        )
     }
 }
 
@@ -2069,6 +2120,7 @@ private fun NavigationRow(
 @Composable private fun RememberedResolverRow(addr: String, rttMs: Int, transport: String = "") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val copySource = remember { MutableInteractionSource() }
     val ip = addr.substringBeforeLast(':')
     val port = addr.substringAfterLast(':', "")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -2104,12 +2156,13 @@ private fun NavigationRow(
                 tint = if (copied) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
-                    .plainClickable {
+                    .plainClickable(interactionSource = copySource) {
                         clipboard.setText(AnnotatedString(addr))
                         copied = true
                     }
                     .padding(6.dp)
                     .size(20.dp)
+                    .pressScale(copySource, 0.85f)
             )
         }
     }
@@ -2261,6 +2314,7 @@ private fun ShareSection(
             )
             if (state.running) {
                 state.addresses.forEach { a ->
+                    val qrSource = remember(a) { MutableInteractionSource() }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2277,7 +2331,11 @@ private fun ShareSection(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
                             )
                         }
-                        OutlinedButton(onClick = { qrFor = a }) {
+                        OutlinedButton(
+                            onClick = { qrFor = a },
+                            interactionSource = qrSource,
+                            modifier = Modifier.pressScale(qrSource, 0.95f)
+                        ) {
                             Text(stringResource(R.string.share_show_qr))
                         }
                     }
@@ -2430,6 +2488,7 @@ private fun GeoFilesRow(
         }
     }
     val i = info
+    val geoUpdateSource = remember { MutableInteractionSource() }
     // One block: version and date of the lists on their own lines, then
     // the button. Before the first download, one line says why it's empty.
     val lines: List<String> = when {
@@ -2470,7 +2529,9 @@ private fun GeoFilesRow(
             onClick = {
                 onUpdateGeoFiles()
                 kick++
-            }
+            },
+            interactionSource = geoUpdateSource,
+            modifier = Modifier.pressScale(geoUpdateSource, 0.95f)
         ) {
             Text(stringResource(R.string.geo_files_update))
         }

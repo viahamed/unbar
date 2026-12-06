@@ -258,6 +258,63 @@ func (p *path) failed(now time.Time) bool {
 	return false
 }
 
+// AddDiscoveryCandidates feeds fresh resolvers into the RUNNING client
+// (1.0.5-beta13, scan #1 live candidate feed): a scan that lands
+// mid-session Soar-verifies resolvers the session has never tried, and
+// without this they only reach the client on the next connect — the
+// candidate list is otherwise fixed at NewClient. Fed candidates jump
+// to the HEAD of the unconsumed queue (c.cands[candIdx:]), ahead of
+// the unvetted bundled backlog — appended at the tail they would sit
+// behind ~2,900 entries and not be tried for 10-17 minutes
+// (1.0.5-beta13 review fix S1). They are vetted by discoverLocked
+// like any other, as soon as healthy < Want, at the configured pace.
+// Caller must NOT hold c.mu.
+//
+// Dedup: an address already a path, or still queued unconsumed, is
+// skipped. A resolver consumed earlier and pruned as failed IS
+// re-admitted: the scan just re-verified it, so the fresh evidence
+// overrides the old failure. Unparseable addresses are skipped.
+// No-op (0) when Discovery is disabled. Returns how many were added.
+func (c *Client) AddDiscoveryCandidates(addrs []string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.cfg.Discovery.Enabled {
+		return 0
+	}
+	seen := make(map[string]bool, len(c.paths)+len(c.cands))
+	for _, p := range c.paths {
+		seen[p.addr.String()] = true
+	}
+	for _, r := range c.cands[c.candIdx:] {
+		seen[r] = true
+	}
+	var fresh []string
+	for _, s := range addrs {
+		ap, err := parseResolver(s)
+		if err != nil {
+			continue
+		}
+		key := ap.String()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		fresh = append(fresh, key)
+	}
+	if len(fresh) == 0 {
+		return 0
+	}
+	// Splice the fed candidates in front of the unconsumed queue
+	// (a fresh slice: appending to c.cands[:candIdx] would overwrite
+	// the tail in place).
+	next := make([]string, 0, len(c.cands)+len(fresh))
+	next = append(next, c.cands[:c.candIdx]...)
+	next = append(next, fresh...)
+	next = append(next, c.cands[c.candIdx:]...)
+	c.cands = next
+	return len(fresh)
+}
+
 // discoverLocked adds candidate paths at the configured pace while too few paths are healthy,
 // and prunes candidates that failed without ever answering.
 func (c *Client) discoverLocked(now time.Time) {

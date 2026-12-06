@@ -44,7 +44,15 @@ data class RememberedResolver(
     // (1.0.3): which transports verified this resolver — "udp",
     // "tcp" or "udp+tcp". "" = unknown (entries saved before
     // 1.0.3, or an older core); the UI then shows no tag.
-    val transport: String = ""
+    val transport: String = "",
+    // (1.0.5-beta13): share of the resolver's queries lost over
+    // the recent window when last verified; null = UNKNOWN (no
+    // loss data yet: entries saved before 1.0.5-beta13, a verdict
+    // without enough outcomes, or an older core). A measured clean
+    // path stores 0.0. Used only for quality ranking
+    // (qualityScoreMs — null ranks by raw RTT, exactly as
+    // before), never for display.
+    val loss: Double? = null
 )
 
 /**
@@ -216,11 +224,28 @@ object NetworkIdentity {
 class ResolverHealthStore(private val context: Context) {
 
     companion object {
-        /** Fast-start seed (1.0.53): the top 16 healthiest (lowest
-         * ping), handed to the Soar client as explicit Resolvers at
+        /** Fast-start seed (1.0.53): the top 24 healthiest (lowest
+         * quality score — effective RTT, see qualityScoreMs),
+         * handed to the Soar client as explicit Resolvers at
          * connect; the rest of the pool goes as Discovery
-         * candidates. The store itself holds the whole pool. */
-        const val SEED_COUNT = 16
+         * candidates. The store itself holds the whole pool.
+         * (1.0.5-beta13): 16 -> 24, matching Discovery.Want 24. */
+        const val SEED_COUNT = 24
+
+        /**
+         * (1.0.5-beta13) Quality score a resolver is ranked by:
+         * the measured RTT divided by the share of queries that
+         * arrive, RTT/(1-loss) — the expected time per successful
+         * answer. A 10ms path losing 90% scores 100ms, below a
+         * lossless 50ms path. Loss is clamped to [0, 0.95]: a
+         * fully-lossy path scores 20x its RTT instead of infinity.
+         * Loss 0 scores exactly the RTT, so entries without loss
+         * data (older saves) rank exactly as before.
+         */
+        fun qualityScoreMs(rttMs: Int, loss: Double): Double {
+            val l = loss.coerceIn(0.0, 0.95)
+            return rttMs / (1.0 - l)
+        }
 
         /** Entries older than this are stale and re-tested before use. */
         const val STALE_AFTER_MS = 7L * 24L * 60L * 60L * 1000L
@@ -288,20 +313,21 @@ class ResolverHealthStore(private val context: Context) {
 
     /**
      * The effective remembered list (the current network's pool,
-     * else the global pool), fresh entries only, lowest ping first.
+     * else the global pool), fresh entries only, lowest quality
+     * score first.
      */
     val entriesFlow: Flow<List<RememberedResolver>> =
         combine(context.resolverHealthDataStore.data, currentNetworkKey) { prefs, key ->
             effective(prefs, key ?: runCatching { NetworkIdentity.currentKey(context) }.getOrNull())
         }
 
-    /** The effective remembered list, fresh entries only, lowest ping first. */
+    /** The effective remembered list, fresh entries only, lowest quality score first. */
     suspend fun load(): List<RememberedResolver> {
         val prefs = context.resolverHealthDataStore.data.first()
         return effective(prefs, networkKeyNow())
     }
 
-    /** (1.0.3): the global pool only, fresh entries, lowest ping first. */
+    /** (1.0.3): the global pool only, fresh entries, lowest quality score first. */
     suspend fun loadGlobal(): List<RememberedResolver> {
         val prefs = context.resolverHealthDataStore.data.first()
         return fresh(parse(prefs[Keys.HEALTH_JSON]))
@@ -323,7 +349,7 @@ class ResolverHealthStore(private val context: Context) {
 
     private fun fresh(list: List<RememberedResolver>): List<RememberedResolver> {
         val nowMs = System.currentTimeMillis()
-        return list.filter { isFresh(it, nowMs) }.sortedBy { it.rttMs }
+        return list.filter { isFresh(it, nowMs) }.sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
     }
 
     /** When the remembered list was last refreshed (0 = never). */
@@ -343,7 +369,7 @@ class ResolverHealthStore(private val context: Context) {
 
     /**
      * Replace the GLOBAL remembered list with [entries] (sorted by
-     * ping, uncapped — the whole verified pool, 1.0.53) and stamp
+     * quality score, uncapped — the whole verified pool, 1.0.53) and stamp
      * lastTestMs. Callers pass only Soar-verified entries — this
      * store never vets anything itself. Per-network pools are
      * updated with [mergeVerified].
@@ -351,7 +377,7 @@ class ResolverHealthStore(private val context: Context) {
     suspend fun save(entries: List<RememberedResolver>) {
         val nowMs = System.currentTimeMillis()
         val trimmed = entries
-            .sortedBy { it.rttMs }
+            .sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
             .map { if (it.checkedAtMs > 0L) it else it.copy(checkedAtMs = nowMs) }
         context.resolverHealthDataStore.edit {
             it[Keys.HEALTH_JSON] = toJson(trimmed)
@@ -381,9 +407,18 @@ class ResolverHealthStore(private val context: Context) {
                 // (1.0.3): a fresh verdict without a transport (older
                 // core) keeps the one already stored.
                 val transport = v.transport.ifBlank { byAddr[v.addr]?.transport.orEmpty() }
-                byAddr[v.addr] = RememberedResolver(v.addr, v.rttMs, nowMs, transport)
+                // (1.0.5-beta13, review fix B2): the fresh verdict's
+                // loss wins ONLY when measured — a verdict without
+                // loss data (null: too few outcomes on the Go side,
+                // or an older core) keeps the stored loss, so a lucky
+                // thin-sample 0 never erases a live-measured loss.
+                // A measured clean 0 DOES reset a previously lossy
+                // score to 0. Never min(stored, fresh): a resolver
+                // that genuinely got lossy would never rise.
+                val loss = v.loss ?: byAddr[v.addr]?.loss
+                byAddr[v.addr] = RememberedResolver(v.addr, v.rttMs, nowMs, transport, loss = loss)
             }
-            return byAddr.values.filter { it.rttMs > 0 && isFresh(it, nowMs) }.sortedBy { it.rttMs }
+            return byAddr.values.filter { it.rttMs > 0 && isFresh(it, nowMs) }.sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
         }
         var effective: List<RememberedResolver> = emptyList()
         context.resolverHealthDataStore.edit { prefs ->
@@ -432,6 +467,12 @@ class ResolverHealthStore(private val context: Context) {
                     .put("rttMs", e.rttMs)
                     .put("checkedAtMs", e.checkedAtMs)
                     .apply { if (e.transport.isNotBlank()) put("transport", e.transport) }
+                    // (1.0.5-beta13): omitted when null or 0, like
+                    // transport — a clean or unknown entry keeps the
+                    // old shape. (Null and 0.0 are behaviourally the
+                    // same for a stored entry: both rank by raw RTT,
+                    // and a fresh verdict without loss keeps either.)
+                    .apply { e.loss?.takeIf { it > 0.0 }?.let { put("loss", it) } }
             )
         }
         return arr.toString()
@@ -451,7 +492,10 @@ class ResolverHealthStore(private val context: Context) {
                         rttMs = o.optInt("rttMs", 0),
                         checkedAtMs = o.optLong("checkedAtMs", 0L),
                         // (1.0.3): absent in older entries -> "".
-                        transport = o.optString("transport", "")
+                        transport = o.optString("transport", ""),
+                        // (1.0.5-beta13): absent in older entries ->
+                        // null (unknown / rank by raw RTT, as before).
+                        loss = if (o.has("loss")) o.optDouble("loss") else null
                     )
                 }.getOrNull()
             }

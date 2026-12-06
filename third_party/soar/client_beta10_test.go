@@ -42,6 +42,10 @@ func TestAdaptiveMaxInflight(t *testing.T) {
 	c.mu.Lock()
 	for _, p := range c.paths {
 		p.verified = true
+		// (1.0.5-beta13) The adaptive gate reads the carrier median, so
+		// a fabricated verified path must also be a carrier: enough
+		// on-time successes plus the fresh outcomes setLossRate writes.
+		p.successes = carrierMinSuccesses
 	}
 	if got := c.effectiveMaxInflightLocked(); got != 256 {
 		c.mu.Unlock()

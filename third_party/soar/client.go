@@ -136,13 +136,28 @@ const (
 	// on a clean network), and falls back at once when the median loss
 	// spikes. (1.0.5-beta10)
 	adaptedMaxInflightHigh = 512
-	// adaptRiseLoss / adaptFallLoss are the median-loss thresholds (over
-	// verified paths) for the adaptive MaxInflight cap: rise only below
-	// 0.15, fall at once above 0.30. The gap between them is hysteresis,
-	// so the cap does not flap on a network hovering at one threshold.
-	// (1.0.5-beta10)
+	// adaptRiseLoss / adaptFallLoss are the median-loss thresholds for the
+	// adaptive MaxInflight cap and the want bonus: rise only below 0.15,
+	// fall at once above 0.30. The median is over CARRIER paths (see
+	// medianCarrierLossRateLocked), not the whole pool: the beta12 field
+	// test showed the pool median stays high while the carriers are clean,
+	// so the cap and the bonus never engaged. The beta8 loss cap still uses
+	// the pool median. The gap between the thresholds is hysteresis, so
+	// the cap does not flap on a network hovering at one threshold.
+	// (1.0.5-beta10, carrier median 1.0.5-beta13)
 	adaptRiseLoss = 0.15
 	adaptFallLoss = 0.30
+	// carrierMinSuccesses / carrierMinOutcomes define a CARRIER path for
+	// the adaptive cap and want bonus (see medianCarrierLossRateLocked): a
+	// verified path with at least 10 successes (on-time or late —
+	// successes counts late arrivals too, see onLateSuccess) — a path
+	// delivering data reaches that in seconds, while a barely-tried path
+	// does not — and at least 10 outcomes recorded in the last
+	// lossWindow (10 s), so it is carrying traffic right now, not
+	// idling on a decayed rate.
+	// (1.0.5-beta13)
+	carrierMinSuccesses = 10
+	carrierMinOutcomes  = 10
 	// adaptRiseFrac is the fraction of the current effective cap that must
 	// be live before the cap may rise: live >= 90% of the cap means the
 	// download is actually pinned at it, not merely busy. (1.0.5-beta10)
@@ -881,6 +896,23 @@ func (p *path) decayedLastRate() float64 {
 	return p.lastRate * math.Pow(0.5, float64(time.Since(p.lastAt))/float64(lossMemoryHalfLife))
 }
 
+// recentOutcomes counts the outcomes the path recorded within the last
+// lossWindow (10 s): how much traffic it is carrying right now. A path with
+// no recent outcomes is idle, suspended, or only getting the probe trickle,
+// and must not count as a carrier — its lossRate would be the decayed last
+// rate, which drifts toward 0 as its window empties and would read a dead
+// path as clean. (1.0.5-beta13)
+func (p *path) recentOutcomes() int {
+	now := time.Now()
+	n := 0
+	for i := range p.outN {
+		if now.Sub(p.outcomes[i].at) <= lossWindow {
+			n++
+		}
+	}
+	return n
+}
+
 func (p *path) record(lost bool) {
 	p.outcomes[p.outIdx] = lossOutcome{lost: lost, at: time.Now()}
 	p.outIdx = (p.outIdx + 1) % outcomeWindow
@@ -1457,28 +1489,41 @@ func (cs *clientSession) decayPollCredit(now time.Time) {
 // updateWantBonusLocked moves the saturated-backlog want bonus once per fill
 // pass (called from fillLocked, under Client.mu), with the same loss gating
 // as the adaptive MaxInflight cap (same thresholds, same hysteresis):
-//   - Rise: median loss over at least 3 verified paths below 0.15 raises
-//     the bonus to wantBonusMax (128). The bonus only takes effect in
-//     wantQueries while the server queue is saturated (backlog == 255),
+//   - Rise: carrier median loss over at least 3 carrier paths below 0.15
+//     raises the bonus to wantBonusMax (128). The bonus only takes effect
+//     in wantQueries while the server queue is saturated (backlog == 255),
 //     so a clean network arms it and the download uses it as soon as the
 //     server has data queued.
-//   - Fall: median loss above 0.30, or fewer than 3 verified paths to
-//     trust, drops the bonus to 0 at once.
+//   - Fall: carrier median loss above 0.30 over at least 3 carrier paths
+//     drops the bonus to 0 at once. The fall uses the carrier
+//     signal too: in the target scenario the pool median is ~0.9, so a
+//     pool-median fall would undo every rise at once and the bonus could
+//     never stay armed. Safety is preserved because the fall fires the
+//     moment the carriers themselves get lossy — the 1.0.49 collapse was
+//     mass losses on the paths carrying traffic, and that is exactly what
+//     the carrier signal measures.
+//   - Hold: with fewer than 3 carrier paths the bonus stays where it is
+//     (1.0.5-beta13 review fix S2). The old fall fired here at once —
+//     and beta13 counts fast-churning carriers, not slow-moving verified
+//     paths, so a single carrier suspension (1-15 s) flapped the bonus
+//     128 -> 0. Trade-off, decided explicitly: a 1-2 carrier session
+//     that is genuinely lossy no longer falls fast — the beta8 loss cap
+//     (still the pool median) and path suspensions remain the guards.
 //   - Between 0.15 and 0.30 the bonus stays where it is.
 //
 // The bonus never applies with no streams (wantQueries returns 0/1 there).
-// (1.0.5-beta11)
+// (1.0.5-beta11, carrier median 1.0.5-beta13)
 func (c *Client) updateWantBonusLocked() {
 	cs := c.sess
 	if cs == nil {
 		return
 	}
-	median, n := c.medianLossRateLocked()
-	if n < 3 || median > adaptFallLoss {
+	median, n := c.medianCarrierLossRateLocked()
+	if n >= 3 && median > adaptFallLoss {
 		cs.wantBonus = 0
 		return
 	}
-	if median < adaptRiseLoss {
+	if n >= 3 && median < adaptRiseLoss {
 		cs.wantBonus = wantBonusMax
 	}
 }
@@ -1622,12 +1667,51 @@ func (c *Client) fillLocked(now time.Time) {
 
 // medianLossRateLocked is the median lossRate over verified paths, and how
 // many verified paths contributed. With fewer than 3 verified paths the
-// median is untrustworthy (same threshold as adaptiveLossCapLocked).
+// median is untrustworthy (same threshold as adaptiveLossCapLocked). This is
+// the POOL median: it still feeds the beta8 loss cap (adaptiveLossCapLocked),
+// which wants the health of the whole pool. The adaptive cap and the want
+// bonus use the carrier median instead (medianCarrierLossRateLocked).
 // Caller must hold Client.mu. (1.0.5-beta10)
 func (c *Client) medianLossRateLocked() (median float64, n int) {
 	var rates []float64
 	for _, p := range c.paths {
 		if p.verified {
+			rates = append(rates, p.lossRate())
+		}
+	}
+	n = len(rates)
+	if n == 0 {
+		return 0, 0
+	}
+	return medianFloat64(rates), n
+}
+
+// medianCarrierLossRateLocked is the median lossRate over CARRIER paths only,
+// and how many carriers contributed: verified paths with at least
+// carrierMinSuccesses successes (on-time or late) and at least
+// carrierMinOutcomes outcomes in the last lossWindow, that are usable
+// right now. The pool median
+// measures pool health, but on a lossy network most of the pool is lossy
+// even while the few paths carrying the download are clean — in the beta12
+// field test the pool median never dropped below the 0.15 rise gate, so the
+// adaptive cap and the want bonus never engaged while liveQ sat pinned at
+// 256. The carrier median measures the paths the download actually depends
+// on instead, so the cap and the bonus can rise on a clean carrier set.
+//
+// Stale carriers cannot drag the median down (optimistic bias): a path that
+// stops carrying traffic — suspended, dead, or merely unpicked — records no
+// new outcomes, so its window empties within lossWindow and recentOutcomes
+// drops below carrierMinOutcomes; and a suspended path is excluded outright
+// by usable(). A carrier that starts losing, by contrast, keeps recording
+// loss outcomes (onLoss records every expiry), so it stays in the set with
+// a rising lossRate and the fall still fires. With fewer than 3 carriers
+// the median is untrustworthy, same threshold as the pool median.
+// Caller must hold Client.mu. (1.0.5-beta13)
+func (c *Client) medianCarrierLossRateLocked() (median float64, n int) {
+	now := time.Now()
+	var rates []float64
+	for _, p := range c.paths {
+		if p.verified && p.successes >= carrierMinSuccesses && p.usable(now) && p.recentOutcomes() >= carrierMinOutcomes {
 			rates = append(rates, p.lossRate())
 		}
 	}
@@ -1653,28 +1737,36 @@ func (c *Client) effectiveMaxInflightLocked() int {
 // updateAdaptedMaxInflightLocked moves the adapted cap once per fill pass
 // (called from fillLocked, under Client.mu):
 //   - Rise: live queries at >= 90% of the current effective cap, with the
-//     median loss over at least 3 verified paths below 0.15 — the download
-//     is actually pinned at the cap on a clean network — raises the cap
-//     to 512. Beta9 field telemetry (liveQ 5-8 against maxQ 256) showed
-//     the 256 cap is not binding on a lossy network, so an unpinned
-//     client never rises.
-//   - Fall: median loss over at least 3 verified paths above 0.30, or
-//     fewer than 3 verified paths left to trust, drops the cap back to
-//     cfg.MaxInflight at once. The fast fallback is the guard against
-//     the 1.0.49 collapse, where a blind 512 drove mass consecutive
-//     losses, path suspensions and cwnd floors.
+//     carrier median loss over at least 3 carrier paths below 0.15 — the
+//     download is actually pinned at the cap on a clean carrier set —
+//     raises the cap to 512. Beta9 field telemetry (liveQ 5-8 against
+//     maxQ 256) showed the 256 cap is not binding on a lossy network, so
+//     an unpinned client never rises.
+//   - Fall: carrier median loss over at least 3 carrier paths above 0.30
+//     drops the cap back to cfg.MaxInflight at once. The fast fallback is
+//     the guard against the 1.0.49 collapse, where a blind 512 drove mass
+//     consecutive losses, path suspensions and cwnd floors. The fall uses
+//     the carrier signal, not the pool median: in the target scenario the
+//     pool median is ~0.9, so a pool-median fall would undo every rise at
+//     once and the cap could never stay at 512.
+//   - Hold: with fewer than 3 carrier paths the cap stays where it is
+//     (1.0.5-beta13 review fix S2) — a transient carrier suspension
+//     must not flap the cap 512 -> 256. Same trade-off as the want
+//     bonus: a 1-2 carrier session that is genuinely lossy no longer
+//     falls fast; the beta8 loss cap and suspensions remain the guards.
 //
-// The base cap cfg.MaxInflight is never modified. (1.0.5-beta10)
+// The base cap cfg.MaxInflight is never modified. (1.0.5-beta10, carrier
+// median 1.0.5-beta13)
 func (c *Client) updateAdaptedMaxInflightLocked() {
 	if c.cfg.MaxInflight >= adaptedMaxInflightHigh {
 		return
 	}
-	median, n := c.medianLossRateLocked()
-	if n < 3 || median > adaptFallLoss {
+	median, n := c.medianCarrierLossRateLocked()
+	if n >= 3 && median > adaptFallLoss {
 		c.adaptedMaxInflight = c.cfg.MaxInflight
 		return
 	}
-	if median < adaptRiseLoss && float64(c.liveQueriesLocked()) >= adaptRiseFrac*float64(c.effectiveMaxInflightLocked()) {
+	if n >= 3 && median < adaptRiseLoss && float64(c.liveQueriesLocked()) >= adaptRiseFrac*float64(c.effectiveMaxInflightLocked()) {
 		c.adaptedMaxInflight = adaptedMaxInflightHigh
 	}
 }

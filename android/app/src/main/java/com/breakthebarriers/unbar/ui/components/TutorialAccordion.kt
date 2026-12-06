@@ -59,6 +59,7 @@ fun TutorialAccordion(
     @StringRes titleRes: Int = R.string.tutorial_title
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val headerSource = remember { MutableInteractionSource() }
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(OuterCardRadius),
@@ -71,7 +72,7 @@ fun TutorialAccordion(
                     .clickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = headerSource,
                     indication = null
                 ) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
@@ -93,7 +94,8 @@ fun TutorialAccordion(
                 Icon(
                     if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = UnbarOrange
+                    tint = UnbarOrange,
+                    modifier = Modifier.pressScale(headerSource, 0.85f)
                 )
             }
             if (expanded) {
@@ -121,6 +123,7 @@ fun TutorialAccordion(
 @Composable
 private fun TutorialTopicRow(topic: TutorialTopic) {
     var expanded by remember { mutableStateOf(false) }
+    val headerSource = remember { MutableInteractionSource() }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -128,7 +131,7 @@ private fun TutorialTopicRow(topic: TutorialTopic) {
                 .clickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = headerSource,
                     indication = null
                 ) { expanded = !expanded }
                 .padding(vertical = 10.dp),
@@ -144,7 +147,7 @@ private fun TutorialTopicRow(topic: TutorialTopic) {
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(20.dp).pressScale(headerSource, 0.85f)
             )
         }
         if (expanded) {

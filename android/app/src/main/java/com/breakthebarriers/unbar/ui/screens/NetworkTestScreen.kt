@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.screens
 
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.datastore.NetworkSettingsStore
+import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.model.NetTestResult
 import com.breakthebarriers.unbar.model.NetTestRow
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
@@ -72,13 +74,23 @@ fun NetworkTestScreen(
     val running = result?.running == true
     val blue = MaterialTheme.colorScheme.primary
     val orange = MaterialTheme.colorScheme.error
+    val backSource = remember { MutableInteractionSource() }
+    val stopSource = remember { MutableInteractionSource() }
+    val startSource = remember { MutableInteractionSource() }
+    val useSource = remember { MutableInteractionSource() }
+    val shareSource = remember { MutableInteractionSource() }
+    val forgetSource = remember { MutableInteractionSource() }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.network_test)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backSource,
+                        modifier = Modifier.pressScale(backSource, 0.85f)
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
                     }
                 }
@@ -100,10 +112,18 @@ fun NetworkTestScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (running) {
-                            OutlinedButton(onClick = onStop) { Text(stringResource(R.string.network_test_stop)) }
+                            OutlinedButton(
+                                onClick = onStop,
+                                interactionSource = stopSource,
+                                modifier = Modifier.pressScale(stopSource, 0.95f)
+                            ) { Text(stringResource(R.string.network_test_stop)) }
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = blue)
                         } else {
-                            Button(onClick = { notStarted = !onStart() }) {
+                            Button(
+                                onClick = { notStarted = !onStart() },
+                                interactionSource = startSource,
+                                modifier = Modifier.pressScale(startSource, 0.95f)
+                            ) {
                                 Text(stringResource(R.string.network_test_start))
                             }
                         }
@@ -161,7 +181,11 @@ fun NetworkTestScreen(
                             )
                             val alreadySaved = savedForThisNetwork?.let { it.tcpOn == tcpOn && it.maxAnswer == s.recMaxAnswer } == true
                             if (!alreadySaved) {
-                                Button(onClick = { noNetwork = !onUseForThisNetwork(tcpOn, s.recMaxAnswer) }) {
+                                Button(
+                                    onClick = { noNetwork = !onUseForThisNetwork(tcpOn, s.recMaxAnswer) },
+                                    interactionSource = useSource,
+                                    modifier = Modifier.pressScale(useSource, 0.95f)
+                                ) {
                                     Text(stringResource(R.string.network_test_use))
                                 }
                             }
@@ -169,13 +193,17 @@ fun NetworkTestScreen(
                                 Text(stringResource(R.string.network_test_no_network), style = MaterialTheme.typography.bodySmall, color = orange)
                             }
                         }
-                        OutlinedButton(onClick = {
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, result.report)
-                            }
-                            runCatching { context.startActivity(Intent.createChooser(send, null)) }
-                        }) { Text(stringResource(R.string.network_test_share)) }
+                        OutlinedButton(
+                            onClick = {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, result.report)
+                                }
+                                runCatching { context.startActivity(Intent.createChooser(send, null)) }
+                            },
+                            interactionSource = shareSource,
+                            modifier = Modifier.pressScale(shareSource, 0.95f)
+                        ) { Text(stringResource(R.string.network_test_share)) }
                         Text(
                             text = stringResource(R.string.network_test_report_note),
                             style = MaterialTheme.typography.bodySmall,
@@ -192,7 +220,11 @@ fun NetworkTestScreen(
                         val tcpLabel = stringResource(if (e.tcpOn) R.string.network_test_tcp_on else R.string.network_test_tcp_auto)
                         val sizeLabel = if (e.maxAnswer == 0) stringResource(R.string.network_test_size_auto) else localizedNumber(e.maxAnswer)
                         Text(stringResource(R.string.network_test_saved, tcpLabel, sizeLabel), style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = onForget) { Text(stringResource(R.string.network_test_forget)) }
+                        TextButton(
+                            onClick = onForget,
+                            interactionSource = forgetSource,
+                            modifier = Modifier.pressScale(forgetSource, 0.95f)
+                        ) { Text(stringResource(R.string.network_test_forget)) }
                     }
                 }
             }

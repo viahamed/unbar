@@ -1,9 +1,11 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import com.breakthebarriers.unbar.ui.components.plainClickable
+import com.breakthebarriers.unbar.ui.components.pressScale
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +57,7 @@ fun PerAppRoutingScreen(
 
     var query by remember { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(false) }
+    val backSource = remember { MutableInteractionSource() }
 
     val filtered = remember(apps, query, showSystemApps) {
         apps.filter { app ->
@@ -70,7 +73,11 @@ fun PerAppRoutingScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.per_app_routing)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backSource,
+                        modifier = Modifier.pressScale(backSource, 0.85f)
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
                     }
                 }

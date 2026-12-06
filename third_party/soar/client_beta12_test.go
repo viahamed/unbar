@@ -19,6 +19,10 @@ func beta12Session(t *testing.T, verifiedCount int) (*Client, *clientSession, ti
 	}
 	for i := 0; i < verifiedCount; i++ {
 		c.paths[i].verified = true
+		// (1.0.5-beta13) The bonus gate reads the carrier median, so a
+		// fabricated verified path must also be a carrier: enough on-time
+		// successes plus the fresh outcomes setBeta11Loss writes.
+		c.paths[i].successes = carrierMinSuccesses
 	}
 	cs := establish(c)
 	now := time.Now()

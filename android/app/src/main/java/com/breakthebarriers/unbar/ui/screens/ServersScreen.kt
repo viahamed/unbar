@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +57,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -91,6 +91,8 @@ import com.breakthebarriers.unbar.data.subscription.SubscriptionStatus
 import com.breakthebarriers.unbar.ui.components.TutorialAccordion
 import com.breakthebarriers.unbar.ui.components.TutorialGroup
 import com.breakthebarriers.unbar.ui.components.TutorialTopic
+import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.unbarSwitchColors
 import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.ExportConfigDialog
 import com.breakthebarriers.unbar.ui.components.ImportConfigForm
@@ -154,6 +156,12 @@ fun ServersScreen(
     // when the sheet is adding a new one. Set by the pencil on a
     // subscription row; cleared when the sheet dismisses.
     var editingSubscriptionId by remember { mutableStateOf<Long?>(null) }
+    // Press sources for the FAB and the two delete dialogs below.
+    val fabSource = remember { MutableInteractionSource() }
+    val deleteConfirmSource = remember { MutableInteractionSource() }
+    val deleteCancelSource = remember { MutableInteractionSource() }
+    val subDeleteConfirmSource = remember { MutableInteractionSource() }
+    val subDeleteCancelSource = remember { MutableInteractionSource() }
 
     // When the QR scanner returns a value, feed it into the Import
     // page of the Add sheet and open it there, then clear the shared
@@ -182,7 +190,9 @@ fun ServersScreen(
                     showAddSheet = true
                 },
                 containerColor = UnbarOrange,
-                contentColor = Color.White
+                contentColor = Color.White,
+                interactionSource = fabSource,
+                modifier = Modifier.pressScale(fabSource, 0.95f)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.add_sheet_title))
             }
@@ -447,24 +457,45 @@ fun ServersScreen(
                             Spacer(modifier = Modifier.height(10.dp))
                             HorizontalDivider()
                             Spacer(modifier = Modifier.height(4.dp))
+                            val testSource = remember { MutableInteractionSource() }
+                            val exportSource = remember { MutableInteractionSource() }
+                            val editSource = remember { MutableInteractionSource() }
+                            val deleteSource = remember { MutableInteractionSource() }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(onClick = { onTestServer(server) }, enabled = !isTesting) {
+                                IconButton(
+                                    onClick = { onTestServer(server) },
+                                    enabled = !isTesting,
+                                    interactionSource = testSource,
+                                    modifier = Modifier.pressScale(testSource, 0.85f)
+                                ) {
                                     Icon(Icons.Rounded.Speed, contentDescription = stringResource(R.string.test))
                                 }
-                                IconButton(onClick = { exportingServer = server }) {
+                                IconButton(
+                                    onClick = { exportingServer = server },
+                                    interactionSource = exportSource,
+                                    modifier = Modifier.pressScale(exportSource, 0.85f)
+                                ) {
                                     Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.export_config))
                                 }
-                                IconButton(onClick = {
-                                    editingServer = server
-                                    showAddDialog = true
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        editingServer = server
+                                        showAddDialog = true
+                                    },
+                                    interactionSource = editSource,
+                                    modifier = Modifier.pressScale(editSource, 0.85f)
+                                ) {
                                     Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.edit))
                                 }
-                                IconButton(onClick = { serverPendingDelete = server }) {
+                                IconButton(
+                                    onClick = { serverPendingDelete = server },
+                                    interactionSource = deleteSource,
+                                    modifier = Modifier.pressScale(deleteSource, 0.85f)
+                                ) {
                                     Icon(
                                         Icons.Rounded.Delete,
                                         contentDescription = stringResource(R.string.delete),
@@ -560,13 +591,21 @@ fun ServersScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    serverPendingDelete = null
-                    onDeleteServer(server)
-                }) { Text(stringResource(R.string.delete)) }
+                TextButton(
+                    onClick = {
+                        serverPendingDelete = null
+                        onDeleteServer(server)
+                    },
+                    interactionSource = deleteConfirmSource,
+                    modifier = Modifier.pressScale(deleteConfirmSource, 0.95f)
+                ) { Text(stringResource(R.string.delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { serverPendingDelete = null }) {
+                TextButton(
+                    onClick = { serverPendingDelete = null },
+                    interactionSource = deleteCancelSource,
+                    modifier = Modifier.pressScale(deleteCancelSource, 0.95f)
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -595,13 +634,21 @@ fun ServersScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    subscriptionPendingDelete = null
-                    onDeleteSubscription(subscription)
-                }) { Text(stringResource(R.string.delete)) }
+                TextButton(
+                    onClick = {
+                        subscriptionPendingDelete = null
+                        onDeleteSubscription(subscription)
+                    },
+                    interactionSource = subDeleteConfirmSource,
+                    modifier = Modifier.pressScale(subDeleteConfirmSource, 0.95f)
+                ) { Text(stringResource(R.string.delete)) }
             },
             dismissButton = {
-                TextButton(onClick = { subscriptionPendingDelete = null }) {
+                TextButton(
+                    onClick = { subscriptionPendingDelete = null },
+                    interactionSource = subDeleteCancelSource,
+                    modifier = Modifier.pressScale(subDeleteCancelSource, 0.95f)
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             }
@@ -723,7 +770,12 @@ private fun AddSheet(
 
 @Composable
 private fun AddSheetBackButton(onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
+    val backSource = remember { MutableInteractionSource() }
+    TextButton(
+        onClick = onClick,
+        interactionSource = backSource,
+        modifier = Modifier.pressScale(backSource, 0.95f)
+    ) {
         Text(text = "‹ " + stringResource(R.string.back))
     }
 }
@@ -783,6 +835,9 @@ private fun SubscriptionAddForm(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val pasteSource = remember { MutableInteractionSource() }
+    val addSource = remember { MutableInteractionSource() }
+    val cancelSource = remember { MutableInteractionSource() }
     // In edit mode the action updates the existing subscription by id
     // (its servers stay linked); otherwise it adds a new subscription.
     val submit: () -> Unit = {
@@ -826,7 +881,8 @@ private fun SubscriptionAddForm(
                         onUrlChange(pasted)
                     }
                 },
-                modifier = Modifier.weight(1f)
+                interactionSource = pasteSource,
+                modifier = Modifier.weight(1f).pressScale(pasteSource, 0.95f)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentPaste,
@@ -851,7 +907,8 @@ private fun SubscriptionAddForm(
                     containerColor = UnbarOrange,
                     contentColor = Color.White
                 ),
-                modifier = Modifier.weight(1f)
+                interactionSource = addSource,
+                modifier = Modifier.weight(1f).pressScale(addSource, 0.95f)
             ) {
                 if (isUpdating) {
                     CircularProgressIndicator(
@@ -885,7 +942,11 @@ private fun SubscriptionAddForm(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                interactionSource = cancelSource,
+                modifier = Modifier.pressScale(cancelSource, 0.95f)
+            ) {
                 Text(stringResource(R.string.cancel))
             }
         }
@@ -918,6 +979,7 @@ private fun SubscriptionCard(
     onSetAutoUpdate: (Boolean) -> Unit
 ) {
     val status = effectiveSubscriptionStatus(subscriptionStatus, subscriptions)
+    val autoUpdateSource = remember { MutableInteractionSource() }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(OuterCardRadius),
@@ -974,22 +1036,15 @@ private fun SubscriptionCard(
                         .weight(1f)
                         .padding(end = 12.dp)
                 )
-                // The OFF state must still read as an interactive switch,
-                // not a greyed-out disabled control: a light-blue track
-                // and a white thumb with a blue border, like the TCP
-                // Mode switch. The ON state is the brand blue.
-                val blue = MaterialTheme.colorScheme.primary
+                // (1.0.5-beta13) Switch model 2 blue (see
+                // unbarSwitchColors): ON = brand blue, OFF = neutral
+                // grey by design.
                 Switch(
                     checked = autoUpdateSubscriptions,
                     onCheckedChange = onSetAutoUpdate,
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = blue,
-                        checkedThumbColor = Color.White,
-                        checkedBorderColor = blue,
-                        uncheckedTrackColor = blue.copy(alpha = 0.22f),
-                        uncheckedThumbColor = Color.White,
-                        uncheckedBorderColor = blue
-                    )
+                    modifier = Modifier.pressScale(autoUpdateSource, 0.95f),
+                    colors = unbarSwitchColors(),
+                    interactionSource = autoUpdateSource
                 )
             }
 
@@ -1142,6 +1197,9 @@ private fun SubscriptionRowCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val rowRefreshSource = remember { MutableInteractionSource() }
+    val rowEditSource = remember { MutableInteractionSource() }
+    val rowDeleteSource = remember { MutableInteractionSource() }
     val updatedText = if (subscription.lastUpdatedMs != null) {
         val formatted = remember(subscription.lastUpdatedMs) {
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault())
@@ -1199,7 +1257,12 @@ private fun SubscriptionRowCard(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onRefresh, enabled = !isUpdating) {
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = !isUpdating,
+                    interactionSource = rowRefreshSource,
+                    modifier = Modifier.pressScale(rowRefreshSource, 0.85f)
+                ) {
                     if (isUpdating) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
@@ -1213,13 +1276,21 @@ private fun SubscriptionRowCard(
                         )
                     }
                 }
-                IconButton(onClick = onEdit) {
+                IconButton(
+                    onClick = onEdit,
+                    interactionSource = rowEditSource,
+                    modifier = Modifier.pressScale(rowEditSource, 0.85f)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = stringResource(R.string.edit)
                     )
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    interactionSource = rowDeleteSource,
+                    modifier = Modifier.pressScale(rowDeleteSource, 0.85f)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Delete,
                         contentDescription = stringResource(R.string.delete),
@@ -1269,6 +1340,8 @@ private fun ServerEditorForm(
     var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
     var zone by remember(initial) { mutableStateOf(initial?.zone ?: "") }
     var pubKey by remember(initial) { mutableStateOf(initial?.publicKeyB64 ?: "") }
+    val editorCancelSource = remember { MutableInteractionSource() }
+    val editorSaveSource = remember { MutableInteractionSource() }
     // (B5, 1.0.15): entry validation — the key must be a 32-byte
     // Ed25519 base64 key, the zone a hostname, and the pair must not
     // duplicate another server. Invalid entries stay open with the
@@ -1310,7 +1383,11 @@ private fun ServerEditorForm(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                interactionSource = editorCancelSource,
+                modifier = Modifier.pressScale(editorCancelSource, 0.95f)
+            ) {
                 Text(stringResource(R.string.cancel))
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -1326,7 +1403,9 @@ private fun ServerEditorForm(
                         onDismiss()
                     }
                 },
-                enabled = zone.isNotBlank() && pubKey.isNotBlank()
+                enabled = zone.isNotBlank() && pubKey.isNotBlank(),
+                interactionSource = editorSaveSource,
+                modifier = Modifier.pressScale(editorSaveSource, 0.95f)
             ) {
                 Text(stringResource(R.string.save))
             }

@@ -155,9 +155,9 @@
     <string name="copy_all_resolvers">Copy all %1$d</string>
     <string name="scan_stage_screening">DNS + RTT screening</string>
     <string name="scan_stage_handshake">Soar handshake vetting</string>
-    <string name="scan_stage_ranking">Ranking + saving verified resolvers</string>
+    <string name="scan_stage_ranking">Quality ranking + saving verified resolvers</string>
     <string name="scan_tested">Scanned: %1$d / %2$d</string>
-    <string name="scan_saved">Saved: %1$d</string>
+    <string name="scan_saved">In pool: %1$d</string>
     <string name="custom_resolvers_cidr_note">CIDR ranges are supported too — e.g. 0.0.0.0/24 scans the whole range.</string>
     <string name="tcp_mode_explanation">Adds a TCP path next to UDP for every resolver. Turn it on if UDP is blocked; it uses more battery.</string>
     <string name="mtu_label">MTU (VPN mode only)</string>
@@ -215,6 +215,7 @@
     <string name="about_title">About Unbar</string>
     <string name="about_line_1">A DNS-tunnel VPN client based on Soar,\nby Break The Barriers.</string>
     <string name="about_line_2">Built for total blackouts,\nwhen DNS is the only way out.</string>
+    <string name="about_line_3">For people who refuse to be cut off.</string>
     <string name="about_soar_version">Soar tunnel protocol version: v0.2.6</string>
     <string name="about_license">Licensed under GNU GPL v3.0</string>
     <string name="about_telegram_channel">Telegram channel @Unbarapp</string>
@@ -258,9 +259,9 @@
     <string name="tutorial_settings_answer_title">DNS answer size</string>
     <string name="tutorial_settings_answer_body">Unbar carries downstream data inside DNS answers, and this caps how much one answer may carry. The tunnel works in 48-byte steps (512, 560 … 1232). With Auto, each path starts at 512 and tries larger steps by itself, up to 1232, the largest size, so there is no separate 1232 option. While you are connected on Auto, the line under the chips shows the size in use now (the largest on any healthy path). The manual choices 512, 752 and 992 are exact steps. Larger answers are faster; smaller ones hold up better on lossy or filtered networks. Try a smaller value if apps stall or load slowly. It applies on the next connect. Network test suggests the exact step the tunnel reached on your network (for example 1088), or Auto if it reached 1232. On a network where you tapped Use for this network, that network\'s saved answer size is used instead.</string>
     <string name="tutorial_settings_resolvers_title">Resolvers</string>
-    <string name="tutorial_settings_resolvers_body">Resolvers are the DNS servers the tunnel uses. Built-in uses the built-in list of Iranian resolvers; in Custom mode only the resolvers you entered yourself are used; Import uses only the list loaded from a .txt file (single IPs and ranges, cleaned and sorted automatically). Built-in remembers the healthy resolvers separately for each network — your mobile carrier or Wi-Fi — so reconnecting on a known network starts from resolvers that worked there.</string>
+    <string name="tutorial_settings_resolvers_body">Resolvers are the DNS servers the tunnel uses. Built-in uses the built-in list — Iranian resolvers first, then a short list of public unfiltered resolvers (Google, Cloudflare, Quad9 and others); in Custom mode only the resolvers you entered yourself are used; Import uses only the list loaded from a .txt file (single IPs and ranges, cleaned and sorted automatically). Built-in remembers the healthy resolvers separately for each network — your mobile carrier or Wi-Fi — so reconnecting on a known network starts from resolvers that worked there.</string>
     <string name="tutorial_settings_test_title">Scan resolvers and health</string>
-    <string name="tutorial_settings_test_body">The Scan resolvers button checks the resolvers in three stages: first DNS and RTT screening, then a Soar handshake on all stage-1 responders (the verified count rises live and it works even before connecting), and finally ranking and saving every verified resolver into one pool. Scan over picks the transport: UDP (default) or UDP + TCP, which also keeps resolvers that answer only over TCP/53 — the scan takes longer. Each remembered resolver shows a tag for the transport that verified it: UDP, TCP or UDP·TCP; it is listed once even when it has both paths. Pause holds a scan and Resume continues it; Stop keeps what was found so far. In Custom and Import modes the card shows how many resolvers your list gives, and warns when a range wider than /20 is skipped or the list is capped at 5000. The Active resolvers card shows how many resolvers are currently carrying traffic — dead ones are replaced automatically, so there is no need to scan again.</string>
+    <string name="tutorial_settings_test_body">The Scan resolvers button checks the resolvers in three stages: first DNS and RTT screening, then a Soar handshake on all stage-1 responders (the verified count rises live and it works even before connecting), and finally ranking them by quality (RTT adjusted for loss) and saving every verified resolver into one pool. Scan over picks the transport: UDP (default) or UDP + TCP, which also keeps resolvers that answer only over TCP/53 — the scan takes longer. Each remembered resolver shows a tag for the transport that verified it: UDP, TCP or UDP·TCP; it is listed once even when it has both paths. Pause holds a scan and Resume continues it; Stop keeps what was found so far. In Custom and Import modes the card shows how many resolvers your list gives, and warns when a range wider than /20 is skipped or the list is capped at 5000. The Active resolvers card shows how many resolvers are currently carrying traffic — dead ones are replaced automatically, so there is no need to scan again.</string>
     <string name="tutorial_settings_proxy_title">Local SOCKS proxy</string>
     <string name="tutorial_settings_proxy_body">In SOCKS mode, while the VPN is connected, a SOCKS proxy also runs on the phone (default port 1080). Set it in your browser or other apps so that only that app uses the tunnel. In VPN mode, the app uses an internal proxy on a random port with random per-session credentials — no configuration is needed.</string>
     <string name="tutorial_settings_bandwidth_title">Bandwidth limit</string>
@@ -290,7 +291,7 @@
     <string name="tutorial_home_active_resolvers_title">Active resolvers</string>
     <string name="tutorial_home_active_resolvers_body">How many resolvers are currently carrying traffic. Dead ones are replaced automatically, so there is no need to scan again.</string>
     <string name="tutorial_home_scan_title">Scan resolvers</string>
-    <string name="tutorial_home_scan_body">Checks the resolvers in three stages: DNS and RTT screening, a Soar handshake on all responders, and saving every verified resolver into one pool.</string>
+    <string name="tutorial_home_scan_body">Checks the resolvers in three stages: DNS and RTT screening, a Soar handshake on all responders, and ranking them by quality (RTT adjusted for loss) and saving every verified resolver into one pool.</string>
     <string name="tutorial_home_today_title">Today</string>
     <string name="tutorial_home_today_body">How much data the tunnel has carried today. The counter resets at midnight.</string>
     <string name="tutorial_home_session_total_title">Session total</string>

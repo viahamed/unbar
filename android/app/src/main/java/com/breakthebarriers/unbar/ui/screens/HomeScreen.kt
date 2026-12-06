@@ -11,7 +11,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +78,8 @@ import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.components.formatBytes
 import com.breakthebarriers.unbar.ui.components.formatElapsed
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
+import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.scaleOnPress
 import com.breakthebarriers.unbar.ui.theme.UnbarHeroBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.delay
@@ -114,6 +116,7 @@ fun HomeScreen(
 
 val isConnected = snapshot.status == TunnelStatus.CONNECTED
 val isBusy = snapshot.status == TunnelStatus.CONNECTING || snapshot.status == TunnelStatus.DISCONNECTING
+val addServerSource = remember { MutableInteractionSource() }
 
 Column(
     modifier = Modifier
@@ -193,7 +196,7 @@ Column(
         MaterialTheme.colorScheme.onSurface
     }
     val cardElevation by animateDpAsState(
-        targetValue = if (isConnected) 4.dp else 1.dp,
+        targetValue = if (isConnected) 6.dp else 2.dp,
         animationSpec = tween(300),
         label = "statusCardElevation"
     )
@@ -428,7 +431,7 @@ Column(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
+                .scaleOnPress(
                     enabled = servers.isNotEmpty() || isConnected || isBusy,
                     onClick = {
                         if (isConnected || isBusy) onDisconnectClick() else onConnectClick()
@@ -489,7 +492,8 @@ Column(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(OuterCardRadius),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -505,7 +509,11 @@ Column(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(onClick = onNavigateToServers) {
+                OutlinedButton(
+                    onClick = onNavigateToServers,
+                    interactionSource = addServerSource,
+                    modifier = Modifier.pressScale(addServerSource, 0.95f)
+                ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(stringResource(R.string.add_server_cta))
@@ -695,7 +703,8 @@ private fun StatCard(
     Card(
         modifier = modifier.height(StatCardHeight),
         shape = RoundedCornerShape(OuterCardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -742,7 +751,8 @@ private fun QualityStatCard(
     Card(
         modifier = modifier.height(StatCardHeight),
         shape = RoundedCornerShape(OuterCardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -850,7 +860,8 @@ private fun ScanResolversCard(
     Card(
         modifier = modifier.height(StatCardHeight),
         shape = RoundedCornerShape(OuterCardRadius),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -879,7 +890,7 @@ private fun ScanResolversCard(
                     } else {
                         UnbarOrange
                     },
-                    modifier = Modifier.clickable(
+                    modifier = Modifier.scaleOnPress(
                         enabled = !running,
                         onClick = onScanResolvers
                     )
@@ -974,7 +985,7 @@ private fun ModeSegment(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(if (active) activeColor else Color.Transparent)
-            .then(if (active) Modifier else Modifier.clickable(onClick = onClick))
+            .then(if (active) Modifier else Modifier.scaleOnPress(onClick = onClick))
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
     ) {
