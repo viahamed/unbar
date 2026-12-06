@@ -81,7 +81,6 @@ import com.breakthebarriers.unbar.ui.components.formatSpeedBps
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
 import com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
-import com.breakthebarriers.unbar.ui.theme.UnbarHeroBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarNavyOnBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.delay
@@ -157,20 +156,19 @@ Column(
     )
 
     // Model B Status Card
-    // (A2, 1.0.15): the card color, content color and elevation
-    // animate (300ms) on connect/disconnect/error instead of
-    // snapping; the icon and status text crossfade+scale (200ms).
-    // (1.0.24): the theme surface is NOT animated. The status
-    // colors (blue/orange) still animate 300ms on connect /
-    // disconnect / error, but the disconnected surface is read
-    // directly from the theme, so a light/dark switch flips it
-    // instantly like the rest of the UI instead of flashing
-    // white/black for 300ms while the animation catches up.
-    // The disconnect fade (blue -> surface) snaps; the connect
-    // fade (surface -> blue) still animates.
+    // (A2, 1.0.15): the card color and elevation animate (300ms)
+    // on connect/disconnect/error instead of snapping.
+    // (1.0.24): the theme surface is NOT animated. The error
+    // color (pale orange) still animates 300ms, but the surface
+    // is read directly from the theme, so a light/dark switch
+    // flips it instantly like the rest of the UI instead of
+    // flashing white/black for 300ms while the animation
+    // catches up.
+    // (1.0.5-beta22) the connected card no longer turns blue —
+    // it stays surface (white) in both states; the state is
+    // shown by the Connect/Disconnect word in the footer.
     val statusColor by animateColorAsState(
         targetValue = when (snapshot.status) {
-            TunnelStatus.CONNECTED -> UnbarHeroBlue
             TunnelStatus.ERROR -> UnbarOrange.copy(alpha = 0.14f)
             else -> MaterialTheme.colorScheme.surface
         },
@@ -184,19 +182,10 @@ Column(
     } else {
         MaterialTheme.colorScheme.surface
     }
-    val statusContentColor by animateColorAsState(
-        targetValue = when (snapshot.status) {
-            TunnelStatus.CONNECTED -> Color.White
-            else -> MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = tween(300),
-        label = "statusCardContentColor"
-    )
-    val cardContentColor = if (snapshot.status == TunnelStatus.CONNECTED) {
-        statusContentColor
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
+    // (1.0.5-beta22) the card stays light in every state, so the
+    // content color is always onSurface — the state is shown by the
+    // Connect/Disconnect word in the footer, not by color.
+    val cardContentColor = MaterialTheme.colorScheme.onSurface
     val cardElevation by animateDpAsState(
         targetValue = if (isConnected) 6.dp else 2.dp,
         animationSpec = tween(300),
@@ -213,61 +202,16 @@ Column(
             modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // (1.0.5 beta2) Minimal status card: bare status mark
-            // (orange check when connected, grey X otherwise; no
-            // circle), then the server name on its own line, then
+            // (1.0.5-beta22) No status line: the "You are
+            // protected" text and its icon are gone — the card
+            // shows only the server name on its own line, then
             // the IP with the country code as a small pill. No
             // flags anywhere in the app. The VPN/Proxy switch sits
-            // on the end side, vertically centred on this block.
-            Row(
+            // in the footer row, on the end side (model 1).
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AnimatedContent(
-                            targetState = isConnected,
-                            transitionSpec = {
-                                (fadeIn(animationSpec = tween(200)) + scaleIn(initialScale = 0.9f, animationSpec = tween(200)))
-                                    .togetherWith(fadeOut(animationSpec = tween(200)) + scaleOut(targetScale = 0.9f, animationSpec = tween(200)))
-                            },
-                            label = "statusIcon"
-                        ) { connected ->
-                            Icon(
-                                imageVector = if (connected) Icons.Rounded.Check else Icons.Rounded.Close,
-                                contentDescription = null,
-                                tint = if (connected) UnbarOrange else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        AnimatedContent(
-                            targetState = snapshot.status,
-                            transitionSpec = {
-                                (fadeIn(animationSpec = tween(200)) + scaleIn(initialScale = 0.9f, animationSpec = tween(200)))
-                                    .togetherWith(fadeOut(animationSpec = tween(200)) + scaleOut(targetScale = 0.9f, animationSpec = tween(200)))
-                            },
-                            label = "statusText"
-                        ) { status ->
-                            Text(
-                                text = when (status) {
-                                    TunnelStatus.CONNECTED -> stringResource(R.string.status_protected)
-                                    TunnelStatus.CONNECTING -> stringResource(R.string.status_connecting)
-                                    TunnelStatus.DISCONNECTING -> stringResource(R.string.status_disconnecting)
-                                    TunnelStatus.ERROR -> stringResource(R.string.status_error)
-                                    TunnelStatus.DISCONNECTED -> stringResource(R.string.status_not_protected)
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
                     if (activeServer != null) {
                         Text(
                             text = activeServer.name,
@@ -286,20 +230,20 @@ Column(
                                     Text(
                                         text = snapshot.connectedServerIp,
                                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                        color = Color.White.copy(alpha = 0.85f),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1
                                     )
                                 }
                                 if (country.length == 2) {
                                     Surface(
                                         shape = RoundedCornerShape(50),
-                                        color = Color.White.copy(alpha = 0.16f)
+                                        color = MaterialTheme.colorScheme.surfaceVariant
                                     ) {
                                         Text(
                                             text = country.uppercase(),
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                         )
                                     }
@@ -309,55 +253,10 @@ Column(
                     }
                 }
 
-                // Mode switcher (1.0.52): the static badge is now a
-                // compact segmented control in the same slot — VPN |
-                // Proxy. Short labels only: the full "VPN Mode" /
-                // "SOCKS Mode" strings do not fit here. Same height
-                // as the old badge (labelSmall, 2.dp track + 3.dp
-                // segment padding); the status title flexes. The
-                // active segment is filled blue (VPN) / orange
-                // (Proxy); the inactive one is plain text and is the
-                // only tappable part — tapping the active segment
-                // does nothing. While connected the tap also
-                // reconnects in the new mode (MainViewModel
-                // .switchMode); while disconnected it only stores
-                // the mode for the next connect.
-                // (1.0.5-beta13) The active VPN segment must NOT use
-                // colorScheme.primary while connected: the connected
-                // hero is UnbarHeroBlue, which IS primary in the
-                // light theme — a primary-filled segment vanished
-                // into the card, so the switch showed neither blue
-                // nor orange. While connected the VPN segment uses
-                // the lighter blue instead; disconnected it keeps
-                // the brand blue. Orange (Proxy) reads on both.
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isConnected) Color.White.copy(alpha = 0.16f)
-                    else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Row(modifier = Modifier.padding(2.dp)) {
-                        ModeSegment(
-                            label = stringResource(R.string.mode_short_vpn),
-                            active = settings.connectionMode == ConnectionMode.VPN,
-                            activeColor = if (isConnected) UnbarBlueLight
-                            else MaterialTheme.colorScheme.primary,
-                            isConnected = isConnected,
-                            onClick = { onSwitchMode(ConnectionMode.VPN) }
-                        )
-                        ModeSegment(
-                            label = stringResource(R.string.mode_short_proxy),
-                            active = settings.connectionMode == ConnectionMode.SOCKS,
-                            activeColor = UnbarOrange,
-                            isConnected = isConnected,
-                            onClick = { onSwitchMode(ConnectionMode.SOCKS) }
-                        )
-                    }
-                }
-            }
 
             // Connection time lives in the stats grid below (as its
             // own card), not in the status card — the card shows only
-            // the status, the server name and its IP.
+            // the server name and its IP.
             // (1.0.5) Kill switch hold: a steady orange line (never
             // red/green) while traffic is blocked and the service
             // retries; the last failure reason sits small under it.
@@ -421,19 +320,16 @@ Column(
         }
         // (1.0.53, item 45, variant D): the big Connect button is
         // gone — the card footer connects/disconnects. The footer
-        // follows the card's content color (item 46): white on the
-        // connected blue card, orange on the light disconnected
-        // card, dark on the pale-orange error card. The divider is
-        // white 20% on the colored card, a hairline on light ones.
+        // is orange on the light card in both states (1.0.5-beta22:
+        // the connected card no longer turns blue), dark on the
+        // pale-orange error card. The divider is a hairline.
+        // (1.0.5-beta22, model 1) the footer row now holds Disconnect
+        // on the start side and the VPN/Proxy switch on the end side.
         val footerColor = when (snapshot.status) {
-            TunnelStatus.CONNECTED -> Color.White
             TunnelStatus.ERROR -> MaterialTheme.colorScheme.onSurface
             else -> UnbarOrange
         }
-        val footerDividerColor = when (snapshot.status) {
-            TunnelStatus.CONNECTED -> Color.White.copy(alpha = 0.2f)
-            else -> MaterialTheme.colorScheme.surfaceVariant
-        }
+        val footerDividerColor = MaterialTheme.colorScheme.surfaceVariant
         Divider(
             color = footerDividerColor,
             thickness = 1.dp,
@@ -442,57 +338,99 @@ Column(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .scaleOnPress(
+                .padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.scaleOnPress(
                     enabled = servers.isNotEmpty() || isConnected || isBusy,
                     onClick = {
                         if (isConnected || isBusy) onDisconnectClick() else onConnectClick()
                     }
-                )
-                .padding(vertical = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AnimatedContent(
-                targetState = isBusy,
-                transitionSpec = {
-                    (fadeIn(animationSpec = tween(200)) + scaleIn(initialScale = 0.9f, animationSpec = tween(200)))
-                        .togetherWith(fadeOut(animationSpec = tween(200)) + scaleOut(targetScale = 0.9f, animationSpec = tween(200)))
-                },
-                label = "statusFooterContent"
-            ) { busy ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.5.dp,
-                            color = footerColor
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = if (snapshot.status == TunnelStatus.CONNECTING) {
-                                stringResource(R.string.status_connecting)
-                            } else {
-                                stringResource(R.string.status_disconnecting)
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = footerColor
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.PowerSettingsNew,
-                            contentDescription = null,
-                            tint = footerColor,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = if (isConnected) stringResource(R.string.disconnect) else stringResource(R.string.connect),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = footerColor
-                        )
+                ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AnimatedContent(
+                    targetState = isBusy,
+                    transitionSpec = {
+                        (fadeIn(animationSpec = tween(200)) + scaleIn(initialScale = 0.9f, animationSpec = tween(200)))
+                            .togetherWith(fadeOut(animationSpec = tween(200)) + scaleOut(targetScale = 0.9f, animationSpec = tween(200)))
+                    },
+                    label = "statusFooterContent"
+                ) { busy ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (busy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.5.dp,
+                                color = footerColor
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (snapshot.status == TunnelStatus.CONNECTING) {
+                                    stringResource(R.string.status_connecting)
+                                } else {
+                                    stringResource(R.string.status_disconnecting)
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = footerColor
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PowerSettingsNew,
+                                contentDescription = null,
+                                tint = footerColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (isConnected) stringResource(R.string.disconnect) else stringResource(R.string.connect),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = footerColor
+                            )
+                        }
                     }
+                }
+            }
+            // Mode switcher (1.0.52): the static badge is now a
+            // compact segmented control in the footer row — VPN |
+            // Proxy. Short labels only: the full "VPN Mode" /
+            // "SOCKS Mode" strings do not fit here. Same height
+            // as the old badge (labelSmall, 2.dp track + 3.dp
+            // segment padding); the server name flexes. The
+            // active segment is filled blue (VPN) / orange
+            // (Proxy); the inactive one is plain text and is the
+            // only tappable part — tapping the active segment
+            // does nothing. While connected the tap also
+            // reconnects in the new mode (MainViewModel
+            // .switchMode); while disconnected it only stores
+            // the mode for the next connect.
+            // (1.0.5-beta22) the hero stays light when connected,
+            // so the VPN segment uses primary in both states
+            // (before, on the blue hero, it used the lighter blue
+            // while connected so it would not vanish into the card).
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(modifier = Modifier.padding(2.dp)) {
+                    ModeSegment(
+                        label = stringResource(R.string.mode_short_vpn),
+                        active = settings.connectionMode == ConnectionMode.VPN,
+                        activeColor = MaterialTheme.colorScheme.primary,
+                        isConnected = isConnected,
+                        onClick = { onSwitchMode(ConnectionMode.VPN) }
+                    )
+                    ModeSegment(
+                        label = stringResource(R.string.mode_short_proxy),
+                        active = settings.connectionMode == ConnectionMode.SOCKS,
+                        activeColor = UnbarOrange,
+                        isConnected = isConnected,
+                        onClick = { onSwitchMode(ConnectionMode.SOCKS) }
+                    )
                 }
             }
         }
