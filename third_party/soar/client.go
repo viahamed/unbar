@@ -175,10 +175,10 @@ const (
 	// above the floor is ever taken away.
 	//   - raise: loss below winCapRaiseLoss over at least
 	//     winCapMinOutcomes in the last lossWindow, and effRTT below
-	//     winCapRaiseRTT x baseRTT (the resolver queue is not filling).
+	//     winCapRaiseRTT x baseEffRTT (the resolver queue is not filling).
 	//     effRTT, not raw srtt: srtt mostly sees the fast tail.
 	//   - drop: loss above winCapDropLoss, or effRTT above
-	//     winCapDropRTT x baseRTT, or the path is suspended.
+	//     winCapDropRTT x baseEffRTT, or the path is suspended.
 	// The adaptive logic runs only with fewer than 3 carrier paths (the
 	// same carrier definition as medianCarrierLossRateLocked); with 3+
 	// carriers winCap is frozen and the ceiling is MaxPathWindow, so the
@@ -187,6 +187,14 @@ const (
 	// good path's loss (~0.10) sat above the old 0.05 raise gate, so the
 	// window never rose from 32 — the raise gate is now 0.15 and the drop
 	// gate 0.25, keeping the hysteresis gap, and the start is 64.
+	// (1.0.5-beta28) the RTT baseline is now matched to the quantity the
+	// gates measure: the old baseRTT was the minimum on-time srtt, while
+	// effRTT returns lateSrtt whenever late answers exist — late answers
+	// are slow by definition, so lateSrtt runs 2-4x srtt and the raise
+	// gate (effRTT < 1.5x min-srtt) could almost never open while the
+	// drop gate fired easily, pinning the window at 32 in all three
+	// beta27 field tests. baseEffRTT is the minimum effRTT instead, so
+	// a path with late answers is judged against its own slow tail.
 	pathWindowFloor   = 32
 	pathWindowStart   = 64
 	pathWindowHigh    = 96
@@ -197,10 +205,10 @@ const (
 	winCapMinOutcomes = 100
 	winCapRaiseRTT    = 1.5
 	winCapDropRTT     = 2.0
-	// baseRTTWindow is how long a baseRTT baseline stays valid: the
-	// minimum srtt observed within it, re-seeded from the current srtt
-	// once it goes stale.
-	baseRTTWindow = 60 * time.Second
+	// baseEffRTTWindow is how long a baseEffRTT baseline stays valid: the
+	// minimum effRTT observed within it, re-seeded from the current
+	// effRTT once it goes stale.
+	baseEffRTTWindow = 60 * time.Second
 	// wantBonusMax is the bonus added to the backlog term in wantQueries
 	// when the server queue is saturated (backlog == saturatedBacklog):
 	// 2+255+128 = 385, still below the 512 effective MaxInflight cap.
@@ -365,15 +373,19 @@ type path struct {
 	// floor (32) at once on loss, RTT inflation, or suspension. capWin is
 	// updateWinCapLocked maintains once per fill pass: winCap while fewer
 	// than 3 carriers, MaxPathWindow once 3+ carriers freeze the
-	// adaptation (beta25 behaviour, untouched). baseRTT is the minimum
-	// srtt observed in the last baseRTTWindow, with when it was observed:
-	// the baseline the raise/drop RTT gates judge queueing against.
-	// lastWinRaise is when winCap last rose — a drop arms it too, so a
-	// re-ramp needs 2 s of clean conditions after a drop.
+	// adaptation (beta25 behaviour, untouched). baseEffRTT is the minimum
+	// effRTT observed in the last baseEffRTTWindow, with when it was
+	// observed: the baseline the raise/drop RTT gates judge queueing
+	// against. It must be the same quantity the gates measure (effRTT,
+	// not the on-time srtt): a path whose answers mostly arrive late has
+	// a lateSrtt far above its srtt, so a min-srtt baseline would pin its
+	// window at the floor (1.0.5-beta28). lastWinRaise is when winCap
+	// last rose — a drop arms it too, so a re-ramp needs 2 s of clean
+	// conditions after a drop.
 	winCap       float64
 	capWin       float64
-	baseRTT      time.Duration
-	baseRTTAt    time.Time
+	baseEffRTT   time.Duration
+	baseEffRTTAt time.Time
 	lastWinRaise time.Time
 	inflight     int
 	outcomes     [outcomeWindow]lossOutcome // one fate per query, with when it was recorded
@@ -1068,6 +1080,9 @@ func (p *path) onLateSuccess(now time.Time, q *pendingQuery, held time.Duration)
 				p.lateRttvar = (3*p.lateRttvar + d) / 4
 				p.lateSrtt = (7*p.lateSrtt + age) / 8
 			}
+			// (1.0.5-beta28) the late estimator feeds effRTT, so the
+			// matched baseline follows it here as well as in sampleRTT.
+			p.noteEffRTT()
 		}
 	}
 	if !p.suspended.IsZero() && p.suspended.After(now) {
@@ -1097,13 +1112,26 @@ func (p *path) sampleRTT(rtt time.Duration) {
 		p.rttvar = (3*p.rttvar + d) / 4
 		p.srtt = (7*p.srtt + rtt) / 8
 	}
-	// (1.0.5-beta26) baseRTT is the minimum srtt observed in the last
-	// baseRTTWindow: the baseline the adaptive window judges queueing
-	// against. A baseline older than the window is re-seeded from the
-	// current srtt, so a path that got slower long ago does not keep a
-	// low baseline forever.
-	if p.baseRTT == 0 || p.srtt < p.baseRTT || time.Since(p.baseRTTAt) > baseRTTWindow {
-		p.baseRTT, p.baseRTTAt = p.srtt, time.Now()
+	// (1.0.5-beta28) the baseline follows the same quantity the gates
+	// measure: see noteEffRTT.
+	p.noteEffRTT()
+}
+
+// noteEffRTT refreshes the matched RTT baseline after either input to
+// effRTT changed — the on-time srtt (via sampleRTT) or the lateSrtt (via
+// onLateSuccess): baseEffRTT is the minimum effRTT observed in the last
+// baseEffRTTWindow. A baseline older than the window is re-seeded from
+// the current effRTT, so a path that got slower long ago does not keep a
+// low baseline forever. A path with no estimate yet (baseEffRTT == 0)
+// blocks both the raise and the RTT drop, exactly as the old min-srtt
+// baseline did. (1.0.5-beta28)
+func (p *path) noteEffRTT() {
+	eff, _ := p.effRTT()
+	if eff <= 0 {
+		return
+	}
+	if p.baseEffRTT == 0 || eff < p.baseEffRTT || time.Since(p.baseEffRTTAt) > baseEffRTTWindow {
+		p.baseEffRTT, p.baseEffRTTAt = eff, time.Now()
 	}
 }
 
@@ -1649,7 +1677,7 @@ func (c *Client) updateWinCapLocked(now time.Time) {
 
 // dropWinCapLocked drops p's winCap to the floor (and clamps cwnd down to
 // it) when any drop trigger fires: the path's loss rises above
-// winCapDropLoss, its effRTT exceeds winCapDropRTT x baseRTT, or it is
+// winCapDropLoss, its effRTT exceeds winCapDropRTT x baseEffRTT, or it is
 // suspended. A path already at the floor has nothing to take away. A drop
 // arms the raise cadence, so a re-ramp needs winCapRaiseEvery of clean
 // conditions after it — re-ramping is allowed, only the raised headroom
@@ -1662,8 +1690,8 @@ func (p *path) dropWinCapLocked(now time.Time) bool {
 	drop := false
 	if p.lossRate() > winCapDropLoss {
 		drop = true
-	} else if p.baseRTT > 0 {
-		if eff, _ := p.effRTT(); eff > time.Duration(winCapDropRTT*float64(p.baseRTT)) {
+	} else if p.baseEffRTT > 0 {
+		if eff, _ := p.effRTT(); eff > time.Duration(winCapDropRTT*float64(p.baseEffRTT)) {
 			drop = true
 		}
 	}
@@ -1683,7 +1711,7 @@ func (p *path) dropWinCapLocked(now time.Time) bool {
 // pathWindowHigh), at most once per winCapRaiseEvery, only when ALL hold:
 // the path is verified and really full (inflight >= cwnd-1); its loss is
 // below winCapRaiseLoss over at least winCapMinOutcomes in the last
-// lossWindow; and its effRTT is below winCapRaiseRTT x baseRTT (the
+// lossWindow; and its effRTT is below winCapRaiseRTT x baseEffRTT (the
 // resolver queue is not filling) — effRTT, not raw srtt, because srtt
 // mostly sees the fast tail. The loss count reuses the outcome-window
 // machinery: recentOutcomes and lossRate both count only outcomes
@@ -1702,10 +1730,10 @@ func (p *path) raiseWinCapLocked(now time.Time) {
 	if p.recentOutcomes() < winCapMinOutcomes || p.lossRate() >= winCapRaiseLoss {
 		return
 	}
-	if p.baseRTT <= 0 {
+	if p.baseEffRTT <= 0 {
 		return
 	}
-	if eff, _ := p.effRTT(); eff >= time.Duration(winCapRaiseRTT*float64(p.baseRTT)) {
+	if eff, _ := p.effRTT(); eff >= time.Duration(winCapRaiseRTT*float64(p.baseEffRTT)) {
 		return
 	}
 	p.winCap = min(p.winCap+winCapRaiseStep, pathWindowHigh)

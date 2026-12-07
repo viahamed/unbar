@@ -7,7 +7,7 @@ import (
 
 // (1.0.5-beta26) stage 2: the adaptive per-path window cap (winCap).
 // setWinCapState sets p up as a verified path carrying traffic: cwnd and
-// winCap at w, inflight in, srtt and baseRTT at srtt/base, and lost of
+// winCap at w, inflight in, srtt and baseEffRTT at srtt/base, and lost of
 // total recent outcomes (all recorded now). The raise cadence starts open
 // (lastWinRaise zero). Caller must hold c.mu.
 func setWinCapState(t *testing.T, p *path, w float64, in int, srtt, base time.Duration, lost, total int) {
@@ -20,7 +20,7 @@ func setWinCapState(t *testing.T, p *path, w float64, in int, srtt, base time.Du
 	p.ssthresh = w
 	p.inflight = in
 	p.srtt, p.rttvar, p.hasRTT = srtt, srtt/2, true
-	p.baseRTT, p.baseRTTAt = base, time.Now()
+	p.baseEffRTT, p.baseEffRTTAt = base, time.Now()
 	p.lastWinRaise = time.Time{}
 	setLossRate(t, p, lost, total)
 }
@@ -216,7 +216,7 @@ func TestWinCapDropsOnRTTInflation(t *testing.T) {
 	now := time.Now()
 	p := c.paths[0]
 	setWinCapState(t, p, 96, 96, 500*time.Millisecond, 500*time.Millisecond, 0, 100)
-	p.srtt = 800 * time.Millisecond // effRTT 800, baseRTT 500: in the gap
+	p.srtt = 800 * time.Millisecond // effRTT 800, baseEffRTT 500: in the gap
 	c.updateWinCapLocked(now)
 	if p.winCap != 96 {
 		t.Fatalf("effRTT 800 vs base 500: winCap = %v, want 96 (gap: no raise, no drop)", p.winCap)
@@ -309,31 +309,48 @@ func TestWinCapFrozenWithThreeCarriers(t *testing.T) {
 	}
 }
 
-// baseRTT is the minimum srtt observed in the last 60 s: it follows the
-// EWMA down, never up, and a baseline older than the window is re-seeded
-// from the current srtt.
-func TestBaseRTTTracksMinSrtt(t *testing.T) {
+// baseEffRTT is the minimum effRTT observed in the last 60 s: it follows
+// the EWMA down, never up, and a baseline older than the window is
+// re-seeded from the current effRTT. With no late answers effRTT is srtt,
+// so it tracks the minimum srtt; with late answers it tracks the minimum
+// of the slow tail instead, so the gates judge a path against its own
+// effRTT (1.0.5-beta28).
+func TestBaseEffRTTTracksMinEffRTT(t *testing.T) {
 	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p := c.paths[0]
 	p.sampleRTT(800 * time.Millisecond)
-	if p.baseRTT != 800*time.Millisecond {
-		t.Fatalf("baseRTT after 800ms sample = %v, want 800ms", p.baseRTT)
+	if p.baseEffRTT != 800*time.Millisecond {
+		t.Fatalf("baseEffRTT after 800ms sample = %v, want 800ms", p.baseEffRTT)
 	}
 	p.sampleRTT(500 * time.Millisecond) // srtt (7*800+500)/8 = 762.5ms
-	if p.baseRTT != 762500*time.Microsecond {
-		t.Fatalf("baseRTT after 500ms sample = %v, want 762.5ms", p.baseRTT)
+	if p.baseEffRTT != 762500*time.Microsecond {
+		t.Fatalf("baseEffRTT after 500ms sample = %v, want 762.5ms", p.baseEffRTT)
 	}
 	p.sampleRTT(900 * time.Millisecond) // srtt rises to ~779.7ms
-	if p.baseRTT != 762500*time.Microsecond {
-		t.Fatalf("baseRTT after 900ms sample = %v, want 762.5ms (min, never up)", p.baseRTT)
+	if p.baseEffRTT != 762500*time.Microsecond {
+		t.Fatalf("baseEffRTT after 900ms sample = %v, want 762.5ms (min, never up)", p.baseEffRTT)
 	}
-	p.baseRTT, p.baseRTTAt = 100*time.Millisecond, time.Now().Add(-61*time.Second)
+	p.baseEffRTT, p.baseEffRTTAt = 100*time.Millisecond, time.Now().Add(-61*time.Second)
 	p.srtt = 900 * time.Millisecond
 	p.sampleRTT(900 * time.Millisecond)
-	if p.baseRTT != 900*time.Millisecond {
-		t.Fatalf("stale baseRTT after sample = %v, want 900ms (re-seeded)", p.baseRTT)
+	if p.baseEffRTT != 900*time.Millisecond {
+		t.Fatalf("stale baseEffRTT after sample = %v, want 900ms (re-seeded)", p.baseEffRTT)
+	}
+	// The late leg: with late answers effRTT is lateSrtt, and the
+	// baseline follows that quantity, not srtt.
+	p.baseEffRTT, p.baseEffRTTAt = 0, time.Time{}
+	p.srtt = 300 * time.Millisecond
+	p.lateSrtt, p.lateRttvar, p.hasLateRTT = 1500*time.Millisecond, 750*time.Millisecond, true
+	p.noteEffRTT()
+	if p.baseEffRTT != 1500*time.Millisecond {
+		t.Fatalf("baseEffRTT with lateSrtt 1500 = %v, want 1500ms (effRTT, not srtt)", p.baseEffRTT)
+	}
+	p.lateSrtt = 400 * time.Millisecond
+	p.noteEffRTT()
+	if p.baseEffRTT != 400*time.Millisecond {
+		t.Fatalf("baseEffRTT after lateSrtt fell to 400 = %v, want 400ms (min effRTT)", p.baseEffRTT)
 	}
 }
 
