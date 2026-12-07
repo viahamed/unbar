@@ -215,9 +215,21 @@ const (
 	// cap (512) while want and the backlog are full, so the window is
 	// still the bottleneck. 256 stays out: 256/path x 2 paths is 512 in
 	// flight, the total that collapsed the tunnel in 1.0.49.
+	// (1.0.5-beta32) the ceiling rises to 256, the end point: beta31's
+	// field test proved 192 reaches and holds — one path held 192 for
+	// ~60 s in the download log, best 20 s window ~4.1 Mbps (the highest
+	// pool-test peak yet), session healthy, liveQ stays ~380 below the
+	// global cap (512) while want (385) and the backlog (255) are full,
+	// so the window is still the bottleneck: the evidence gate for 256 is
+	// met. 2 paths x 256 is 512 in flight, exactly the total that
+	// collapsed the tunnel in 1.0.49 — the safety valves that did not
+	// exist then (loss-gated global cap, per-path drop on loss/RTT/
+	// suspension, floor 32) bound it now. Field protocol: test
+	// single-8.8.8.8 first, watch for collapse, drop back to 192 if it
+	// collapses.
 	pathWindowFloor   = 32
 	pathWindowStart   = 64
-	pathWindowHigh    = 192
+	pathWindowHigh    = 256
 	winCapRaiseStep   = 16.0
 	winCapRaiseEvery  = 2 * time.Second
 	winCapRaiseLoss   = 0.15

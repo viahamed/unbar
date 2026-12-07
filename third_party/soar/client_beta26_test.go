@@ -43,11 +43,11 @@ func winCapSubject(t *testing.T) *Client {
 }
 
 // The raise: on a clean, full path winCap climbs 32 -> 48 -> 64 -> 80 ->
-// 96 -> 112 -> 128 -> 144 -> 160 -> 176 -> 192, one step per
-// winCapRaiseEvery, and stops at pathWindowHigh — above MaxPathWindow (32
-// in the test client), so the cap really does rise past the stage-1
-// window. The cadence is enforced: a second pass at the same time, and
-// one 1 s later, raise nothing.
+// 96 -> 112 -> 128 -> 144 -> 160 -> 176 -> 192 -> 208 -> 224 -> 240 ->
+// 256, one step per winCapRaiseEvery, and stops at pathWindowHigh —
+// above MaxPathWindow (32 in the test client), so the cap really does
+// rise past the stage-1 window. The cadence is enforced: a second pass
+// at the same time, and one 1 s later, raise nothing.
 func TestWinCapRisesOnCleanFullPath(t *testing.T) {
 	c := winCapSubject(t)
 	defer c.mu.Unlock()
@@ -65,7 +65,7 @@ func TestWinCapRisesOnCleanFullPath(t *testing.T) {
 	if p.winCap != 48 {
 		t.Fatalf("cadence: winCap = %v after 0s/1s passes, want 48", p.winCap)
 	}
-	for _, want := range []float64{64, 80, 96, 112, 128, 144, 160, 176, 192, 192} {
+	for _, want := range []float64{64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 256} {
 		now = now.Add(winCapRaiseEvery)
 		c.updateWinCapLocked(now)
 		if p.winCap != want || p.capWin != want {
@@ -246,7 +246,7 @@ func TestWinCapDropsOnSuspension(t *testing.T) {
 }
 
 // The adaptation governs in every regime (1.0.5-beta30): with 3 carriers
-// the clean path still raises toward the 192 ceiling and the lossy path
+// the clean path still raises toward the 256 ceiling and the lossy path
 // still drops to the floor at once — the ≥3-carrier freeze is removed.
 // The beta28 field test on the full resolver pool showed the clean paths
 // saturated at MaxPathWindow 64 while the backlog was full, so the frozen
@@ -307,11 +307,11 @@ func TestWinCapActiveWithThreeCarriers(t *testing.T) {
 	if c.paths[2].winCap != 32 {
 		t.Fatalf("suspended carrier winCap = %v, want 32 (drop on suspension)", c.paths[2].winCap)
 	}
-	// ... and keeps raising to the 192 ceiling in the multi-carrier
-	// regime (1.0.5-beta31): the ceiling applies in every regime, not
+	// ... and keeps raising to the 256 ceiling in the multi-carrier
+	// regime (1.0.5-beta32): the ceiling applies in every regime, not
 	// just the single-carrier one.
 	now = now.Add(2 * winCapRaiseEvery)
-	for _, want := range []float64{144, 160, 176, 192, 192} {
+	for _, want := range []float64{144, 160, 176, 192, 208, 224, 240, 256, 256} {
 		c.updateWinCapLocked(now)
 		if a.winCap != want || a.capWin != want {
 			t.Fatalf("multi-carrier ramp: winCap/capWin = %v/%v, want %v/%v", a.winCap, a.capWin, want, want)
