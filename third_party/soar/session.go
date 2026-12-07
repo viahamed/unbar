@@ -717,6 +717,31 @@ func (s *session) pendingBytes() int {
 
 // build fills a packet's frames into b (up to budget bytes) and records it as sent. It always
 // produces at least minPlain bytes. Caller holds s.mu.
+// bulkStreamBytes: a client stream that has written at least this much is
+// bulk for uplink scheduling (see build).
+const bulkStreamBytes = 16 << 10
+
+func (s *session) isLightLocked(id uint64) bool {
+	st := s.streams[id]
+	return st != nil && st.send() < bulkStreamBytes
+}
+
+// uplinkOrderLocked returns the client's stream send order: light streams in
+// round-robin order, then bulk streams by ascending id (oldest first).
+func (s *session) uplinkOrderLocked() []uint64 {
+	order := make([]uint64, 0, len(s.rr))
+	var bulk []uint64
+	for _, id := range s.rr {
+		if s.isLightLocked(id) {
+			order = append(order, id)
+		} else {
+			bulk = append(bulk, id)
+		}
+	}
+	slices.Sort(bulk)
+	return append(order, bulk...)
+}
+
 func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn uint64, out []byte, data bool, pkt *sentPkt) {
 	start := len(b)
 	room := func() int { return budget - (len(b) - start) }
@@ -759,10 +784,27 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 			p.ack = slices.Clone(rs)
 		}
 	}
-	// Stream data, round-robin across streams so one bulk transfer can't starve the rest.
-	for i := 0; i < len(s.rr) && room() > 3; i++ {
-		id := s.rr[0]
-		s.rr = append(s.rr[1:], id)
+	// Stream data. Server (downlink): round-robin across streams so one bulk
+	// transfer can't starve the rest. Client (uplink, 1.0.5-beta36): light
+	// streams (under bulkStreamBytes written) still go round-robin and first, so
+	// requests and handshakes never wait behind an upload; bulk streams are
+	// then served oldest-first instead of sharing the ~50 KB/s uplink evenly.
+	// An even share stretches every one of an app's parallel upload parts
+	// (Telegram sends several 512 KB parts at once) past the app's per-part
+	// timeout, so it cancels and re-sends them and the upload never finishes;
+	// oldest-first completes them one after another.
+	order := s.rr
+	if s.client {
+		order = s.uplinkOrderLocked()
+	}
+	for i := 0; i < len(order) && room() > 3; i++ {
+		id := order[i]
+		if !s.client {
+			id = s.rr[0]
+			s.rr = append(s.rr[1:], id)
+		} else if j := slices.Index(s.rr, id); j >= 0 && s.isLightLocked(id) {
+			s.rr = append(slices.Delete(s.rr, j, j+1), id)
+		}
 		st := s.streams[id]
 		if st == nil || !st.wantsSend() {
 			continue

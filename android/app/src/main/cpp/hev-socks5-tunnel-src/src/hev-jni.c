@@ -195,17 +195,22 @@ static jlongArray
 native_get_stats (JNIEnv *env, jobject thiz)
 {
     size_t tx_packets, rx_packets, tx_bytes, rx_bytes;
+    size_t rej_packets, rej_bytes;
     jlongArray res;
-    jlong array[4];
+    jlong array[6];
 
     hev_socks5_tunnel_stats (&tx_packets, &tx_bytes, &rx_packets, &rx_bytes);
+    /* Local Unbar addition (1.0.5-beta36): [4],[5] = rejected UDP. */
+    hev_socks5_tunnel_udp_reject_stats (&rej_packets, &rej_bytes);
     array[0] = tx_packets;
     array[1] = tx_bytes;
     array[2] = rx_packets;
     array[3] = rx_bytes;
+    array[4] = rej_packets;
+    array[5] = rej_bytes;
 
-    res = (*env)->NewLongArray (env, 4);
-    (*env)->SetLongArrayRegion (env, res, 0, 4, array);
+    res = (*env)->NewLongArray (env, 6);
+    (*env)->SetLongArrayRegion (env, res, 0, 6, array);
 
     return res;
 }

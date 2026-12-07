@@ -67,6 +67,12 @@ static int event_fds[2] = { -1, -1 };
 static size_t stat_tx_packets;
 static size_t stat_rx_packets;
 static size_t stat_tx_bytes;
+/* Local Unbar addition (1.0.5-beta36): UDP packets the local QUIC/non-DNS
+ * reject answered with ICMP. They are included in stat_tx_* (counted on TUN
+ * read) and their ICMP replies in stat_rx_*; counted separately so logs can
+ * tell rejected UDP from TCP traffic. */
+static size_t stat_udprej_packets;
+static size_t stat_udprej_bytes;
 static size_t stat_rx_bytes;
 
 /*
@@ -699,6 +705,8 @@ lwip_io_task_entry (void *data)
             dst_port = tunnel_udp_dst_port (data, buf->tot_len, &ip_hlen);
             if (dst_port && ((reject_non_dns_udp && (dst_port != 53)) ||
                              (reject_quic && (dst_port == 443)))) {
+                stat_udprej_packets++;
+                stat_udprej_bytes += buf->tot_len;
                 tunnel_send_icmp_port_unreachable (data, buf->tot_len,
                                                    ip_hlen);
                 pbuf_free (buf);
@@ -1150,6 +1158,8 @@ retry:
     stat_tx_packets = 0;
     stat_rx_packets = 0;
     stat_tx_bytes = 0;
+    stat_udprej_packets = 0;
+    stat_udprej_bytes = 0;
     stat_rx_bytes = 0;
 
     /* Local Unbar addition (1.0.13): reset the ICMP reject flags. */
@@ -1246,4 +1256,14 @@ EXPORT_SYMBOL void
 hev_socks5_tunnel_set_reject_non_dns_udp (int enabled)
 {
     reject_non_dns_udp = enabled ? 1 : 0;
+}
+
+/* Local Unbar addition (1.0.5-beta36): rejected-UDP counters (see above). */
+EXPORT_SYMBOL void
+hev_socks5_tunnel_udp_reject_stats (size_t *packets, size_t *bytes)
+{
+    if (packets)
+        *packets = stat_udprej_packets;
+    if (bytes)
+        *bytes = stat_udprej_bytes;
 }

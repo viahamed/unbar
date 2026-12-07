@@ -336,12 +336,14 @@ object HevSocks5Tunnel {
 
         return try {
             val stats = nativeGetStats()
-            if (stats != null && stats.size == 4) {
+            if (stats != null && stats.size >= 4) {
                 TrafficStats(
                     txPackets = stats[0],
                     txBytes = stats[1],
                     rxPackets = stats[2],
-                    rxBytes = stats[3]
+                    rxBytes = stats[3],
+                    udpRejectPackets = if (stats.size >= 6) stats[4] else 0L,
+                    udpRejectBytes = if (stats.size >= 6) stats[5] else 0L
                 )
             } else null
         } catch (e: Exception) {
@@ -425,7 +427,11 @@ object HevSocks5Tunnel {
         val txPackets: Long,
         val txBytes: Long,
         val rxPackets: Long,
-        val rxBytes: Long
+        val rxBytes: Long,
+        // (1.0.5-beta36) UDP the bridge rejected with ICMP (QUIC/non-DNS).
+        // Included in txPackets/txBytes; their ICMP replies are in rx.
+        val udpRejectPackets: Long = 0L,
+        val udpRejectBytes: Long = 0L
     )
 
     // Native methods (hev_jni.c)

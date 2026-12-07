@@ -1041,7 +1041,7 @@ class UnbarVpnService : VpnService() {
                     HevSocks5Tunnel.getStats()?.let { hs ->
                         container.logStore.info(
                             "HevStats",
-                            "bridge tx=${hs.txBytes}B (${hs.txPackets}pkts) rx=${hs.rxBytes}B (${hs.rxPackets}pkts)"
+                            "bridge tx=${hs.txBytes}B (${hs.txPackets}pkts) rx=${hs.rxBytes}B (${hs.rxPackets}pkts) udpRejected=${hs.udpRejectBytes}B (${hs.udpRejectPackets}pkts)"
                         )
                     }
                     // DIAGNOSTIC (1.0.11): log the Go session totals
