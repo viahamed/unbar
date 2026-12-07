@@ -189,8 +189,12 @@ func (st *stream) onAcked(lo, hi uint64, fin bool) {
 		st.sbase = base
 		st.sacked.trimBelow(base)
 		signal(st.writeCh)
-		if st.s != nil && st.s.onAckedBytes != nil {
-			st.s.onAckedBytes(newly)
+		if st.s != nil {
+			// (1.0.5-beta35) feed the session upload budget.
+			st.s.noteAckedLocked(newly, time.Now())
+			if st.s.onAckedBytes != nil {
+				st.s.onAckedBytes(newly)
+			}
 		}
 	}
 	if fin {
@@ -356,7 +360,27 @@ func (c *Conn) Write(p []byte) (int, error) {
 			s.mu.Unlock()
 			return written, net.ErrClosed
 		}
-		if room := st.scap - len(st.sbuf); room > 0 {
+		room := st.scap - len(st.sbuf)
+		// (1.0.5-beta35) session-wide upload budget: see upBudgetLocked.
+		// A stream with nothing buffered may always write
+		// upBudgetFreeFirst, so a new connection's first request never
+		// waits behind a bulk upload.
+		if budget := s.upBudgetLocked(); budget > 0 && room > 0 {
+			left := budget - s.upBufferedLocked()
+			if len(st.sbuf) == 0 {
+				left = max(left, upBudgetFreeFirst)
+			}
+			if left <= 0 {
+				if s.budgetWaiters == nil {
+					s.budgetWaiters = make(map[*stream]struct{})
+				}
+				s.budgetWaiters[st] = struct{}{}
+				room = 0
+			} else {
+				room = min(room, left)
+			}
+		}
+		if room > 0 {
 			n := min(room, len(p)-written)
 			start := st.send()
 			st.sbuf = append(st.sbuf, p[written:written+n]...)
@@ -409,6 +433,17 @@ func (c *Conn) Close() error {
 	s.mu.Unlock()
 	s.wake()
 	return nil
+}
+
+// AckedBytes is how many bytes written to this connection the peer has
+// acknowledged (contiguously, each byte once). (1.0.5-beta35) The SOCKS
+// pipe watchdog reads it as upload progress: a Write blocked on a full
+// send buffer is not idle while its earlier bytes are still being acked.
+func (c *Conn) AckedBytes() uint64 {
+	s := c.st.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return c.st.sbase
 }
 
 func (c *Conn) LocalAddr() net.Addr  { return c.local }

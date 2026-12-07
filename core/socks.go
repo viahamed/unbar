@@ -250,6 +250,28 @@ func (s *socksServer) activeConns() int {
 	return len(s.sessions)
 }
 
+// socksTCPBufferSize (1.0.5-beta35, from beta34) is the requested
+// SO_RCVBUF/SO_SNDBUF per accepted SOCKS connection. The hev<->Go
+// loopback socket was kernel-autotuned (several MB on Android), so the
+// phone could push a whole upload into it at loopback speed while the
+// DNS drain ran at ~55 KB/s: the app ran ahead of reality. 128 KiB per
+// direction keeps the loopback queue a couple of seconds deep at the
+// drain rate. The kernel reports double the usable size.
+const socksTCPBufferSize = 128 << 10
+
+var socksTCPBufLogOnce sync.Once
+
+// setSocksTCPBuffers caps one accepted SOCKS connection's kernel socket
+// buffers. Failures are never fatal; the granted sizes are logged once
+// per process (event=socks_tcp_buffers).
+func setSocksTCPBuffers(tc *net.TCPConn) {
+	rd := requestBuffer(tc.SetReadBuffer, socksTCPBufferSize)
+	wr := requestBuffer(tc.SetWriteBuffer, socksTCPBufferSize)
+	socksTCPBufLogOnce.Do(func() {
+		log.Printf("event=socks_tcp_buffers requested=%d set_read=%d set_write=%d", socksTCPBufferSize, rd, wr)
+	})
+}
+
 func (s *socksServer) accept() {
 	defer close(s.acceptDone)
 	for {
@@ -274,6 +296,9 @@ func (s *socksServer) accept() {
 		if s.maxSessions > 0 && s.activeConns() >= s.maxSessions {
 			_ = c.Close()
 			continue
+		}
+		if tc, ok := c.(*net.TCPConn); ok {
+			setSocksTCPBuffers(tc) // (1.0.5-beta35) see setSocksTCPBuffers
 		}
 		sess := &socksSession{id: s.nextID.Add(1), local: c}
 		socksLog(sess.id, "socks_accept", "")
@@ -642,6 +667,25 @@ func (a *activityWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// ackedBytesOf (1.0.5-beta35) returns a function reading how many
+// upstream bytes the tunnel peer has acknowledged on c, or nil when c is
+// not a tunnel stream (a direct geo-bypass dial, tests). It unwraps the
+// core wrappers (countingConn, startupConn, dialTimingConn) down to the
+// soar.Conn.
+func ackedBytesOf(c net.Conn) func() uint64 {
+	for i := 0; i < 8 && c != nil; i++ {
+		if a, ok := c.(interface{ AckedBytes() uint64 }); ok {
+			return a.AckedBytes
+		}
+		u, ok := c.(interface{ Unwrap() net.Conn })
+		if !ok {
+			return nil
+		}
+		c = u.Unwrap()
+	}
+	return nil
+}
+
 // pipeConn is pipe() with a connection id for per-connection
 // diagnostic logging (D2, 1.0.14). id 0 disables the logging.
 func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
@@ -651,6 +695,17 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 	start := time.Now().UnixMilli()
 	upLast.Store(start)
 	downLast.Store(start)
+	// (1.0.5-beta35) Upload progress by ACK, not by Write return: a Write
+	// blocked on a full Soar send buffer is not idle while the peer keeps
+	// acknowledging earlier bytes. upLast stamps only when io.Copy's Write
+	// returns, so on a ~55 KB/s DNS drain a pure upload looked silent and
+	// the downstream-stall watchdog (grace capped at 30 s) killed it
+	// mid-part — the beta32 field log moved 10 MB upstream for a 1.5 MB
+	// Telegram file. The watchdog below samples ackedFn each tick and
+	// treats any newly acked byte as upstream progress.
+	ackedFn := ackedBytesOf(remote)
+	var ackedSeen uint64
+	ackLast := start
 	go func() {
 		_, err := io.Copy(&activityWriter{w: &timedWriter{w: remote, total: &s.pipeUp, last: &s.lastUp, id: id, dir: "up"}, last: &upLast, total: &upBytes}, local)
 		closeWrite(remote)
@@ -720,9 +775,19 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 				// so a link that degrades (or recovers) changes
 				// the stall verdict on LIVE pipes, no reconnect.
 				grace := s.effectivePipeGraceTimeout()
-				if upLast.Load() > start && time.Since(time.UnixMilli(downLast.Load())) >= grace {
+				if ackedFn != nil {
+					if a := ackedFn(); a > ackedSeen {
+						ackedSeen = a
+						ackLast = now.UnixMilli()
+						// Also keeps waitPipeDone (which watches upLast
+						// once the down copy has finished) from timing
+						// out a still-acking upload.
+						upLast.Store(ackLast)
+					}
+				}
+				if upLast.Load() > start && time.Since(time.UnixMilli(downLast.Load())) >= grace && time.Since(time.UnixMilli(ackLast)) >= grace {
 					if id != 0 {
-						socksLog(id, "pipe_downstream_stall", fmt.Sprintf("idle_ms=%d", time.Since(time.UnixMilli(downLast.Load())).Milliseconds()))
+						socksLog(id, "pipe_downstream_stall", fmt.Sprintf("idle_ms=%d ack_idle_ms=%d acked=%d", time.Since(time.UnixMilli(downLast.Load())).Milliseconds(), time.Since(time.UnixMilli(ackLast)).Milliseconds(), ackedSeen))
 					}
 					local.Close()
 					remote.Close()

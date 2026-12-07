@@ -46,6 +46,18 @@ type Config struct {
 	StreamWindow uint64 // per-stream receive window. Default 256 KiB.
 	SendBuffer   int    // per-stream send buffer. Default 64 KiB.
 	MaxStreams   int    // Default 64; at most 256, so stream control frames fit the session's queue.
+	// UpBudgetMin/UpBudgetMax (1.0.5-beta35) bound the session-wide budget
+	// for unacked upstream bytes across all streams: ~3 s of the measured
+	// ack rate, clamped to [UpBudgetMin, UpBudgetMax]. 0 (the default)
+	// disables it. See session.upBudgetLocked.
+	UpBudgetMin int
+	UpBudgetMax int
+	// DataGrade (1.0.5-beta35): when true, stream data rides only on
+	// "data-grade" paths — at the full query name length (MaxQName) and
+	// with loss below dataGradeMaxLoss — whenever at least one such path
+	// is usable. Other paths still carry polls, acks and probes. See
+	// dataGradeLocked.
+	DataGrade bool
 	// SessionIdle retires a session with no streams and no authenticated answer for this long:
 	// the next Dial handshakes again rather than reuse a session the server may have ended
 	// (an idle client sends nothing, and the reference server forgets a session after 2
@@ -2192,6 +2204,33 @@ func (c *Client) sendHellosLocked(cs *clientSession, now time.Time) {
 	}
 }
 
+// dataGradeMaxLoss (1.0.5-beta35): a path at or above this loss rate is
+// too lossy to carry stream data. The beta32 upload log had paths at
+// 0.94-1.0 loss holding data queries until expiry, each one a stranded
+// chunk to retransmit.
+const dataGradeMaxLoss = 0.9
+
+// isDataGradeLocked reports whether p may carry stream data under
+// Config.DataGrade: verified, at the full name length (name_len=101 paths
+// carry ~1/3 of the payload per query — ~42 B vs ~135 B in the beta32
+// log — for the same slot in the global inflight cap), and loss below
+// dataGradeMaxLoss. Caller holds Client.mu.
+func (c *Client) isDataGradeLocked(p *path) bool {
+	return p.verified && p.nameLen >= c.cfg.MaxQName && p.lossRate() < dataGradeMaxLoss
+}
+
+// anyDataGradeLocked reports whether some usable path is data-grade. With
+// none (all paths short or lossy), every verified path carries data as
+// before, so DataGrade can never stall an upload. Caller holds Client.mu.
+func (c *Client) anyDataGradeLocked(now time.Time) bool {
+	for _, p := range c.paths {
+		if p.usable(now) && c.isDataGradeLocked(p) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allowDup bool) {
 	// Checked here, before a packet is built, so every data send (fill, probes of unverified
 	// paths, the tail copy) respects the ceiling; a packet built but never sent would sit in
@@ -2220,6 +2259,10 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 	budget := c.z.maxPayload(nameLen) - 4 - tagLen - 1
 	if !p.verified {
 		budget = minPlain // probe: don't strand data on a path that may be dead
+	} else if c.cfg.DataGrade && !probe && !c.isDataGradeLocked(p) && c.anyDataGradeLocked(now) {
+		// (1.0.5-beta35) a short-name or near-dead path carries no stream
+		// data while a data-grade path is usable: see dataGradeLocked.
+		budget = minPlain
 	}
 	// 1.0.5-beta8: the hold is per-path and per-query — twice this path's effective
 	// RTT, clamped — and the one value stored on the query feeds the holdClass byte,
@@ -2505,7 +2548,7 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, now time.Time) {
 	if cs.established {
 		return
 	}
-	cfg := streamConfig{StreamWindow: c.cfg.StreamWindow, SendBuffer: c.cfg.SendBuffer, MaxStreams: c.cfg.MaxStreams}
+	cfg := streamConfig{StreamWindow: c.cfg.StreamWindow, SendBuffer: c.cfg.SendBuffer, MaxStreams: c.cfg.MaxStreams, UpBudgetMin: c.cfg.UpBudgetMin, UpBudgetMax: c.cfg.UpBudgetMax}
 	cs.session = newSession(true, cfg, up, down)
 	// (1.0.51) True upstream wire counter: acked bytes, each once.
 	cs.session.onAckedBytes = func(n uint64) { c.upBytes.Add(n) }

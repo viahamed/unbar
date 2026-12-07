@@ -712,6 +712,14 @@ func clientConfig(zone string, key ed25519.PublicKey, res []string, discoveryEna
 		// (1.0.5-beta24) stage-1 window experiment: per-path window 32 -> 64.
 		MaxPathWindow: 64,
 		MaxAnswer:     maxAnswer,
+		// (1.0.5-beta35) session-wide upload budget: ~3 s of the
+		// measured ack rate, clamped to 128-512 KiB, instead of up to
+		// 64 KiB x every open stream (~2 MB queued in the beta32 log).
+		UpBudgetMin: 128 << 10,
+		UpBudgetMax: 512 << 10,
+		// (1.0.5-beta35) stream data only on full-length, loss < 0.9
+		// paths while one is usable (soar.Config.DataGrade).
+		DataGrade: true,
 		// 1.0.3: larger UDP socket buffers (udpbuf.go).
 		ListenPacket: clientListenPacket,
 	}
@@ -2345,6 +2353,10 @@ func newDialTimingConn(c net.Conn, dialID int64, dialStart time.Time) *dialTimin
 	return &dialTimingConn{Conn: c, dialID: dialID, dialStart: dialStart}
 }
 
+// Unwrap returns the wrapped connection (1.0.5-beta35), so the SOCKS
+// pipe watchdog can reach the Soar stream's AckedBytes (see ackedBytesOf).
+func (c *dialTimingConn) Unwrap() net.Conn { return c.Conn }
+
 func (c *dialTimingConn) Read(b []byte) (int, error) {
 	start := time.Now()
 	n, err := c.Conn.Read(b)
@@ -2429,6 +2441,10 @@ func newStartupConn(c net.Conn, release func()) *startupConn {
 	sc.timer = time.AfterFunc(startupSlotMaxHold, release)
 	return sc
 }
+
+// Unwrap returns the wrapped connection (1.0.5-beta35), so the SOCKS
+// pipe watchdog can reach the Soar stream's AckedBytes (see ackedBytesOf).
+func (c *startupConn) Unwrap() net.Conn { return c.Conn }
 
 func (c *startupConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
@@ -3173,6 +3189,10 @@ type countingConn struct {
 	down    *atomic.Int64
 	limiter *limiter
 }
+
+// Unwrap returns the wrapped connection (1.0.5-beta35), so the SOCKS
+// pipe watchdog can reach the Soar stream's AckedBytes (see ackedBytesOf).
+func (c *countingConn) Unwrap() net.Conn { return c.Conn }
 
 func (c *countingConn) Read(b []byte) (int, error) {
 	start := time.Now()

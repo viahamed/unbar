@@ -79,6 +79,21 @@ hev_socks5_socket (int type)
     if (res < 0)
         hev_task_mod_fd (task, fd, POLLIN | POLLOUT);
 
+    if (type == SOCK_STREAM) {
+        /* Local Unbar change (1.0.5-beta35): cap the hev->Go loopback
+         * TCP socket's send buffer at 128 KiB. Kernel autotuning let it
+         * grow to several MB, so an app's upload drained from lwIP into
+         * this socket at loopback speed while the DNS tunnel behind Go
+         * moves ~55 KB/s: the app ran tens of seconds ahead of the real
+         * drain and its connections timed out. A small buffer makes
+         * hev's write block, which stops lwIP from reading, which shrinks
+         * the window lwIP advertises to the app: real backpressure.
+         * Failure is not fatal; the socket keeps the kernel default. */
+        res = 128 * 1024;
+        hev_task_io_socket_setsockopt (fd, SOL_SOCKET, SO_SNDBUF, &res,
+                                       sizeof (res));
+    }
+
     if (type == SOCK_DGRAM) {
         res = udp_recv_buffer_size;
         hev_task_io_socket_setsockopt (fd, SOL_SOCKET, SO_RCVBUF, &res,

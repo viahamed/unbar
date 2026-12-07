@@ -3,6 +3,7 @@ package core
 import (
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -498,3 +499,52 @@ type stuckConn struct {
 }
 
 func (c stuckConn) CloseWrite() error { return nil }
+
+// ackConn is a tcp conn that also reports AckedBytes, like soar.Conn.
+type ackConn struct {
+	net.Conn
+	acked *atomic.Uint64
+}
+
+func (c *ackConn) AckedBytes() uint64 { return c.acked.Load() }
+
+// TestPipeAckProgressKeepsUpload (1.0.5-beta35): an upload whose remote
+// keeps acknowledging bytes is not a downstream stall, even with no
+// downstream at all and no Write returning.
+func TestPipeAckProgressKeepsUpload(t *testing.T) {
+	oldGrace := pipeGraceTimeout
+	pipeGraceTimeout = 200 * time.Millisecond
+	defer func() { pipeGraceTimeout = oldGrace }()
+	s := &socksServer{}
+	a1, a2 := tcpPair(t)
+	b1, b2 := tcpPair(t)
+	var acked atomic.Uint64
+	done := make(chan struct{})
+	go func() { s.pipe(a1, &ackConn{Conn: b1, acked: &acked}); close(done) }()
+	time.Sleep(10 * time.Millisecond)
+	a2.Write([]byte("hi"))
+	buf := make([]byte, 2)
+	io.ReadFull(b2, buf)
+	stop := time.After(1500 * time.Millisecond)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+loop:
+	for {
+		select {
+		case <-done:
+			t.Fatal("pipe closed while acks were still progressing")
+		case <-tick.C:
+			acked.Add(100)
+		case <-stop:
+			break loop
+		}
+	}
+	// Acks stop: now the stall watchdog must fire.
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pipe did not close after acks stopped")
+	}
+	a2.Close()
+	b2.Close()
+}

@@ -13,6 +13,11 @@ type streamConfig struct {
 	StreamWindow uint64 // receive window per stream
 	SendBuffer   int    // bytes the app may buffer per stream
 	MaxStreams   int
+	// UpBudgetMin/UpBudgetMax (1.0.5-beta35) bound the session-wide budget
+	// for unacked upstream bytes across ALL streams. 0 disables the budget
+	// (server sessions, tests). See session.upBudgetLocked.
+	UpBudgetMin int
+	UpBudgetMax int
 }
 
 // ctrl is a retransmittable control frame.
@@ -102,6 +107,86 @@ type session struct {
 	// stream). Server sessions leave it nil. It must be lock-free:
 	// an atomic add only, never a lock. (1.0.51)
 	onAckedBytes func(n uint64)
+
+	// (1.0.5-beta35) Session-wide upstream budget, guarded by mu. The
+	// per-stream SendBuffer (64 KiB) alone let 30-40 upload streams queue
+	// ~2 MB of unacked data behind a ~55 KB/s DNS drain (beta32 field log:
+	// Go up - wireUp ~2 MB, ~37 s of queueing), past the pipe grace: the
+	// app thought its bytes were sent, the watchdog killed the conn, and
+	// Telegram re-sent the whole part. The budget caps total buffered
+	// upstream at ~upBudgetSeconds of the measured ack rate, so the
+	// backpressure reaches the app (via hev and lwIP) instead of piling up
+	// here. ackRate is an EWMA in bytes/s of newly acked stream bytes.
+	ackBucket     uint64
+	ackT0         time.Time
+	ackRate       float64
+	budgetWaiters map[*stream]struct{}
+}
+
+// upBudgetSeconds is how many seconds of the measured ack rate the
+// session may hold unacked upstream. 3 s keeps the drain fed (the DNS
+// window, not the buffer, is the bottleneck) while bounding queueing
+// delay far below the pipe grace (10-30 s). (1.0.5-beta35)
+const upBudgetSeconds = 3.0
+
+// upBudgetFreeFirst is what a stream with an empty send buffer may always
+// write, budget or not: a new connection's request (TLS hello, HTTP GET)
+// must never wait behind a bulk upload. (1.0.5-beta35)
+const upBudgetFreeFirst = 16 << 10
+
+// upBudgetLocked is the current session-wide budget for unacked upstream
+// bytes, or 0 when the budget is disabled. Caller holds s.mu.
+func (s *session) upBudgetLocked() int {
+	if s.cfg.UpBudgetMax <= 0 {
+		return 0
+	}
+	if s.ackRate <= 0 {
+		return s.cfg.UpBudgetMax
+	}
+	b := int(s.ackRate * upBudgetSeconds)
+	return max(s.cfg.UpBudgetMin, min(b, s.cfg.UpBudgetMax))
+}
+
+// upBufferedLocked is the unacked upstream bytes buffered across all
+// streams. At most MaxStreams entries, so a sum per Write is cheap.
+// Caller holds s.mu.
+func (s *session) upBufferedLocked() int {
+	n := 0
+	for _, st := range s.streams {
+		n += len(st.sbuf)
+	}
+	return n
+}
+
+// noteAckedLocked folds newly acked upstream bytes into the ack-rate EWMA
+// (one sample per >=1 s) and wakes every writer blocked on the budget.
+// Caller holds s.mu.
+func (s *session) noteAckedLocked(n uint64, now time.Time) {
+	if s.cfg.UpBudgetMax > 0 {
+		if s.ackT0.IsZero() {
+			s.ackT0 = now
+		}
+		s.ackBucket += n
+		if el := now.Sub(s.ackT0); el >= time.Second {
+			rate := float64(s.ackBucket) / el.Seconds()
+			if s.ackRate <= 0 {
+				s.ackRate = rate
+			} else {
+				s.ackRate = 0.7*s.ackRate + 0.3*rate
+			}
+			s.ackBucket, s.ackT0 = 0, now
+		}
+	}
+	s.wakeBudgetWaitersLocked()
+}
+
+// wakeBudgetWaitersLocked signals every stream whose writer is blocked on
+// the session budget. Caller holds s.mu.
+func (s *session) wakeBudgetWaitersLocked() {
+	for st := range s.budgetWaiters {
+		signal(st.writeCh)
+	}
+	clear(s.budgetWaiters)
 }
 
 // streamProgress tracks a stream's transfer for the idle close: bytes delivered
@@ -203,6 +288,8 @@ func (s *session) maybeRemove(st *stream) {
 	}
 	delete(s.streams, st.id)
 	delete(s.progress, st.id)
+	delete(s.budgetWaiters, st)
+	s.wakeBudgetWaitersLocked()
 	if !s.client && s.streamGone != nil {
 		s.streamGone()
 	}
