@@ -195,9 +195,14 @@ const (
 	// drop gate fired easily, pinning the window at 32 in all three
 	// beta27 field tests. baseEffRTT is the minimum effRTT instead, so
 	// a path with late answers is judged against its own slow tail.
+	// (1.0.5-beta29) the ceiling rises to 128: beta28's field test proved
+	// the ramp reaches and holds 96 cleanly (liveQ equals the window sum,
+	// want above it), so the next step is 128. 256 stays out: 256/path x
+	// 2 paths is 512 in flight, the total that collapsed the tunnel in
+	// 1.0.49.
 	pathWindowFloor   = 32
 	pathWindowStart   = 64
-	pathWindowHigh    = 96
+	pathWindowHigh    = 128
 	winCapRaiseStep   = 16.0
 	winCapRaiseEvery  = 2 * time.Second
 	winCapRaiseLoss   = 0.15

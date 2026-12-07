@@ -43,10 +43,10 @@ func winCapSubject(t *testing.T) *Client {
 }
 
 // The raise: on a clean, full path winCap climbs 32 -> 48 -> 64 -> 80 ->
-// 96, one step per winCapRaiseEvery, and stops at pathWindowHigh — above
-// MaxPathWindow (32 in the test client), so the cap really does rise past
-// the stage-1 window. The cadence is enforced: a second pass at the same
-// time, and one 1 s later, raise nothing.
+// 96 -> 112 -> 128, one step per winCapRaiseEvery, and stops at
+// pathWindowHigh — above MaxPathWindow (32 in the test client), so the cap
+// really does rise past the stage-1 window. The cadence is enforced: a
+// second pass at the same time, and one 1 s later, raise nothing.
 func TestWinCapRisesOnCleanFullPath(t *testing.T) {
 	c := winCapSubject(t)
 	defer c.mu.Unlock()
@@ -64,7 +64,7 @@ func TestWinCapRisesOnCleanFullPath(t *testing.T) {
 	if p.winCap != 48 {
 		t.Fatalf("cadence: winCap = %v after 0s/1s passes, want 48", p.winCap)
 	}
-	for _, want := range []float64{64, 80, 96, 96} {
+	for _, want := range []float64{64, 80, 96, 112, 128, 128} {
 		now = now.Add(winCapRaiseEvery)
 		c.updateWinCapLocked(now)
 		if p.winCap != want || p.capWin != want {
@@ -296,16 +296,16 @@ func TestWinCapFrozenWithThreeCarriers(t *testing.T) {
 	if !c.winCapActive {
 		t.Fatal("winCapActive = false with 2 carriers, want true (resumed)")
 	}
-	if a.winCap != 96 || a.capWin != 96 {
-		t.Fatalf("resumed: winCap/capWin = %v/%v, want 96/96 (frozen value kept)", a.winCap, a.capWin)
+	if a.winCap != 112 || a.capWin != 112 {
+		t.Fatalf("resumed: winCap/capWin = %v/%v, want 112/112 (kept 96, then one raise step under the 128 ceiling)", a.winCap, a.capWin)
 	}
 	if b.winCap != 32 || b.cwnd != 32 {
 		t.Fatalf("resumed: lossy winCap/cwnd = %v/%v, want 32/32 (drop fires)", b.winCap, b.cwnd)
 	}
-	// cwnd regrows toward the kept cap on success.
+	// cwnd regrows toward the kept cap (now rising again) on success.
 	a.onSuccess(now, 100*time.Millisecond)
 	if a.cwnd != 33 {
-		t.Fatalf("after success: cwnd = %v, want 33 (regrowing toward 96)", a.cwnd)
+		t.Fatalf("after success: cwnd = %v, want 33 (regrowing toward 112)", a.cwnd)
 	}
 }
 
