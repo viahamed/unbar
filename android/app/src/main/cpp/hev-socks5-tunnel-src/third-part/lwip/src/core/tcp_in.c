@@ -1634,7 +1634,29 @@ tcp_receive(struct tcp_pcb *pcb)
 
 
         /* Acknowledge the segment(s). */
-        tcp_ack(pcb);
+        /* Local Unbar change (1.0.5-beta33): ACK received data
+         * immediately (tcp_ack_now) instead of lwIP's delayed ACK
+         * (tcp_ack defers the ACK up to TCP_TMR_INTERVAL = 250 ms,
+         * tcp_priv.h). The peer here is the phone's own kernel TCP
+         * over the loopback TUN (RTT ~1 ms): its loss detection
+         * (RTO floor 200 ms, TLP/RACK at ~ms scale) fires long before
+         * a delayed ACK arrives, so it spuriously retransmits data
+         * lwIP already has; the retransmissions arrive as duplicates,
+         * lwIP answers with dup ACKs, and the kernel's fast
+         * retransmit feeds a self-sustaining flood (~2 MB/s of bridge
+         * tx for ~90 KB/s actually sent — beta30/beta32 upload tests)
+         * while the slow DNS drain rarely produces a "good" ACK to
+         * break the loop. Cutting TCP_WND (beta32, 128 KiB -> 32 KiB)
+         * barely moved the flood, because the flood is driven by ACK
+         * timing, not window size. With an immediate ACK the sender's
+         * timers stay quiet and it only sends new data as the window
+         * reopens at the drain rate. tcp_input() calls tcp_output()
+         * right after tcp_process(), so the ACK goes out in the same
+         * tunnel-task iteration. This only affects ACKs lwIP sends for
+         * received (upload) data — the download path is untouched —
+         * and costs ~2x ACK packets on the TUN, negligible on
+         * loopback. */
+        tcp_ack_now(pcb);
 
 #if LWIP_TCP_SACK_OUT
         if (LWIP_TCP_SACK_VALID(pcb, 0)) {
