@@ -163,14 +163,16 @@ const (
 	// download is actually pinned at it, not merely busy. (1.0.5-beta10)
 	adaptRiseFrac = 0.9
 	// (1.0.5-beta26) stage 2: the adaptive per-path window cap (winCap).
-	// winCap starts at pathWindowFloor — the proven default, never below
-	// it — and may rise by winCapRaiseStep, at most once per
-	// winCapRaiseEvery, to pathWindowHigh, on a clean, full path; it
-	// drops back to the floor at once on loss, RTT inflation, or
-	// suspension. The drop floor is the floor, and re-ramping after a
-	// drop is allowed: the 1.0.44 lesson is that loss here is censorship,
-	// not congestion, so the window must never be pinned low — only the
-	// raised headroom above the floor is ever taken away.
+	// winCap starts at pathWindowStart — 64, the proven stage-1 value
+	// (beta25: no collapse at 64), so a session never performs below
+	// beta25 even if the raise gate stays closed — and may rise by
+	// winCapRaiseStep, at most once per winCapRaiseEvery, to
+	// pathWindowHigh, on a clean, full path; it drops back to
+	// pathWindowFloor (32) at once on loss, RTT inflation, or suspension.
+	// The drop floor is the floor, and re-ramping after a drop is allowed:
+	// the 1.0.44 lesson is that loss here is censorship, not congestion,
+	// so the window must never be pinned low — only the raised headroom
+	// above the floor is ever taken away.
 	//   - raise: loss below winCapRaiseLoss over at least
 	//     winCapMinOutcomes in the last lossWindow, and effRTT below
 	//     winCapRaiseRTT x baseRTT (the resolver queue is not filling).
@@ -181,12 +183,17 @@ const (
 	// same carrier definition as medianCarrierLossRateLocked); with 3+
 	// carriers winCap is frozen and the ceiling is MaxPathWindow, so the
 	// multi-path behaviour beta23 tuned stays untouched.
+	// (1.0.5-beta27) the gates were retuned on the beta26 field test: the
+	// good path's loss (~0.10) sat above the old 0.05 raise gate, so the
+	// window never rose from 32 — the raise gate is now 0.15 and the drop
+	// gate 0.25, keeping the hysteresis gap, and the start is 64.
 	pathWindowFloor   = 32
+	pathWindowStart   = 64
 	pathWindowHigh    = 96
 	winCapRaiseStep   = 16.0
 	winCapRaiseEvery  = 2 * time.Second
-	winCapRaiseLoss   = 0.05
-	winCapDropLoss    = 0.15
+	winCapRaiseLoss   = 0.15
+	winCapDropLoss    = 0.25
 	winCapMinOutcomes = 100
 	winCapRaiseRTT    = 1.5
 	winCapDropRTT     = 2.0
@@ -353,9 +360,9 @@ type path struct {
 	cwnd       float64
 	ssthresh   float64
 	// 1.0.5-beta26 stage 2: the adaptive per-path window cap. winCap
-	// starts at pathWindowFloor and may rise to pathWindowHigh on a clean,
-	// full path; it drops back to the floor at once on loss, RTT
-	// inflation, or suspension. capWin is the cwnd ceiling
+	// starts at pathWindowStart (64, the proven stage-1 value) and may
+	// rise to pathWindowHigh on a clean, full path; it drops back to the
+	// floor (32) at once on loss, RTT inflation, or suspension. capWin is
 	// updateWinCapLocked maintains once per fill pass: winCap while fewer
 	// than 3 carriers, MaxPathWindow once 3+ carriers freeze the
 	// adaptation (beta25 behaviour, untouched). baseRTT is the minimum
@@ -639,7 +646,7 @@ func (c *Client) addPathLocked(r string) error {
 }
 
 func (c *Client) newPath(ua *net.UDPAddr, tcp bool) *path {
-	p := &path{addr: ua, cwnd: 4, ssthresh: float64(c.cfg.MaxPathWindow), winCap: pathWindowFloor, capWin: float64(c.cfg.MaxPathWindow), created: time.Now(),
+	p := &path{addr: ua, cwnd: 4, ssthresh: float64(c.cfg.MaxPathWindow), winCap: pathWindowStart, capWin: float64(c.cfg.MaxPathWindow), created: time.Now(),
 		nameLen: c.cfg.SafeQName, sizeCeil: c.cfg.maxLimitClass() + 1, maxClass: c.cfg.maxLimitClass(), qtype: typeTXT}
 	if tcp {
 		p.tcp = c.startTCP(ua.String())

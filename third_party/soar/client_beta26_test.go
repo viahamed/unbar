@@ -113,42 +113,91 @@ func TestWinCapRaiseNeedsHundredOutcomes(t *testing.T) {
 	}
 }
 
-// The raise needs loss below 0.05: exactly 0.05 raises nothing, 0.04 raises.
+// The raise needs loss below 0.15 (1.0.5-beta27: retuned from 0.05 on the
+// beta26 field test — the good path's loss ~0.10 sat above the old gate):
+// exactly 0.15 raises nothing, 0.14 raises.
 func TestWinCapNoRaiseOnLossyPath(t *testing.T) {
 	c := winCapSubject(t)
 	defer c.mu.Unlock()
 	now := time.Now()
 	p := c.paths[0]
-	setLossRate(t, p, 5, 100)
+	setLossRate(t, p, 15, 100)
 	c.updateWinCapLocked(now)
 	if p.winCap != 32 {
-		t.Fatalf("loss 0.05: winCap = %v, want 32 (no raise)", p.winCap)
+		t.Fatalf("loss 0.15: winCap = %v, want 32 (no raise)", p.winCap)
 	}
-	setLossRate(t, p, 4, 100)
+	setLossRate(t, p, 14, 100)
 	c.updateWinCapLocked(now.Add(winCapRaiseEvery))
 	if p.winCap != 48 {
-		t.Fatalf("loss 0.04: winCap = %v, want 48 (raise)", p.winCap)
+		t.Fatalf("loss 0.14: winCap = %v, want 48 (raise)", p.winCap)
 	}
 }
 
-// The drop on loss: a path at 96 with loss 0.15 stays (needs above 0.15),
-// with loss 0.16 drops to the 32 floor at once, cwnd clamped with it —
+// (1.0.5-beta27) the beta26 field-test regression: the good path's loss
+// (~0.10) sat above the old 0.05 raise gate, so the window never rose
+// from 32 and the session ran at beta23 speed. With the gate at 0.15 a
+// path at that loss ramps.
+func TestWinCapRampsAtFieldLoss(t *testing.T) {
+	c := winCapSubject(t)
+	defer c.mu.Unlock()
+	now := time.Now()
+	p := c.paths[0]
+	setLossRate(t, p, 10, 100) // loss 0.10: the beta26 field-test path
+	c.updateWinCapLocked(now)
+	if p.winCap != 48 {
+		t.Fatalf("loss 0.10: winCap = %v, want 48 (raise: 0.10 < 0.15)", p.winCap)
+	}
+}
+
+// (1.0.5-beta27) new paths start at pathWindowStart (64), the proven
+// stage-1 value — so a session never performs below beta25 even if the
+// raise gate stays closed.
+func TestWinCapStartsAt64(t *testing.T) {
+	c, _ := beta13Client(t)
+	defer c.mu.Unlock()
+	for i, p := range c.paths {
+		if p.winCap != pathWindowStart {
+			t.Fatalf("path %d: winCap = %v, want %v (pathWindowStart)", i, p.winCap, float64(pathWindowStart))
+		}
+	}
+}
+
+// (1.0.5-beta27) a path at 64 with loss in the new gap — above the 0.15
+// raise gate, below the 0.25 drop gate — holds 64: neither raises nor
+// drops, so the session keeps beta25 speed while the gate is closed.
+func TestWinCapHolds64InGap(t *testing.T) {
+	c := winCapSubject(t)
+	defer c.mu.Unlock()
+	now := time.Now()
+	p := c.paths[0]
+	setWinCapState(t, p, 64, 64, 500*time.Millisecond, 500*time.Millisecond, 0, 100)
+	setLossRate(t, p, 20, 100) // loss 0.20: in the gap
+	c.updateWinCapLocked(now)
+	if p.winCap != 64 || p.capWin != 64 || p.ssthresh != 64 {
+		t.Fatalf("loss 0.20: winCap/capWin/ssthresh = %v/%v/%v, want 64/64/64 (gap: no raise, no drop)", p.winCap, p.capWin, p.ssthresh)
+	}
+}
+
+// The drop on loss: a path at 96 with loss 0.25 stays (needs above 0.25),
+// with loss 0.26 drops to the 32 floor at once, cwnd clamped with it —
 // and re-ramps once clean again (2 s later, cadence armed by the drop).
+// (1.0.5-beta27: drop gate retuned from 0.15 to 0.25, keeping the gap
+// above the 0.15 raise gate.)
 func TestWinCapDropsOnLoss(t *testing.T) {
 	c := winCapSubject(t)
 	defer c.mu.Unlock()
 	now := time.Now()
 	p := c.paths[0]
 	setWinCapState(t, p, 96, 96, 500*time.Millisecond, 500*time.Millisecond, 0, 100)
-	setLossRate(t, p, 15, 100)
+	setLossRate(t, p, 25, 100)
 	c.updateWinCapLocked(now)
 	if p.winCap != 96 || p.cwnd != 96 {
-		t.Fatalf("loss 0.15: winCap/cwnd = %v/%v, want 96/96 (no drop)", p.winCap, p.cwnd)
+		t.Fatalf("loss 0.25: winCap/cwnd = %v/%v, want 96/96 (no drop)", p.winCap, p.cwnd)
 	}
-	setLossRate(t, p, 16, 100)
+	setLossRate(t, p, 26, 100)
 	c.updateWinCapLocked(now)
 	if p.winCap != 32 || p.cwnd != 32 || p.capWin != 32 || p.ssthresh != 32 {
-		t.Fatalf("loss 0.16: winCap/cwnd/capWin/ssthresh = %v/%v/%v/%v, want 32/32/32/32", p.winCap, p.cwnd, p.capWin, p.ssthresh)
+		t.Fatalf("loss 0.26: winCap/cwnd/capWin/ssthresh = %v/%v/%v/%v, want 32/32/32/32", p.winCap, p.cwnd, p.capWin, p.ssthresh)
 	}
 	setLossRate(t, p, 0, 100)
 	c.updateWinCapLocked(now.Add(winCapRaiseEvery))
