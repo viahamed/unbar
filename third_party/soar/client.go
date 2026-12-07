@@ -209,9 +209,15 @@ const (
 	// paths at 128 each the total (768) exceeds the global cap (512
 	// high), so the global cap binds instead — that is expected; it is
 	// the safety valve.
+	// (1.0.5-beta31) the ceiling rises to 192: beta30's field test proved
+	// the multi-path unfreeze works — clean paths ramp to 128 and hold,
+	// the 93 MB file downloaded fully, liveQ stays ~383 below the global
+	// cap (512) while want and the backlog are full, so the window is
+	// still the bottleneck. 256 stays out: 256/path x 2 paths is 512 in
+	// flight, the total that collapsed the tunnel in 1.0.49.
 	pathWindowFloor   = 32
 	pathWindowStart   = 64
-	pathWindowHigh    = 128
+	pathWindowHigh    = 192
 	winCapRaiseStep   = 16.0
 	winCapRaiseEvery  = 2 * time.Second
 	winCapRaiseLoss   = 0.15
