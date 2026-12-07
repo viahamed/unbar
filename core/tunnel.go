@@ -678,10 +678,12 @@ func (t *Tunnel) SetMTU(mtu int) {
 }
 
 // clientConfig builds the Soar client config for Start. MaxPathWindow
-// is deliberately left at the client's default (0): the reference
-// setup runs the defaults (window 32, answers up to 1232), and the
-// 1.0.26/1.0.27 forced cap (8) throttled single-path throughput to
-// ~1/10th of it. MaxAnswer is the user's setting (0 = Auto, the
+// is 64 (1.0.5-beta24, stage-1 window experiment): the client's default
+// is 32, and the 1.0.26/1.0.27 forced cap (8) throttled single-path
+// throughput to ~1/10th of it. A single path tops out at its window, so
+// 32 caps a single resolver at ~1 Mbps (32 x ~1000 B / ~250 ms RTT);
+// 64 should roughly double it if the resolver tolerates the wider
+// window. MaxAnswer is the user's setting (0 = Auto, the
 // Soar default; otherwise 512/768/1024/1232). MaxStreams stays 256
 // (1.0.8): a higher ceiling than the client's default 64 — headroom
 // against the "too many streams" wall, not a throttle. MaxInflight
@@ -707,7 +709,9 @@ func clientConfig(zone string, key ed25519.PublicKey, res []string, discoveryEna
 		TCP:         tcpMode,
 		MaxStreams:  soarMaxStreams, // 1.0.8: default 64 is too few for VPN mode
 		MaxInflight: soarMaxInflight,
-		MaxAnswer:   maxAnswer,
+		// (1.0.5-beta24) stage-1 window experiment: per-path window 32 -> 64.
+		MaxPathWindow: 64,
+		MaxAnswer:     maxAnswer,
 		// 1.0.3: larger UDP socket buffers (udpbuf.go).
 		ListenPacket: clientListenPacket,
 	}
