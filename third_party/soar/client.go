@@ -162,6 +162,38 @@ const (
 	// be live before the cap may rise: live >= 90% of the cap means the
 	// download is actually pinned at it, not merely busy. (1.0.5-beta10)
 	adaptRiseFrac = 0.9
+	// (1.0.5-beta26) stage 2: the adaptive per-path window cap (winCap).
+	// winCap starts at pathWindowFloor — the proven default, never below
+	// it — and may rise by winCapRaiseStep, at most once per
+	// winCapRaiseEvery, to pathWindowHigh, on a clean, full path; it
+	// drops back to the floor at once on loss, RTT inflation, or
+	// suspension. The drop floor is the floor, and re-ramping after a
+	// drop is allowed: the 1.0.44 lesson is that loss here is censorship,
+	// not congestion, so the window must never be pinned low — only the
+	// raised headroom above the floor is ever taken away.
+	//   - raise: loss below winCapRaiseLoss over at least
+	//     winCapMinOutcomes in the last lossWindow, and effRTT below
+	//     winCapRaiseRTT x baseRTT (the resolver queue is not filling).
+	//     effRTT, not raw srtt: srtt mostly sees the fast tail.
+	//   - drop: loss above winCapDropLoss, or effRTT above
+	//     winCapDropRTT x baseRTT, or the path is suspended.
+	// The adaptive logic runs only with fewer than 3 carrier paths (the
+	// same carrier definition as medianCarrierLossRateLocked); with 3+
+	// carriers winCap is frozen and the ceiling is MaxPathWindow, so the
+	// multi-path behaviour beta23 tuned stays untouched.
+	pathWindowFloor   = 32
+	pathWindowHigh    = 96
+	winCapRaiseStep   = 16.0
+	winCapRaiseEvery  = 2 * time.Second
+	winCapRaiseLoss   = 0.05
+	winCapDropLoss    = 0.15
+	winCapMinOutcomes = 100
+	winCapRaiseRTT    = 1.5
+	winCapDropRTT     = 2.0
+	// baseRTTWindow is how long a baseRTT baseline stays valid: the
+	// minimum srtt observed within it, re-seeded from the current srtt
+	// once it goes stale.
+	baseRTTWindow = 60 * time.Second
 	// wantBonusMax is the bonus added to the backlog term in wantQueries
 	// when the server queue is saturated (backlog == saturatedBacklog):
 	// 2+255+128 = 385, still below the 512 effective MaxInflight cap.
@@ -251,6 +283,11 @@ type Client struct {
 	// updateAdaptedMaxInflightLocked). Guarded by Client.mu.
 	// (1.0.5-beta10)
 	adaptedMaxInflight int
+	// winCapActive is whether the stage-2 adaptive per-path window is
+	// governing right now: true while fewer than 3 carrier paths (set by
+	// updateWinCapLocked once per fill pass), false once 3+ carriers
+	// freeze it. Guarded by Client.mu. (1.0.5-beta26)
+	winCapActive bool
 	// lastIdleSweep is the last run() pass that closed idle streams; the sweep runs at
 	// most once every 10 s. Guarded by Client.mu.
 	lastIdleSweep time.Time
@@ -315,10 +352,26 @@ type path struct {
 	hasLateRTT bool
 	cwnd       float64
 	ssthresh   float64
-	inflight   int
-	outcomes   [outcomeWindow]lossOutcome // one fate per query, with when it was recorded
-	outIdx     int
-	outN       int
+	// 1.0.5-beta26 stage 2: the adaptive per-path window cap. winCap
+	// starts at pathWindowFloor and may rise to pathWindowHigh on a clean,
+	// full path; it drops back to the floor at once on loss, RTT
+	// inflation, or suspension. capWin is the cwnd ceiling
+	// updateWinCapLocked maintains once per fill pass: winCap while fewer
+	// than 3 carriers, MaxPathWindow once 3+ carriers freeze the
+	// adaptation (beta25 behaviour, untouched). baseRTT is the minimum
+	// srtt observed in the last baseRTTWindow, with when it was observed:
+	// the baseline the raise/drop RTT gates judge queueing against.
+	// lastWinRaise is when winCap last rose — a drop arms it too, so a
+	// re-ramp needs 2 s of clean conditions after a drop.
+	winCap       float64
+	capWin       float64
+	baseRTT      time.Duration
+	baseRTTAt    time.Time
+	lastWinRaise time.Time
+	inflight     int
+	outcomes     [outcomeWindow]lossOutcome // one fate per query, with when it was recorded
+	outIdx       int
+	outN         int
 	// lastRate/lastAt are the last loss rate the outcome window actually measured, and
 	// when: once the 10 s window has emptied, lossRate returns this rate decayed
 	// (halved per lossMemoryHalfLife) instead of 0, so a path that went quiet after
@@ -586,7 +639,7 @@ func (c *Client) addPathLocked(r string) error {
 }
 
 func (c *Client) newPath(ua *net.UDPAddr, tcp bool) *path {
-	p := &path{addr: ua, cwnd: 4, ssthresh: float64(c.cfg.MaxPathWindow), created: time.Now(),
+	p := &path{addr: ua, cwnd: 4, ssthresh: float64(c.cfg.MaxPathWindow), winCap: pathWindowFloor, capWin: float64(c.cfg.MaxPathWindow), created: time.Now(),
 		nameLen: c.cfg.SafeQName, sizeCeil: c.cfg.maxLimitClass() + 1, maxClass: c.cfg.maxLimitClass(), qtype: typeTXT}
 	if tcp {
 		p.tcp = c.startTCP(ua.String())
@@ -741,7 +794,7 @@ func (c *Client) run() {
 				if p.heldN > 0 {
 					meanHeld = p.heldSum / time.Duration(p.heldN)
 				}
-				line += fmt.Sprintf(" [%s/%s cw=%.1f in=%d rtt=%v loss=%.2f v=%v succ=%d late=%d exp=%d never=%d held=%v/%v size=%d/%d/%d]", p.addr.IP, tr, p.cwnd, p.inflight, p.srtt.Round(time.Millisecond), p.lossRate(), p.verified, p.successes-p.lateArrivals, p.lateArrivals, p.expPoll+p.expData, p.neverArrived, meanHeld.Round(time.Millisecond), p.heldMax.Round(time.Millisecond), p.sizeOK, p.sizeCeil, p.test)
+				line += fmt.Sprintf(" [%s/%s cw=%.1f cap=%.0f in=%d rtt=%v loss=%.2f v=%v succ=%d late=%d exp=%d never=%d held=%v/%v size=%d/%d/%d]", p.addr.IP, tr, p.cwnd, p.capWin, p.inflight, p.srtt.Round(time.Millisecond), p.lossRate(), p.verified, p.successes-p.lateArrivals, p.lateArrivals, p.expPoll+p.expData, p.neverArrived, meanHeld.Round(time.Millisecond), p.heldMax.Round(time.Millisecond), p.sizeOK, p.sizeCeil, p.test)
 			}
 			// 1.0.5-beta8: the last fill pass's warm-up flag and live poll count, so a
 			// stalled dump line shows whether polls were capped by warm-up or by want.
@@ -920,7 +973,7 @@ func (p *path) record(lost bool) {
 	p.outSeq++
 }
 
-func (p *path) onSuccess(now time.Time, rtt time.Duration, maxWin int) {
+func (p *path) onSuccess(now time.Time, rtt time.Duration) {
 	p.record(false)
 	p.consec = 0
 	p.verified = true
@@ -934,7 +987,11 @@ func (p *path) onSuccess(now time.Time, rtt time.Duration, maxWin int) {
 	} else {
 		p.cwnd += 1 / p.cwnd
 	}
-	p.cwnd = min(p.cwnd, float64(maxWin))
+	// (1.0.5-beta26) the ceiling is the adaptive capWin updateWinCapLocked
+	// maintains once per fill pass (winCap while fewer than 3 carriers,
+	// MaxPathWindow once 3+ carriers freeze the adaptation) — never
+	// MaxPathWindow directly, so winCap may rise above it, to 96.
+	p.cwnd = min(p.cwnd, p.capWin)
 }
 
 // onLateSuccess records an authenticated answer that arrived after its query had
@@ -1008,7 +1065,12 @@ func (p *path) onLateSuccess(now time.Time, q *pendingQuery, held time.Duration)
 	}
 	if !p.suspended.IsZero() && p.suspended.After(now) {
 		p.suspended = time.Time{}
-		p.cwnd = max(p.cwnd, p.cwndAtSuspend)
+		// (1.0.5-beta26) the restore is capped at the adaptive ceiling:
+		// a path whose raised headroom was dropped (winCap back to the
+		// 32 floor) restarts at the floor, not at the raised window the
+		// suspension cut it from. The floor is the proven default, never
+		// the 2.0 floor 1.0.44 removed, and re-ramping is allowed.
+		p.cwnd = min(max(p.cwnd, p.cwndAtSuspend), p.capWin)
 	}
 }
 
@@ -1020,14 +1082,22 @@ func (p *path) sampleRTT(rtt time.Duration) {
 	}
 	if !p.hasRTT {
 		p.srtt, p.rttvar, p.hasRTT = rtt, rtt/2, true
-		return
+	} else {
+		d := p.srtt - rtt
+		if d < 0 {
+			d = -d
+		}
+		p.rttvar = (3*p.rttvar + d) / 4
+		p.srtt = (7*p.srtt + rtt) / 8
 	}
-	d := p.srtt - rtt
-	if d < 0 {
-		d = -d
+	// (1.0.5-beta26) baseRTT is the minimum srtt observed in the last
+	// baseRTTWindow: the baseline the adaptive window judges queueing
+	// against. A baseline older than the window is re-seeded from the
+	// current srtt, so a path that got slower long ago does not keep a
+	// low baseline forever.
+	if p.baseRTT == 0 || p.srtt < p.baseRTT || time.Since(p.baseRTTAt) > baseRTTWindow {
+		p.baseRTT, p.baseRTTAt = p.srtt, time.Now()
 	}
-	p.rttvar = (3*p.rttvar + d) / 4
-	p.srtt = (7*p.srtt + rtt) / 8
 }
 
 // onLate takes the round trip of a query that was sent at sent and answered after it expired, as
@@ -1528,10 +1598,119 @@ func (c *Client) updateWantBonusLocked() {
 	}
 }
 
+// updateWinCapLocked adapts the per-path window cap (winCap) once per fill
+// pass (called from fillLocked, under Client.mu). (1.0.5-beta26 stage 2)
+//
+//   - With 3+ carrier paths the adaptation is FROZEN: winCap is neither
+//     raised, dropped nor reset, and the ceiling is MaxPathWindow — the
+//     multi-path behaviour beta23 tuned stays untouched. The hook manages
+//     the ceiling (capWin/ssthresh) only; it never cuts cwnd itself — a
+//     window raised while adaptive stays until the next answer on that
+//     path, when onSuccess clamps it to the frozen ceiling. Only the drop
+//     cuts cwnd (to the 32 floor), as the design orders.
+//   - With fewer than 3 carriers each path is raised or dropped by its own
+//     signal (see dropWinCapLocked / raiseWinCapLocked), and its ceiling
+//     (capWin) and ssthresh follow winCap, so cwnd grows toward winCap.
+//     The global effectiveMaxInflight cap (256/512) still sits above
+//     everything and is unchanged.
+//
+// The carrier count reuses medianCarrierLossRateLocked's definition
+// (verified, >= carrierMinSuccesses successes, usable, >=
+// carrierMinOutcomes outcomes in the last lossWindow).
+func (c *Client) updateWinCapLocked(now time.Time) {
+	_, n := c.medianCarrierLossRateLocked()
+	if n >= 3 {
+		c.winCapActive = false
+		for _, p := range c.paths {
+			p.capWin = float64(c.cfg.MaxPathWindow)
+			p.ssthresh = float64(c.cfg.MaxPathWindow)
+		}
+		return
+	}
+	c.winCapActive = true
+	for _, p := range c.paths {
+		if p.dropWinCapLocked(now) {
+			p.capWin = p.winCap
+			p.ssthresh = p.winCap
+			continue
+		}
+		p.raiseWinCapLocked(now)
+		p.capWin = max(p.winCap, pathWindowFloor)
+		p.ssthresh = p.winCap
+	}
+}
+
+// dropWinCapLocked drops p's winCap to the floor (and clamps cwnd down to
+// it) when any drop trigger fires: the path's loss rises above
+// winCapDropLoss, its effRTT exceeds winCapDropRTT x baseRTT, or it is
+// suspended. A path already at the floor has nothing to take away. A drop
+// arms the raise cadence, so a re-ramp needs winCapRaiseEvery of clean
+// conditions after it — re-ramping is allowed, only the raised headroom
+// above the floor is ever taken away (1.0.44). Returns true when it
+// dropped. Caller must hold Client.mu. (1.0.5-beta26)
+func (p *path) dropWinCapLocked(now time.Time) bool {
+	if p.winCap <= pathWindowFloor {
+		return false
+	}
+	drop := false
+	if p.lossRate() > winCapDropLoss {
+		drop = true
+	} else if p.baseRTT > 0 {
+		if eff, _ := p.effRTT(); eff > time.Duration(winCapDropRTT*float64(p.baseRTT)) {
+			drop = true
+		}
+	}
+	if !drop && p.suspended.After(now) {
+		drop = true
+	}
+	if !drop {
+		return false
+	}
+	p.winCap = pathWindowFloor
+	p.cwnd = min(p.cwnd, pathWindowFloor)
+	p.lastWinRaise = now
+	return true
+}
+
+// raiseWinCapLocked raises p's winCap by winCapRaiseStep (up to
+// pathWindowHigh), at most once per winCapRaiseEvery, only when ALL hold:
+// the path is verified and really full (inflight >= cwnd-1); its loss is
+// below winCapRaiseLoss over at least winCapMinOutcomes in the last
+// lossWindow; and its effRTT is below winCapRaiseRTT x baseRTT (the
+// resolver queue is not filling) — effRTT, not raw srtt, because srtt
+// mostly sees the fast tail. The loss count reuses the outcome-window
+// machinery: recentOutcomes and lossRate both count only outcomes
+// recorded within lossWindow (10 s), over the timestamped outcome ring.
+// Caller must hold Client.mu. (1.0.5-beta26)
+func (p *path) raiseWinCapLocked(now time.Time) {
+	if p.winCap >= pathWindowHigh || !p.verified {
+		return
+	}
+	if now.Sub(p.lastWinRaise) < winCapRaiseEvery {
+		return
+	}
+	if float64(p.inflight) < p.cwnd-1 {
+		return
+	}
+	if p.recentOutcomes() < winCapMinOutcomes || p.lossRate() >= winCapRaiseLoss {
+		return
+	}
+	if p.baseRTT <= 0 {
+		return
+	}
+	if eff, _ := p.effRTT(); eff >= time.Duration(winCapRaiseRTT*float64(p.baseRTT)) {
+		return
+	}
+	p.winCap = min(p.winCap+winCapRaiseStep, pathWindowHigh)
+	p.lastWinRaise = now
+}
+
 func (c *Client) fillLocked(now time.Time) {
 	// (1.0.5-beta10) Adapt the MaxInflight cap once per fill pass, before
 	// any send decision reads it below.
 	c.updateAdaptedMaxInflightLocked()
+	// (1.0.5-beta26) Adapt the per-path window caps on the same cadence.
+	c.updateWinCapLocked(now)
 	// (1.0.5-beta11) Adapt the saturated-backlog want bonus on the same
 	// loss signal, before any send decision reads want below.
 	c.updateWantBonusLocked()
@@ -2241,7 +2420,7 @@ func (c *Client) onAnswer(msg []byte) {
 		// consecutive probe failures with no success in between count.
 		p.probeFails = 0
 	}
-	p.onSuccess(now, now.Sub(q.sent)-held, c.cfg.MaxPathWindow)
+	p.onSuccess(now, now.Sub(q.sent)-held)
 	p.sizeOutcome(q.class, false, now)
 }
 
@@ -2256,7 +2435,7 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, now time.Time) {
 	c.lastServerAuth, c.askingSince = now, time.Time{}
 	if !q.expired {
 		p.inflight--
-		p.onSuccess(now, now.Sub(q.sent), c.cfg.MaxPathWindow)
+		p.onSuccess(now, now.Sub(q.sent))
 	} else {
 		// As with a late data answer: without the sample, a resolver slower than the first 1 s
 		// timeout probes with that timeout again, and discovery drops it before it can learn.
