@@ -620,10 +620,11 @@ func TestSetProbeResolversUnstarted(t *testing.T) {
 	}
 }
 
-// TestClientConfigDefaults (1.0.28): the client config leaves
-// MaxPathWindow at the Soar default (0) in every mode — the
-// 1.0.26/1.0.27 forced cap (8) throttled single-path throughput to
-// ~1/10th of the reference setup (window 32, answers up to 1232).
+// TestClientConfigDefaults (1.0.28): the client config sets
+// MaxPathWindow to 64 in every mode (1.0.5-beta24, stage-1 window
+// experiment: the Soar default is 32, and the 1.0.26/1.0.27 forced
+// cap (8) throttled single-path throughput to ~1/10th of the
+// reference setup).
 // MaxAnswer is the user's setting (0 = Auto, otherwise
 // 512/768/1024/1232). MaxStreams stays 256 (1.0.8 headroom over the
 // default 64).
@@ -651,8 +652,8 @@ func TestClientConfigDefaults(t *testing.T) {
 			if len(cfg.Discovery.Candidates) != 0 {
 				t.Fatalf("clientConfig Candidates = %v, want empty (nil passed)", cfg.Discovery.Candidates)
 			}
-			if cfg.MaxPathWindow != 0 {
-				t.Fatalf("clientConfig(%v, %d resolvers) MaxPathWindow = %d, want 0 (the client default)",
+			if cfg.MaxPathWindow != 64 {
+				t.Fatalf("clientConfig(%v, %d resolvers) MaxPathWindow = %d, want 64 (the stage-1 window)",
 					tc.discovery, len(tc.resolvers), cfg.MaxPathWindow)
 			}
 			if cfg.MaxAnswer != tc.maxAnswer {
