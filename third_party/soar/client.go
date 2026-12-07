@@ -179,10 +179,14 @@ const (
 	//     effRTT, not raw srtt: srtt mostly sees the fast tail.
 	//   - drop: loss above winCapDropLoss, or effRTT above
 	//     winCapDropRTT x baseEffRTT, or the path is suspended.
-	// The adaptive logic runs only with fewer than 3 carrier paths (the
-	// same carrier definition as medianCarrierLossRateLocked); with 3+
-	// carriers winCap is frozen and the ceiling is MaxPathWindow, so the
-	// multi-path behaviour beta23 tuned stays untouched.
+	// The adaptive logic governs in every regime, single- and
+	// multi-path alike (1.0.5-beta30): the ≥3-carrier freeze is removed
+	// — the beta28 field test on the full resolver pool showed the clean
+	// paths saturated at MaxPathWindow 64 while the backlog was full, so
+	// the frozen ceiling was the binding constraint on liveQ in
+	// multi-path mode. The freeze's original reason (winCap starting at
+	// 32, before any path has the 100 outcomes the first raise needs)
+	// no longer applies since beta27 raised the start to 64.
 	// (1.0.5-beta27) the gates were retuned on the beta26 field test: the
 	// good path's loss (~0.10) sat above the old 0.05 raise gate, so the
 	// window never rose from 32 — the raise gate is now 0.15 and the drop
@@ -200,6 +204,11 @@ const (
 	// want above it), so the next step is 128. 256 stays out: 256/path x
 	// 2 paths is 512 in flight, the total that collapsed the tunnel in
 	// 1.0.49.
+	// (1.0.5-beta30) the ≥3-carrier freeze is removed (see above): the
+	// same raise/drop logic now governs in all regimes. With ~6 clean
+	// paths at 128 each the total (768) exceeds the global cap (512
+	// high), so the global cap binds instead — that is expected; it is
+	// the safety valve.
 	pathWindowFloor   = 32
 	pathWindowStart   = 64
 	pathWindowHigh    = 128
@@ -304,9 +313,10 @@ type Client struct {
 	// (1.0.5-beta10)
 	adaptedMaxInflight int
 	// winCapActive is whether the stage-2 adaptive per-path window is
-	// governing right now: true while fewer than 3 carrier paths (set by
-	// updateWinCapLocked once per fill pass), false once 3+ carriers
-	// freeze it. Guarded by Client.mu. (1.0.5-beta26)
+	// governing right now: set by updateWinCapLocked once per fill pass.
+	// Since 1.0.5-beta30 it is always true — the ≥3-carrier freeze is
+	// removed and the adaptation governs in every regime. Guarded by
+	// Client.mu. (1.0.5-beta26)
 	winCapActive bool
 	// lastIdleSweep is the last run() pass that closed idle streams; the sweep runs at
 	// most once every 10 s. Guarded by Client.mu.
@@ -376,9 +386,9 @@ type path struct {
 	// starts at pathWindowStart (64, the proven stage-1 value) and may
 	// rise to pathWindowHigh on a clean, full path; it drops back to the
 	// floor (32) at once on loss, RTT inflation, or suspension. capWin is
-	// updateWinCapLocked maintains once per fill pass: winCap while fewer
-	// than 3 carriers, MaxPathWindow once 3+ carriers freeze the
-	// adaptation (beta25 behaviour, untouched). baseEffRTT is the minimum
+	// updateWinCapLocked maintains once per fill pass: capWin follows
+	// winCap in every regime (1.0.5-beta30: the ≥3-carrier freeze is
+	// removed). baseEffRTT is the minimum
 	// effRTT observed in the last baseEffRTTWindow, with when it was
 	// observed: the baseline the raise/drop RTT gates judge queueing
 	// against. It must be the same quantity the gates measure (effRTT,
@@ -1012,9 +1022,9 @@ func (p *path) onSuccess(now time.Time, rtt time.Duration) {
 		p.cwnd += 1 / p.cwnd
 	}
 	// (1.0.5-beta26) the ceiling is the adaptive capWin updateWinCapLocked
-	// maintains once per fill pass (winCap while fewer than 3 carriers,
-	// MaxPathWindow once 3+ carriers freeze the adaptation) — never
-	// MaxPathWindow directly, so winCap may rise above it, to 96.
+	// maintains once per fill pass — winCap in every regime (1.0.5-beta30:
+	// the ≥3-carrier freeze is removed) — never MaxPathWindow directly,
+	// so winCap may rise above it, to 128.
 	p.cwnd = min(p.cwnd, p.capWin)
 }
 
@@ -1641,32 +1651,21 @@ func (c *Client) updateWantBonusLocked() {
 // updateWinCapLocked adapts the per-path window cap (winCap) once per fill
 // pass (called from fillLocked, under Client.mu). (1.0.5-beta26 stage 2)
 //
-//   - With 3+ carrier paths the adaptation is FROZEN: winCap is neither
-//     raised, dropped nor reset, and the ceiling is MaxPathWindow — the
-//     multi-path behaviour beta23 tuned stays untouched. The hook manages
-//     the ceiling (capWin/ssthresh) only; it never cuts cwnd itself — a
-//     window raised while adaptive stays until the next answer on that
-//     path, when onSuccess clamps it to the frozen ceiling. Only the drop
-//     cuts cwnd (to the 32 floor), as the design orders.
-//   - With fewer than 3 carriers each path is raised or dropped by its own
-//     signal (see dropWinCapLocked / raiseWinCapLocked), and its ceiling
-//     (capWin) and ssthresh follow winCap, so cwnd grows toward winCap.
-//     The global effectiveMaxInflight cap (256/512) still sits above
-//     everything and is unchanged.
-//
-// The carrier count reuses medianCarrierLossRateLocked's definition
-// (verified, >= carrierMinSuccesses successes, usable, >=
-// carrierMinOutcomes outcomes in the last lossWindow).
+// Each path is raised or dropped by its own signal (see dropWinCapLocked /
+// raiseWinCapLocked), and its ceiling (capWin) and ssthresh follow winCap,
+// so cwnd grows toward winCap — in every regime, single- and multi-path
+// alike. (1.0.5-beta30) the ≥3-carrier freeze is removed: the beta28 field
+// test on the full resolver pool showed the clean paths saturated at
+// MaxPathWindow 64 while the backlog was full, so the frozen ceiling was
+// the binding constraint on liveQ in multi-path mode. The freeze's
+// original reason — winCap starting at 32, before any path has the 100
+// outcomes the first raise needs — no longer applies since beta27 raised
+// the start to 64, the proven stage-1 value. The hook manages the ceiling
+// (capWin/ssthresh) only; it never cuts cwnd itself. Only the drop cuts
+// cwnd (to the 32 floor), as the design orders. The global
+// effectiveMaxInflight cap (256/512) still sits above everything and is
+// unchanged.
 func (c *Client) updateWinCapLocked(now time.Time) {
-	_, n := c.medianCarrierLossRateLocked()
-	if n >= 3 {
-		c.winCapActive = false
-		for _, p := range c.paths {
-			p.capWin = float64(c.cfg.MaxPathWindow)
-			p.ssthresh = float64(c.cfg.MaxPathWindow)
-		}
-		return
-	}
 	c.winCapActive = true
 	for _, p := range c.paths {
 		if p.dropWinCapLocked(now) {

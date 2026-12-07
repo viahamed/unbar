@@ -26,8 +26,8 @@ func setWinCapState(t *testing.T, p *path, w float64, in int, srtt, base time.Du
 }
 
 // winCapSubject builds a client with one carrier (paths[0]) and five pool
-// losers, so the adaptive logic runs (< 3 carriers), and sets the subject
-// path up clean and full at window 32. Caller holds c.mu.
+// losers, and sets the subject path up clean and full at window 32.
+// Caller holds c.mu.
 func winCapSubject(t *testing.T) *Client {
 	t.Helper()
 	c, _ := beta13Client(t)
@@ -244,12 +244,15 @@ func TestWinCapDropsOnSuspension(t *testing.T) {
 	}
 }
 
-// The freeze: with 3 carriers winCap is neither raised, dropped nor
-// reset, and the ceiling is MaxPathWindow (32 in the test client) — the
-// multi-path behaviour stays untouched. When a carrier suspends (n = 2)
-// the adaptation resumes: the lossy path drops at once, the frozen
-// winCap is kept (no reset), and cwnd regrows toward it on success.
-func TestWinCapFrozenWithThreeCarriers(t *testing.T) {
+// The adaptation governs in every regime (1.0.5-beta30): with 3 carriers
+// the clean path still raises toward the 128 ceiling and the lossy path
+// still drops to the floor at once — the ≥3-carrier freeze is removed.
+// The beta28 field test on the full resolver pool showed the clean paths
+// saturated at MaxPathWindow 64 while the backlog was full, so the frozen
+// ceiling was the binding constraint on liveQ in multi-path mode. A
+// suspended carrier drops too, and the adaptation stays active when the
+// carrier count falls.
+func TestWinCapActiveWithThreeCarriers(t *testing.T) {
 	c, _ := beta13Client(t)
 	defer c.mu.Unlock()
 	now := time.Now()
@@ -263,49 +266,45 @@ func TestWinCapFrozenWithThreeCarriers(t *testing.T) {
 	b.winCap, b.cwnd, b.capWin, b.ssthresh = 48, 48, 48, 48
 	markCarrier(t, c.paths[2], 0, 10)
 	if _, n := c.medianCarrierLossRateLocked(); n != 3 {
-		t.Fatalf("carrier count = %d, want 3 (frozen regime)", n)
+		t.Fatalf("carrier count = %d, want 3 (multi-path regime)", n)
 	}
 	c.updateWinCapLocked(now)
-	if c.winCapActive {
-		t.Fatal("winCapActive = true with 3 carriers, want false (frozen)")
+	if !c.winCapActive {
+		t.Fatal("winCapActive = false with 3 carriers, want true (no freeze)")
 	}
-	if a.winCap != 96 {
-		t.Fatalf("frozen: raised winCap = %v, want 96 (no reset)", a.winCap)
-	}
-	if a.capWin != 32 || a.ssthresh != 32 {
-		t.Fatalf("frozen: capWin/ssthresh = %v/%v, want 32/32 (MaxPathWindow ceiling)", a.capWin, a.ssthresh)
+	if a.winCap != 112 || a.capWin != 112 || a.ssthresh != 112 {
+		t.Fatalf("clean: winCap/capWin/ssthresh = %v/%v/%v, want 112/112/112 (one raise step)", a.winCap, a.capWin, a.ssthresh)
 	}
 	if a.cwnd != 96 {
-		t.Fatalf("frozen: cwnd = %v, want 96 (the hook never cuts cwnd; only the drop does)", a.cwnd)
+		t.Fatalf("clean: cwnd = %v, want 96 (the hook never raises cwnd)", a.cwnd)
 	}
-	if b.winCap != 48 {
-		t.Fatalf("frozen: lossy winCap = %v, want 48 (no drop while frozen)", b.winCap)
+	if b.winCap != 32 || b.cwnd != 32 || b.capWin != 32 || b.ssthresh != 32 {
+		t.Fatalf("lossy: winCap/cwnd/capWin/ssthresh = %v/%v/%v/%v, want 32/32/32/32 (drop fires)", b.winCap, b.cwnd, b.capWin, b.ssthresh)
 	}
-	// The next answer on the frozen path clamps its window to the
-	// frozen ceiling.
+	// cwnd regrows toward the raised cap on success.
 	a.onSuccess(now, 100*time.Millisecond)
-	if a.cwnd != 32 {
-		t.Fatalf("after success on frozen path: cwnd = %v, want 32 (clamped to MaxPathWindow)", a.cwnd)
+	if a.cwnd != 97 {
+		t.Fatalf("after success: cwnd = %v, want 97 (regrowing toward 112)", a.cwnd)
 	}
-	// One carrier suspends: n = 2, adaptation resumes.
+	// One carrier suspends: the count falls to 2 and the adaptation stays
+	// active; the clean path raises again, to the 128 ceiling, and the
+	// suspended carrier drops to the floor.
 	c.paths[2].suspended = now.Add(time.Minute)
 	if _, n := c.medianCarrierLossRateLocked(); n != 2 {
 		t.Fatalf("carrier count after suspension = %d, want 2", n)
 	}
-	c.updateWinCapLocked(now)
+	c.updateWinCapLocked(now.Add(winCapRaiseEvery))
 	if !c.winCapActive {
-		t.Fatal("winCapActive = false with 2 carriers, want true (resumed)")
+		t.Fatal("winCapActive = false with 2 carriers, want true")
 	}
-	if a.winCap != 112 || a.capWin != 112 {
-		t.Fatalf("resumed: winCap/capWin = %v/%v, want 112/112 (kept 96, then one raise step under the 128 ceiling)", a.winCap, a.capWin)
+	if a.winCap != 128 || a.capWin != 128 {
+		t.Fatalf("after suspension: clean winCap/capWin = %v/%v, want 128/128 (ceiling)", a.winCap, a.capWin)
 	}
 	if b.winCap != 32 || b.cwnd != 32 {
-		t.Fatalf("resumed: lossy winCap/cwnd = %v/%v, want 32/32 (drop fires)", b.winCap, b.cwnd)
+		t.Fatalf("after suspension: lossy winCap/cwnd = %v/%v, want 32/32 (stays floored)", b.winCap, b.cwnd)
 	}
-	// cwnd regrows toward the kept cap (now rising again) on success.
-	a.onSuccess(now, 100*time.Millisecond)
-	if a.cwnd != 33 {
-		t.Fatalf("after success: cwnd = %v, want 33 (regrowing toward 112)", a.cwnd)
+	if c.paths[2].winCap != 32 {
+		t.Fatalf("suspended carrier winCap = %v, want 32 (drop on suspension)", c.paths[2].winCap)
 	}
 }
 
