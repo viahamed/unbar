@@ -1149,7 +1149,6 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
         var tick = 0
         // DIAGNOSTIC (1.0.8): last [Streams] log time, so the
         // live stream count is logged every 20s, not every tick.
-        var lastStreamsLogMs = 0L
         // Written by the latency-ping child job and read by the loop;
         // AtomicLong so the cross-coroutine access is safe.
         val liveLatencyMs = java.util.concurrent.atomic.AtomicLong(0L)
@@ -1279,25 +1278,8 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 lastDialErrorSeqSeen = maxSeq
             }
 
-            // DIAGNOSTIC (1.0.8): live tunnel stream count. The Go
-            // core reports how many SOCKS connections are open
-            // (each holds one tunnel stream) and the configured cap
-            // (256). Log every 20s — same cadence as the HevStats
-            // log — so the developer can see whether the count is climbing
-            // toward the limit. The 1.0.7 "too many streams"
-            // failure was invisible until the limit was hit; this
-            // makes the climb visible. INFO so it is kept when
-            // diagnostic logging is on.
-            val streamsNowMs = System.currentTimeMillis()
-            if (streamsNowMs - lastStreamsLogMs >= 20_000L) {
-                lastStreamsLogMs = streamsNowMs
-                val streamsMsg = if (stats.maxStreams > 0) {
-                    "active=${stats.activeStreams}/${stats.maxStreams}"
-                } else {
-                    "active=${stats.activeStreams}"
-                }
-                logStore.info("Streams", streamsMsg)
-            }
+            // (1.0.5-beta48) The stream count now rides on the merged
+            // "Stats" line UnbarVpnService writes every 20s.
 
             // Latency ping every 10s (1.0.5; was 30s): the Go core
             // only measures RTT once at connect, so re-measure

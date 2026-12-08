@@ -13,6 +13,7 @@ import com.breakthebarriers.unbar.data.tunnel.ShareManager
 import com.breakthebarriers.unbar.data.tunnel.TunnelManager
 import com.breakthebarriers.unbar.model.LogLevel
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
+import com.breakthebarriers.unbar.tunnel.HevStallCounter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -65,7 +66,14 @@ class UnbarApplication : MultiDexApplication() {
         HevSocks5Tunnel.logSink = { level, message ->
             when (level) {
                 LogLevel.INFO -> container.logStore.info("HevSocks5Tunnel", message)
-                LogLevel.WARN -> container.logStore.warn("HevSocks5Tunnel", message)
+                // (1.0.5-beta48) splice_f EAGAIN fires up to once a second
+                // during any upload stall and filled the 500-line buffer.
+                // Count it here; the 20s Stats tick writes one summary.
+                LogLevel.WARN -> if (message.contains("splice_f EAGAIN")) {
+                    HevStallCounter.record(message)
+                } else {
+                    container.logStore.warn("HevSocks5Tunnel", message)
+                }
                 LogLevel.ERROR -> container.logStore.error("HevSocks5Tunnel", message)
             }
         }

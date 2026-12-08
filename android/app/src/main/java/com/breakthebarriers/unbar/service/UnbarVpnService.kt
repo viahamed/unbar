@@ -33,6 +33,7 @@ import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 import com.breakthebarriers.unbar.model.SystemVpnProtection
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
+import com.breakthebarriers.unbar.tunnel.HevStallCounter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -980,6 +981,10 @@ class UnbarVpnService : VpnService() {
             // "pathStats unavailable" note, so a missing/empty
             // pathStats does not spam the log every 20s.
             var soarPathUnavailableLogged = false
+            var lastStatsLine = ""
+            var lastPathSummary = ""
+            var lastPathListMs = 0L
+            var unhealthyResolvers: Set<String> = emptySet()
             // (1.0.38, c): consecutive failed health checks —
             // teardown needs two in a row (see below).
             var consecutiveFailures = 0
@@ -1037,39 +1042,34 @@ class UnbarVpnService : VpnService() {
                 // diagnostic logs on: LogStore drops INFO/WARN when they
                 // are off, but the strings (a ~2.4 KB per-path line among
                 // them) were still built every 20s.
+                // (1.0.5-beta48) Log diet: the buffer holds 500 lines, and the
+                // 20s dumps (4 stats lines, a ~2.4 KB path line, per-resolver
+                // lines, peer-reset streams, hev EAGAIN spam) pushed the
+                // connect / error lines out within minutes. Now:
+                //  - one "Stats" line per tick (bridge + Go + pipe + streams
+                //    + hev stall count), skipped when nothing moved;
+                //  - SoarPath summary per tick only when it changed; the
+                //    full path list every 2 min; a per-resolver detail line
+                //    only when a resolver turns unhealthy (and one line when
+                //    it recovers);
+                //  - SoarStream only for streams that ended with data still
+                //    unacked or via a watchdog / app abort — plain peer
+                //    resets with nothing pending are dropped.
+                // Every counter the old lines had is still in the log.
                 if (settings.connectionMode == ConnectionMode.VPN && container.logStore.enabled) {
-                    HevSocks5Tunnel.getStats()?.let { hs ->
-                        container.logStore.info(
-                            "HevStats",
-                            "bridge tx=${hs.txBytes}B (${hs.txPackets}pkts) rx=${hs.rxBytes}B (${hs.rxPackets}pkts) udpRejected=${hs.udpRejectBytes}B (${hs.udpRejectPackets}pkts) tcp dup=${hs.dupSeg} oow=${hs.oowSeg} dropNoPcb=${hs.dropNoPcb} dropMem=${hs.dropErrMem} dropOther=${hs.dropOther}"
-                        )
-                    }
-                    // DIAGNOSTIC (1.0.11): log the Go session totals
-                    // alongside the bridge stats every 20s, so all four
-                    // counters (bridge tx/rx + Go up/down) are visible
-                    // together in View logs. In 1.0.10 only the bridge stats
-                    // + Streams were logged, so a stall between the
-                    // Go core and the bridge could not be pinpointed.
-                    // DIAGNOSTIC (1.0.12): also log the pipe totals
-                    // (bytes that actually crossed the SOCKS bridge)
-                    // and a one-time stall warning per direction, so
-                    // the next test shows bridge tx/rx, Go up/down AND
-                    // pipe up/down at the same moment.
                     runCatching {
                         val s = snap.stats
-                        container.logStore.info(
-                            "GoStats",
-                            // (1.0.51) wireUp/wireDown are the true wire
-                            // payload bytes (acked upstream + data-answer
-                            // downstream); Go up/down are countingConn
-                            // bytes handed to the Soar streams — the
-                            // gap between them is the backlog.
-                            "Go up=${s.bytesUpSession}B down=${s.bytesDownSession}B wireUp=${s.wireUpSession}B wireDown=${s.wireDownSession}B"
-                        )
-                        container.logStore.info(
-                            "PipeStats",
-                            "pipe up=${s.socksUpSession}B down=${s.socksDownSession}B"
-                        )
+                        val hs = HevSocks5Tunnel.getStats()
+                        val bridge = if (hs != null) {
+                            "bridge tx=${hs.txBytes} rx=${hs.rxBytes} pkts=${hs.txPackets}/${hs.rxPackets} udpRej=${hs.udpRejectBytes}B/${hs.udpRejectPackets} tcp dup=${hs.dupSeg} oow=${hs.oowSeg} drop=${hs.dropNoPcb}/${hs.dropErrMem}/${hs.dropOther}"
+                        } else "bridge -"
+                        val streams = if (s.maxStreams > 0) "${s.activeStreams}/${s.maxStreams}" else "${s.activeStreams}"
+                        val core = "streams=$streams | $bridge | go up=${s.bytesUpSession} down=${s.bytesDownSession} wireUp=${s.wireUpSession} wireDown=${s.wireDownSession} | pipe up=${s.socksUpSession} down=${s.socksDownSession}"
+                        val stall = HevStallCounter.drain()
+                        if (core != lastStatsLine || stall != null) {
+                            lastStatsLine = core
+                            container.logStore.info("Stats", if (stall != null) "$core | eagain=$stall" else core)
+                        }
                         if (s.pipeStallUp && !pipeStallUpLogged) {
                             container.logStore.warn(TAG, "PipeStall up: no pipe progress for >10s while a connection is open")
                             pipeStallUpLogged = true
@@ -1079,33 +1079,12 @@ class UnbarVpnService : VpnService() {
                             pipeStallDownLogged = true
                         }
                     }
-                    // DIAGNOSTIC (1.0.5-beta38): how each upload-sized
-                    // (or aborted) Soar stream ended since the last tick:
-                    // age, bytes up/acked/down, the first way it began to
-                    // end (app close, peer FIN/reset, or a core watchdog)
-                    // and how much was still unacked then.
                     runCatching {
                         container.tunnelManager.bridge.drainStreamLog().forEach { rec ->
-                            container.logStore.info("SoarStream", rec)
+                            val routine = rec.contains("reset by peer") && rec.contains("unacked=0")
+                            if (!routine) container.logStore.info("SoarStream", rec)
                         }
                     }
-                    // DIAGNOSTIC (1.0.14, D1; trimmed 1.0.15): log
-                    // the tunnel resolver-path health next to the bridge stats /
-                    // GoStats / PipeStats every 20s. (1.0.45) The summary line
-                    // now also carries the session counters (dataAns/emptyAns/
-                    // downBytes, same on every path), and ONE compact line
-                    // lists every path — the 1.0.44 field tests were blind
-                    // because per-path lines only print for unhealthy paths
-                    // and the healthy sessions showed no counters at all.
-                    // (1.0.5-beta9) The summary also carries the session-wide
-                    // poll telemetry (liveQ/wantQ/backlog/maxQ): live == want
-                    // == max means the download is pinned at MaxInflight;
-                    // live < want means the network isn't answering.
-                    // The detailed per-path lines below still print only for
-                    // UNHEALTHY paths (suspended, loss > 0.5, window <= 1.0,
-                    // or not verified). Missing or empty pathStats
-                    // (older core) logs a single "unavailable" note,
-                    // never a crash.
                     runCatching {
                         val paths = snap.paths
                         if (paths.isEmpty()) {
@@ -1118,25 +1097,32 @@ class UnbarVpnService : VpnService() {
                             val suspended = paths.count { it.suspended }
                             val best = paths.maxByOrNull { it.window }
                             val first = paths.first()
-                            container.logStore.info(
-                                "SoarPath",
-                                "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight}"
-                            )
-                            // (1.0.48) name_len rides on the compact line for EVERY
-                            // path, not just the unhealthy ones below: the field
-                            // test was blind to it (healthy paths never printed
-                            // it), so a stuck name_len could only be inferred
-                            // from Go up/down instead of read off the log.
-                            val compact = paths.joinToString(" | ") { p ->
-                                "${p.resolver} w${p.window} l${p.loss} s${p.succ}/l${p.late}/n${p.never}/e${p.expired} name_len=${p.nameLen}"
+                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight}"
+                            if (summary != lastPathSummary) {
+                                lastPathSummary = summary
+                                container.logStore.info("SoarPath", summary)
                             }
-                            container.logStore.info("SoarPath", "paths: $compact")
-                            paths.filter { it.suspended || it.loss > 0.5 || it.window <= 1.0 || !it.verified }.forEach { p ->
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastPathListMs >= 120_000L) {
+                                lastPathListMs = nowMs
+                                val compact = paths.joinToString(" | ") { p ->
+                                    "${p.resolver} w${p.window} l${"%.2f".format(java.util.Locale.US, p.loss)} s${p.succ}/l${p.late}/n${p.never}/e${p.expired} nl=${p.nameLen}"
+                                }
+                                container.logStore.info("SoarPath", "paths: $compact")
+                            }
+                            val unhealthyNow = paths.filter { it.suspended || it.loss > 0.5 || it.window <= 1.0 || !it.verified }
+                            val nowSet = unhealthyNow.map { it.resolver }.toSet()
+                            unhealthyNow.filter { it.resolver !in unhealthyResolvers }.forEach { p ->
                                 container.logStore.info(
                                     "SoarPath",
-                                    "resolver=${p.resolver} transport=${p.transport} verified=${p.verified} suspended=${p.suspended} rtt=${p.rttMs}ms loss=${p.loss} inflight=${p.inflight} window=${p.window} name_len=${p.nameLen} answer_limit=${p.answerLimit} successes=${p.successes} last_success=${p.lastSuccess} succ=${p.succ} late=${p.late} exp=${p.expired} never=${p.never} held=${p.heldMeanMs}/${p.heldMaxMs}ms dataAns=${p.dataAns} emptyAns=${p.emptyAns} downBytes=${p.downBytes} upBytes=${p.upBytes}"
+                                    "unhealthy resolver=${p.resolver} transport=${p.transport} verified=${p.verified} suspended=${p.suspended} rtt=${p.rttMs}ms loss=${"%.2f".format(java.util.Locale.US, p.loss)} window=${p.window} name_len=${p.nameLen} answer_limit=${p.answerLimit} succ=${p.succ} late=${p.late} exp=${p.expired} never=${p.never} held=${p.heldMeanMs}/${p.heldMaxMs}ms"
                                 )
                             }
+                            val recovered = unhealthyResolvers.filter { it !in nowSet && paths.any { p -> p.resolver == it } }
+                            if (recovered.isNotEmpty()) {
+                                container.logStore.info("SoarPath", "recovered: ${recovered.joinToString(", ")}")
+                            }
+                            unhealthyResolvers = nowSet
                         }
                     }
                 }
