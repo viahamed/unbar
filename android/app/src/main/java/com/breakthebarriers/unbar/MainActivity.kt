@@ -15,12 +15,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -40,6 +47,8 @@ import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.ui.MainViewModel
 import com.breakthebarriers.unbar.ui.UnbarApp
+import com.breakthebarriers.unbar.ui.theme.UnbarDarkBg
+import com.breakthebarriers.unbar.ui.theme.UnbarLightBg
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -185,6 +194,24 @@ class MainActivity : AppCompatActivity() {
                     UnbarApp(
                         viewModel = viewModel,
                         onRequestConnect = { startConnectionFlow() }
+                    )
+                    // A soft fade behind the navigation bar, from the
+                    // app background (bottom) to clear (top), so the
+                    // buttons stay readable over content. Draw only:
+                    // it takes no touches, so taps reach the app.
+                    val fadeColor = if (appDark) UnbarDarkBg else UnbarLightBg
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .windowInsetsBottomHeight(WindowInsets.navigationBars.add(WindowInsets(bottom = 16.dp)))
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to fadeColor.copy(alpha = 0f),
+                                    0.45f to fadeColor.copy(alpha = 0.55f),
+                                    1f to fadeColor.copy(alpha = 0.92f)
+                                )
+                            )
                     )
                 }
             }
