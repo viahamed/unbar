@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
@@ -43,6 +44,10 @@ import androidx.compose.ui.unit.dp
 // accessibility semantics.
 private val SwitchOffTrack = Color(0xFFE3E7EA)
 private val SwitchOffBorder = Color(0xFFC9D2DA)
+// (1.0.5-beta48) Dark theme: the light greys above made an OFF switch
+// look white on the dark surface. Dark greys from the same palette.
+private val SwitchOffTrackDark = Color(0xFF2B3646)
+private val SwitchOffBorderDark = Color(0xFF465469)
 
 @Composable
 fun UnbarSwitch(
@@ -63,8 +68,12 @@ fun UnbarSwitch(
         animationSpec = tween(200),
         label = "switchTrack"
     )
-    val trackColor = lerp(SwitchOffTrack, blue, onFraction)
-    val borderColor = lerp(SwitchOffBorder, blue, onFraction)
+    // In-app theme (not the system one): read it off the surface colour.
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val offTrack = if (dark) SwitchOffTrackDark else SwitchOffTrack
+    val offBorder = if (dark) SwitchOffBorderDark else SwitchOffBorder
+    val trackColor = lerp(offTrack, blue, onFraction)
+    val borderColor = lerp(offBorder, blue, onFraction)
     // Thumb inset is 2dp on both sides: off at x=2dp, on at
     // 46-2-21=23dp. Same spring length as the preview (~200ms).
     val thumbX by animateDpAsState(
