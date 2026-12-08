@@ -180,17 +180,27 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                UnbarLogo(isDark = isDark, showTagline = true, iconSize = 60.dp)
+                // (1.0.5-beta48) "Divider" layout: smaller lockup, a thin
+                // vertical rule, then a larger BTB mark (76dp light, 66dp
+                // on its white tile in dark) — both ~76dp tall overall.
+                UnbarLogo(isDark = isDark, showTagline = true, iconSize = 54.dp)
                 Spacer(modifier = Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp)
+                        .width(1.dp)
+                        .height(76.dp)
+                        .background(divider)
+                )
                 val btb = @Composable {
                     Image(
                         painter = themedVectorPainter(context, false, R.drawable.btb_logo),
                         contentDescription = "Break The Barriers",
                         modifier = Modifier
-                            .height(if (isDark) 36.dp else 44.dp)
+                            .height(if (isDark) 66.dp else 76.dp)
                             .aspectRatio(538f / 734f),
                         contentScale = ContentScale.Fit
                     )
@@ -201,7 +211,7 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
                         modifier = Modifier
                             .clip(RoundedCornerShape(InnerPanelRadius))
                             .background(Color.White)
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
                     ) { btb() }
                 } else {
                     btb()
