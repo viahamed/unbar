@@ -584,7 +584,7 @@ func TestExpandResolverEntriesDedupes(t *testing.T) {
 // (the scan then reports only stage-1 results).
 func TestVetResolversNeedsCredentials(t *testing.T) {
 	tun := NewTunnel()
-	if got := tun.vetResolvers(context.Background(), []string{"1.1.1.1:53"}, nil); got != nil {
+	if got := tun.vetResolvers(context.Background(), []string{"1.1.1.1:53"}, nil, nil); got != nil {
 		t.Fatalf("vet without credentials: got %v, want nil", got)
 	}
 }
@@ -1022,7 +1022,7 @@ func TestScanPauseHoldsQueuedProbes(t *testing.T) {
 func TestSetVetCredentials(t *testing.T) {
 	tun := NewTunnel()
 	// No credentials yet: vetting is impossible.
-	if got := tun.vetResolvers(context.Background(), []string{"1.2.3.4:53"}, nil); got != nil {
+	if got := tun.vetResolvers(context.Background(), []string{"1.2.3.4:53"}, nil, nil); got != nil {
 		t.Fatalf("vetResolvers without credentials = %v, want nil", got)
 	}
 	// Valid credentials are stored.
@@ -1041,7 +1041,7 @@ func TestSetVetCredentials(t *testing.T) {
 	if tun.zone != "" || len(tun.serverKey) != 0 || tun.vetCountry != "" || tun.vetTCPMode != "" {
 		t.Fatalf("credentials after empty SetVetCredentials = %q/%d/%q/%q, want cleared", tun.zone, len(tun.serverKey), tun.vetCountry, tun.vetTCPMode)
 	}
-	if got := tun.vetResolvers(context.Background(), []string{"1.2.3.4:53"}, nil); got != nil {
+	if got := tun.vetResolvers(context.Background(), []string{"1.2.3.4:53"}, nil, nil); got != nil {
 		t.Fatalf("vetResolvers after clear = %v, want nil", got)
 	}
 	// Malformed key clears them too.

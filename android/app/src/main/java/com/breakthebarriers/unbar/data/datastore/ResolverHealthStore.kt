@@ -221,9 +221,46 @@ object NetworkIdentity {
  * most MAX_NETWORK_POOLS networks are kept; the least recently used
  * is dropped.
  */
-class ResolverHealthStore(private val context: Context) {
+class ResolverHealthStore(
+    private val context: Context,
+    /**
+     * (1.0.5-beta51) Which pool this store reads and writes. "" is the
+     * Built-in pool (the original key names, unchanged). Custom and
+     * Import each get their own pool, keyed by the mode AND a hash of
+     * the list ("custom#<sig>|"), so editing the list or importing a
+     * new file starts an empty pool: a resolver kept for an old list
+     * never shows up, or gets used, under a new one. Same file, same
+     * per-network layout, same 7-day freshness as Built-in.
+     */
+    private val namespace: String = ""
+) {
 
     companion object {
+        /**
+         * (1.0.5-beta51) The store for [mode]: Built-in -> the original
+         * pool; Custom / Import -> that mode's pool for [userEntries]
+         * (the raw list, normalized here exactly as TunnelManager and
+         * Settings normalize it, so both sides land on the same key).
+         * An empty list has no pool of its own: the namespace still
+         * isolates it, and it simply stays empty.
+         */
+        fun forMode(context: Context, mode: com.breakthebarriers.unbar.model.DiscoveryMode, userEntries: List<String>): ResolverHealthStore {
+            return when (mode) {
+                com.breakthebarriers.unbar.model.DiscoveryMode.BUILTIN -> ResolverHealthStore(context)
+                com.breakthebarriers.unbar.model.DiscoveryMode.CUSTOM ->
+                    ResolverHealthStore(context, "custom#" + listSignature(userEntries) + "|")
+                com.breakthebarriers.unbar.model.DiscoveryMode.IMPORT ->
+                    ResolverHealthStore(context, "import#" + listSignature(userEntries) + "|")
+            }
+        }
+
+        /** (1.0.5-beta51) 16 hex chars of SHA-256 over the normalized, sorted list. */
+        fun listSignature(userEntries: List<String>): String {
+            val norm = normalizeResolvers(userEntries.joinToString(",")).sorted().joinToString(",")
+            val d = java.security.MessageDigest.getInstance("SHA-256").digest(norm.toByteArray(Charsets.UTF_8))
+            return d.take(8).joinToString("") { "%02x".format(it) }
+        }
+
         /** Fast-start seed (1.0.53): the top 24 healthiest (lowest
          * quality score — effective RTT, see qualityScoreMs),
          * handed to the Soar client as explicit Resolvers at
@@ -266,15 +303,34 @@ class ResolverHealthStore(private val context: Context) {
         }
     }
 
-    private object Keys {
-        val HEALTH_JSON = stringPreferencesKey("healthy_resolvers_json")
-        val LAST_TEST_MS = longPreferencesKey("last_test_ms")
-        val LAST_BACKGROUND_SCAN_MS = longPreferencesKey("last_background_scan_ms")
+    // (1.0.5-beta51) Key names are prefixed with the namespace; the
+    // Built-in namespace is "" so its keys are exactly the old ones.
+    private inner class KeySet {
+        val HEALTH_JSON = stringPreferencesKey(namespace + "healthy_resolvers_json")
+        val LAST_TEST_MS = longPreferencesKey(namespace + "last_test_ms")
+        val LAST_BACKGROUND_SCAN_MS = longPreferencesKey(namespace + "last_background_scan_ms")
         // (1.0.3): {"<networkKey>": lastUsedMs, ...}
-        val NETWORK_INDEX = stringPreferencesKey("network_pools_index")
-        fun pool(networkKey: String) = stringPreferencesKey("healthy_resolvers_json@$networkKey")
-        // (1.0.5): set once the pools carry keyed-hash names.
+        val NETWORK_INDEX = stringPreferencesKey(namespace + "network_pools_index")
+        fun pool(networkKey: String) = stringPreferencesKey(namespace + "healthy_resolvers_json@$networkKey")
+        // (1.0.5): set once the pools carry keyed-hash names (Built-in only).
         val NETWORK_KEYS_V2 = booleanPreferencesKey("network_keys_v2")
+    }
+    private val Keys = KeySet()
+
+    /** (1.0.5-beta51) This store's pool id ("" = Built-in). */
+    val id: String get() = namespace
+
+    // (1.0.5-beta51) The mode part of a Custom/Import namespace
+    // ("custom#"), or null for Built-in.
+    private val modePrefix: String? = namespace.substringBefore('#', "").takeIf { it.isNotEmpty() }?.let { "$it#" }
+
+    // (1.0.5-beta51) Drop every key of this mode that belongs to an
+    // older list (another signature), so edited lists don't pile up.
+    private fun dropOtherLists(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        val mp = modePrefix ?: return
+        prefs.asMap().keys
+            .filter { it.name.startsWith(mp) && !it.name.startsWith(namespace) }
+            .forEach { prefs.remove(it) }
     }
 
     /**
@@ -286,6 +342,7 @@ class ResolverHealthStore(private val context: Context) {
      * on its next connect. Safe to call on every start: it runs once.
      */
     suspend fun migrateLegacyNetworkKeys() {
+        if (namespace.isNotEmpty()) return
         context.resolverHealthDataStore.edit { prefs ->
             if (prefs[Keys.NETWORK_KEYS_V2] == true) return@edit
             val index = parseIndex(prefs[Keys.NETWORK_INDEX])
@@ -422,6 +479,7 @@ class ResolverHealthStore(private val context: Context) {
         }
         var effective: List<RememberedResolver> = emptyList()
         context.resolverHealthDataStore.edit { prefs ->
+            dropOtherLists(prefs)
             val global = mergeInto(parse(prefs[Keys.HEALTH_JSON]))
             prefs[Keys.HEALTH_JSON] = toJson(global)
             prefs[Keys.LAST_TEST_MS] = nowMs

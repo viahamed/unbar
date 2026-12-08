@@ -474,6 +474,14 @@ type Tunnel struct {
 	// replacing dead ones itself. Set via SetDiscoveryCandidates
 	// before Start, like setMaxAnswer.
 	discoveryCandidates []string
+	// userCandidates (1.0.5-beta51): Custom / Import mode with a
+	// verified pool — the rest of the pool and the user's whole raw
+	// list (ranges allowed). When set and Discovery is off, Start
+	// expands it, drops the explicit seed, and runs Soar Discovery
+	// over these alone (no country, so no bundled list): the session
+	// starts from the healthy pool and replaces dead paths from the
+	// user's own list, like Built-in. Set via SetUserCandidates.
+	userCandidates []string
 	// healthyProbeCursor is where the next 30s probe round starts
 	// in healthyProbeList (1.0.53 rotation): the list is now the
 	// whole pool (~600), so each round probes only the next 16.
@@ -809,7 +817,20 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 		t.mergeNetworkProbeLocked(netRes)
 		t.healthyProbeMu.Unlock()
 	}
-	cfg := clientConfig(zone, ed25519.PublicKey(keyBytes), res, discoveryEnabled, country, tcpMode, t.maxAnswer, candidates)
+	soarDiscovery, discCountry := discoveryEnabled, country
+	var userList []string
+	if !discoveryEnabled && len(t.userCandidates) > 0 {
+		var uw []string
+		var ud int
+		userList, uw, ud = expandResolverEntriesWarn(strings.Join(t.userCandidates, ","))
+		t.setResolverListWarningsLocked(uw, ud)
+		candidates = userCandidateList(res, userList, v6)
+		if len(candidates) > 0 {
+			soarDiscovery, discCountry = true, ""
+		}
+		log.Printf("event=user_pool seeds=%d candidates=%d", len(res), len(candidates))
+	}
+	cfg := clientConfig(zone, ed25519.PublicKey(keyBytes), res, soarDiscovery, discCountry, tcpMode, t.maxAnswer, candidates)
 	t.maxStreams = soarMaxStreams
 	// (1.0.33): keep the server credentials so a later scan can
 	// Soar-vet its responders even when this client is gone
@@ -827,6 +848,10 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// NOT inherit `res`' bundled fallback, so Test never silently
 	// scans the built-in 2,486 (2,462 Iranian + 24 public) in Custom mode.
 	probeList := expanded
+	if len(userList) > 0 {
+		// (1.0.5-beta51): the full user list, not just the seed.
+		probeList = userList
+	}
 	if discoveryEnabled {
 		probeList = append([]string(nil), bundledResolvers...)
 	}
@@ -1405,6 +1430,38 @@ func (t *Tunnel) SetHealthyProbeResolvers(addrsCsv string) {
 	t.mergeNetworkProbeLocked(netRes)
 }
 
+// SetUserCandidates (1.0.5-beta51) sets the Custom / Import user
+// candidates (see Tunnel.userCandidates): a comma-separated list of
+// resolvers and ranges. Must be called before Start; empty clears it.
+func (t *Tunnel) SetUserCandidates(csv string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []string
+	for _, a := range strings.Split(csv, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
+	}
+	t.userCandidates = out
+}
+
+// userCandidateList (1.0.5-beta51) is list minus the seeds, deduped,
+// in order, with IPv6 dropped when the phone has no IPv6 route.
+func userCandidateList(seeds, list []string, v6 bool) []string {
+	seen := make(map[string]bool, len(seeds)+len(list))
+	for _, a := range seeds {
+		seen[a] = true
+	}
+	var out []string
+	for _, a := range list {
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	return dropIPv6Resolvers(out, v6)
+}
+
 // SetDiscoveryCandidates sets the extra resolvers the Soar client
 // vets as Discovery candidates at Start (1.0.53): the remembered
 // pool minus the fast-start seed. Must be called before Start —
@@ -1789,11 +1846,21 @@ func (t *Tunnel) probeResolversOnce() {
 	// would only time out, and TCP "auto" adds the TCP sibling too
 	// late for the vetting window.
 	tcpOnly := map[string]bool{}
+	// (1.0.5-beta51): resolvers that answered over BOTH in stage 1
+	// get a TCP path next to the UDP one in the vetting client, so a
+	// UDP + TCP scan verifies both transports whatever the TCP mode
+	// setting is. Before, with TCP "auto" the vetting client only
+	// opened TCP for a resolver whose UDP never answered, so every
+	// dual resolver was verified (and saved) as UDP only.
+	bothTCP := map[string]bool{}
 	for addr, r := range results {
 		if r.Responding {
 			responding = append(responding, verifiedResolver{Addr: addr, RTTMs: r.RTTMs, Transport: r.Transport})
-			if r.Transport == "tcp" {
+			switch r.Transport {
+			case "tcp":
 				tcpOnly[addr] = true
+			case "udp+tcp":
+				bothTCP[addr] = true
 			}
 		}
 	}
@@ -1807,7 +1874,7 @@ func (t *Tunnel) probeResolversOnce() {
 	for _, vr := range responding {
 		addrs = append(addrs, vr.Addr)
 	}
-	verified := t.vetResolvers(ctx, addrs, tcpOnly)
+	verified := t.vetResolvers(ctx, addrs, tcpOnly, bothTCP)
 	t.probeMu.Lock()
 	t.scanVerified = verified
 	t.probeMu.Unlock()
@@ -1824,7 +1891,7 @@ func (t *Tunnel) probeResolversOnce() {
 // closed before returning. (1.0.35): no 16 cap — the whole
 // responding list is vetted and every verified path is
 // returned; the app ranks them and saves the top 24.
-func (t *Tunnel) vetResolvers(ctx context.Context, addrs []string, tcpOnly map[string]bool) []verifiedResolver {
+func (t *Tunnel) vetResolvers(ctx context.Context, addrs []string, tcpOnly, bothTCP map[string]bool) []verifiedResolver {
 	if len(addrs) == 0 {
 		return nil
 	}
@@ -1841,6 +1908,13 @@ func (t *Tunnel) vetResolvers(ctx context.Context, addrs []string, tcpOnly map[s
 	cfg := clientConfig(zone, key, addrs, false, country, tcpMode, maxAnswer, nil)
 	if len(tcpOnly) > 0 {
 		cfg.StreamOnly = func(r string) bool { return tcpOnly[r] }
+	}
+	if len(bothTCP) > 0 {
+		// The scan asked for both: a TCP "off" setting doesn't stop it.
+		if cfg.TCP == "off" {
+			cfg.TCP = "auto"
+		}
+		cfg.AlsoTCP = func(r string) bool { return bothTCP[r] }
 	}
 	uniqueAddrs := countUnique(addrs)
 	vc, err := soar.NewClient(cfg)

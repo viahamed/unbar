@@ -539,6 +539,16 @@ class CoreTunnelBridge {
         runCatching { t.setDiscoveryCandidates(addrs.joinToString(",")) }
     }
 
+    // (1.0.5-beta51) Custom / Import user candidates: the rest of the
+    // list's verified pool plus the user's whole list (ranges allowed).
+    // Before start(), like setDiscoveryCandidates; empty clears it.
+    // The core then vets them with Soar Discovery (no bundled list).
+    @Synchronized
+    fun setUserCandidates(entries: List<String>) {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return
+        runCatching { t.setUserCandidates(entries.joinToString(",")) }
+    }
+
     // (1.0.5-beta13) Live candidate feed (scan #1): hand newly
     // scan-verified resolvers to the RUNNING client, so Discovery
     // vets them (while healthy < Want, at pace) instead of waiting

@@ -1095,8 +1095,15 @@ private fun ResolversHealthSection(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val healthStore = remember(context.applicationContext) {
-        ResolverHealthStore(context.applicationContext)
+    // (1.0.5-beta51): each mode shows its own pool — Custom and
+    // Import keep the resolvers a scan verified from their list, in
+    // the same box as Built-in. A new list is a new (empty) pool.
+    val healthStore = remember(context.applicationContext, discoveryMode, resolverListCsv) {
+        ResolverHealthStore.forMode(
+            context.applicationContext,
+            discoveryMode,
+            if (discoveryMode == DiscoveryMode.BUILTIN) emptyList() else resolverListCsv.split(",")
+        )
     }
     val scanStatus by resolverScanStatusFlow.collectAsStateWithLifecycle()
     val remembered by healthStore.entriesFlow.collectAsState(initial = emptyList())
@@ -1281,7 +1288,7 @@ private fun ResolversHealthSection(
         )
     }
 
-if (discoveryMode == DiscoveryMode.BUILTIN && sortedRemembered.isNotEmpty()) {
+if (sortedRemembered.isNotEmpty()) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,

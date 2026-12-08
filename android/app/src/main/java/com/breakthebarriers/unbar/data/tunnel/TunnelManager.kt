@@ -214,6 +214,26 @@ private var lastDialErrorSeqSeen = 0L
 private val healthStore = ResolverHealthStore(context.applicationContext)
 @Volatile
 private var rememberedAddrs: List<String> = emptyList()
+// (1.0.5-beta51) Which pool rememberedAddrs was loaded from (the
+// store id: "" Built-in, "custom#<sig>|" / "import#<sig>|"). The
+// list builders use the cache only when it matches the mode and list
+// being connected, so a pool never leaks across modes or lists.
+@Volatile
+private var rememberedStoreId: String = ""
+
+// (1.0.5-beta51) The pool store for the current mode and list:
+// Custom and Import keep their own Soar-verified pool, like Built-in.
+private fun poolStore(settings: AppSettings): ResolverHealthStore =
+    if (settings.discoveryMode == DiscoveryMode.BUILTIN) {
+        healthStore
+    } else {
+        ResolverHealthStore.forMode(context.applicationContext, settings.discoveryMode, settings.userResolvers())
+    }
+
+// (1.0.5-beta51) The cached pool, or empty when it was loaded for
+// another mode or list.
+private fun rememberedFor(settings: AppSettings): List<String> =
+    if (rememberedStoreId == poolStore(settings).id) rememberedAddrs else emptyList()
 private var lastSyncedVerifiedSnapshot: Map<String, Pair<Int, Double?>> = emptyMap()
 private var lastSeenProbeAddrs: Set<String> = emptySet()
 // (1.0.53): the probe list last handed to the Go core, so the
@@ -298,7 +318,9 @@ init {
         // (1.0.5, privacy): rename/drop pre-1.0.5 network pool keys
         // before anything reads them (runs once).
         runCatching { healthStore.migrateLegacyNetworkKeys() }
-        rememberedAddrs = runCatching { healthStore.load() }.getOrDefault(emptyList()).map { it.addr }
+        val startStore = runCatching { poolStore(settingsRepo.current()) }.getOrDefault(healthStore)
+        rememberedAddrs = runCatching { startStore.load() }.getOrDefault(emptyList()).map { it.addr }
+        rememberedStoreId = startStore.id
         // (1.0.53): app start is a re-scan trigger (likely
         // disconnected): a thin/stale pool refreshes silently.
         maybeBackgroundRescan()
@@ -321,8 +343,11 @@ suspend fun onUnderlyingNetworkChanged(networkKey: String?) {
         }
     }
     ResolverHealthStore.setCurrentNetworkKey(networkKey)
-    val pool = runCatching { healthStore.load() }.getOrDefault(emptyList())
+    // (1.0.5-beta51) the pool of the mode/list about to connect.
+    val store = runCatching { poolStore(settingsRepo.current()) }.getOrDefault(healthStore)
+    val pool = runCatching { store.load() }.getOrDefault(emptyList())
     rememberedAddrs = pool.map { it.addr }
+    rememberedStoreId = store.id
     // A different network: the probe list handed to the core and
     // the last-synced verified snapshot belong to the old network.
     if (previous != networkKey) {
@@ -691,8 +716,29 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
 fun resolveListForSettings(settings: AppSettings): List<String> {
     return when (settings.discoveryMode) {
         DiscoveryMode.BUILTIN -> rememberedAddrs.take(ResolverHealthStore.SEED_COUNT)
-        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT -> normalizeResolvers(settings.userResolvers().joinToString(","))
+        // (1.0.5-beta51): like Built-in — start from this list's
+        // verified pool when it has one (the rest of the list goes to
+        // the core as user candidates, see userCandidatesForSettings);
+        // with no pool yet, the whole list as before.
+        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT -> {
+            val pool = rememberedFor(settings)
+            if (pool.isNotEmpty()) pool.take(ResolverHealthStore.SEED_COUNT)
+            else normalizeResolvers(settings.userResolvers().joinToString(","))
+        }
     }
+}
+
+// (1.0.5-beta51): Custom / Import with a verified pool — the rest of
+// the pool first, then the user's whole list (raw entries; the Go core
+// expands ranges and drops what is already a seed), vetted by Soar
+// Discovery like the Built-in candidates, but with no bundled list.
+// Empty (feature off) when the mode is Built-in or the list has no
+// pool yet.
+fun userCandidatesForSettings(settings: AppSettings): List<String> {
+    if (settings.discoveryMode == DiscoveryMode.BUILTIN) return emptyList()
+    val pool = rememberedFor(settings)
+    if (pool.isEmpty()) return emptyList()
+    return pool.drop(ResolverHealthStore.SEED_COUNT) + normalizeResolvers(settings.userResolvers().joinToString(","))
 }
 
 // (1.0.53): the rest of the remembered pool (pool minus the
@@ -712,7 +758,12 @@ fun candidateListForSettings(settings: AppSettings): List<String> {
 fun probeListForSettings(settings: AppSettings): List<String> {
     return when (settings.discoveryMode) {
         DiscoveryMode.BUILTIN -> rememberedAddrs
-        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT -> normalizeResolvers(settings.userResolvers().joinToString(","))
+        // (1.0.5-beta51): the pool when there is one, like Built-in.
+        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT -> {
+            val pool = rememberedFor(settings)
+            if (pool.isNotEmpty()) pool
+            else normalizeResolvers(settings.userResolvers().joinToString(","))
+        }
     }
 }
 
@@ -815,7 +866,8 @@ private fun launchFullScan(manual: Boolean) {
                 // setScanUdpTcp call): the stored OFF value still
                 // applies on the next connect / live apply.
                 val scanUdpTcp = settings.scanUdpTcp || runCatching {
-                    healthStore.load().any { it.transport == "tcp" }
+                    // (1.0.5-beta51): this mode's own pool.
+                    poolStore(settings).load().any { it.transport == "tcp" }
                 }.getOrDefault(false)
                 if (scanUdpTcp && !settings.scanUdpTcp) {
                     logStore.info("TunnelManager", "Scan transport: UDP+TCP for this scan (stored TCP-only resolvers found)")
@@ -1117,7 +1169,9 @@ private fun writeVerifiedPool(verifiedLive: List<VerifiedResolver>, probeAddrs: 
 
 private suspend fun writeVerifiedPoolNow(verifiedLive: List<VerifiedResolver>, probeAddrs: Set<String>) {
     runCatching {
-        if (settingsRepo.current().discoveryMode != DiscoveryMode.BUILTIN) return@runCatching
+        // (1.0.5-beta51): every mode keeps a pool now — Custom and
+        // Import write their own (per list), never Built-in's.
+        val store = poolStore(settingsRepo.current())
         val nowMs = System.currentTimeMillis()
         // Evicted by the 30s loop since the last handoff: in
         // the handed set but no longer in the core's probe
@@ -1137,11 +1191,12 @@ private suspend fun writeVerifiedPoolNow(verifiedLive: List<VerifiedResolver>, p
         // verified path that never produced a measurable answer
         // time) are dropped by the store. The returned list is
         // the effective pool: this network's, else the global.
-        val merged = healthStore.mergeVerified(
+        val merged = store.mergeVerified(
             verified = verifiedLive.map { v -> RememberedResolver(v.addr, v.rttMs, nowMs, v.transport, loss = v.loss) },
             evicted = evicted
         )
         rememberedAddrs = merged.map { it.addr }
+        rememberedStoreId = store.id
         // Hand the pool to the Go core when it changed, so its
         // 30s loop rotates over the fresh pool. (The old code
         // handed the list on every sync — that reset the loop's

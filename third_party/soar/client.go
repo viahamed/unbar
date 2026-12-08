@@ -73,6 +73,12 @@ type Config struct {
 	// TCP says, "off" included. Optional. It runs with the client's lock held, including
 	// when discovery adds a resolver, so it must return quickly and not call the Client.
 	StreamOnly func(resolver string) bool
+	// AlsoTCP (vendored change, unbar 1.0.5-beta51) reports resolvers that
+	// get a TCP/53 path next to their UDP one from the start, as TCP "on"
+	// does for every resolver: the resolver scan's vetting client uses it
+	// for resolvers that answered over both in stage 1, so both transports
+	// are verified even with TCP "auto". Optional; same rules as StreamOnly.
+	AlsoTCP func(resolver string) bool
 	// ListenPacket opens the client's UDP socket, and DialTCP its TCP/53 connections; a VPN
 	// client points them past its own tunnel, a test harness through a proxy. Defaults: net.
 	ListenPacket func(ctx context.Context, network, address string) (net.PacketConn, error)
@@ -701,7 +707,7 @@ func (c *Client) addPathLocked(r string) error {
 		return nil
 	}
 	c.paths = append(c.paths, c.newPath(ua, false))
-	if c.cfg.TCP == "on" {
+	if c.cfg.TCP == "on" || (c.cfg.TCP != "off" && c.cfg.AlsoTCP != nil && c.cfg.AlsoTCP(r)) {
 		c.paths[len(c.paths)-1].sibling = true
 		c.paths = append(c.paths, c.newPath(ua, true))
 	}

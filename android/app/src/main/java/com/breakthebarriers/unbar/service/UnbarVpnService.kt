@@ -471,6 +471,10 @@ class UnbarVpnService : VpnService() {
                 // candidates — also before start(), for the same
                 // reason. Custom mode has no pool: empty.
                 bridge.setDiscoveryCandidates(container.tunnelManager.candidateListForSettings(settings))
+                // (1.0.5-beta51): Custom / Import start from their own
+                // verified pool like Built-in; the rest of the list is
+                // vetted as candidates. Empty in Built-in or with no pool.
+                bridge.setUserCandidates(container.tunnelManager.userCandidatesForSettings(settings))
 
                 // (2026-12-04): the underlying network's own DNS servers
                 // (IPv4 and IPv6) as extra resolvers for THIS session —
