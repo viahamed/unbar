@@ -1,5 +1,10 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.UnbarSwitch
@@ -765,6 +770,10 @@ private fun ProxySection(
     var socksUserText by remember(socksUsername) { mutableStateOf(socksUsername) }
     var socksPassText by remember(initialSocksPassword) { mutableStateOf(initialSocksPassword) }
     var socksFocused by remember { mutableStateOf(false) }
+    // (1.0.5-beta51) Auth switch starts on when credentials are saved.
+    var socksAuthOn by remember(socksUsername, initialSocksPassword) {
+        mutableStateOf(socksUsername.isNotBlank() || initialSocksPassword.isNotBlank())
+    }
 
     // Local SOCKS5 proxy: NO Save button — each field saves
     // automatically 5s after the user stops typing, exactly like the
@@ -807,33 +816,60 @@ private fun ProxySection(
                 .fillMaxWidth()
                 .onFocusChanged { socksFocused = it.isFocused }
         )
-        OutlinedTextField(
-            value = socksUserText,
-            onValueChange = { socksUserText = it },
-            label = { Text(stringResource(R.string.socks_username_label)) }, // (1.0.5-beta48)
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { socksFocused = it.isFocused }
+        // (1.0.5-beta51) Authentication is opt-in behind a switch. Off =
+        // no username/password (fields hidden, credentials cleared and
+        // saved at once). On = the two fields slide in below.
+        SwitchRow(
+            label = stringResource(R.string.socks_auth_label),
+            subtitle = stringResource(R.string.socks_auth_subtitle),
+            checked = socksAuthOn,
+            onCheckedChange = { on ->
+                socksAuthOn = on
+                if (!on) {
+                    socksUserText = ""
+                    socksPassText = ""
+                    if (socksUsername.isNotEmpty() || initialSocksPassword.isNotEmpty()) {
+                        val port = socksPortText.toIntOrNull()?.coerceIn(1024, 65535) ?: 1080
+                        onSetSocksConfig(port, "", "")
+                    }
+                }
+            }
         )
-        OutlinedTextField(
-            value = socksPassText,
-            onValueChange = { socksPassText = it },
-            label = { Text(stringResource(R.string.socks_password_label)) }, // (1.0.5-beta48)
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { socksFocused = it.isFocused }
-        )
-        // (1.0.4, M1): a password without a username is ignored —
-        // the proxy would run unauthenticated.
-        if (socksPassText.isNotBlank() && socksUserText.isBlank()) {
-            Text(
-                text = stringResource(R.string.socks_password_needs_username),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
+        AnimatedVisibility(
+            visible = socksAuthOn,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = socksUserText,
+                    onValueChange = { socksUserText = it },
+                    label = { Text(stringResource(R.string.socks_username_label)) }, // (1.0.5-beta48)
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { socksFocused = it.isFocused }
+                )
+                OutlinedTextField(
+                    value = socksPassText,
+                    onValueChange = { socksPassText = it },
+                    label = { Text(stringResource(R.string.socks_password_label)) }, // (1.0.5-beta48)
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { socksFocused = it.isFocused }
+                )
+                // (1.0.4, M1): a password without a username is ignored —
+                // the proxy would run unauthenticated.
+                if (socksPassText.isNotBlank() && socksUserText.isBlank()) {
+                    Text(
+                        text = stringResource(R.string.socks_password_needs_username),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
         }
     }
 }
