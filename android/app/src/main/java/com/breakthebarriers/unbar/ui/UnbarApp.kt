@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
@@ -131,6 +133,12 @@ fun UnbarApp(
     // (or the single field) it needs inside itself, so a toggle only
     // recomposes the screen that shows it.
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    // (1.0.5-beta51): the logs shortcut in the Home top bar shows only
+    // while Settings > logs is on. Only this one field is collected,
+    // so other settings changes do not recompose the app shell.
+    val diagnosticLogsEnabled by remember {
+        viewModel.settings.map { it.diagnosticLogsEnabled }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.settings.value.diagnosticLogsEnabled)
     // (1.0.4, H1): a config import staged for confirmation (deep
     // link, QR scan or pasted link). The dialog below is the only
     // place it is accepted — nothing is inserted before the user
@@ -263,16 +271,19 @@ UnbarTheme(themeMode = themeMode) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            navController.navigate(Routes.LOGS)
+                                    // (1.0.5-beta51): only while logs are on in Settings.
+                                    if (diagnosticLogsEnabled) {
+                                        IconButton(
+                                            onClick = {
+                                                navController.navigate(Routes.LOGS)
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.BugReport,
+                                                contentDescription = stringResource(R.string.view_logs),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
                                         }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.BugReport,
-                                            contentDescription = stringResource(R.string.view_logs),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
                                     }
                                     IconButton(
                                         onClick = {
@@ -290,6 +301,9 @@ UnbarTheme(themeMode = themeMode) {
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
+                                    // (1.0.5-beta51): the theme toggle sits a little
+                                    // in from the right edge.
+                                    Spacer(modifier = Modifier.width(8.dp))
                                 }
                             }
                         }
