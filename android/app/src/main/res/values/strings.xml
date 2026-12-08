@@ -33,6 +33,8 @@
     <string name="edit">Edit</string>
     <string name="test">Test</string>
     <string name="clear">Clear</string>
+    <string name="clear_logs_title">Clear the log?</string>
+    <string name="clear_logs_message">All log entries will be deleted. Export the log first if you still need it.</string>
     <string name="copy">Copy</string>
     <string name="share">Share</string>
     <string name="close">Close</string>
@@ -275,7 +277,7 @@
     <string name="tutorial_settings_update_title">Check for update</string>
     <string name="tutorial_settings_update_body">Checks whether a newer release is available. If you are on the latest version, you will see a confirmation; if a newer version is available, a dialog shows the version and what\'s new. Tap Download to fetch the APK and install it — you may first need to allow Unbar to install unknown apps. Before installing, the APK is verified against the release SHA-256 hash; if the hash does not match or is missing, the install is refused.</string>
     <string name="tutorial_settings_logs_title">Logs</string>
-    <string name="tutorial_settings_logs_body">The log page (Settings &gt; System &amp; diagnostics &gt; View logs) shows only the entries you need by default — connection events, errors, warnings, your own actions, and scan results. The repeating technical lines that arrive every 20 seconds are hidden; turn on "Show details" to see them. Copying the log still copies everything.</string>
+    <string name="tutorial_settings_logs_body">The log page (Settings &gt; System &amp; diagnostics &gt; View logs) keeps the latest 500 entries and by default shows only the ones you need — connection events, errors, warnings, your own actions, and scan results. The repeating technical lines that arrive every 20 seconds are hidden; turn on \"Show details\" to see them. Copy still copies everything. The clear button asks before it deletes the log, because a cleared log cannot be brought back: copy it first if you may need it for a bug report. Diagnostic logs, in the same section, adds detailed troubleshooting lines; turn it off to save battery.</string>
     <string name="tutorial_home_status_title">Status card and connection</string>
     <string name="tutorial_home_status_body">The status card shows whether the tunnel is up: an orange check and \"You are protected.\" when connected, a grey × and \"You are not protected!\" when not. The server you are on is named below it. Tap the footer to connect or disconnect. If no server is configured, add your own server first — the app ships with none.</string>
     <string name="tutorial_home_server_ip_title">Server and IP</string>
@@ -299,7 +301,7 @@
     <string name="tutorial_home_connection_time_title">Connection time</string>
     <string name="tutorial_home_connection_time_body">How long the current session has been up. It restarts on every reconnect.</string>
     <string name="tutorial_home_streams_title">Streams</string>
-    <string name="tutorial_home_streams_body">How many streams the tunnel is currently carrying. More streams usually means more apps or downloads active.</string>
+    <string name="tutorial_home_streams_body">How many connections the tunnel is carrying now, out of the most it can hold at once (for example 12/256). More streams usually means more apps or downloads are active. When it reaches the limit, new connections fail until others close.</string>
     <!-- (1.0.2) Resolver list import -->
     <string name="discovery_import">Import</string>
     <string name="import_note">Load a .txt file of resolver IPs. Single IPs and ranges (e.g. 0.0.0.0/24), one per line or separated by commas or spaces.</string>
@@ -482,4 +484,11 @@
     <string name="network_test_st_none">not checked</string>
     <string name="tutorial_settings_nettest_title">Network test</string>
     <string name="tutorial_settings_nettest_body">Settings › Connection › Network test checks, step by step, what gets through on the network you are on: plain DNS, DNS reaching your server (over UDP and TCP), and a real tunnel handshake. It changes nothing. When it finds settings that work, it suggests a TCP mode and the exact answer size the tunnel reached here (a 48-byte step such as 1088, or Auto if it reached 1232), and you can tap Use for this network: that TCP mode and answer size are then used whenever you connect on this network, and other networks keep your Settings. Nothing is saved unless you tap it. Share report sends the result without your server\'s address or key. Forget removes a network\'s saved settings; up to 16 networks are kept.</string>
+    <!-- (1.0.5) guide: appearance, history, battery -->
+    <string name="tutorial_settings_appearance_title">Appearance &amp; language</string>
+    <string name="tutorial_settings_appearance_body">Settings &gt; Appearance &amp; language sets the app\'s language (System, English or فارسی) and theme (System, Light or Dark). System follows your phone\'s own setting. The change applies at once.</string>
+    <string name="tutorial_settings_history_title">Connection history</string>
+    <string name="tutorial_settings_history_body">Settings &gt; System &amp; diagnostics &gt; Connection history lists your past sessions: the server, when it started, how long it lasted and how much data it carried. The card at the top shows this month\'s total; Home shows today\'s.</string>
+    <string name="tutorial_settings_battery_title">Battery optimization and notification permission</string>
+    <string name="tutorial_settings_battery_body">Android may pause apps in the background to save battery, which can drop the tunnel. Tap Disable battery optimization so Unbar keeps running; it shows Exempted once that is done. Notification permission shows whether Unbar may show its notification (Allowed or Not allowed); without it you will not see the connection status or speeds there.</string>
 </resources>

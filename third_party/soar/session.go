@@ -841,7 +841,13 @@ const (
 	partEstMax      = 1 << 20
 	partSamples     = 16
 	// urgentUnmeasured is how many bulk streams are urgent before a link rate is measured.
-	urgentUnmeasured = 4
+	urgentUnmeasured = 2
+	// urgentMax (1.0.5-beta46) caps how many bulk streams are urgent at once.
+	// In the beta45 field log (server window 128 KiB) about 11 Telegram
+	// upload connections shared ~100 KB/s, each got 10-15 KB/s, a 512 KB part
+	// took 30-40 s and was sent again: 42 MB reached Telegram for a 7 MB file.
+	// Two at a time get the whole link, so each part lands in a few seconds.
+	urgentMax = 2
 	// upRateSampleTime is the bulk uplink rate estimate's sample length.
 	upRateSampleTime = 2 * time.Second
 )
@@ -955,7 +961,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 			win := float64(max(st0(c.st.smax, c.st.sbase), 64<<10))
 			t = max(t, float64(c.rem)/(win/s.ackRTT.Seconds()))
 		}
-		if !now.Add(time.Duration(t * float64(time.Second))).After(c.deadline) {
+		if len(feasible) < urgentMax && !now.Add(time.Duration(t*float64(time.Second))).After(c.deadline) {
 			feasible = append(feasible, c)
 			ahead += float64(c.rem)
 		} else {

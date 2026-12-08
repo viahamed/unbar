@@ -522,12 +522,34 @@ UnbarTheme(themeMode = themeMode) {
                     popExitTransition = drillPopExit
                 ) {
                     val logs by viewModel.logs.collectAsStateWithLifecycle()
+                    // (1.0.5): clearing the log is not undoable, so it asks first.
+                    var confirmClearLogs by remember { mutableStateOf(false) }
                     LogsScreen(
                         logs = logs,
-                        onClear = viewModel::clearLogs,
+                        onClear = { confirmClearLogs = true },
                         onExportText = viewModel::exportLogsText,
                         onBack = { navController.popBackStack() }
                     )
+                    if (confirmClearLogs) {
+                        AlertDialog(
+                            onDismissRequest = { confirmClearLogs = false },
+                            title = { Text(stringResource(R.string.clear_logs_title)) },
+                            text = { Text(stringResource(R.string.clear_logs_message)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    confirmClearLogs = false
+                                    viewModel.clearLogs()
+                                }) {
+                                    Text(stringResource(R.string.clear))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmClearLogs = false }) {
+                                    Text(stringResource(R.string.cancel))
+                                }
+                            }
+                        )
+                    }
                 }
 
                 composable(

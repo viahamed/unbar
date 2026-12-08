@@ -239,6 +239,10 @@ fun SettingsScreen(
                         listOf(
                             // (1.0.5) notification: server name + speeds
                             TutorialTopic(R.string.tutorial_settings_notification_title, R.string.tutorial_settings_notification_body),
+                            // (1.0.5) battery optimization + notification permission, history, appearance
+                            TutorialTopic(R.string.tutorial_settings_battery_title, R.string.tutorial_settings_battery_body),
+                            TutorialTopic(R.string.tutorial_settings_history_title, R.string.tutorial_settings_history_body),
+                            TutorialTopic(R.string.tutorial_settings_appearance_title, R.string.tutorial_settings_appearance_body),
                             TutorialTopic(R.string.tutorial_settings_update_title, R.string.tutorial_settings_update_body),
                             TutorialTopic(R.string.tutorial_settings_logs_title, R.string.tutorial_settings_logs_body),
                             TutorialTopic(R.string.tutorial_settings_paths_title, R.string.tutorial_settings_paths_body),
