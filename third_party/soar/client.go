@@ -239,11 +239,14 @@ const (
 	// suspension, floor 32) bound it now. Field protocol: test
 	// single-8.8.8.8 first, watch for collapse, drop back to 192 if it
 	// collapses.
-	pathWindowFloor   = 32
-	pathWindowStart   = 64
-	pathWindowHigh    = 256
-	winCapRaiseStep   = 16.0
-	winCapRaiseEvery  = 2 * time.Second
+	pathWindowFloor  = 32
+	pathWindowStart  = 64
+	pathWindowHigh   = 256
+	winCapRaiseStep  = 16.0
+	winCapRaiseEvery = 2 * time.Second
+	// adaptEvery (1.0.5-beta48) is the most often fillLocked runs the
+	// adapt hooks (MaxInflight, winCap, want bonus).
+	adaptEvery        = 100 * time.Millisecond
 	winCapRaiseLoss   = 0.15
 	winCapDropLoss    = 0.25
 	winCapMinOutcomes = 100
@@ -351,6 +354,9 @@ type Client struct {
 	// lastIdleSweep is the last run() pass that closed idle streams; the sweep runs at
 	// most once every 10 s. Guarded by Client.mu.
 	lastIdleSweep time.Time
+	// lastAdapt is the last fillLocked pass that ran the adapt hooks
+	// (1.0.5-beta48); they run at most once per adaptEvery.
+	lastAdapt time.Time
 
 	// 1.0.43 diagnostics (counters only, no behaviour): authenticated answers
 	// split data vs empty, late vs on time, and downstream stream bytes, so the
@@ -1775,14 +1781,23 @@ func (p *path) raiseWinCapLocked(now time.Time) {
 }
 
 func (c *Client) fillLocked(now time.Time) {
-	// (1.0.5-beta10) Adapt the MaxInflight cap once per fill pass, before
-	// any send decision reads it below.
-	c.updateAdaptedMaxInflightLocked()
-	// (1.0.5-beta26) Adapt the per-path window caps on the same cadence.
-	c.updateWinCapLocked(now)
-	// (1.0.5-beta11) Adapt the saturated-backlog want bonus on the same
-	// loss signal, before any send decision reads want below.
-	c.updateWantBonusLocked()
+	// (1.0.5-beta48) The three adapt hooks below scan every path's
+	// 256-outcome ring (and sort medians) under c.mu. run() calls
+	// fillLocked on every wake, which under load is hundreds of times a
+	// second, while their inputs move on a 10 s loss window and a raise
+	// is allowed only every 2 s. Run them at most once per adaptEvery;
+	// a drop reacts at most adaptEvery later.
+	if c.lastAdapt.IsZero() || now.Sub(c.lastAdapt) >= adaptEvery || now.Before(c.lastAdapt) {
+		c.lastAdapt = now
+		// (1.0.5-beta10) Adapt the MaxInflight cap, before any send
+		// decision reads it below.
+		c.updateAdaptedMaxInflightLocked()
+		// (1.0.5-beta26) Adapt the per-path window caps on the same cadence.
+		c.updateWinCapLocked(now)
+		// (1.0.5-beta11) Adapt the saturated-backlog want bonus on the same
+		// loss signal, before any send decision reads want below.
+		c.updateWantBonusLocked()
+	}
 	cs := c.sess
 	if cs == nil || len(c.pending) >= maxPending {
 		return

@@ -35,6 +35,10 @@ func (t *Tunnel) getDoHClient() *http.Client {
 			},
 			MaxIdleConns:        2,
 			MaxIdleConnsPerHost: 2,
+			// (1.0.5-beta48) At most 4 DoH connections per endpoint, so a
+			// burst of lookups waits for a free connection instead of
+			// opening one tunnel stream and TLS handshake per query.
+			MaxConnsPerHost:     4,
 			IdleConnTimeout:     15 * time.Second,
 			TLSHandshakeTimeout: 10 * time.Second,
 		}
@@ -75,13 +79,36 @@ func (t *Tunnel) fetchDoH(resolver string, query []byte) []byte {
 	if len(query) < 12 {
 		return nil
 	}
-	client := t.getDoHClient()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	msg := append([]byte(nil), query...)
 	id0, id1 := msg[0], msg[1]
 	msg[0], msg[1] = 0, 0
-	req, err := http.NewRequestWithContext(ctx, "POST", dohURLForResolver(resolver), bytes.NewReader(msg))
+	url := dohURLForResolver(resolver)
+	// (1.0.5-beta48) singleflight: identical queries in flight at the
+	// same time (same endpoint, same bytes once the ID is zeroed) share
+	// one DoH request instead of each opening its own tunnel stream and
+	// TLS handshake. Each caller gets its own copy with its ID restored.
+	shared := t.dohDo(url+"\x00"+string(msg), func() []byte {
+		return t.dohRequest(url, msg)
+	})
+	if shared == nil {
+		return nil
+	}
+	body := append([]byte(nil), shared...)
+	body[0], body[1] = id0, id1
+	if !validDNSReply(query, body) {
+		return nil
+	}
+	return body
+}
+
+// dohRequest posts one ID-0 DNS message to url and returns the raw
+// answer, or nil on any failure or when the answer does not carry
+// transaction ID 0.
+func (t *Tunnel) dohRequest(url string, msg []byte) []byte {
+	client := t.getDoHClient()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(msg))
 	if err != nil {
 		return nil
 	}
@@ -101,18 +128,45 @@ func (t *Tunnel) fetchDoH(resolver string, query []byte) []byte {
 	}
 	// (1.0.4, H3) Validate before trusting the answer: the DoH server
 	// must answer the transaction ID we sent (0, per RFC 8484 §4.1 —
-	// anything else is not an answer to our query), and once the
-	// original ID is restored the reply must match the query's ID,
-	// carry QR=1 and echo our question section (validDNSReply). A
-	// forged or mismatched answer is dropped here, never served and
-	// never cached. This reuses dnsQuestionEqual, the same check the
-	// resolver probe (probeReplyVerdict) applies.
+	// anything else is not an answer to our query). The caller then
+	// restores the original ID and checks the reply matches the query
+	// (validDNSReply: ID, QR=1, echoed question). A forged or
+	// mismatched answer is dropped, never served and never cached.
 	if body[0] != 0 || body[1] != 0 {
 		return nil
 	}
-	body[0], body[1] = id0, id1
-	if !validDNSReply(query, body) {
-		return nil
-	}
 	return body
+}
+
+// dohCall is one DoH request in flight that later identical queries
+// wait on (1.0.5-beta48).
+type dohCall struct {
+	done chan struct{}
+	resp []byte
+}
+
+// dohDo runs fn once per key among concurrent callers: the first caller
+// runs it, the rest wait for its result. The result is shared read-only;
+// callers copy it before changing it.
+func (t *Tunnel) dohDo(key string, fn func() []byte) []byte {
+	t.dohMu.Lock()
+	if c, ok := t.dohCalls[key]; ok {
+		t.dohMu.Unlock()
+		<-c.done
+		return c.resp
+	}
+	if t.dohCalls == nil {
+		t.dohCalls = make(map[string]*dohCall)
+	}
+	c := &dohCall{done: make(chan struct{})}
+	t.dohCalls[key] = c
+	t.dohMu.Unlock()
+	defer func() {
+		t.dohMu.Lock()
+		delete(t.dohCalls, key)
+		t.dohMu.Unlock()
+		close(c.done)
+	}()
+	c.resp = fn()
+	return c.resp
 }

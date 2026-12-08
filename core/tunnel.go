@@ -365,6 +365,11 @@ type Tunnel struct {
 	// once; shared by the TUN data plane and the SOCKS5 UDP relay.
 	dohOnce   sync.Once
 	dohClient *http.Client
+	// dohMu/dohCalls: DoH requests in flight, keyed by endpoint and
+	// ID-zeroed query, so identical concurrent queries share one
+	// request (1.0.5-beta48, doh.go dohDo).
+	dohMu    sync.Mutex
+	dohCalls map[string]*dohCall
 
 	// data plane
 	tun     *tunDevice
