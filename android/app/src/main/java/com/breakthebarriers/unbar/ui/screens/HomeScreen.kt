@@ -64,6 +64,10 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.db.ServerEntity
@@ -675,13 +679,40 @@ private fun StatCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            // (1.0.5-beta48) Style B: the number large and bold, its unit
+            // small and grey beside it, so the eye lands on the value.
+            val (number, unit) = splitStatValue(value)
+            val unitColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                text = buildAnnotatedString {
+                    append("\u200E")
+                    withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold)) { append(number) }
+                    if (unit.isNotEmpty()) {
+                        withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = unitColor)) {
+                            append(" $unit")
+                        }
+                    }
+                },
+                style = MaterialTheme.typography.titleMedium.copy(lineHeight = 26.sp),
+                maxLines = 1
             )
         }
     }
+}
+
+// splitStatValue (1.0.5-beta48) splits a Home stat value into its number
+// and unit: "1.2 MB/s" -> ("1.2", "MB/s"), "412 ms" -> ("412", "ms"),
+// "39/128" -> ("39", "/128"). A value with no unit ("01:42:07", "—", a
+// count) comes back whole.
+internal fun splitStatValue(raw: String): Pair<String, String> {
+    val v = raw.replace("\u200E", "").trim()
+    val space = v.lastIndexOf(' ')
+    if (space > 0) return v.substring(0, space) to v.substring(space + 1)
+    val slash = v.indexOf('/')
+    if (slash > 0 && v.substring(0, slash).all { it.isDigit() }) {
+        return v.substring(0, slash) to v.substring(slash)
+    }
+    return v to ""
 }
 
 // Connection quality card: same card shell as StatCard, but the
