@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -90,8 +89,7 @@ type session struct {
 	peerGaps     rangeSet                  // server: ids below peerNext not yet opened (reordered opens)
 	nextStreamID uint64
 	rr           []uint64  // stream ids in round-robin order
-	upRR         uint64    // client: round-robin cursor over the active bulk streams (see uplinkOrderLocked)
-	upActive     []uint64  // client: bulk streams admitted to the uplink, in admission order (1.0.5-beta39)
+	upParts      []uint64  // client: recent bytes sent between replies on bulk streams (1.0.5-beta41)
 	upRate       float64   // client: smoothed bulk uplink rate, bytes/s
 	upWinStart   time.Time // client: start of the current upRate sample
 	upWinBytes   int       // client: bulk bytes built in the current sample
@@ -164,6 +162,18 @@ func (s *session) upBufferedLocked() int {
 	n := 0
 	for _, st := range s.streams {
 		n += len(st.sbuf)
+	}
+	return n
+}
+
+// upBufferedNonUrgentLocked is upBufferedLocked without the urgent bulk
+// streams, which write past the budget (1.0.5-beta42). Caller holds s.mu.
+func (s *session) upBufferedNonUrgentLocked() int {
+	n := 0
+	for _, st := range s.streams {
+		if !st.upUrgent {
+			n += len(st.sbuf)
+		}
 	}
 	return n
 }
@@ -278,6 +288,7 @@ func (s *session) openStream() (*stream, error) {
 	}
 	s.streams[st.id] = st
 	s.progress[st.id] = streamProgress{last: time.Now()}
+	st.upLastDown = time.Now() // the app's receive timer starts at connect
 	s.rr = append(s.rr, st.id)
 	return st, nil
 }
@@ -494,8 +505,12 @@ func (s *session) receive(pn uint64, frames []byte, now time.Time) (bool, error)
 			if st == nil {
 				return nil
 			}
+			before := st.rcontig()
 			if err := st.onData(f.off, f.data, f.fin); err != nil {
 				return err
+			}
+			if st.rcontig() > before {
+				s.noteDownLocked(st, now)
 			}
 			if len(f.data) > 0 {
 				s.noteProgress(st.id, uint64(len(f.data)), now)
@@ -780,31 +795,41 @@ func (s *session) isLightLocked(id uint64) bool {
 	return st != nil && st.send() < bulkStreamBytes
 }
 
-// (1.0.5-beta39) Bulk uplink admission. An app that uploads in parallel
-// parts (Telegram opens a dozen or more connections, one 512 KB part each)
-// splits an even share of the DNS uplink so thin that no part finishes within
-// the app's per-part timeout: in the beta38 field log each connection moved
-// about 400 KB in 90 to 125 s and was closed by the app, and the upload stuck.
-// So only the cap's worth of bulk streams are admitted at a time, each with a
-// target rate of bulkStreamRate, and they share the uplink round-robin; the
-// rest wait in arrival order. Waiting streams still get any room the admitted
-// ones can't use (blocked by flow control or out of buffered bytes), so the
-// link is never left idle and no throughput is given up. An admitted stream
-// leaves when it has nothing left to send or acked, or after bulkQuantum bytes
-// while others wait, so long-lived connections take turns part by part.
+// (1.0.5-beta41) Deadline-aware bulk uplink scheduling.
+//
+// Telegram's tgnet closes an upload connection that has requests pending and
+// has received nothing for 25 s (ConnectionSocket::checkTimeout, timeout set
+// for ConnectionTypeUpload; 40 s on a network it flags slow), and then sends
+// every request of that connection again on a new one. Its server answers a
+// part only once it has the whole part, so each part must cross the tunnel
+// within 25 s of the last bytes that connection received. A part that misses
+// that is resent whole: in the beta39 field log 27.8 MB went up for an 8.5 MB
+// file.
+//
+// So the client serves bulk streams earliest deadline first (deadline: last
+// downlink bytes, or the stream's open, plus tgRecvTimeout minus a margin), and
+// only those whose current part can still make it at the rate they can get;
+// one that can no longer make it gets only the room the others leave. Each stream's rate is limited by the
+// server's per-stream window over the ack RTT, so several streams run at once.
+// The part size is learned from the bytes sent between replies. The urgent
+// streams also write past the session upload budget, and other bulk streams
+// get no free first write: in the beta41 field log the budget, shared by every
+// writer, gave each of a dozen Telegram connections about 5 KB/s, below the
+// 128 KB per 25 s each one needs, so every one timed out. Nothing is
+// held back: whatever the chosen streams cannot use goes to the rest, so the
+// link is never left idle.
 const (
-	bulkStreamRate   = 16 << 10 // B/s an admitted bulk stream should get
-	bulkActiveMin    = 2
-	bulkActiveMax    = 16
-	bulkQuantum      = 640 << 10 // a bit more than one 512 KB part plus framing
+	tgRecvTimeout   = 25 * time.Second
+	upDeadlineSlack = 3 * time.Second // the reply's trip down, and jitter
+	partEstDefault  = 256 << 10
+	partEstMin      = 32 << 10
+	partEstMax      = 1 << 20
+	partSamples     = 16
+	// urgentUnmeasured is how many bulk streams are urgent before a link rate is measured.
+	urgentUnmeasured = 4
+	// upRateSampleTime is the bulk uplink rate estimate's sample length.
 	upRateSampleTime = 2 * time.Second
 )
-
-// bulkActiveCapLocked is how many bulk streams may be admitted at once.
-func (s *session) bulkActiveCapLocked() int {
-	k := int(math.Ceil(s.upRate / bulkStreamRate))
-	return min(max(k, bulkActiveMin), bulkActiveMax)
-}
 
 // noteUpBytesLocked feeds the bulk uplink rate estimate.
 func (s *session) noteUpBytesLocked(n int, now time.Time) {
@@ -823,94 +848,134 @@ func (s *session) noteUpBytesLocked(n int, now time.Time) {
 	}
 }
 
-// bulkBusy reports whether a stream still has upload work: bytes waiting,
-// bytes in flight, or an unacknowledged FIN.
-func (st *stream) bulkBusy() bool {
-	if st.reset || st.saborted {
-		return false
+// partEstLocked is the learned upload part size: the median of recent sends
+// between replies on bulk streams.
+func (s *session) partEstLocked() uint64 {
+	if len(s.upParts) < 3 {
+		return partEstDefault
 	}
-	return len(st.spending) > 0 || st.sbase < st.send() || (st.sfin && !st.sfinAcked)
+	v := slices.Clone(s.upParts)
+	slices.Sort(v)
+	return min(max(v[len(v)/2], partEstMin), partEstMax)
+}
+
+// noteDownLocked records that a client stream's app got new bytes at now: the
+// app's receive timer restarts, and the bytes sent since the previous reply
+// are one sample of the part size. Replies closer together than a second are
+// one reply (an ack and a result). Caller holds s.mu.
+func (s *session) noteDownLocked(st *stream, now time.Time) {
+	if !s.client {
+		return
+	}
+	if now.Sub(st.upLastDown) >= time.Second {
+		if n := st.upSentHi - st.upSentAtDown; n >= bulkStreamBytes && st.send() >= bulkStreamBytes {
+			s.upParts = append(s.upParts, n)
+			if len(s.upParts) > partSamples {
+				s.upParts = s.upParts[1:]
+			}
+		}
+		st.upSentAtDown = st.upSentHi
+	}
+	st.upLastDown = now
 }
 
 // uplinkOrderLocked returns the client's stream send order for one packet:
-// light streams round-robin first, then the admitted bulk streams rotated by
-// one each packet, then the waiting bulk streams in arrival order. Caller
-// holds s.mu.
+// light streams round-robin first, then bulk streams whose current part can
+// still arrive in time, earliest deadline first, then the rest. It marks the
+// rest upDeferred. Caller holds s.mu.
 func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 	order := make([]uint64, 0, len(s.rr))
-	var bulk []uint64
+	type cand struct {
+		st       *stream
+		deadline time.Time
+		rem      uint64
+	}
+	var urgent, rest []cand
+	part := s.partEstLocked()
 	for _, id := range s.rr {
 		if s.isLightLocked(id) {
 			order = append(order, id)
-		} else {
-			bulk = append(bulk, id)
-		}
-	}
-	// Waiting: busy bulk streams not admitted, with data to send now.
-	var waiting []*stream
-	for _, id := range bulk {
-		st := s.streams[id]
-		if st == nil || st.upActive {
 			continue
 		}
-		if !st.bulkBusy() {
-			st.upWaitSince = time.Time{}
-			continue
-		}
-		if st.wantsSend() {
-			if st.upWaitSince.IsZero() {
-				st.upWaitSince = now
-			}
-			waiting = append(waiting, st)
-		}
-	}
-	// Prune the admitted set.
-	kept := s.upActive[:0]
-	for _, id := range s.upActive {
 		st := s.streams[id]
 		if st == nil {
 			continue
 		}
-		if !st.bulkBusy() {
-			st.upActive, st.upServed, st.upWaitSince = false, 0, time.Time{}
+		st.upDeferred, st.upUrgent = false, false
+		_, blocked := s.budgetWaiters[st]
+		if !st.wantsSend() && !blocked {
 			continue
 		}
-		if st.upServed >= bulkQuantum && len(waiting) > 0 {
-			st.upActive, st.upServed, st.upWaitSince = false, 0, now
-			if st.wantsSend() {
-				waiting = append(waiting, st)
+		c := cand{st: st, deadline: st.upLastDown.Add(tgRecvTimeout - upDeadlineSlack)}
+		// Bytes left to the end of the part being sent. Past one part
+		// with no reply yet, the part is bigger than estimated, or the next
+		// one is going: either way the stream still needs its reply in time.
+		c.rem = part - (st.upSentHi-st.upSentAtDown)%part
+		urgent = append(urgent, c)
+	}
+	slices.SortStableFunc(urgent, func(a, b cand) int {
+		if c := a.deadline.Compare(b.deadline); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.st.id, b.st.id)
+	})
+	// Serve the urgent streams in deadline order, one after another at the
+	// measured link rate, each no faster than its window allows (window over
+	// ack RTT); keep a stream only if its part then arrives in time, so the
+	// ones that can't make it don't take time from the ones that can. Until a
+	// rate is measured, the first few count as feasible.
+	var feasible []cand
+	ahead := 0.0
+	for _, c := range urgent {
+		if s.upRate == 0 {
+			if len(feasible) < urgentUnmeasured {
+				feasible = append(feasible, c)
+			} else {
+				rest = append(rest, c)
 			}
 			continue
 		}
-		kept = append(kept, id)
+		t := (ahead + float64(c.rem)) / s.upRate
+		if s.ackRTT > 0 {
+			win := float64(max(st0(c.st.smax, c.st.sbase), 64<<10))
+			t = max(t, float64(c.rem)/(win/s.ackRTT.Seconds()))
+		}
+		if !now.Add(time.Duration(t * float64(time.Second))).After(c.deadline) {
+			feasible = append(feasible, c)
+			ahead += float64(c.rem)
+		} else {
+			rest = append(rest, c)
+		}
 	}
-	s.upActive = kept
-	slices.SortStableFunc(waiting, func(a, b *stream) int {
-		if c := a.upWaitSince.Compare(b.upWaitSince); c != 0 {
+	for _, c := range feasible {
+		c.st.upUrgent = true
+		if _, blocked := s.budgetWaiters[c.st]; blocked {
+			// Urgent streams write past the session budget (see Write).
+			delete(s.budgetWaiters, c.st)
+			signal(c.st.writeCh)
+		}
+		order = append(order, c.st.id)
+	}
+	// The rest: freshest deadline first, as it is closest to making it.
+	slices.SortStableFunc(rest, func(a, b cand) int {
+		if c := b.deadline.Compare(a.deadline); c != 0 {
 			return c
 		}
-		return cmp.Compare(a.id, b.id)
+		return cmp.Compare(a.st.id, b.st.id)
 	})
-	// Admit up to the cap.
-	capK := s.bulkActiveCapLocked()
-	i := 0
-	for ; i < len(waiting) && len(s.upActive) < capK; i++ {
-		st := waiting[i]
-		st.upActive, st.upServed = true, 0
-		s.upActive = append(s.upActive, st.id)
-	}
-	if n := len(s.upActive); n > 0 {
-		r := int(s.upRR % uint64(n))
-		s.upRR++
-		order = append(order, s.upActive[r:]...)
-		order = append(order, s.upActive[:r]...)
-	}
-	for _, st := range waiting[i:] {
-		if !st.upActive {
-			order = append(order, st.id)
-		}
+	for _, c := range rest {
+		c.st.upDeferred = true
+		order = append(order, c.st.id)
 	}
 	return order
+}
+
+// st0 is hi-lo, or 0 when lo is past hi.
+func st0(hi, lo uint64) uint64 {
+	if hi > lo {
+		return hi - lo
+	}
+	return 0
 }
 
 func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn uint64, out []byte, data bool, pkt *sentPkt) {
@@ -1011,8 +1076,8 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 			}
 			p.streams = append(p.streams, sentRange{id: id, lo: r.lo, hi: hi, fin: fin})
 			data = true
+			st.upSentHi = max(st.upSentHi, hi)
 			if s.client && !s.isLightLocked(id) {
-				st.upServed += hi - r.lo
 				s.noteUpBytesLocked(int(hi-r.lo), now)
 			}
 		}

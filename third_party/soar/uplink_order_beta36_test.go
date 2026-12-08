@@ -46,8 +46,8 @@ func TestUplinkOldestBulkFirst(t *testing.T) {
 			if len(order) == 0 || order[len(order)-1] != r.id {
 				order = append(order, r.id)
 			}
-			// (1.0.5-beta39) a and b are both admitted (the cap is at
-			// least bulkActiveMin) and share the uplink; both must move.
+			// (1.0.5-beta41) a and b both fit their deadlines (no rate measured
+			// yet) and share the uplink by window; both must move.
 			if r.id == b.id && r.hi > r.lo {
 				bSent = true
 			}

@@ -23,18 +23,20 @@ type stream struct {
 	// Send side. sbuf holds bytes [sbase, sbase+len(sbuf)); everything below sbase is acked.
 	sbuf  []byte
 	sbase uint64
-	// Client bulk uplink admission (1.0.5-beta39, see uplinkOrderLocked).
-	upActive    bool
-	upServed    uint64
-	upWaitSince time.Time
-	spending    rangeSet // ranges to send or retransmit
-	sacked      rangeSet // acked ranges above sbase
-	smax        uint64   // the peer's flow-control limit
-	sfin        bool     // the app closed its write side
-	sfinSent    bool     // a FIN is in flight (pending acks or loss)
-	sfinAcked   bool
-	saborted    bool // the peer reset our sending; acks and losses for old ranges are moot
-	scap        int  // bytes the app may buffer
+	// Client bulk uplink scheduling (1.0.5-beta41, see uplinkOrderLocked).
+	upLastDown   time.Time // when the app last got bytes on this stream (or it opened)
+	upSentAtDown uint64    // upSentHi at the last reply
+	upSentHi     uint64    // highest offset put in a packet
+	upDeferred   bool      // left out of this packet's urgent set
+	upUrgent     bool      // in the urgent set: writes past the session budget
+	spending     rangeSet  // ranges to send or retransmit
+	sacked       rangeSet  // acked ranges above sbase
+	smax         uint64    // the peer's flow-control limit
+	sfin         bool      // the app closed its write side
+	sfinSent     bool      // a FIN is in flight (pending acks or loss)
+	sfinAcked    bool
+	saborted     bool // the peer reset our sending; acks and losses for old ranges are moot
+	scap         int  // bytes the app may buffer
 
 	// Receive side. rbuf holds contiguous bytes from rread; rooo out-of-order segments by offset.
 	rbuf    []byte
@@ -401,9 +403,14 @@ func (c *Conn) Write(p []byte) (int, error) {
 		// A stream with nothing buffered may always write
 		// upBudgetFreeFirst, so a new connection's first request never
 		// waits behind a bulk upload.
-		if budget := s.upBudgetLocked(); budget > 0 && room > 0 {
-			left := budget - s.upBufferedLocked()
-			if len(st.sbuf) == 0 {
+		// (1.0.5-beta42) Only a light stream gets the free first write; an
+		// urgent bulk stream (see uplinkOrderLocked) skips the budget.
+		bulk := s.client && st.send() >= bulkStreamBytes
+		if budget := s.upBudgetLocked(); budget > 0 && room > 0 && !(bulk && st.upUrgent) {
+			// Urgent streams' bytes don't count against the others, so
+			// the rest keep a budget's worth moving (work-conserving).
+			left := budget - s.upBufferedNonUrgentLocked()
+			if len(st.sbuf) == 0 && !bulk {
 				left = max(left, upBudgetFreeFirst)
 			}
 			if left <= 0 {
@@ -488,17 +495,18 @@ func (c *Conn) SetCloseNote(note string) {
 	s.mu.Unlock()
 }
 
-// UplinkQueued (1.0.5-beta39) reports whether the stream has bytes ready to
-// send that wait only for an uplink slot (it is not yet admitted, see
-// uplinkOrderLocked). Its silence is the tunnel's queue, not the destination,
-// so a reaper should not judge it. A stream held by the peer's flow control
-// is not queued.
+// UplinkQueued (1.0.5-beta39, beta41) reports whether the stream has bytes
+// ready to send that the uplink scheduler is holding behind more urgent ones
+// (see uplinkOrderLocked). Its silence is the tunnel's queue, not the
+// destination, so a reaper should not judge it. A stream held by the peer's
+// flow control is not queued.
 func (c *Conn) UplinkQueued() bool {
 	s := c.st.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := c.st
-	return s.client && !st.upActive && st.send() >= bulkStreamBytes && st.wantsSend()
+	_, blocked := s.budgetWaiters[st]
+	return s.client && st.upDeferred && st.send() >= bulkStreamBytes && (st.wantsSend() || blocked)
 }
 
 func (c *Conn) AckedBytes() uint64 {
