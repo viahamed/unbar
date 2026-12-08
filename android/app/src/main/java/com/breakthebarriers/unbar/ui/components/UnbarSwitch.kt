@@ -1,8 +1,8 @@
 package com.breakthebarriers.unbar.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
@@ -54,16 +55,16 @@ fun UnbarSwitch(
     val fallbackSource = remember { MutableInteractionSource() }
     val source = interactionSource ?: fallbackSource
     val blue = MaterialTheme.colorScheme.primary
-    val trackColor by animateColorAsState(
-        targetValue = if (checked) blue else SwitchOffTrack,
+    // (1.0.5-beta48) Animate the on/off progress, not the colours: a
+    // light/dark switch changes primary, and an animated colour lagged
+    // 200 ms behind the rest of the screen.
+    val onFraction by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
         animationSpec = tween(200),
         label = "switchTrack"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (checked) blue else SwitchOffBorder,
-        animationSpec = tween(200),
-        label = "switchBorder"
-    )
+    val trackColor = lerp(SwitchOffTrack, blue, onFraction)
+    val borderColor = lerp(SwitchOffBorder, blue, onFraction)
     // Thumb inset is 2dp on both sides: off at x=2dp, on at
     // 46-2-21=23dp. Same spring length as the preview (~200ms).
     val thumbX by animateDpAsState(

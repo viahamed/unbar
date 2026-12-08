@@ -1,8 +1,8 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -58,6 +58,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -171,14 +173,18 @@ Column(
     // (1.0.5-beta22) the connected card no longer turns blue —
     // it stays surface (white) in both states; the state is
     // shown by the Connect/Disconnect word in the footer.
-    val statusColor by animateColorAsState(
-        targetValue = when (snapshot.status) {
-            TunnelStatus.ERROR -> UnbarOrange.copy(alpha = 0.14f)
-            else -> MaterialTheme.colorScheme.surface
-        },
+    // (1.0.5-beta48) Animate only the error tint's strength, never the
+    // colour itself: animating toward colorScheme.surface made the card
+    // fade for 300 ms after a light/dark switch while everything else
+    // flipped at once. surface is read fresh each frame, so a theme
+    // change lands on the same frame as the rest of the app.
+    val errorTint by animateFloatAsState(
+        targetValue = if (snapshot.status == TunnelStatus.ERROR) 1f else 0f,
         animationSpec = tween(300),
-        label = "statusCardColor"
+        label = "statusCardTint"
     )
+    val surface = MaterialTheme.colorScheme.surface
+    val statusColor = lerp(surface, UnbarOrange.copy(alpha = 0.14f).compositeOver(surface), errorTint)
     val cardColor = if (snapshot.status == TunnelStatus.CONNECTED ||
         snapshot.status == TunnelStatus.ERROR
     ) {
@@ -979,11 +985,14 @@ private fun ModeSegment(
     isConnected: Boolean,
     onClick: () -> Unit
 ) {
-    val fillColor by animateColorAsState(
-        targetValue = if (active) activeColor else Color.Transparent,
+    // (1.0.5-beta48) Animate the fill's strength, not the colour, so a
+    // light/dark switch (primary changes) repaints on the same frame.
+    val fillAlpha by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
         animationSpec = tween(200),
         label = "modeSegmentFill"
     )
+    val fillColor = activeColor.copy(alpha = activeColor.alpha * fillAlpha)
     // (1.0.5-beta18) The segments are small (~100dp wide), so
     // the standard 0.95 press scale is invisible on a quick tap
     // (~2px at partial spring travel, masked by the instant mode
