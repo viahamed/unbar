@@ -24,6 +24,7 @@ func newBulkSession(t *testing.T, n, size int) (*session, []*stream) {
 	s.mu.Lock()
 	for _, st := range sts {
 		st.smax = 1 << 30
+		ackFirstChunkForTest(st)
 	}
 	s.mu.Unlock()
 	return s, sts

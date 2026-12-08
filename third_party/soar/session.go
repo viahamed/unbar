@@ -792,7 +792,22 @@ const bulkStreamBytes = 16 << 10
 
 func (s *session) isLightLocked(id uint64) bool {
 	st := s.streams[id]
-	return st != nil && st.send() < bulkStreamBytes
+	return st != nil && (st.send() < bulkStreamBytes || s.needsFirstChunkLocked(st))
+}
+
+// firstChunkBytes: (1.0.5-beta44) a bulk client stream is served with the light
+// streams until its first firstChunkBytes are acked. A new Telegram upload
+// connection writes a whole 512 KiB part at once, so it is bulk before any of
+// it is sent, and the deadline order could defer it behind older parts. The
+// server holds a stream to port 443 until its first byte arrives and closes it
+// after firstRecordWait (60 s), so a deferred new stream died having sent only
+// its address (beta43 field log: acked=19, peer FIN at 61 s).
+const firstChunkBytes = 4 << 10
+
+// needsFirstChunkLocked reports whether st is a bulk client stream whose first
+// firstChunkBytes are not yet acked. Caller holds s.mu.
+func (s *session) needsFirstChunkLocked(st *stream) bool {
+	return s.client && st.send() >= bulkStreamBytes && st.sbase < firstChunkBytes
 }
 
 // (1.0.5-beta41) Deadline-aware bulk uplink scheduling.
@@ -1062,6 +1077,13 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 			}
 			r := st.spending[0]
 			hi := min(r.hi, st.smax)
+			if s.client && s.needsFirstChunkLocked(st) {
+				// Only its first chunk goes with the light streams.
+				if r.lo >= firstChunkBytes {
+					break
+				}
+				hi = min(hi, firstChunkBytes)
+			}
 			hdr := streamHeaderLen(id, r.lo, int(hi-r.lo))
 			if hdr >= room() {
 				break
