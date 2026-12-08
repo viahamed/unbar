@@ -2708,7 +2708,10 @@ const soarMaxInflight = 256
 // (1.0.5-beta45) Back to 256, with the test server run at -max-streams 256:
 // the server resets a stream over its own cap at once, so both sides must
 // match (beta44 ran 128 on both).
-const soarMaxStreams = 256
+// (1.0.5-beta48) 128 again, the stock server's default: field uploads peak
+// near 50 streams, so 256 bought no speed, and a client above a stock
+// server's cap only gets its extra streams reset.
+const soarMaxStreams = 128
 
 // Stage-2 vetting (1.0.33): after stage 1, the scan Soar-vets
 // the responders so the scan itself produces a verified list —

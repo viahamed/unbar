@@ -301,7 +301,7 @@
     <string name="tutorial_home_connection_time_title">Connection time</string>
     <string name="tutorial_home_connection_time_body">How long the current session has been up. It restarts on every reconnect.</string>
     <string name="tutorial_home_streams_title">Streams</string>
-    <string name="tutorial_home_streams_body">How many connections the tunnel is carrying now, out of the most it can hold at once (for example 12/256). More streams usually means more apps or downloads are active. When it reaches the limit, new connections fail until others close.</string>
+    <string name="tutorial_home_streams_body">How many connections the tunnel is carrying now, out of the most it can hold at once (for example 12/128). More streams usually means more apps or downloads are active. When it reaches the limit, new connections fail until others close.</string>
     <!-- (1.0.2) Resolver list import -->
     <string name="discovery_import">Import</string>
     <string name="import_note">Load a .txt file of resolver IPs. Single IPs and ranges (e.g. 0.0.0.0/24), one per line or separated by commas or spaces.</string>

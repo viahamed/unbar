@@ -626,7 +626,7 @@ func TestSetProbeResolversUnstarted(t *testing.T) {
 // cap (8) throttled single-path throughput to ~1/10th of the
 // reference setup).
 // MaxAnswer is the user's setting (0 = Auto, otherwise
-// 512/768/1024/1232). MaxStreams stays 256 (1.0.8 headroom over the
+// 512/768/1024/1232). MaxStreams is soarMaxStreams (128 since beta48; 1.0.8 raised it over the
 // default 64).
 func TestClientConfigDefaults(t *testing.T) {
 	key := make(ed25519.PublicKey, ed25519.PublicKeySize)
