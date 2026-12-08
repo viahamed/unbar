@@ -745,6 +745,7 @@ class CoreTunnelBridge {
                 // core — defaults are 0 / false / "".
                 socksUpSession = longOf("socksUp", "socks_up"),
                 socksDownSession = longOf("socksDown", "socks_down"),
+                udpDropped = longOf("udpDropped"),
                 pipeStallUp = boolOf("pipeStallUp", "pipe_stall_up"),
                 // (1.0.5) Server liveness (server failover). An
                 // older core has none: 0 / -1 / false never trigger.

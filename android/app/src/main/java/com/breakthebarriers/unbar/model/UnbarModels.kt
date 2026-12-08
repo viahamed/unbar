@@ -97,6 +97,9 @@ data class TunnelStats(
     // progress while a connection is open). Missing on an older core.
     val socksUpSession: Long = 0L,
     val socksDownSession: Long = 0L,
+    // (1.0.5-beta48) UDP datagrams the core dropped at its per-session
+    // inflight cap of 32. Missing on an older core -> 0.
+    val udpDropped: Long = 0L,
     val pipeStallUp: Boolean = false,
     // (1.0.5) Server liveness for automatic server failover (Go
     // Stats() "serverSilentMs", "resolverErrAgoMs", "serverEverAuth").

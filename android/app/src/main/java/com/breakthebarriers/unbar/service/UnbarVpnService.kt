@@ -1064,7 +1064,7 @@ class UnbarVpnService : VpnService() {
                             "bridge tx=${hs.txBytes} rx=${hs.rxBytes} pkts=${hs.txPackets}/${hs.rxPackets} udpRej=${hs.udpRejectBytes}B/${hs.udpRejectPackets} tcp dup=${hs.dupSeg} oow=${hs.oowSeg} drop=${hs.dropNoPcb}/${hs.dropErrMem}/${hs.dropOther}"
                         } else "bridge -"
                         val streams = if (s.maxStreams > 0) "${s.activeStreams}/${s.maxStreams}" else "${s.activeStreams}"
-                        val core = "streams=$streams | $bridge | go up=${s.bytesUpSession} down=${s.bytesDownSession} wireUp=${s.wireUpSession} wireDown=${s.wireDownSession} | pipe up=${s.socksUpSession} down=${s.socksDownSession}"
+                        val core = "streams=$streams | $bridge | go up=${s.bytesUpSession} down=${s.bytesDownSession} wireUp=${s.wireUpSession} wireDown=${s.wireDownSession} | pipe up=${s.socksUpSession} down=${s.socksDownSession} udpDrop=${s.udpDropped}"
                         val stall = HevStallCounter.drain()
                         if (core != lastStatsLine || stall != null) {
                             lastStatsLine = core

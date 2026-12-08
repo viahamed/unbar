@@ -53,6 +53,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +79,7 @@ import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.data.tunnel.ResolverScanStatus
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.ConnectionMode
+import com.breakthebarriers.unbar.model.TunnelStats
 import com.breakthebarriers.unbar.model.TunnelStatus
 import com.breakthebarriers.unbar.model.TunnelUiSnapshot
 import com.breakthebarriers.unbar.ui.components.TutorialAccordion
@@ -112,7 +116,16 @@ fun HomeScreen(
     onSwitchMode: (ConnectionMode) -> Unit,
     onNavigateToServers: () -> Unit
 ) {
-    val snapshot by snapshotFlow.collectAsStateWithLifecycle()
+    // (1.0.5-beta48) Stats tick every second. The frame of Home reads a
+    // copy of the snapshot with the live counters stripped (only the
+    // server country stays), so only the stats cards recompose each tick.
+    val snapshotState = snapshotFlow.collectAsStateWithLifecycle()
+    val snapshot by remember {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val full = snapshotState.value
+            full.copy(stats = TunnelStats(serverCountry = full.stats.serverCountry))
+        }
+    }
     val latchedError by latchedErrorFlow.collectAsStateWithLifecycle()
     val killSwitchHolding by killSwitchHoldingFlow.collectAsStateWithLifecycle()
     val killSwitchReason by killSwitchReasonFlow.collectAsStateWithLifecycle()
@@ -484,6 +497,36 @@ Column(
     }
 
     // Live Stats Grid (Model B Cards)
+    HomeStatsGrid(
+        snapshotState = snapshotState,
+        isConnected = isConnected,
+        scanStatus = scanStatus,
+        onScanResolvers = onScanResolvers,
+        dailyUsageBytesFlow = dailyUsageBytesFlow
+    )
+
+    // Reserve space at the bottom so the floating capsule menu
+    // never covers the last stats row.
+    Spacer(modifier = Modifier.height(68.dp))
+}
+
+}
+
+// (1.0.5-beta48) The stats rows in their own restartable scope: they
+// read the full snapshot State here, so the once-a-second stats tick
+// recomposes only these cards, not the whole Home screen. Emitted
+// straight into Home's Column, so spacing and layout are unchanged.
+@Composable
+private fun HomeStatsGrid(
+    snapshotState: State<TunnelUiSnapshot>,
+    isConnected: Boolean,
+    scanStatus: ResolverScanStatus,
+    onScanResolvers: () -> Unit,
+    dailyUsageBytesFlow: StateFlow<Long>
+) {
+    val full = snapshotState.value
+    val stats = full.stats
+    val connectedSinceMs = full.connectedSinceMs
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -493,14 +536,14 @@ Column(
             icon = Icons.Rounded.ArrowDownward,
             iconTint = MaterialTheme.colorScheme.primary,
             label = stringResource(R.string.speed_download),
-            value = formatSpeedBps(snapshot.stats.speedDownBps)
+            value = formatSpeedBps(stats.speedDownBps)
         )
         StatCard(
             modifier = Modifier.weight(1f),
             icon = Icons.Rounded.ArrowUpward,
             iconTint = UnbarOrange,
             label = stringResource(R.string.speed_upload),
-            value = formatSpeedBps(snapshot.stats.speedUpBps)
+            value = formatSpeedBps(stats.speedUpBps)
         )
     }
 
@@ -513,12 +556,12 @@ Column(
             icon = ImageVector.vectorResource(R.drawable.ic_stat_speed),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.latency_label),
-            value = if (snapshot.stats.latencyMs > 0L) "\u200E${snapshot.stats.latencyMs} ms" else "—"
+            value = if (stats.latencyMs > 0L) "\u200E${stats.latencyMs} ms" else "—"
         )
         QualityStatCard(
             modifier = Modifier.weight(1f),
             isConnected = isConnected,
-            qualityScore = snapshot.stats.qualityScore
+            qualityScore = stats.qualityScore
         )
     }
 
@@ -535,7 +578,7 @@ Column(
             // Soar-verified paths that are not suspended. While
             // connecting it climbs 0 → N; disconnected shows "—".
             // The old "below 16 → re-run Scan" signal is gone.
-            value = if (isConnected) "${snapshot.stats.healthyResolvers}" else "—"
+            value = if (isConnected) "${stats.healthyResolvers}" else "—"
         )
         ScanResolversCard(
             modifier = Modifier.weight(1f),
@@ -558,7 +601,7 @@ Column(
             iconTint = Color.Unspecified,
             label = stringResource(R.string.session_total_label),
             value = if (isConnected) {
-                formatBytes(snapshot.stats.bytesUpSession + snapshot.stats.bytesDownSession)
+                formatBytes(stats.bytesUpSession + stats.bytesDownSession)
             } else {
                 "—"
             }
@@ -581,7 +624,7 @@ Column(
         ConnectionTimeStatCard(
             modifier = Modifier.weight(1f),
             isConnected = isConnected,
-            connectedSinceMs = snapshot.connectedSinceMs
+            connectedSinceMs = connectedSinceMs
         )
         StatCard(
             modifier = Modifier.weight(1f),
@@ -589,22 +632,16 @@ Column(
             iconTint = Color.Unspecified,
             label = stringResource(R.string.streams_label),
             value = if (isConnected) {
-                if (snapshot.stats.maxStreams > 0) {
-                    "${snapshot.stats.activeStreams}/${snapshot.stats.maxStreams}"
+                if (stats.maxStreams > 0) {
+                    "${stats.activeStreams}/${stats.maxStreams}"
                 } else {
-                    "${snapshot.stats.activeStreams}"
+                    "${stats.activeStreams}"
                 }
             } else {
                 "—"
             }
         )
     }
-
-    // Reserve space at the bottom so the floating capsule menu
-    // never covers the last stats row.
-    Spacer(modifier = Modifier.height(68.dp))
-}
-
 }
 
 // All ten Home stat cards share one fixed compact height —

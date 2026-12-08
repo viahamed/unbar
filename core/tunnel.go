@@ -3060,8 +3060,11 @@ func (t *Tunnel) Stats() string {
 	// direction has stalled. Read outside t.mu (atomics).
 	var socksUp, socksDown int64
 	var pipeStallUp, pipeStallDown bool
+	// (1.0.5-beta48) UDP datagrams dropped by the per-session inflight cap.
+	var udpDropped int64
 	if socks != nil {
 		socksUp, socksDown = socks.pipeTotals()
+		udpDropped = socks.udpDropped.Load()
 		pipeStallUp, pipeStallDown = socks.pipeStall()
 	}
 	state, _ := t.state.Load().(string)
@@ -3153,6 +3156,7 @@ func (t *Tunnel) Stats() string {
 		"socksDown":       socksDown,
 		"pipeStallUp":     pipeStallUp,
 		"pipeStallDown":   pipeStallDown,
+		"udpDropped":      udpDropped,
 		// DIAGNOSTIC (1.0.14, D1): Tunnel resolver-path health
 		// (one entry per resolver path) + whether a session with
 		// the server is established.
