@@ -105,6 +105,9 @@ void hev_socks5_tunnel_stats (size_t *tx_packets, size_t *tx_bytes,
 /* Local Unbar addition (1.0.5-beta36): UDP rejected with ICMP (QUIC and
  * non-DNS UDP), already included in the tx counters above. */
 void hev_socks5_tunnel_udp_reject_stats (size_t *packets, size_t *bytes);
+void hev_socks5_tunnel_tcp_diag_stats (size_t *dup_seg, size_t *oow_seg,
+                                  size_t *drop_no_pcb, size_t *drop_err_mem,
+                                  size_t *drop_other);
 
 #ifdef __cplusplus
 }

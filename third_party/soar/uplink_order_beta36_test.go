@@ -6,8 +6,7 @@ import (
 )
 
 // (1.0.5-beta36) Client uplink scheduling: a light stream goes first, then
-// bulk streams oldest-first, so one upload part completes before the next
-// gets bytes.
+// bulk streams oldest-first, so one upload part completes before the next.
 func TestUplinkOldestBulkFirst(t *testing.T) {
 	cfg := streamConfig{StreamWindow: 1 << 17, SendBuffer: 64 << 10, MaxStreams: 8}
 	s := newSession(true, cfg, &packetCipher{}, &packetCipher{})
@@ -47,10 +46,13 @@ func TestUplinkOldestBulkFirst(t *testing.T) {
 			if len(order) == 0 || order[len(order)-1] != r.id {
 				order = append(order, r.id)
 			}
+			// (1.0.5-beta38) b now gets a minority share while a is
+			// still sending (see TestUplinkBulkShare), but a must finish
+			// first.
 			if r.id == b.id && r.hi > r.lo {
 				bSent = true
-				if !aDone {
-					t.Fatalf("stream b got data before the older bulk stream a finished")
+				if r.hi == 48<<10 && !aDone {
+					t.Fatalf("stream b finished before the older bulk stream a")
 				}
 			}
 			if r.id == a.id && r.hi == 48<<10 {

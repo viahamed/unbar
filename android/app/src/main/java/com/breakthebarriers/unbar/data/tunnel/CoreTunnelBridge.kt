@@ -330,6 +330,15 @@ class CoreTunnelBridge {
     // the Go Stats() JSON. Missing/empty/malformed (e.g. an older
     // core build) yields an empty list, never a crash — the
     // watchdog logs a single "unavailable" note in that case.
+    // (1.0.5-beta38, diagnostics) Soar stream close records since the last
+    // call, one per line (see core Tunnel.DrainStreamLog). Empty when not
+    // connected, nothing ended, or the core predates it.
+    fun drainStreamLog(): List<String> {
+        val t = tunnel ?: return emptyList()
+        val raw = runCatching { t.drainStreamLog() }.getOrNull() ?: return emptyList()
+        return raw.lines().filter { it.isNotBlank() }
+    }
+
     fun pathStats(): List<SoarPathStat> {
         val t = tunnel
         val raw = runCatching { t?.stats() }.getOrNull() ?: return emptyList()

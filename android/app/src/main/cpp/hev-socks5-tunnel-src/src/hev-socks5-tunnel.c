@@ -73,6 +73,16 @@ static size_t stat_tx_bytes;
  * tell rejected UDP from TCP traffic. */
 static size_t stat_udprej_packets;
 static size_t stat_udprej_bytes;
+
+/* Local Unbar addition (1.0.5-beta38): lwIP TCP input counters, defined
+ * in tcp_in.c (restored from 1.0.5-beta34): fully-duplicate segments,
+ * out-of-window data segments, and data segments dropped with no PCB
+ * (answered with RST), on ooseq copy failure, or on other input paths. */
+extern u32_t unbar_diag_dup_seg;
+extern u32_t unbar_diag_oow_seg;
+extern u32_t unbar_diag_drop_no_pcb;
+extern u32_t unbar_diag_drop_err_mem;
+extern u32_t unbar_diag_drop_other;
 static size_t stat_rx_bytes;
 
 /*
@@ -1160,6 +1170,11 @@ retry:
     stat_tx_bytes = 0;
     stat_udprej_packets = 0;
     stat_udprej_bytes = 0;
+    unbar_diag_dup_seg = 0;
+    unbar_diag_oow_seg = 0;
+    unbar_diag_drop_no_pcb = 0;
+    unbar_diag_drop_err_mem = 0;
+    unbar_diag_drop_other = 0;
     stat_rx_bytes = 0;
 
     /* Local Unbar addition (1.0.13): reset the ICMP reject flags. */
@@ -1266,4 +1281,22 @@ hev_socks5_tunnel_udp_reject_stats (size_t *packets, size_t *bytes)
         *packets = stat_udprej_packets;
     if (bytes)
         *bytes = stat_udprej_bytes;
+}
+
+/* Local Unbar addition (1.0.5-beta38): lwIP TCP input counters (see above). */
+EXPORT_SYMBOL void
+hev_socks5_tunnel_tcp_diag_stats (size_t *dup_seg, size_t *oow_seg,
+                                  size_t *drop_no_pcb, size_t *drop_err_mem,
+                                  size_t *drop_other)
+{
+    if (dup_seg)
+        *dup_seg = unbar_diag_dup_seg;
+    if (oow_seg)
+        *oow_seg = unbar_diag_oow_seg;
+    if (drop_no_pcb)
+        *drop_no_pcb = unbar_diag_drop_no_pcb;
+    if (drop_err_mem)
+        *drop_err_mem = unbar_diag_drop_err_mem;
+    if (drop_other)
+        *drop_other = unbar_diag_drop_other;
 }

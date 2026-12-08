@@ -196,21 +196,31 @@ native_get_stats (JNIEnv *env, jobject thiz)
 {
     size_t tx_packets, rx_packets, tx_bytes, rx_bytes;
     size_t rej_packets, rej_bytes;
+    size_t dup_seg, oow_seg, drop_no_pcb, drop_err_mem, drop_other;
     jlongArray res;
-    jlong array[6];
+    jlong array[11];
 
     hev_socks5_tunnel_stats (&tx_packets, &tx_bytes, &rx_packets, &rx_bytes);
     /* Local Unbar addition (1.0.5-beta36): [4],[5] = rejected UDP. */
     hev_socks5_tunnel_udp_reject_stats (&rej_packets, &rej_bytes);
+    /* Local Unbar addition (1.0.5-beta38): [6]..[10] = lwIP TCP input
+     * counters: dupSeg, oowSeg, dropNoPcb, dropErrMem, dropOther. */
+    hev_socks5_tunnel_tcp_diag_stats (&dup_seg, &oow_seg, &drop_no_pcb,
+                                      &drop_err_mem, &drop_other);
     array[0] = tx_packets;
     array[1] = tx_bytes;
     array[2] = rx_packets;
     array[3] = rx_bytes;
     array[4] = rej_packets;
     array[5] = rej_bytes;
+    array[6] = dup_seg;
+    array[7] = oow_seg;
+    array[8] = drop_no_pcb;
+    array[9] = drop_err_mem;
+    array[10] = drop_other;
 
-    res = (*env)->NewLongArray (env, 6);
-    (*env)->SetLongArrayRegion (env, res, 0, 6, array);
+    res = (*env)->NewLongArray (env, 11);
+    (*env)->SetLongArrayRegion (env, res, 0, 11, array);
 
     return res;
 }

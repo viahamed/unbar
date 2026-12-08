@@ -3255,3 +3255,25 @@ func livenessMs(lv soar.Liveness, now time.Time) (silent, errAgo, age int64, err
 	}
 	return silent, errAgo, age, lv.ErrAnswers, everAuth
 }
+
+// DrainStreamLog (1.0.5-beta38, diagnostics) returns the Soar stream close
+// records since the last call, one per line, oldest first: each
+// upload-sized (or aborted) stream's age, bytes up/acked/down, the first
+// way it began to end (app-close, app-closew, peer-fin, abort:<err>, with
+// :wd-stall / :wd-trickle / :wd-grace / :up-err / :down-err when the core
+// closed it) and how many bytes were unacked then. A final
+// "dropped=N" line appears when the bounded buffer overflowed. Empty when
+// not connected or nothing ended.
+func (t *Tunnel) DrainStreamLog() string {
+	t.mu.Lock()
+	client := t.client
+	t.mu.Unlock()
+	if client == nil {
+		return ""
+	}
+	recs, dropped := client.DrainStreamCloses()
+	if dropped > 0 {
+		recs = append(recs, fmt.Sprintf("dropped=%d", dropped))
+	}
+	return strings.Join(recs, "\n")
+}

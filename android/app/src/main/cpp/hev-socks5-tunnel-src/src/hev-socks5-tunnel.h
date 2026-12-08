@@ -19,6 +19,9 @@ int hev_socks5_tunnel_run (void);
 void hev_socks5_tunnel_stop (void);
 
 void hev_socks5_tunnel_udp_reject_stats (size_t *packets, size_t *bytes);
+void hev_socks5_tunnel_tcp_diag_stats (size_t *dup_seg, size_t *oow_seg,
+                                  size_t *drop_no_pcb, size_t *drop_err_mem,
+                                  size_t *drop_other);
 void hev_socks5_tunnel_stats (size_t *tx_packets, size_t *tx_bytes,
                               size_t *rx_packets, size_t *rx_bytes);
 

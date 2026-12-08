@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -87,6 +88,10 @@ type session struct {
 	peerGaps     rangeSet                  // server: ids below peerNext not yet opened (reordered opens)
 	nextStreamID uint64
 	rr           []uint64 // stream ids in round-robin order
+	upTurn       uint64   // client: bulk-scheduling packet counter (see uplinkOrderLocked)
+	upRR         uint64   // client: round-robin cursor over the non-oldest bulk streams
+	closeLog     []string // client: recent stream close records (1.0.5-beta38), capped
+	closeDropped int      // client: records dropped because closeLog was full
 	ctrlQ        []ctrl
 
 	closed   bool
@@ -287,6 +292,7 @@ func (s *session) maybeRemove(st *stream) {
 		}
 	}
 	delete(s.streams, st.id)
+	s.logCloseLocked(st)
 	delete(s.progress, st.id)
 	delete(s.budgetWaiters, st)
 	s.wakeBudgetWaitersLocked()
@@ -296,6 +302,49 @@ func (s *session) maybeRemove(st *stream) {
 	if i := slices.Index(s.rr, st.id); i >= 0 {
 		s.rr = slices.Delete(s.rr, i, i+1)
 	}
+}
+
+// closeLogCap bounds the client's stream close records between drains.
+const closeLogCap = 64
+
+// logCloseLocked appends a close record for a client stream that moved a
+// bulk upload (at least bulkStreamBytes written) or ended by an abort or
+// reset, so the in-app log shows how each upload connection ended: its age,
+// bytes written/acked/received, the first way it began to end and when, and
+// how much was still unacked then. Caller holds s.mu.
+func (s *session) logCloseLocked(st *stream) {
+	if !s.client {
+		return
+	}
+	up := max(st.endSent, st.send())
+	aborted := strings.HasPrefix(st.endFirst, "abort")
+	if up < bulkStreamBytes && !aborted {
+		return
+	}
+	now := time.Now()
+	first, firstAt := st.endFirst, 0.0
+	if first == "" {
+		first = "none"
+	} else {
+		firstAt = st.endAt.Sub(st.born).Seconds()
+	}
+	rec := fmt.Sprintf("id=%d age=%.1fs up=%d acked=%d down=%d first=%s@%.1fs unacked=%d",
+		st.id, now.Sub(st.born).Seconds(), up, st.sbase, st.rread+uint64(len(st.rbuf)), first, firstAt, st.endUnacked)
+	if len(s.closeLog) >= closeLogCap {
+		s.closeLog = s.closeLog[1:]
+		s.closeDropped++
+	}
+	s.closeLog = append(s.closeLog, rec)
+}
+
+// drainCloseLog returns and clears the close records, with how many were
+// dropped since the last drain.
+func (s *session) drainCloseLog() ([]string, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out, dropped := s.closeLog, s.closeDropped
+	s.closeLog, s.closeDropped = nil, 0
+	return out, dropped
 }
 
 // noteProgress records n bytes transferred on a stream, at now. Streams already
@@ -726,8 +775,18 @@ func (s *session) isLightLocked(id uint64) bool {
 	return st != nil && st.send() < bulkStreamBytes
 }
 
+// bulkShareEvery: (1.0.5-beta38) one packet in this many that carries bulk
+// data is led by a younger bulk stream (round-robin over them) instead of the
+// oldest. The oldest keeps about 3/4 of the bulk uplink and finishes first,
+// but no bulk stream goes without acks for long: under pure oldest-first a
+// younger upload connection could get nothing for 30 s and more, which the
+// core's pipe reaper (and the app's own timeouts) read as a dead connection.
+const bulkShareEvery = 4
+
 // uplinkOrderLocked returns the client's stream send order: light streams in
-// round-robin order, then bulk streams by ascending id (oldest first).
+// round-robin order, then bulk streams by ascending id (oldest first), except
+// that every bulkShareEvery-th packet with two or more bulk streams waiting
+// puts a younger one first. Called once per packet built.
 func (s *session) uplinkOrderLocked() []uint64 {
 	order := make([]uint64, 0, len(s.rr))
 	var bulk []uint64
@@ -739,6 +798,21 @@ func (s *session) uplinkOrderLocked() []uint64 {
 		}
 	}
 	slices.Sort(bulk)
+	var waiting []int // indexes into bulk of streams with data to send
+	for i, id := range bulk {
+		if st := s.streams[id]; st != nil && st.wantsSend() {
+			waiting = append(waiting, i)
+		}
+	}
+	if len(waiting) >= 2 {
+		s.upTurn++
+		if s.upTurn%bulkShareEvery == 0 {
+			k := waiting[1+int(s.upRR%uint64(len(waiting)-1))]
+			s.upRR++
+			id := bulk[k]
+			bulk = append([]uint64{id}, slices.Delete(bulk, k, k+1)...)
+		}
+	}
 	return append(order, bulk...)
 }
 
@@ -792,7 +866,9 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 	// An even share stretches every one of an app's parallel upload parts
 	// (Telegram sends several 512 KB parts at once) past the app's per-part
 	// timeout, so it cancels and re-sends them and the upload never finishes;
-	// oldest-first completes them one after another.
+	// oldest-first completes them one after another. (1.0.5-beta38) Every
+	// bulkShareEvery-th such packet is led by a younger bulk stream, so none
+	// is starved of acks (see uplinkOrderLocked).
 	order := s.rr
 	if s.client {
 		order = s.uplinkOrderLocked()

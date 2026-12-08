@@ -172,3 +172,17 @@ func (c *Client) Liveness() Liveness {
 	defer c.mu.Unlock()
 	return Liveness{LastAuth: c.lastServerAuth, AskingSince: c.askingSince, LastErrAnswer: c.lastErrAns, ErrAnswers: c.errAns, Started: c.started}
 }
+
+// DrainStreamCloses (1.0.5-beta38) returns and clears the current session's
+// stream close records: one line per upload-sized stream (or aborted one)
+// that ended since the last call, oldest first, plus how many were dropped
+// because the bounded buffer overflowed. Diagnostics only.
+func (c *Client) DrainStreamCloses() (records []string, dropped int) {
+	c.mu.Lock()
+	cs := c.sess
+	c.mu.Unlock()
+	if cs == nil {
+		return nil, 0
+	}
+	return cs.drainCloseLog()
+}

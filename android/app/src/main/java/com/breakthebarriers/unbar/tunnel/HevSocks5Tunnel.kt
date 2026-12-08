@@ -343,7 +343,12 @@ object HevSocks5Tunnel {
                     rxPackets = stats[2],
                     rxBytes = stats[3],
                     udpRejectPackets = if (stats.size >= 6) stats[4] else 0L,
-                    udpRejectBytes = if (stats.size >= 6) stats[5] else 0L
+                    udpRejectBytes = if (stats.size >= 6) stats[5] else 0L,
+                    dupSeg = if (stats.size >= 11) stats[6] else 0L,
+                    oowSeg = if (stats.size >= 11) stats[7] else 0L,
+                    dropNoPcb = if (stats.size >= 11) stats[8] else 0L,
+                    dropErrMem = if (stats.size >= 11) stats[9] else 0L,
+                    dropOther = if (stats.size >= 11) stats[10] else 0L
                 )
             } else null
         } catch (e: Exception) {
@@ -431,7 +436,15 @@ object HevSocks5Tunnel {
         // (1.0.5-beta36) UDP the bridge rejected with ICMP (QUIC/non-DNS).
         // Included in txPackets/txBytes; their ICMP replies are in rx.
         val udpRejectPackets: Long = 0L,
-        val udpRejectBytes: Long = 0L
+        val udpRejectBytes: Long = 0L,
+        // (1.0.5-beta38) lwIP TCP input counters (segments): fully
+        // duplicate, outside the window, and data dropped with no PCB
+        // (RST sent), on ooseq copy failure, or on other input paths.
+        val dupSeg: Long = 0L,
+        val oowSeg: Long = 0L,
+        val dropNoPcb: Long = 0L,
+        val dropErrMem: Long = 0L,
+        val dropOther: Long = 0L
     )
 
     // Native methods (hev_jni.c)

@@ -1041,7 +1041,7 @@ class UnbarVpnService : VpnService() {
                     HevSocks5Tunnel.getStats()?.let { hs ->
                         container.logStore.info(
                             "HevStats",
-                            "bridge tx=${hs.txBytes}B (${hs.txPackets}pkts) rx=${hs.rxBytes}B (${hs.rxPackets}pkts) udpRejected=${hs.udpRejectBytes}B (${hs.udpRejectPackets}pkts)"
+                            "bridge tx=${hs.txBytes}B (${hs.txPackets}pkts) rx=${hs.rxBytes}B (${hs.rxPackets}pkts) udpRejected=${hs.udpRejectBytes}B (${hs.udpRejectPackets}pkts) tcp dup=${hs.dupSeg} oow=${hs.oowSeg} dropNoPcb=${hs.dropNoPcb} dropMem=${hs.dropErrMem} dropOther=${hs.dropOther}"
                         )
                     }
                     // DIAGNOSTIC (1.0.11): log the Go session totals
@@ -1077,6 +1077,16 @@ class UnbarVpnService : VpnService() {
                         if (s.pipeStallDown && !pipeStallDownLogged) {
                             container.logStore.warn(TAG, "PipeStall down: no pipe progress for >10s while a connection is open")
                             pipeStallDownLogged = true
+                        }
+                    }
+                    // DIAGNOSTIC (1.0.5-beta38): how each upload-sized
+                    // (or aborted) Soar stream ended since the last tick:
+                    // age, bytes up/acked/down, the first way it began to
+                    // end (app close, peer FIN/reset, or a core watchdog)
+                    // and how much was still unacked then.
+                    runCatching {
+                        container.tunnelManager.bridge.drainStreamLog().forEach { rec ->
+                            container.logStore.info("SoarStream", rec)
                         }
                     }
                     // DIAGNOSTIC (1.0.14, D1; trimmed 1.0.15): log

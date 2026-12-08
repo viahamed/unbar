@@ -55,6 +55,31 @@ type stream struct {
 	openedClosed    bool
 	serving         bool // server: serveStream still owns it; it stays counted until done
 	rdl, wdl        deadline
+
+	// Close diagnostics (1.0.5-beta38, client only): when the stream was
+	// opened, the first way it began to end (app close, app half-close,
+	// peer FIN, peer reset, abort), when, and how many written bytes were
+	// still unacked at that moment. closeNote is set by the core before it
+	// closes a stream itself (a pipe watchdog), so the record says who did.
+	born       time.Time
+	endFirst   string
+	endAt      time.Time
+	endUnacked uint64
+	endSent    uint64
+	closeNote  string
+}
+
+// noteEnd records the first way the stream began to end. Caller holds s.mu.
+func (st *stream) noteEnd(kind string) {
+	if st.endFirst != "" || !st.s.client {
+		return
+	}
+	if st.closeNote != "" {
+		kind += ":" + st.closeNote
+	}
+	st.endFirst, st.endAt = kind, time.Now()
+	st.endSent = st.send()
+	st.endUnacked = st.endSent - st.sbase
 }
 
 func newStream(s *session, id uint64) *stream {
@@ -63,6 +88,7 @@ func newStream(s *session, id uint64) *stream {
 		smax: initialWindow, scap: s.cfg.SendBuffer,
 		rwin: s.cfg.StreamWindow, rmax: initialWindow,
 		readCh: make(chan struct{}, 1), writeCh: make(chan struct{}, 1), dead: make(chan struct{}), aborted: make(chan struct{}), opened: make(chan struct{}),
+		born: time.Now(),
 	}
 }
 
@@ -104,6 +130,7 @@ func (st *stream) onData(off uint64, data []byte, fin bool) error {
 			return errors.New("soar: inconsistent stream FIN")
 		}
 		st.rfin, st.rfinOff = true, end
+		st.noteEnd("peer-fin")
 	}
 	st.rhigh = max(st.rhigh, end)
 	if st.rclosed || st.reset {
@@ -242,6 +269,11 @@ func (st *stream) doneReceiving() bool {
 }
 
 func (st *stream) abort(err error) {
+	if err != nil {
+		st.noteEnd("abort:" + err.Error())
+	} else {
+		st.noteEnd("abort")
+	}
 	if !st.reset {
 		close(st.aborted)
 	}
@@ -405,6 +437,7 @@ func (c *Conn) Write(p []byte) (int, error) {
 func (c *Conn) CloseWrite() error {
 	s := c.st.s
 	s.mu.Lock()
+	c.st.noteEnd("app-closew")
 	c.st.sfin = true
 	s.mu.Unlock()
 	s.wake()
@@ -415,6 +448,7 @@ func (c *Conn) CloseWrite() error {
 func (c *Conn) Close() error {
 	st, s := c.st, c.st.s
 	s.mu.Lock()
+	st.noteEnd("app-close")
 	st.sfin = true
 	if !st.doneReceiving() {
 		st.rclosed = true
@@ -439,6 +473,17 @@ func (c *Conn) Close() error {
 // acknowledged (contiguously, each byte once). (1.0.5-beta35) The SOCKS
 // pipe watchdog reads it as upload progress: a Write blocked on a full
 // send buffer is not idle while its earlier bytes are still being acked.
+// SetCloseNote (1.0.5-beta38) tags the stream's close record with who is
+// about to close it (for example "wd-stall"), when the caller is not the app.
+func (c *Conn) SetCloseNote(note string) {
+	s := c.st.s
+	s.mu.Lock()
+	if c.st.closeNote == "" {
+		c.st.closeNote = note
+	}
+	s.mu.Unlock()
+}
+
 func (c *Conn) AckedBytes() uint64 {
 	s := c.st.s
 	s.mu.Lock()

@@ -686,6 +686,23 @@ func ackedBytesOf(c net.Conn) func() uint64 {
 	return nil
 }
 
+// noteClose (1.0.5-beta38) tags the tunnel stream under c with who is
+// closing it (a watchdog kind), so its Soar close record names the reaper
+// rather than the app. A no-op for non-tunnel conns.
+func noteClose(c net.Conn, note string) {
+	for i := 0; i < 8 && c != nil; i++ {
+		if n, ok := c.(interface{ SetCloseNote(string) }); ok {
+			n.SetCloseNote(note)
+			return
+		}
+		u, ok := c.(interface{ Unwrap() net.Conn })
+		if !ok {
+			return
+		}
+		c = u.Unwrap()
+	}
+}
+
 // pipeConn is pipe() with a connection id for per-connection
 // diagnostic logging (D2, 1.0.14). id 0 disables the logging.
 func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
@@ -789,6 +806,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 					if id != 0 {
 						socksLog(id, "pipe_downstream_stall", fmt.Sprintf("idle_ms=%d ack_idle_ms=%d acked=%d", time.Since(time.UnixMilli(downLast.Load())).Milliseconds(), time.Since(time.UnixMilli(ackLast)).Milliseconds(), ackedSeen))
 					}
+					noteClose(remote, "wd-stall")
 					local.Close()
 					remote.Close()
 					return
@@ -817,6 +835,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 						if id != 0 {
 							socksLog(id, "pipe_downstream_trickle", fmt.Sprintf("window_ms=%d down=%d up=%d", pipeMinWindow.Milliseconds(), delivered, upDelivered))
 						}
+						noteClose(remote, "wd-trickle")
 						local.Close()
 						remote.Close()
 						return
@@ -830,6 +849,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 	select {
 	case err := <-upDone:
 		if err != nil {
+			noteClose(remote, "up-err")
 			local.Close()
 			remote.Close()
 			<-downDone
@@ -838,6 +858,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 		s.waitPipeDone(id, downDone, &downLast, local, remote)
 	case err := <-downDone:
 		if err != nil {
+			noteClose(remote, "down-err")
 			local.Close()
 			remote.Close()
 			<-upDone
@@ -862,6 +883,7 @@ func (s *socksServer) waitPipeDone(id uint64, done chan error, last *atomic.Int6
 			if id != 0 {
 				socksLog(id, "pipe_grace_timeout", fmt.Sprintf("idle_ms=%d", idle.Milliseconds()))
 			}
+			noteClose(remote, "wd-grace")
 			local.Close()
 			remote.Close()
 			<-done
