@@ -158,6 +158,13 @@ class ToggleWidgetAction : ActionCallback {
             context.startActivity(intent)
             return
         }
-        container.tunnelManager.requestConnect()
+        if (!container.tunnelManager.requestConnect()) {
+            // (1.0.5-beta48) Android 12+ blocked a background start: open the
+            // app so the user can tap Connect there.
+            val intent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
+        }
     }
 }

@@ -333,14 +333,25 @@ suspend fun onUnderlyingNetworkChanged(networkKey: String?) {
     }
 }
 
-fun requestConnect() {
+// (1.0.5-beta48) Returns false when Android refuses to start the service
+// from the background (Android 12+ ForegroundServiceStartNotAllowedException,
+// an IllegalStateException), so the widget can open the app instead of
+// crashing or doing nothing.
+fun requestConnect(): Boolean {
     val intent = Intent(context, UnbarVpnService::class.java).apply {
         action = UnbarVpnService.ACTION_CONNECT
     }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        context.startForegroundService(intent)
-    } else {
-        context.startService(intent)
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            context.startForegroundService(intent)
+        } else {
+            context.startService(intent)
+        }
+        true
+    } catch (e: IllegalStateException) {
+        false
+    } catch (e: SecurityException) {
+        false
     }
 }
 

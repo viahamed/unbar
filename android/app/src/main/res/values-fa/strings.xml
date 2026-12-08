@@ -61,7 +61,7 @@
     <!-- (1.0.52): short labels for the status-card mode switcher — the
          full "حالت VPN" / "حالت SOCKS" strings do not fit the badge slot. -->
     <string name="mode_short_vpn">VPN</string>
-    <string name="mode_short_proxy">پروکسی</string>
+    <string name="mode_short_proxy">پراکسی</string>
 
     <!-- Connection history (1.0.15, C8) -->
     <string name="history_title">سابقهٔ اتصال</string>
@@ -233,11 +233,11 @@
     <!-- Settings Tutorial -->
     <string name="tutorial_settings_group_connection">اتصال</string>
     <string name="tutorial_settings_group_resolvers">ریزالورها</string>
-    <string name="tutorial_settings_group_proxy">پروکسی، اشتراک اتصال و محدودیت سرعت</string>
+    <string name="tutorial_settings_group_proxy">پراکسی، اشتراک اتصال و محدودیت سرعت</string>
     <string name="tutorial_settings_group_routing">چه چیزی از تونل عبور کند</string>
     <string name="tutorial_settings_group_system">سیستم و عیب‌یابی</string>
     <string name="tutorial_settings_mode_title">حالت VPN یا حالت SOCKS</string>
-    <string name="tutorial_settings_mode_body">همان انتخاب VPN یا پروکسی در صفحهٔ خانه است. حالت VPN همهٔ برنامه‌ها را پوشش می‌دهد؛ حالت SOCKS فقط به برنامه‌هایی سرویس می‌دهد که روی پروکسی تنظیمشان کرده‌اید. برای استفادهٔ روزمره، حالت VPN را انتخاب کنید. در هر دو حالت، آنبار پاسخ‌های اخیر DNS را به خاطر می‌سپارد تا برنامه‌ها در یک قطعی کوتاه همچنان کار کنند.</string>
+    <string name="tutorial_settings_mode_body">همان انتخاب VPN یا پراکسی در صفحهٔ خانه است. حالت VPN همهٔ برنامه‌ها را پوشش می‌دهد؛ حالت SOCKS فقط به برنامه‌هایی سرویس می‌دهد که روی پراکسی تنظیمشان کرده‌اید. برای استفادهٔ روزمره، حالت VPN را انتخاب کنید. در هر دو حالت، آنبار پاسخ‌های اخیر DNS را به خاطر می‌سپارد تا برنامه‌ها در یک قطعی کوتاه همچنان کار کنند.</string>
     <string name="tutorial_settings_tcp_title">حالت TCP</string>
     <string name="tutorial_settings_tcp_body">آنبار معمولاً از راه UDP با ریزالورها صحبت می‌کند. حالت TCP برای هر ریزالور یک مسیر دوم از راه TCP هم باز می‌کند. این کار در شبکه‌هایی که UDP را مسدود یا کند می‌کنند کمک می‌کند، اما باتری و حجم بیشتری مصرف می‌کند. حتی وقتی خاموش است، آنبار برای ریزالورهایی که UDP آن‌ها کار نمی‌کند از TCP استفاده می‌کند. اگر اتصال کند است یا مدام قطع می‌شود، آن را روشن کنید. تغییر از اتصال بعدی اعمال می‌شود.</string>
     <string name="tutorial_settings_mtu_title">MTU</string>
@@ -248,8 +248,8 @@
     <string name="tutorial_settings_resolvers_body">ریزالورها سرورهای DNS‌ای هستند که ترافیک شما از آن‌ها عبور می‌کند. حالت «داخلی» از فهرست داخلی آنبار استفاده می‌کند و برای بیشتر کاربران مناسب است؛ این حالت به خاطر می‌سپارد کدام ریزالورها روی هر شبکه (سیم‌کارت یا وای‌فای شما) کار کرده‌اند تا اتصال دوباره در همان شبکه سریع‌تر شود. حالت «سفارشی» فقط از ریزالورهایی که خودتان وارد کرده‌اید استفاده می‌کند. «وارد کردن» آن‌ها را از یک فایل ‎.txt شامل IPها و بازه‌ها می‌خواند و خودش مرتبشان می‌کند.</string>
     <string name="tutorial_settings_test_title">اسکن ریزالورها</string>
     <string name="tutorial_settings_test_body">اسکن، ریزالورهایی را که روی شبکهٔ شما کار می‌کنند پیدا می‌کند و بهترین‌ها را ذخیره می‌کند. می‌توانید آن را مکث، ادامه یا متوقف کنید؛ با «توقف»، هر چه تا آن لحظه پیدا شده نگه داشته می‌شود. در «اسکن روی»، گزینهٔ پیش‌فرض UDP است؛ گزینهٔ UDP + TCP ریزالورهایی را هم که فقط از راه TCP جواب می‌دهند نگه می‌دارد، اما بیشتر طول می‌کشد. کنار هر ریزالور ذخیره‌شده نوشته شده که با کدام راه کار کرده است: UDP، TCP یا هر دو. در حالت «سفارشی» و «وارد کردن»، کارت نشان می‌دهد فهرست شما چند ریزالور دارد و اگر بخشی از آن کنار گذاشته شده باشد، هشدار می‌دهد.</string>
-    <string name="tutorial_settings_proxy_title">پروکسی محلی</string>
-    <string name="tutorial_settings_proxy_body">در حالت SOCKS، آنبار یک پروکسی روی گوشی اجرا می‌کند (به‌طور پیش‌فرض روی پورت ۱۰۸۰). آن را در مرورگر یا برنامهٔ دیگری تنظیم کنید تا فقط همان برنامه از تونل استفاده کند. در حالت VPN به این تنظیم نیازی ندارید.</string>
+    <string name="tutorial_settings_proxy_title">پراکسی محلی</string>
+    <string name="tutorial_settings_proxy_body">در حالت SOCKS، آنبار یک پراکسی روی گوشی اجرا می‌کند (به‌طور پیش‌فرض روی پورت ۱۰۸۰). آن را در مرورگر یا برنامهٔ دیگری تنظیم کنید تا فقط همان برنامه از تونل استفاده کند. در حالت VPN به این تنظیم نیازی ندارید.</string>
     <string name="tutorial_settings_bandwidth_title">محدودیت سرعت</string>
     <string name="tutorial_settings_bandwidth_body">سرعت آپلود و دانلود از تونل را بر حسب کیلوبایت در ثانیه محدود می‌کند؛ مثلاً برای صرفه‌جویی در حجم. عدد ۰ یعنی بدون محدودیت.</string>
     <string name="tutorial_settings_bypass_title">باز شدن مستقیم سایت‌های ایرانی</string>
@@ -266,8 +266,8 @@
     <string name="tutorial_home_status_body">کارت بزرگ بالای صفحه، سروری را که استفاده می‌کنید نشان می‌دهد. برای شروع، روی «اتصال» در پایین کارت بزنید؛ در این مدت عبارت «در حال برقراری تونل DNS…» را می‌بینید. وقتی دکمه «قطع اتصال» شد، وصل هستید و با زدن آن، اتصال قطع می‌شود. اگر اتصال ناموفق باشد، کارت نارنجی کم‌رنگ می‌شود. اگر هنوز سروری ندارید، کارت به‌جای آن دکمهٔ «افزودن سرور» را نشان می‌دهد.</string>
     <string name="tutorial_home_server_ip_title">سرور و IP</string>
     <string name="tutorial_home_server_ip_body">وقتی وصل هستید، IP سرور زیر نامش نمایش داده می‌شود و کنار آن کد دوحرفی کشور می‌آید؛ مثلاً DE یعنی آلمان. ترافیک شما از همین‌جا وارد اینترنت می‌شود و سایت‌ها این IP را می‌بینند، نه IP شما را.</string>
-    <string name="tutorial_home_mode_title">VPN یا پروکسی</string>
-    <string name="tutorial_home_mode_body">در حالت VPN، همهٔ برنامه‌های گوشی از آنبار عبور می‌کنند؛ بیشتر کاربران همین را می‌خواهند. در حالت پروکسی، فقط برنامه‌هایی که خودتان روی پروکسی آنبار تنظیم کرده‌اید از آن استفاده می‌کنند. اگر وقتی وصل هستید حالت را عوض کنید، اتصال در حالت جدید دوباره برقرار می‌شود و حدود ۱۰ ثانیه طول می‌کشد.</string>
+    <string name="tutorial_home_mode_title">VPN یا پراکسی</string>
+    <string name="tutorial_home_mode_body">در حالت VPN، همهٔ برنامه‌های گوشی از آنبار عبور می‌کنند؛ بیشتر کاربران همین را می‌خواهند. در حالت پراکسی، فقط برنامه‌هایی که خودتان روی پراکسی آنبار تنظیم کرده‌اید از آن استفاده می‌کنند. اگر وقتی وصل هستید حالت را عوض کنید، اتصال در حالت جدید دوباره برقرار می‌شود و حدود ۱۰ ثانیه طول می‌کشد.</string>
     <string name="tutorial_home_download_upload_title">دانلود و آپلود</string>
     <string name="tutorial_home_download_upload_body">سرعت فعلی عبور داده از تونل. تونل DNS خیلی کندتر از اینترنت معمولی است، پس انتظار چند کیلوبایت تا چند ده کیلوبایت در ثانیه را داشته باشید، نه مگابایت. برای پیام‌رسان و وب‌گردی سبک مناسب است، اما برای ویدیو کند است.</string>
     <string name="tutorial_home_latency_title">تأخیر</string>
@@ -367,9 +367,9 @@
     <string name="share_qr_telegram">تلگرام</string>
     <string name="share_qr_socks">SOCKS5</string>
     <string name="share_qr_manual">دستی</string>
-    <string name="share_manual_type">نوع پروکسی</string>
+    <string name="share_manual_type">نوع پراکسی</string>
     <string name="share_manual_server">سرور</string>
-    <string name="share_manual_note">همین مقادیر را در مرورگر یا یک اپ پروکسی وارد کنید. اگر رمز خاموش باشد، تنظیمات پروکسی Wi‑Fi خود اندروید هم مستقیم کار می‌کند؛ اگر رمز روشن باشد، تنظیمات Wi‑Fi اندروید جای رمز ندارد، پس آن‌جا از یک اپ پروکسی استفاده کنید.</string>
+    <string name="share_manual_note">همین مقادیر را در مرورگر یا یک اپ پراکسی وارد کنید. اگر رمز خاموش باشد، تنظیمات پراکسی Wi‑Fi خود اندروید هم مستقیم کار می‌کند؛ اگر رمز روشن باشد، تنظیمات Wi‑Fi اندروید جای رمز ندارد، پس آن‌جا از یک اپ پراکسی استفاده کنید.</string>
     <string name="share_kind_hotspot">هات‌اسپات</string>
     <string name="share_kind_wifi">Wi‑Fi</string>
     <string name="share_kind_usb">USB</string>

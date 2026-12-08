@@ -57,7 +57,12 @@ fun HistoryScreen(
     monthlyUsageBytes: Long,
     onBack: () -> Unit
 ) {
-    val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.US) }
+    // (1.0.5-beta48) Month names and digits follow the app language
+    // (Persian in fa) instead of always English.
+    val dateFmt = remember {
+        val loc = Locale.getDefault()
+        SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(loc, "MMMd HHmm"), loc)
+    }
     val backSource = remember { MutableInteractionSource() }
 
     Scaffold(
