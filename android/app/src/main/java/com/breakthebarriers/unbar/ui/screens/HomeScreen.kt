@@ -142,6 +142,8 @@ Column(
             TutorialGroup(
                 titleRes = null,
                 topics = listOf(
+                    // (1.0.5-beta48) First-time overview for new users.
+                    TutorialTopic(R.string.tutorial_home_start_title, R.string.tutorial_home_start_body),
                     TutorialTopic(R.string.tutorial_home_status_title, R.string.tutorial_home_status_body),
                     // (1.0.5) Kill switch notice on the status card.
                     TutorialTopic(R.string.tutorial_home_blocked_title, R.string.tutorial_home_blocked_body),

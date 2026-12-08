@@ -69,7 +69,8 @@ fun LogsScreen(
     // buffer via onExportText() (LogStore.formatForExport).
     val displayedLogs = remember(logs, showDetails) {
         if (showDetails) logs
-        else logs.filter { it.tag != "SoarPath" && it.tag != "Streams" }
+        // (1.0.5-beta48) plus the merged "Stats" and "SoarStream" lines.
+        else logs.filter { it.tag !in setOf("SoarPath", "Streams", "Stats", "SoarStream") }
     }
 
     Scaffold(
