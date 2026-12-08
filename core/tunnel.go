@@ -3027,7 +3027,7 @@ func (t *Tunnel) Stats() string {
 	// bypass dialled directly, holds no tunnel stream (yet).
 	activeStreams := 0
 	if socks != nil {
-		activeStreams = socks.activeConns()
+		activeStreams = socks.activeTCPConns()
 	}
 	// Pipe byte totals + stall flags (DIAGNOSTIC 1.0.12): how much
 	// data actually crossed the SOCKS bridge, and whether either

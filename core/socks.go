@@ -130,6 +130,9 @@ var socksCloseWaitTimeout = 2 * time.Second
 // was already closed, the remote conn is closed immediately instead
 // of being stored where nobody would ever close it.
 type socksSession struct {
+	// udp (1.0.5-beta43) marks a UDP session (FWD_UDP or UDP ASSOCIATE):
+	// it holds no tunnel stream, so the stream count leaves it out.
+	udp    atomic.Bool
 	id     uint64
 	local  net.Conn
 	remote net.Conn
@@ -248,6 +251,23 @@ func (s *socksServer) activeConns() int {
 	s.connsMu.Lock()
 	defer s.connsMu.Unlock()
 	return len(s.sessions)
+}
+
+// activeTCPConns (1.0.5-beta43) counts the TCP sessions only, the ones that
+// can hold a tunnel stream. Every app UDP flow (each DNS query from a fresh
+// port) is a session of its own for up to the bridge's 60 s UDP timeout, so
+// counting those showed 268 "streams" against the 256-stream cap in the
+// beta42 field log.
+func (s *socksServer) activeTCPConns() int {
+	s.connsMu.Lock()
+	defer s.connsMu.Unlock()
+	n := 0
+	for _, sess := range s.sessions {
+		if !sess.udp.Load() {
+			n++
+		}
+	}
+	return n
 }
 
 // socksTCPBufferSize (1.0.5-beta35, from beta34) is the requested
@@ -375,6 +395,7 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 		// until the TCP connection closes (or the server stops).
 		// (In VPN mode the bridge uses FWD_UDP cmd 0x05 instead, since
 		// 1.0.14.)
+		sess.udp.Store(true)
 		s.handleUDPAssociate(c)
 		reason = "udp_associate_closed"
 		return
@@ -384,6 +405,7 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 		// TCP connection open and sends length-prefixed datagrams
 		// over it; handleFwdUDP blocks until the TCP connection
 		// closes (or the server stops).
+		sess.udp.Store(true)
 		s.handleFwdUDP(sess.id, c)
 		reason = "fwd_udp_closed"
 		return
@@ -796,9 +818,10 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 		// least a full window old first, so a fresh connection is never
 		// killed before it has had a window to move bytes.
 		type pipeSample struct {
-			at   time.Time
-			down int64
-			up   int64
+			at    time.Time
+			down  int64
+			up    int64
+			acked uint64
 		}
 		var window []pipeSample
 		for {
@@ -839,7 +862,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 					remote.Close()
 					return
 				}
-				window = append(window, pipeSample{at: now, down: downBytes.Load(), up: upBytes.Load()})
+				window = append(window, pipeSample{at: now, down: downBytes.Load(), up: upBytes.Load(), acked: ackedSeen})
 				cutoff := now.Add(-pipeMinWindow)
 				for len(window) > 0 && window[0].at.Before(cutoff) {
 					window = window[1:]
@@ -859,6 +882,13 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 					}
 					delivered := window[len(window)-1].down - window[0].down
 					upDelivered := window[len(window)-1].up - window[0].up
+					// (1.0.5-beta43) Upstream progress is also what the
+					// tunnel delivered: with a 512 KiB send buffer a part
+					// fills the buffer at once and the app then writes
+					// nothing while it drains, though it is being acked.
+					// The beta42 field log closed three Telegram uploads
+					// (262 KB to 1 MB sent) this way.
+					upDelivered = max(upDelivered, int64(window[len(window)-1].acked-window[0].acked))
 					if delivered < pipeMinDownBytes && upDelivered < pipeMinUpBytes {
 						if id != 0 {
 							socksLog(id, "pipe_downstream_trickle", fmt.Sprintf("window_ms=%d down=%d up=%d", pipeMinWindow.Milliseconds(), delivered, upDelivered))
