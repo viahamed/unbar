@@ -492,4 +492,8 @@
     <string name="logs_empty">No log entries recorded.</string>
     <string name="import_paste_hint">Paste an unbar:// link or exported JSON config (from QR or clipboard).</string>
     <string name="import_field_label">unbar://... or JSON</string>
+    <!-- (1.0.5-beta51) export dialog: config / subscription link QR -->
+    <string name="qr_mode_config">Config</string>
+    <string name="cd_subscription_qr">Subscription link QR code</string>
+    <string name="subscription_qr_note">Scanning this adds the whole subscription and keeps its servers up to date. Share it only with people you trust.</string>
 </resources>

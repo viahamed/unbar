@@ -19,6 +19,8 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,17 +46,25 @@ import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 
+@OptIn(ExperimentalMaterial3Api::class) // FilterChip on older Material3
 @Composable
 fun ExportConfigDialog(
     serverName: String,
     exportUri: String,
+    // (1.0.5-beta51): the server's subscription link, when it came from
+    // one. The dialog then has two modes: the config itself, or the
+    // subscription link as a QR, so another phone can add the whole
+    // subscription by scanning instead of typing the link.
+    subscriptionUrl: String? = null,
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
-    val qrBitmap = remember(exportUri) {
-        runCatching { ConfigShareCodec.generateQrBitmap(exportUri, 560) }.getOrNull()
+    var showSubscription by remember { mutableStateOf(false) }
+    val shownText = if (showSubscription && subscriptionUrl != null) subscriptionUrl else exportUri
+    val qrBitmap = remember(shownText) {
+        runCatching { ConfigShareCodec.generateQrBitmap(shownText, 560) }.getOrNull()
     }
-    var copied by remember { mutableStateOf(false) }
+    var copied by remember(shownText) { mutableStateOf(false) }
     val copySource = remember { MutableInteractionSource() }
     val closeSource = remember { MutableInteractionSource() }
 
@@ -70,6 +80,20 @@ fun ExportConfigDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (subscriptionUrl != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = !showSubscription,
+                                onClick = { showSubscription = false },
+                                label = { Text(stringResource(R.string.qr_mode_config)) }
+                            )
+                            FilterChip(
+                                selected = showSubscription,
+                                onClick = { showSubscription = true },
+                                label = { Text(stringResource(R.string.subscription_url_label)) }
+                            )
+                        }
+                    }
                     if (qrBitmap != null) {
                         Box(
                             modifier = Modifier
@@ -81,20 +105,24 @@ fun ExportConfigDialog(
                         ) {
                             Image(
                                 bitmap = qrBitmap.asImageBitmap(),
-                                contentDescription = stringResource(R.string.cd_config_qr), // (1.0.5-beta48)
+                                contentDescription = stringResource(
+                                    if (showSubscription) R.string.cd_subscription_qr else R.string.cd_config_qr
+                                ), // (1.0.5-beta48)
                                 modifier = Modifier.size(190.dp)
                             )
                         }
                     }
                     Text(
-                        text = exportUri,
+                        text = shownText,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = stringResource(R.string.export_security_note),
+                        text = stringResource(
+                            if (showSubscription) R.string.subscription_qr_note else R.string.export_security_note
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -103,7 +131,7 @@ fun ExportConfigDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        clipboard.setText(AnnotatedString(exportUri))
+                        clipboard.setText(AnnotatedString(shownText))
                         copied = true
                     },
                     interactionSource = copySource,

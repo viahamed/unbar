@@ -490,4 +490,8 @@
     <string name="logs_empty">هنوز لاگی ثبت نشده است.</string>
     <string name="import_paste_hint">لینک unbar:// یا JSON خروجی تنظیمات را (از QR یا کلیپ‌بورد) بچسبانید.</string>
     <string name="import_field_label">unbar://... یا JSON</string>
+    <!-- (1.0.5-beta51) export dialog: config / subscription link QR -->
+    <string name="qr_mode_config">کانفیگ</string>
+    <string name="cd_subscription_qr">کد QR لینک اشتراک</string>
+    <string name="subscription_qr_note">با اسکن این کد کل اشتراک اضافه می‌شود و سرورهایش به‌روز می‌مانند. فقط با افراد مورد اعتماد به اشتراک بگذارید.</string>
 </resources>

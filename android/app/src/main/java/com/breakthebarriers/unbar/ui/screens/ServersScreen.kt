@@ -171,8 +171,19 @@ fun ServersScreen(
     // value.
     LaunchedEffect(scannedImportText) {
         if (scannedImportText != null) {
-            importPrefill = scannedImportText
-            addSheetPage = AddSheetPage.Import
+            // (1.0.5-beta51): a scanned subscription link (an HTTPS
+            // URL, as the export dialog's subscription QR carries)
+            // opens the Subscription page with the link filled in;
+            // the user still taps Add. Anything else is a config.
+            val scanned = scannedImportText.trim()
+            if (scanned.startsWith("https://", ignoreCase = true)) {
+                subscriptionUrl = scanned
+                editingSubscriptionId = null
+                addSheetPage = AddSheetPage.Subscription
+            } else {
+                importPrefill = scannedImportText
+                addSheetPage = AddSheetPage.Import
+            }
             showAddSheet = true
             onConsumeScannedImportText()
         }
@@ -567,6 +578,9 @@ fun ServersScreen(
         ExportConfigDialog(
             serverName = server.name,
             exportUri = onExportUri(server),
+            subscriptionUrl = server.subscriptionId?.let { sid ->
+                subscriptions.firstOrNull { it.id == sid }?.url
+            },
             onDismiss = { exportingServer = null }
         )
     }
