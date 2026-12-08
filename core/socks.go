@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -725,6 +726,69 @@ func ackedBytesOf(c net.Conn) func() uint64 {
 	return nil
 }
 
+// telegramBacklogMin (1.0.5-beta47) is the unacknowledged upload a closed
+// Telegram connection must still hold for its stream to be dropped rather
+// than drained: below it the tail is cheaper to deliver than to judge.
+const telegramBacklogMin = 16 << 10
+
+// telegramNets are Telegram's published data-centre ranges
+// (core.telegram.org/resources/cidr.txt).
+var telegramNets = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{
+		"91.105.192.0/23", "91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22",
+		"91.108.16.0/22", "91.108.20.0/22", "91.108.56.0/22", "95.161.64.0/20",
+		"149.154.160.0/20", "185.76.151.0/24",
+		"2001:67c:4e8::/48", "2001:b28:f23c::/48", "2001:b28:f23d::/48",
+		"2001:b28:f23f::/48", "2a0a:f280::/32",
+	} {
+		if _, n, err := net.ParseCIDR(c); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}()
+
+// isTelegramHost reports whether hostport names a Telegram data centre.
+func isTelegramHost(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return false
+	}
+	for _, n := range telegramNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// abortTelegramBacklog (1.0.5-beta47) drops the queued upload of a tunnel
+// stream to Telegram once the app has closed its side. MTProto treats a
+// closed connection's unanswered requests as lost and resends them on
+// another, so delivering the backlog only spends the uplink twice: the
+// beta46 field log carried 25.9 MB upstream for a 7 MB file.
+func abortTelegramBacklog(c net.Conn) bool {
+	if c == nil || c.RemoteAddr() == nil || !isTelegramHost(c.RemoteAddr().String()) {
+		return false
+	}
+	for i := 0; i < 8 && c != nil; i++ {
+		if a, ok := c.(interface{ AbortBacklog(int) bool }); ok {
+			return a.AbortBacklog(telegramBacklogMin)
+		}
+		u, ok := c.(interface{ Unwrap() net.Conn })
+		if !ok {
+			return false
+		}
+		c = u.Unwrap()
+	}
+	return false
+}
+
 // noteClose (1.0.5-beta38) tags the tunnel stream under c with who is
 // closing it (a watchdog kind), so its Soar close record names the reaper
 // rather than the app. A no-op for non-tunnel conns.
@@ -765,7 +829,17 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 	ackLast := start
 	go func() {
 		_, err := io.Copy(&activityWriter{w: &timedWriter{w: remote, total: &s.pipeUp, last: &s.lastUp, id: id, dir: "up"}, last: &upLast, total: &upBytes}, local)
-		closeWrite(remote)
+		if err == nil && abortTelegramBacklog(remote) {
+			// (1.0.5-beta47) Telegram closed this connection with an
+			// upload still queued: it resends the part elsewhere, so
+			// the rest is dropped instead of crossing the tunnel.
+			if id != 0 {
+				socksLog(id, "pipe_up_abort", "telegram_backlog")
+			}
+			local.Close()
+		} else {
+			closeWrite(remote)
+		}
 		if err != nil && id != 0 {
 			socksLog(id, "pipe_up_error", fmt.Sprintf("err=%v", err))
 		}

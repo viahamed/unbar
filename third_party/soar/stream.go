@@ -484,6 +484,28 @@ func (c *Conn) Close() error {
 // acknowledged (contiguously, each byte once). (1.0.5-beta35) The SOCKS
 // pipe watchdog reads it as upload progress: a Write blocked on a full
 // send buffer is not idle while its earlier bytes are still being acked.
+// AbortBacklog (1.0.5-beta47) ends the stream at once, dropping every byte
+// not yet acknowledged, when at least min such bytes are still held. It is
+// for an app that has closed a connection whose pending data no longer
+// matters (Telegram resends an unanswered part on a new connection), so the
+// tunnel stops spending the uplink on it. It reports whether it aborted;
+// with less backlog the caller closes as usual.
+func (c *Conn) AbortBacklog(min int) bool {
+	st, s := c.st, c.st.s
+	s.mu.Lock()
+	if st.reset || len(st.sbuf) < min {
+		s.mu.Unlock()
+		return false
+	}
+	st.noteEnd("app-abort")
+	s.queueCtrl(ctrl{typ: frReset, id: st.id})
+	st.abort(net.ErrClosed)
+	s.maybeRemove(st)
+	s.mu.Unlock()
+	s.wake()
+	return true
+}
+
 // SetCloseNote (1.0.5-beta38) tags the stream's close record with who is
 // about to close it (for example "wd-stall"), when the caller is not the app.
 func (c *Conn) SetCloseNote(note string) {
