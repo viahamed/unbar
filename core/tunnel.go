@@ -2705,11 +2705,10 @@ const soarMaxInflight = 256
 // (1.0.7 log), while SOCKS mode stayed under 64. 256 is the absolute
 // max the tunnel client allows; the server has its own cap (default 128), so the
 // effective limit is min(client, server).
-// (1.0.5-beta44) 128, the server's cap: the server does not queue a stream
-// over its cap, it resets it at once, so a client cap above it only turned
-// Telegram reconnect bursts into instant resets (beta43 field log: 227
-// streams, 92 "stream reset by peer" within 0.2-1 s).
-const soarMaxStreams = 128
+// (1.0.5-beta45) Back to 256, with the test server run at -max-streams 256:
+// the server resets a stream over its own cap at once, so both sides must
+// match (beta44 ran 128 on both).
+const soarMaxStreams = 256
 
 // Stage-2 vetting (1.0.33): after stage 1, the scan Soar-vets
 // the responders so the scan itself produces a verified list —
