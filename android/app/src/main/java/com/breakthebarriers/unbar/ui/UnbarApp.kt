@@ -17,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
@@ -158,6 +160,11 @@ UnbarTheme(themeMode = themeMode) {
     val showChrome = currentRoute in topLevelRoutes
 
     Scaffold(
+        // (1.0.5-beta51): no bottom inset — the top-level screens run
+        // behind the transparent navigation bar (the status bar is
+        // already handled in MainActivity). Drill-down screens have
+        // their own Scaffold, which still keeps clear of it.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             if (showChrome) {
                 // (1.0.25): the TopAppBar's own container color animates
@@ -593,6 +600,10 @@ UnbarTheme(themeMode = themeMode) {
                     currentRoute = currentRoute,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        // (1.0.5-beta51): the app runs behind the
+                        // transparent navigation bar; the capsule
+                        // stays 16dp above it.
+                        .navigationBarsPadding()
                         .padding(bottom = 16.dp),
                     onNavigate = { route ->
                         if (route == Routes.HOME) {
