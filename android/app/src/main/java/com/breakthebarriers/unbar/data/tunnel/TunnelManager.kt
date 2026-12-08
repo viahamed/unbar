@@ -32,6 +32,7 @@ import com.breakthebarriers.unbar.service.UnbarVpnService
 import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -164,7 +165,22 @@ fun wakeStatsLoop() {
     statsLoopWake.trySend(Unit)
 }
 
+// (1.0.5-beta48) statsJob is started from the connect path and
+// cancelled from markDisconnected/markError/markKillSwitchHolding,
+// which run on different threads. Every read-cancel-write goes
+// through statsJobLock so a stop can never miss a loop that is
+// being started at the same moment (leaving two loops, or one that
+// outlives the session).
+private val statsJobLock = Any()
+@Volatile
 private var statsJob: Job? = null
+
+private fun cancelStatsJob() {
+    synchronized(statsJobLock) {
+        statsJob?.cancel()
+        statsJob = null
+    }
+}
 private var lastRecordedUp = 0L
 private var lastRecordedDown = 0L
 // (1.0.38, e-i): usage deltas accumulate in memory and flush to
@@ -431,8 +447,7 @@ fun markDisconnected() {
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
     _systemVpnProtection.value = null
-    statsJob?.cancel()
-    statsJob = null
+    cancelStatsJob() // (1.0.5-beta48)
     flushPendingUsage()
     flushPendingPoolWrite()
     // (1.0.15, C8): close the open history session with the final
@@ -456,8 +471,7 @@ fun markError(message: String) {
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
     _systemVpnProtection.value = null
-    statsJob?.cancel()
-    statsJob = null
+    cancelStatsJob() // (1.0.5-beta48)
     flushPendingUsage()
     flushPendingPoolWrite()
     // (1.0.15, C8): an error after a real session closes it too;
@@ -487,8 +501,7 @@ fun markError(message: String) {
 // Disconnect — and no error text is shown.
 fun markKillSwitchHolding(reason: String?) {
     TunnelHttp.route = null
-    statsJob?.cancel()
-    statsJob = null
+    cancelStatsJob() // (1.0.5-beta48)
     flushPendingUsage()
     flushPendingPoolWrite()
     // (1.0.5-beta5, H6) The hold ends the session row like an error
@@ -1138,8 +1151,9 @@ private suspend fun writeVerifiedPoolNow(verifiedLive: List<VerifiedResolver>, p
 // meanwhile.
 
 private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
-    statsJob?.cancel()
-    statsJob = scope.launch {
+    // (1.0.5-beta48) Built LAZY, then swapped in under statsJobLock and
+    // only then started, so the new loop never runs unregistered.
+    val newJob = scope.launch(start = CoroutineStart.LAZY) {
         // The Go core resolves the server IP asynchronously (NS
         // lookup), so stats.serverIp is usually blank on the first
         // ticks. Keep retrying the zone A-lookup until an IP is
@@ -1454,6 +1468,11 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
             if (tickFailed) delay(1500L)
         }
     }
+    synchronized(statsJobLock) {
+        statsJob?.cancel()
+        statsJob = newJob
+    }
+    newJob.start()
 }
 
 // (1.0.38, e-ii): "material" for a 1.5s stats tick. Session

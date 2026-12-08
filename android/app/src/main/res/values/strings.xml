@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Unbar</string>
-    <string name="tagline">by Break The Barriers</string>
 
     <!-- Navigation -->
     <string name="nav_home">Home</string>
@@ -10,11 +9,9 @@
     <string name="nav_about">About</string>
 
     <!-- Status Card (Model B) -->
-    <string name="status_not_protected">You are not protected!</string>
     <string name="status_protected">You are protected.</string>
     <string name="status_connecting">Establishing DNS tunnel…</string>
     <string name="status_disconnecting">Disconnecting…</string>
-    <string name="status_error">Connection failed</string>
     <string name="no_server_configured">No server configured. Add your own server first.</string>
     <string name="add_server_cta">Add server</string>
     <string name="add_sheet_title">Add</string>
@@ -36,7 +33,6 @@
     <string name="clear_logs_title">Clear the log?</string>
     <string name="clear_logs_message">All log entries will be deleted. Export the log first if you still need it.</string>
     <string name="copy">Copy</string>
-    <string name="share">Share</string>
     <string name="close">Close</string>
 
     <!-- Delete confirmation (1.0.5-beta5, H5) -->
@@ -59,11 +55,6 @@
     <string name="session_total_label">Session total</string>
     <string name="streams_label">Streams</string>
     <string name="connection_quality_label">Connection quality</string>
-    <string name="quality_excellent">Excellent</string>
-    <string name="quality_good">Good</string>
-    <string name="quality_fair">Fair</string>
-    <string name="quality_poor">Poor</string>
-    <string name="quality_score_of">%1$d / 100</string>
     <string name="latency_probe_dial">(dial)</string>
     <string name="mode_vpn">VPN mode</string>
     <string name="mode_socks">SOCKS mode</string>
@@ -82,13 +73,11 @@
     <string name="widget_description">Connect or disconnect the Unbar tunnel from the home screen.</string>
 
     <!-- Brand tagline on the Home top bar — always English, in both languages -->
-    <string name="brand_tagline">by Break The Barriers</string>
 
     <!-- Servers -->
     <string name="servers_title">Servers</string>
     <string name="servers_empty_title">No servers added</string>
     <string name="servers_empty_body">Unbar ships with no pre-configured server. Add your own server (zone + Ed25519 public key) to connect.</string>
-    <string name="auto_select_fastest">Auto-select</string>
     <string name="import_config">Import config</string>
     <string name="scan_qr_code">Scan QR code</string>
     <string name="scan_qr_hint">Point the camera at a config QR code</string>
@@ -104,7 +93,6 @@
     <string name="subscription_badge">Subscription</string>
     <string name="subscription_url_label">Subscription link</string>
     <string name="subscription_paste">Paste</string>
-    <string name="subscription_update">Update</string>
     <string name="subscription_never_updated">Never updated</string>
     <string name="subscription_updating">Updating…</string>
     <string name="subscription_status_updated">Updated · %1$d servers from subscription</string>
@@ -148,7 +136,6 @@
     <string name="stop_scan">Stop</string>
     <string name="pause_scan">Pause</string>
     <string name="resume_scan">Resume</string>
-    <string name="testing_resolvers">Scanning…</string>
     <string name="test_resolvers_button">Scan</string>
     <string name="resolvers_responding">Answering: %1$d</string>
     <string name="resolvers_verified">Verified: %1$d</string>
@@ -216,12 +203,8 @@
 
     <!-- About (Exact Approved Texts) -->
     <string name="about_title">About Unbar</string>
-    <string name="about_line_1">A DNS-tunnel VPN client based on Soar,\nby Break The Barriers.</string>
     <string name="about_line_2">Built for total blackouts,\nwhen DNS is the only way out.</string>
     <string name="about_line_3">For people who refuse to be cut off.</string>
-    <string name="about_soar_version">Soar tunnel protocol version: v0.2.6</string>
-    <string name="about_license">Licensed under GNU GPL v3.0</string>
-    <string name="about_telegram_channel">Telegram channel @Unbarapp</string>
     <string name="donate_title">Support Unbar</string>
     <string name="donate_text">Unbar is free and open source, with no ads and no subscriptions. It exists for one reason: to keep a line open over DNS when the internet is filtered, or shut down entirely. If Unbar stood by you on a hard day, your support covers the infrastructure, testing and development that keep that line open for the next person.</string>
     <string name="donate_usdt_bep20">USDT · BEP20</string>
@@ -290,7 +273,7 @@
     <string name="tutorial_home_latency_title">Latency</string>
     <string name="tutorial_home_latency_body">How long a round trip to your server takes through the tunnel, measured again every 10 seconds. Lower is better. A few seconds is normal on a heavily filtered network.</string>
     <string name="tutorial_home_quality_title">Connection quality</string>
-    <string name="tutorial_home_quality_body">A score from 0 to 100 that sums up how healthy the connection is, from the resolvers\' health, latency and lost answers. The shield shows it as five bars: more lit bars, a better connection.</string>
+    <string name="tutorial_home_quality_body">Five bars show how well the connection is working: more lit bars, a better connection. Bars go out when answers get lost, when replies are slow, or when some of the resolvers in use stop working. Before you connect, and until a resolver is working, the card shows a dash (—).</string>
     <string name="tutorial_home_active_resolvers_title">Active resolvers</string>
     <string name="tutorial_home_active_resolvers_body">How many resolvers are carrying your traffic right now. More is usually steadier. When one stops working, Unbar replaces it by itself, so you do not need to scan again.</string>
     <string name="tutorial_home_scan_title">Resolvers card and Scan</string>
@@ -345,14 +328,9 @@
     <string name="tutorial_settings_paths_title">Path diagnostics</string>
     <string name="tutorial_settings_paths_body">For troubleshooting. While connected, it lists every resolver in use and how each is doing: working, weak, resting or not yet checked, with its speed and lost answers. Copy puts it on the clipboard for a bug report.</string>
     <!-- (1.0.3) DNS answer size applies on next connect -->
-    <string name="dns_answer_size_next_connect">The DNS answer size applies on the next connect.</string>
     <!-- (1.0.3) Resolver list trimmed by the core (ranges > /20 skipped, 5000 cap) -->
     <string name="resolver_list_trimmed_warning">Some ranges were too large (wider than /20) and were skipped, or the list was truncated to 5000 resolvers — %1$d addresses were not scanned.</string>
     <!-- (1.0.3) About redesign -->
-    <string name="about_by_btb">by Break The Barriers</string>
-    <string name="about_chip_app">App v%1$s</string>
-    <string name="about_chip_core">Soar core v0.2.6</string>
-    <string name="about_chip_license" translatable="false">GPL-3.0</string>
     <string name="about_stat_app">App</string>
     <string name="about_stat_core">Soar core</string>
     <string name="about_stat_license">Open source</string>
@@ -368,8 +346,6 @@
     <string name="scan_over_note">UDP + TCP also keeps resolvers that answer only over TCP; the scan takes longer.</string>
     <string name="resolver_list_check_count">This list will use %1$d resolvers.</string>
     <string name="resolver_list_check_dropped">%1$d addresses will be left out (ranges wider than /20 are skipped; the list is capped at 5000).</string>
-    <string name="auto_failover_label">Switch server automatically</string>
-    <string name="auto_failover_explanation">If the connected server stops answering, Unbar moves to another saved server. Needs two or more servers. Your chosen server is used again on the next connect.</string>
     <string name="tutorial_servers_failover_title">Auto switch</string>
     <string name="tutorial_servers_failover_body">On by default, and useful once you have two or more servers. If your server stops answering for about 45 seconds while the internet is still there, Unbar first tries reconnecting, then moves to another working server, and lets the failed one rest for a while before trying it again. Your chosen server is always tried first.</string>
     <string name="failover_switched">Server not answering. Switched to %1$s.</string>
@@ -494,4 +470,26 @@
     <string name="tutorial_settings_battery_body">Android may pause apps in the background to save battery, which can cut the tunnel. Tap Disable battery optimization; it shows Exempted when done. Notification permission should read Allowed, or you will not see the connection status.</string>
     <string name="tutorial_home_start_title">Start here</string>
     <string name="tutorial_home_start_body">Unbar gets you online when normal internet is cut and only DNS still works. It hides your traffic inside ordinary DNS lookups and sends them through DNS servers (called resolvers) to your own Unbar server, which then reaches the open internet.\nTo get going:\n1. Open Servers and add a server: tap + and type its details, or import a link or QR code someone gave you. The app comes with no server.\n2. Come back to Home and tap Connect. The first connect can take up to a minute while Unbar finds resolvers that work on your network.\n3. When the button reads Disconnect, you are online. Leave the rest on its defaults; the topics below explain each part when you need it.</string>
+
+    <!-- (1.0.5-beta48) Former hard-coded UI text, now translated. -->
+    <string name="cd_theme_to_light">Switch to light theme</string>
+    <string name="cd_theme_to_dark">Switch to dark theme</string>
+    <string name="cd_btb_logo">Break The Barriers</string>
+    <string name="cd_config_qr">Config QR code</string>
+    <string name="socks_port_label">Port (default 1080)</string>
+    <string name="socks_username_label">Username (optional)</string>
+    <string name="socks_password_label">Password (optional, stored in Android Keystore)</string>
+    <string name="custom_bypass_list_label">%1$s (one domain/IP per line)</string>
+    <string name="option_system">System</string>
+    <string name="theme_label">Theme</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="per_app_bypass_selected">Bypass selected</string>
+    <string name="per_app_only_selected">Only selected</string>
+    <string name="per_app_system_apps">System</string>
+    <string name="per_app_search">Search apps</string>
+    <string name="server_unreachable">Unreachable</string>
+    <string name="logs_empty">No log entries recorded.</string>
+    <string name="import_paste_hint">Paste an unbar:// link or exported JSON config (from QR or clipboard).</string>
+    <string name="import_field_label">unbar://... or JSON</string>
 </resources>

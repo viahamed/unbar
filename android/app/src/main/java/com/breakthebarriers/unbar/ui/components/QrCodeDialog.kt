@@ -81,7 +81,7 @@ fun ExportConfigDialog(
                         ) {
                             Image(
                                 bitmap = qrBitmap.asImageBitmap(),
-                                contentDescription = "Config QR Code",
+                                contentDescription = stringResource(R.string.cd_config_qr), // (1.0.5-beta48)
                                 modifier = Modifier.size(190.dp)
                             )
                         }
@@ -142,7 +142,7 @@ fun ImportConfigForm(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "Paste an unbar:// link or exported JSON config (from QR or clipboard).",
+            text = stringResource(R.string.import_paste_hint), // (1.0.5-beta48)
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -152,7 +152,7 @@ fun ImportConfigForm(
                 rawText = it
                 errorText = null
             },
-            label = { Text("unbar://... or JSON") },
+            label = { Text(stringResource(R.string.import_field_label)) }, // (1.0.5-beta48)
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
             maxLines = 5
@@ -185,7 +185,7 @@ fun ImportConfigForm(
                 interactionSource = pasteSource,
                 modifier = Modifier.pressScale(pasteSource, 0.95f)
             ) {
-                Text("Paste")
+                Text(stringResource(R.string.subscription_paste)) // (1.0.5-beta48)
             }
         }
         if (errorText != null) {

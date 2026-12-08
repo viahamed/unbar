@@ -51,9 +51,27 @@ import (
 	"time"
 )
 
-// shareMaxSessions caps concurrent shared connections (the tunnel's own
-// stream cap is 256 and the phone needs room too).
-const shareMaxSessions = 128
+// shareMaxSessions caps concurrent shared TCP connections, the ones that
+// can hold a tunnel stream: the tunnel's own stream cap is soarMaxStreams
+// (128) and the phone needs room too.
+// (1.0.5-beta48) 128 -> 64, and counted over TCP sessions only (see
+// socksServer.maxSessions): at 128 shared devices alone could take every
+// one of the 128 tunnel streams and starve the phone's own traffic; the
+// old comment still named the 256 cap that beta48 dropped.
+const shareMaxSessions = 64
+
+// shareMaxAllSessions (1.0.5-beta48) is a hard cap on all shared sessions,
+// UDP ASSOCIATE included: those hold no tunnel stream, so the TCP cap
+// above leaves them out, but each still holds a UDP socket and goroutines,
+// so the share port must not accept them without bound. 128 is the old
+// all-sessions cap, so UDP use keeps the room it had.
+const shareMaxAllSessions = 128
+
+// shareMaxHTTPHeader (1.0.5-beta48) bounds the HTTP proxy request (request
+// line plus headers) read before the Proxy-Authorization check: without
+// it a LAN client could stream an endless header pre-auth (the 30 s
+// deadline only bounds time, not memory).
+const shareMaxHTTPHeader = 16 << 10
 
 // peekConn is a net.Conn whose first bytes can be peeked: the share port
 // tells SOCKS5 from HTTP by the first byte.
@@ -152,6 +170,7 @@ func (t *Tunnel) StartShare(port int, username, password, allowedLocalCSV string
 		s.lan = true
 		s.allow = allow.allows
 		s.maxSessions = shareMaxSessions
+		s.maxAllSessions = shareMaxAllSessions // (1.0.5-beta48) see shareMaxAllSessions
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "address already in use") {
@@ -239,10 +258,24 @@ func httpError(c net.Conn, code int, extra string) {
 // connection for the next one, which keeps the proxy stateless).
 // It returns the session-close reason for the log.
 func (s *socksServer) handleHTTP(sess *socksSession, c *peekConn) string {
-	req, err := http.ReadRequest(c.r)
+	// (1.0.5-beta48) The request line and headers are read through a
+	// budget of shareMaxHTTPHeader bytes, so a client cannot send an
+	// unbounded header before auth. A plain io.LimitReader would also cut
+	// the body and the bytes pipelined behind a CONNECT, so the budget is
+	// lifted once the headers are in, and the new reader replaces c.r: it
+	// already holds whatever the client sent behind the headers.
+	lim := &headerLimitReader{r: c.r, n: shareMaxHTTPHeader}
+	br := bufio.NewReader(lim)
+	req, err := http.ReadRequest(br)
 	if err != nil {
+		if lim.hit {
+			httpError(c, http.StatusRequestHeaderFieldsTooLarge, "")
+			return "http_header_too_large"
+		}
 		return "http_request_error"
 	}
+	lim.lift()
+	c.r = br
 	_ = c.SetDeadline(time.Time{})
 	if !s.checkBasic(req.Header.Get("Proxy-Authorization")) {
 		httpError(c, http.StatusProxyAuthRequired, "Proxy-Authenticate: Basic realm=\"Unbar\"\r\n")
@@ -379,3 +412,32 @@ func (p *peekConn) CloseWrite() error {
 	}
 	return nil
 }
+
+// headerLimitReader (1.0.5-beta48) reads at most n bytes from r until
+// lift() is called, then reads without limit. hit records that the
+// budget ran out, so the caller can answer 431 instead of a generic
+// request error. Used by handleHTTP only, from the session goroutine.
+type headerLimitReader struct {
+	r      io.Reader
+	n      int64
+	lifted bool
+	hit    bool
+}
+
+func (l *headerLimitReader) Read(b []byte) (int, error) {
+	if l.lifted {
+		return l.r.Read(b)
+	}
+	if l.n <= 0 {
+		l.hit = true
+		return 0, errors.New("http header too large")
+	}
+	if int64(len(b)) > l.n {
+		b = b[:l.n]
+	}
+	n, err := l.r.Read(b)
+	l.n -= int64(n)
+	return n, err
+}
+
+func (l *headerLimitReader) lift() { l.lifted = true }

@@ -198,7 +198,7 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
                 val btb = @Composable {
                     Image(
                         painter = themedVectorPainter(context, false, R.drawable.btb_logo),
-                        contentDescription = "Break The Barriers",
+                        contentDescription = stringResource(R.string.cd_btb_logo), // (1.0.5-beta48)
                         modifier = Modifier
                             .height(if (isDark) 66.dp else 76.dp)
                             .aspectRatio(538f / 734f),

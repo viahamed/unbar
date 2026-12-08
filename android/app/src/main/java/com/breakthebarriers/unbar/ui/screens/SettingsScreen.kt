@@ -793,7 +793,7 @@ private fun ProxySection(
         OutlinedTextField(
             value = socksPortText,
             onValueChange = { socksPortText = it.filter(Char::isDigit) },
-            label = { Text("Port (default 1080)") },
+            label = { Text(stringResource(R.string.socks_port_label)) }, // (1.0.5-beta48)
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier
@@ -803,7 +803,7 @@ private fun ProxySection(
         OutlinedTextField(
             value = socksUserText,
             onValueChange = { socksUserText = it },
-            label = { Text("Username (optional)") },
+            label = { Text(stringResource(R.string.socks_username_label)) }, // (1.0.5-beta48)
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -812,7 +812,7 @@ private fun ProxySection(
         OutlinedTextField(
             value = socksPassText,
             onValueChange = { socksPassText = it },
-            label = { Text("Password (optional, stored in Android Keystore)") },
+            label = { Text(stringResource(R.string.socks_password_label)) }, // (1.0.5-beta48)
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
             modifier = Modifier
@@ -930,7 +930,7 @@ private fun RoutingSection(
         OutlinedTextField(
             value = customBypassText,
             onValueChange = { customBypassText = it },
-            label = { Text("${stringResource(R.string.custom_bypass_list)} (one domain/IP per line)") },
+            label = { Text(stringResource(R.string.custom_bypass_list_label, stringResource(R.string.custom_bypass_list))) }, // (1.0.5-beta48)
             minLines = 2,
             maxLines = 4,
             modifier = Modifier
@@ -1046,7 +1046,7 @@ private fun AppearanceSection(
             UnbarFilterChip(
                 selected = language == AppLanguage.SYSTEM,
                 onClick = { onSetLanguage(AppLanguage.SYSTEM) },
-                label = { Text("System") }
+                label = { Text(stringResource(R.string.option_system)) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = language == AppLanguage.ENGLISH,
@@ -1060,22 +1060,22 @@ private fun AppearanceSection(
             )
         }
 
-        Text("Theme", style = MaterialTheme.typography.labelMedium)
+        Text(stringResource(R.string.theme_label), style = MaterialTheme.typography.labelMedium) // (1.0.5-beta48)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.SYSTEM,
                 onClick = { onSetThemeMode(AppThemeMode.SYSTEM) },
-                label = { Text("System") }
+                label = { Text(stringResource(R.string.option_system)) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.LIGHT,
                 onClick = { onSetThemeMode(AppThemeMode.LIGHT) },
-                label = { Text("Light") }
+                label = { Text(stringResource(R.string.theme_light)) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.DARK,
                 onClick = { onSetThemeMode(AppThemeMode.DARK) },
-                label = { Text("Dark") }
+                label = { Text(stringResource(R.string.theme_dark)) } // (1.0.5-beta48)
             )
         }
     }
@@ -1767,8 +1767,8 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
                 confirmButton = {
                     Button(
                         onClick = {
-                            dismiss()
-                            startUpdateDownload(release)
+                            // (1.0.5-beta48) once per open.
+                            confirm { startUpdateDownload(release) }
                         },
                         interactionSource = updateDownloadSource,
                         modifier = Modifier.pressScale(updateDownloadSource, 0.95f)

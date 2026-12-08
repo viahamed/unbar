@@ -247,7 +247,10 @@ UnbarTheme(themeMode = themeMode) {
                                     ) {
                                         Icon(
                                             imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                            contentDescription = null,
+                                            // (1.0.5-beta48) screen-reader label (invisible).
+                                            contentDescription = stringResource(
+                                                if (isDark) R.string.cd_theme_to_light else R.string.cd_theme_to_dark
+                                            ),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }

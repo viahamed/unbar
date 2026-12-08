@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.data.datastore
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 private val Context.unbarDataStore: DataStore<Preferences> by preferencesDataStore(name = "unbar_settings")
@@ -102,7 +105,13 @@ class SettingsRepository(
         val SHARE_ENABLED = booleanPreferencesKey("share_enabled")
         val SHARE_PORT = intPreferencesKey("share_port")
         val SHARE_REQUIRE_AUTH = booleanPreferencesKey("share_require_auth")
+        // (1.0.5-beta48) Legacy plaintext share password. Read only to
+        // migrate it into SocksPasswordStore's share slot, then deleted.
         val SHARE_PASSWORD = stringPreferencesKey("share_password")
+        // (1.0.5-beta48) Bumped whenever the encrypted share password
+        // changes, so settingsFlow re-emits (the secret itself lives
+        // outside DataStore, like the SOCKS password).
+        val SHARE_PASSWORD_REV = longPreferencesKey("share_password_rev")
         val SHARE_USERNAME = stringPreferencesKey("share_username")
         val DIAGNOSTIC_LOGS_ENABLED = booleanPreferencesKey("diagnostic_logs_enabled")
         val SOCKS_PORT = intPreferencesKey("socks_port")
@@ -167,7 +176,9 @@ class SettingsRepository(
             shareRequireAuth = prefs[Keys.SHARE_REQUIRE_AUTH] ?: true,
             shareUsername = prefs[Keys.SHARE_USERNAME]?.takeIf { ShareCredentials.validUsername(it) }
                 ?: ShareCredentials.DEFAULT_USERNAME,
-            sharePassword = prefs[Keys.SHARE_PASSWORD].orEmpty(),
+            // (1.0.5-beta48) encrypted store; the legacy plaintext value
+            // is only a fallback until the one-time migration has run.
+            sharePassword = readSharePassword().ifEmpty { prefs[Keys.SHARE_PASSWORD].orEmpty() },
             diagnosticLogsEnabled = prefs[Keys.DIAGNOSTIC_LOGS_ENABLED] ?: false,
             socksPort = (prefs[Keys.SOCKS_PORT] ?: 1080).coerceIn(1024, 65535),
             socksUsername = prefs[Keys.SOCKS_USERNAME] ?: "",
@@ -239,12 +250,71 @@ class SettingsRepository(
         }
     }
 
+    // (1.0.5-beta48) The share password is kept encrypted in
+    // SocksPasswordStore (same mechanism as the SOCKS password), not in
+    // plaintext DataStore. One lock serialises the migration, the
+    // first-start password and user edits; the decrypted value is cached
+    // in memory so settingsFlow does not hit the Keystore on every emit.
+    private val sharePasswordLock = Mutex()
+    @Volatile private var sharePasswordCache: String? = null
+
+    private fun readSharePassword(): String {
+        sharePasswordCache?.let { return it }
+        val value = passwordStore.getSharePassword()
+        if (value.isNotEmpty()) sharePasswordCache = value
+        return value
+    }
+
+    private fun storeSharePassword(password: String) {
+        passwordStore.saveSharePassword(password)
+        sharePasswordCache = password
+    }
+
+    private fun bumpShareRev(prefs: MutablePreferences) {
+        prefs[Keys.SHARE_PASSWORD_REV] = (prefs[Keys.SHARE_PASSWORD_REV] ?: 0L) + 1L
+    }
+
+    /**
+     * (1.0.5-beta48) One-time migration: an install from before beta48
+     * has the share password in plaintext DataStore. Save it encrypted,
+     * check it reads back, then delete the plaintext key. If encryption
+     * fails the plaintext stays (and keeps working) and the next start
+     * tries again. Call with [sharePasswordLock] held.
+     */
+    private suspend fun migrateSharePasswordLocked() {
+        val legacy = context.unbarDataStore.data.first()[Keys.SHARE_PASSWORD] ?: return
+        if (legacy.isNotEmpty() && readSharePassword().isEmpty()) {
+            val saved = runCatching { storeSharePassword(legacy) }.isSuccess &&
+                passwordStore.getSharePassword() == legacy
+            if (!saved) {
+                sharePasswordCache = null
+                runCatching { passwordStore.clearSharePassword() }
+                return
+            }
+        }
+        context.unbarDataStore.edit {
+            it.remove(Keys.SHARE_PASSWORD)
+            bumpShareRev(it)
+        }
+    }
+
+    // True when neither the encrypted store nor a not-yet-migrated
+    // plaintext value holds a password. Call with the lock held.
+    private suspend fun noSharePasswordLocked(): Boolean =
+        readSharePassword().isEmpty() &&
+            context.unbarDataStore.data.first()[Keys.SHARE_PASSWORD].isNullOrEmpty()
+
     // (1.0.5) Connection sharing. Turning it on makes a password if
     // there is none yet, so the QR code always carries one.
     suspend fun setShareEnabled(enabled: Boolean) {
-        context.unbarDataStore.edit {
-            it[Keys.SHARE_ENABLED] = enabled
-            if (enabled && it[Keys.SHARE_PASSWORD].isNullOrEmpty()) it[Keys.SHARE_PASSWORD] = newSharePassword()
+        sharePasswordLock.withLock {
+            runCatching { migrateSharePasswordLocked() }
+            val made = enabled && noSharePasswordLocked() &&
+                runCatching { storeSharePassword(newSharePassword()) }.isSuccess
+            context.unbarDataStore.edit {
+                it[Keys.SHARE_ENABLED] = enabled
+                if (made) bumpShareRev(it)
+            }
         }
     }
 
@@ -265,24 +335,39 @@ class SettingsRepository(
      * The user's own username and password. Saved only when both are
      * valid (ShareCredentials); an invalid value is never stored, so the
      * proxy keeps running with the last good pair.
+     * (1.0.5-beta48) The password goes to the encrypted store; any
+     * leftover plaintext copy is deleted in the same edit.
      */
     suspend fun setShareCredentials(username: String, password: String): Boolean {
         if (!ShareCredentials.validUsername(username) || !ShareCredentials.validPassword(password)) return false
-        context.unbarDataStore.edit {
-            it[Keys.SHARE_USERNAME] = username
-            it[Keys.SHARE_PASSWORD] = password
+        return sharePasswordLock.withLock {
+            if (runCatching { storeSharePassword(password) }.isFailure) {
+                sharePasswordCache = null
+                return@withLock false
+            }
+            context.unbarDataStore.edit {
+                it[Keys.SHARE_USERNAME] = username
+                it.remove(Keys.SHARE_PASSWORD)
+                bumpShareRev(it)
+            }
+            true
         }
-        return true
     }
 
     /**
      * Each install gets its own random password the first time the app
      * starts (ShareManager calls this). After that it only changes when
      * the user types a new one; there is no "random new password" button.
+     * (1.0.5-beta48) Also runs the one-time plaintext -> encrypted
+     * migration, since ShareManager calls this on every app start.
      */
     suspend fun ensureSharePassword() {
-        context.unbarDataStore.edit {
-            if (it[Keys.SHARE_PASSWORD].isNullOrEmpty()) it[Keys.SHARE_PASSWORD] = newSharePassword()
+        sharePasswordLock.withLock {
+            runCatching { migrateSharePasswordLocked() }
+            if (noSharePasswordLocked()) {
+                storeSharePassword(newSharePassword())
+                context.unbarDataStore.edit { bumpShareRev(it) }
+            }
         }
     }
 

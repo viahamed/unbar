@@ -91,7 +91,7 @@ fun NetworkTestScreen(
                         interactionSource = backSource,
                         modifier = Modifier.pressScale(backSource, 0.85f)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back)) // (1.0.5-beta48)
                     }
                 }
             )

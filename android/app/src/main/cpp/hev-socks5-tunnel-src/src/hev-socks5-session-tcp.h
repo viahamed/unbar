@@ -38,6 +38,15 @@ struct _HevSocks5SessionTCP
      * file-global shared by all sessions). Zero-initialised by
      * hev_malloc0 in hev_socks5_session_tcp_new. */
     long sent_last_log_ms;
+    /* Local Unbar addition (1.0.5-beta48): per-session splice_f EAGAIN
+     * stall clock - stall_active is set on the first EAGAIN of a run
+     * and cleared by a successful write or a real error,
+     * stall_since_ms is when the run began, stall_last_log_ms is the
+     * 1/sec rate-limit for its log line. These were file-globals
+     * shared by all sessions. Zero-initialised by hev_malloc0. */
+    int stall_active;
+    long stall_since_ms;
+    long stall_last_log_ms;
 };
 
 struct _HevSocks5SessionTCPClass

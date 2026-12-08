@@ -141,10 +141,19 @@ hev_socks5_session_udp_fwd_f (HevSocks5SessionUDP *self)
         if (res <= 0) {
             /* Local Unbar addition (1.0.38): log errno, so a Go-side
              * stall (EAGAIN) is distinguishable from a protocol
-             * error on this session-ending path. errno is only
-             * meaningful when sendmmsg actually failed (res < 0). */
-            LOG_W ("%p socks5 session udp fwd f send res=%d errno=%d",
-                   self, res, (res < 0) ? errno : 0);
+             * error on this session-ending path.
+             * (1.0.5-beta48) Warn only when res == -1, a real send
+             * error with a meaningful errno. -2 is the normal end
+             * (the task I/O yielder stopped the wait: session
+             * timeout or tunnel quit) and 0 sent nothing without an
+             * error; both are routine, so they stay LOG_D and no
+             * longer produce a false warning with a stale errno. */
+            if (res == -1)
+                LOG_W ("%p socks5 session udp fwd f send res=%d errno=%d",
+                       self, res, errno);
+            else
+                LOG_D ("%p socks5 session udp fwd f send res=%d", self,
+                       res);
             return -1;
         }
 

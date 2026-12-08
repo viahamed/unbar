@@ -34,14 +34,16 @@
  * (and gate whether a diagnostic line is emitted, i.e. the log
  * rate-limit); they never influence control flow or program behavior.
  * hev tasks run cooperatively on one thread, so no locking is needed.
- * The stall tracker is keyed by session pointer: a stall is the run of
- * consecutive EAGAINs for one session, reset by any successful write.
+ * A stall is the run of consecutive EAGAINs for one session, reset by
+ * any successful write or real error (per-session since 1.0.5-beta48).
  */
-static HevSocks5SessionTCP *splice_f_stall_self;
-static long splice_f_stall_since_ms;
-static long splice_f_stall_last_log_ms;
+/* (1.0.5-beta48) The EAGAIN stall clock (stall since / last log) was
+ * three file-globals keyed by "the last stalled session": two
+ * sessions stalling at once kept resetting each other's start time and
+ * shared one 1/sec rate-limit. It is now per session
+ * (HevSocks5SessionTCP.stall_since_ms / stall_last_log_ms). */
 /* Local Unbar addition (1.0.38): the tcp_sent 1/sec rate-limit was
- * this file-global too; it is now per-session
+ * a file-global too; it is now per-session
  * (HevSocks5SessionTCP.sent_last_log_ms), so one busy session no
  * longer silences the diagnostic for every other session. */
 
@@ -102,25 +104,26 @@ tcp_splice_f (HevSocks5SessionTCP *self)
                  * queue is stalled. stalled_ms is the time since the
                  * first consecutive EAGAIN for this session. */
                 long now_ms = diag_now_ms ();
-                if (splice_f_stall_self != self) {
-                    splice_f_stall_self = self;
-                    splice_f_stall_since_ms = now_ms;
+                /* (1.0.5-beta48) Per-session stall clock. */
+                if (!self->stall_active) {
+                    self->stall_active = 1;
+                    self->stall_since_ms = now_ms;
                 }
-                if (now_ms - splice_f_stall_last_log_ms >= 1000) {
-                    splice_f_stall_last_log_ms = now_ms;
+                if (now_ms - self->stall_last_log_ms >= 1000) {
+                    self->stall_last_log_ms = now_ms;
                     LOG_W ("%p socks5 session tcp splice_f EAGAIN "
                            "errno=%d queue=%u stalled_ms=%ld",
                            self, werrno,
                            self->queue ? self->queue->tot_len : 0,
-                           now_ms - splice_f_stall_since_ms);
+                           now_ms - self->stall_since_ms);
                 }
                 res = 0;
             } else {
-                splice_f_stall_self = NULL;
+                self->stall_active = 0; /* (1.0.5-beta48) */
                 res = -1;
             }
         } else {
-            splice_f_stall_self = NULL;
+            self->stall_active = 0; /* (1.0.5-beta48) */
             hev_task_mutex_lock (self->mutex);
             while (s > 0) {
                 u16_t n = (s > 0xffff) ? 0xffff : s;

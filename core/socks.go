@@ -77,9 +77,17 @@ type socksServer struct {
 	// FWD_UDP command is refused. maxSessions caps concurrent
 	// connections (0 = no cap) so shared devices can't starve the
 	// phone's own traffic of tunnel streams.
-	lan         bool
-	allow       func(local, remote net.Addr) bool
-	maxSessions int
+	// (1.0.5-beta48) maxSessions now counts TCP sessions only (the ones
+	// that can hold a tunnel stream; a session not yet past its request
+	// counts as TCP), and maxAllSessions (0 = no cap) bounds every
+	// session, UDP included, so UDP sessions cannot pile up unbounded.
+	lan            bool
+	allow          func(local, remote net.Addr) bool
+	maxSessions    int
+	maxAllSessions int
+	// udpDropped (1.0.5-beta48) counts UDP datagrams dropped because
+	// their session already had udpMaxInflight lookups running.
+	udpDropped atomic.Int64
 	// dialFn replaces tunnel.Dial in tests; nil in the app.
 	dialFn func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -314,7 +322,14 @@ func (s *socksServer) accept() {
 			_ = c.Close()
 			continue
 		}
-		if s.maxSessions > 0 && s.activeConns() >= s.maxSessions {
+		// (1.0.5-beta48) The stream cap counts TCP sessions only: UDP
+		// sessions hold no tunnel stream (see activeTCPConns). The
+		// all-sessions cap still bounds UDP sessions.
+		if s.maxSessions > 0 && s.activeTCPConns() >= s.maxSessions {
+			_ = c.Close()
+			continue
+		}
+		if s.maxAllSessions > 0 && s.activeConns() >= s.maxAllSessions {
 			_ = c.Close()
 			continue
 		}
@@ -1227,6 +1242,9 @@ func (s *socksServer) handleUDPAssociate(c net.Conn) {
 func (s *socksServer) relayUDP(pc *net.UDPConn, onlyFrom net.IP, done chan struct{}) {
 	defer close(done)
 	buf := make([]byte, 65535)
+	// (1.0.5-beta48) at most udpMaxInflight lookups per association; see
+	// udpSem.
+	sem := newUDPSem()
 	for {
 		n, src, err := pc.ReadFromUDP(buf)
 		if err != nil {
@@ -1236,8 +1254,40 @@ func (s *socksServer) relayUDP(pc *net.UDPConn, onlyFrom net.IP, done chan struc
 			continue // (1.0.5) LAN share: not this association's client
 		}
 		pkt := append([]byte(nil), buf[:n]...)
-		go s.handleUDPPacket(pc, src, pkt)
+		s.goUDP(sem, func() { s.handleUDPPacket(pc, src, pkt) })
 	}
+}
+
+// udpMaxInflight (1.0.5-beta48) caps the datagrams one UDP session
+// (UDP ASSOCIATE or FWD_UDP) has in flight at once. Each datagram used to
+// get its own goroutine with no bound, so a client flooding the session
+// (or a DoH stall of up to 10 s) could grow goroutines and buffered
+// packets without limit. 32 concurrent DNS lookups is far above what one
+// app flow needs.
+const udpMaxInflight = 32
+
+// udpSem is a per-session counting semaphore (1.0.5-beta48).
+type udpSem chan struct{}
+
+func newUDPSem() udpSem { return make(udpSem, udpMaxInflight) }
+
+// goUDP (1.0.5-beta48) runs fn in its own goroutine if the session has a
+// free slot, and otherwise drops the datagram (counted in udpDropped)
+// without blocking: the reader must keep draining the socket or stream,
+// and DNS clients retry a lost query anyway. Returns whether fn was
+// started.
+func (s *socksServer) goUDP(sem udpSem, fn func()) bool {
+	select {
+	case sem <- struct{}{}:
+	default:
+		s.udpDropped.Add(1)
+		return false
+	}
+	go func() {
+		defer func() { <-sem }()
+		fn()
+	}()
+	return true
 }
 
 // handleUDPPacket answers one SOCKS5 UDP datagram: DNS (destination
@@ -1319,6 +1369,9 @@ func (s *socksServer) handleFwdUDP(id uint64, c net.Conn) {
 		return
 	}
 	socksLog(id, "socks_reply", "cmd=5 code=0")
+	// (1.0.5-beta48) at most udpMaxInflight lookups per FWD_UDP session;
+	// see udpSem.
+	sem := newUDPSem()
 	for {
 		dst, data, err := readFwdUDPFrame(c)
 		if err != nil {
@@ -1330,7 +1383,9 @@ func (s *socksServer) handleFwdUDP(id uint64, c net.Conn) {
 		// order, which DNS tolerates — the client matches answers
 		// to queries by transaction ID. A single Write carries a
 		// whole frame, so concurrent responses cannot interleave.
-		go s.handleFwdUDPDatagram(c, dst, data)
+		// (1.0.5-beta48) bounded per session: a full session drops
+		// the datagram instead of blocking this reader (goUDP).
+		s.goUDP(sem, func() { s.handleFwdUDPDatagram(c, dst, data) })
 	}
 }
 

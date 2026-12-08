@@ -220,7 +220,14 @@ hev_socks5_udp_sendmmsg_tcp (HevSocks5UDP *self, HevSocks5UDPMsg *msgv,
                                       MSG_WAITALL, task_io_yielder, self);
     if (res <= 0) {
         LOG_D ("%p socks5 udp write tcp", self);
-        return -1;
+        /* Local Unbar change (1.0.5-beta48): pass -2 (the yielder
+         * stopped the wait: timeout or quit, the normal end) through
+         * instead of folding it into -1, so the tunnel's fwd_f can tell
+         * it from a real send error (-1, errno set). Every caller
+         * treats any res <= 0 as failure; the only other caller,
+         * hev_socks5_udp_fwd_b (server side, unused by the tunnel),
+         * now ends on -2 instead of re-waiting. */
+        return (res == -2) ? -2 : -1;
     }
 
     return num;

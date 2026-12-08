@@ -445,7 +445,7 @@ fun ServersScreen(
                                             }
                                         }
                                         server.lastHealthy == false -> Text(
-                                            text = "Unreachable",
+                                            text = stringResource(R.string.server_unreachable), // (1.0.5-beta48)
                                             style = MaterialTheme.typography.labelMedium,
                                             color = UnbarOrange
                                         )
@@ -723,14 +723,15 @@ private fun AddSheet(
                             AddSheetBackButton(onClick = { onPageChange(AddSheetPage.Cards) })
                             ImportConfigForm(
                                 initialText = importPrefill,
-                                onImport = onImportConfig,
+                                // (1.0.5-beta48) ignore a second tap during the exit animation.
+                                onImport = { raw -> if (isClosing) null else onImportConfig(raw) },
                                 onScanQr = {
                                     // Close the sheet first so the
                                     // scanner opens cleanly; the
                                     // scanned value re-opens the sheet
                                     // on the Import page pre-filled.
-                                    dismiss()
-                                    onOpenQrScanner()
+                                    // (1.0.5-beta48) once per open.
+                                    confirm { onOpenQrScanner() }
                                 },
                                 onDismiss = dismiss
                             )
@@ -741,7 +742,8 @@ private fun AddSheet(
                                 initial = null,
                                 existingServers = servers,
                                 onSave = { name, zone, key ->
-                                    onSaveServer(null, name, zone, key)
+                                    // (1.0.5-beta48) once per open.
+                                    if (!isClosing) onSaveServer(null, name, zone, key)
                                 },
                                 onDismiss = dismiss
                             )
@@ -1318,7 +1320,8 @@ private fun ServerEditorDialog(
                 ServerEditorForm(
                     initial = initial,
                     existingServers = existingServers,
-                    onSave = onSave,
+                    // (1.0.5-beta48) once per open.
+                    onSave = { name, zone, key -> if (!isClosing) onSave(name, zone, key) },
                     onDismiss = dismiss
                 )
             },

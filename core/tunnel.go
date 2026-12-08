@@ -418,7 +418,8 @@ type Tunnel struct {
 	dialErrs []dialError
 	// maxStreams is the tunnel client stream cap set at Start (1.0.8).
 	// 0 until Start runs. Stats() reports it so the app can confirm
-	// the 256 cap is actually in effect.
+	// the cap is actually in effect. (1.0.5-beta48) the cap is
+	// soarMaxStreams, 128 now, not 256.
 	maxStreams int
 	// resolvers configured at Start (explicit list). Discovery mode with
 	// an empty list uses the tunnel client's bundled resolvers, whose count
@@ -683,9 +684,16 @@ func (t *Tunnel) SetMTU(mtu int) {
 // throughput to ~1/10th of it. A single path tops out at its window, so
 // 32 caps a single resolver at ~1 Mbps (32 x ~1000 B / ~250 ms RTT);
 // 64 should roughly double it if the resolver tolerates the wider
-// window. MaxAnswer is the user's setting (0 = Auto, the
-// Soar default; otherwise 512/768/1024/1232). MaxStreams stays 256
-// (1.0.8): a higher ceiling than the client's default 64 — headroom
+// window. (1.0.5-beta48) Since the Soar client's stage-2 adaptive window
+// (soar 1.0.5-beta26/beta30/beta32) MaxPathWindow is NOT a cap: it only
+// seeds a new path's ceiling and ssthresh until the first fill pass,
+// after which the per-path winCap governs (start 64, floor 32, up to
+// pathWindowHigh 256 on a clean, full path), so a path's window can
+// reach 256. That ramp is field-proven (beta31/32), so it is left as is
+// rather than clamped to 64. MaxAnswer is the user's setting (0 = Auto, the
+// Soar default; otherwise 512/768/1024/1232). MaxStreams is
+// soarMaxStreams (1.0.8; 128 since 1.0.5-beta48, the stock server's
+// cap): a higher ceiling than the client's default 64 — headroom
 // against the "too many streams" wall, not a throttle. MaxInflight
 // is soarMaxInflight (1.0.49): the 1.0.48 field test showed the
 // upload query rate near the 128 default's ceiling (~700/s), so the
@@ -710,6 +718,8 @@ func clientConfig(zone string, key ed25519.PublicKey, res []string, discoveryEna
 		MaxStreams:  soarMaxStreams, // 1.0.8: default 64 is too few for VPN mode
 		MaxInflight: soarMaxInflight,
 		// (1.0.5-beta24) stage-1 window experiment: per-path window 32 -> 64.
+		// (1.0.5-beta48) only the initial ceiling now: the client's
+		// adaptive winCap may take a path to 256 (see the comment above).
 		MaxPathWindow: 64,
 		MaxAnswer:     maxAnswer,
 		// (1.0.5-beta35) session-wide upload budget: ~3 s of the
@@ -746,6 +756,16 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	defer t.mu.Unlock()
 	if t.client != nil {
 		return errors.New("tunnel already started")
+	}
+	// (1.0.5-beta48) A stopped Tunnel is single-use: Stop closes stopCh
+	// once (stopOnce) and it is never reopened, so a restarted tunnel's
+	// background loops, limiter waits and startup gates would see it
+	// closed and quit at once. Refuse instead; the app makes a new
+	// Tunnel for every connect.
+	select {
+	case <-t.stopCh:
+		return errors.New("tunnel was stopped; create a new one")
+	default:
 	}
 	zone = strings.TrimSpace(zone)
 	if zone == "" {

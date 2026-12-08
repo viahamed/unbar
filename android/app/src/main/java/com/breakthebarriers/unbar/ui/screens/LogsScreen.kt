@@ -83,7 +83,7 @@ fun LogsScreen(
                         interactionSource = backSource,
                         modifier = Modifier.pressScale(backSource, 0.85f)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back)) // (1.0.5-beta48)
                     }
                 },
                 actions = {
@@ -140,7 +140,7 @@ fun LogsScreen(
                         .padding(24.dp)
                 ) {
                     Text(
-                        text = "No log entries recorded.",
+                        text = stringResource(R.string.logs_empty), // (1.0.5-beta48)
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

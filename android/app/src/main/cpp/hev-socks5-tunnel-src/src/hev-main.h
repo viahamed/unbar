@@ -84,7 +84,8 @@ void hev_socks5_tunnel_set_reject_quic (int enabled);
  * 53) is answered with ICMP Port Unreachable so apps fall back to TCP
  * at once.
  *
- * Local Unbar addition (1.0.13). Default: disabled.
+ * Local Unbar addition (1.0.13). Default: enabled since 1.0.37 (this
+ * comment said "disabled" until 1.0.5-beta48).
  */
 void hev_socks5_tunnel_set_reject_non_dns_udp (int enabled);
 

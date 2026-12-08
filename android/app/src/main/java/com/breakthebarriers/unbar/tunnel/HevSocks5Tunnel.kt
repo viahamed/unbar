@@ -180,6 +180,7 @@ object HevSocks5Tunnel {
 
         return try {
             val fd = tunFd.fd
+            HevStallCounter.reset() // (1.0.5-beta48) fresh stall count per start
             val result = nativeStart(config, fd)
             if (result == 0) {
                 Log.i(TAG, "Tunnel started successfully")

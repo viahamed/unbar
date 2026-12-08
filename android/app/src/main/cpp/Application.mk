@@ -1,4 +1,5 @@
-# Application.mk for the tunnel bridge 2.20.0 (Unbar).
+# Application.mk for the tunnel bridge 2.21.0 (Unbar). (1.0.5-beta48: was
+# mislabelled 2.20.0.)
 #
 # ABIs match the Go core (.aar built for arm64,arm,amd64) and the app's
 # supported ABIs. Platform android-21 matches minSdk 21 so the library

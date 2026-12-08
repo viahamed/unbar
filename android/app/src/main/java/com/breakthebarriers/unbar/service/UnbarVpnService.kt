@@ -1081,7 +1081,11 @@ class UnbarVpnService : VpnService() {
                     }
                     runCatching {
                         container.tunnelManager.bridge.drainStreamLog().forEach { rec ->
-                            val routine = rec.contains("reset by peer") && rec.contains("unacked=0")
+                            // (1.0.5-beta48) Hide only a plain peer reset: the stream's
+                            // first end must be the peer reset itself. A watchdog end
+                            // that later also saw a reset (unacked=0) stays visible.
+                            val routine = rec.contains("first=abort:soar: stream reset by peer@") &&
+                                rec.contains("unacked=0")
                             if (!routine) container.logStore.info("SoarStream", rec)
                         }
                     }

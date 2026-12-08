@@ -17,6 +17,14 @@ object HevStallCounter {
         if (ms > maxStalledMs) maxStalledMs = ms
     }
 
+    /** (1.0.5-beta48) Clears leftovers from a previous run so the first
+     *  summary after a restart counts only this run's stalls. */
+    @Synchronized
+    fun reset() {
+        count = 0
+        maxStalledMs = 0L
+    }
+
     /** Returns "N (max Xms)" and resets, or null when nothing was seen. */
     @Synchronized
     fun drain(): String? {
