@@ -970,9 +970,14 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 	}
 	for _, c := range feasible {
 		c.st.upUrgent = true
+		c.st.upHeld = false
 		if _, blocked := s.budgetWaiters[c.st]; blocked {
 			// Urgent streams write past the session budget (see Write).
 			delete(s.budgetWaiters, c.st)
+			signal(c.st.writeCh)
+		} else if len(c.st.sbuf) >= deferredSendCap && len(c.st.sbuf) < c.st.scap {
+			// (1.0.5-beta49) It may be parked at the held cap; it now has
+			// the full send buffer (see deferredSendCap).
 			signal(c.st.writeCh)
 		}
 		order = append(order, c.st.id)
@@ -986,6 +991,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 	})
 	for _, c := range rest {
 		c.st.upDeferred = true
+		c.st.upHeld = true
 		order = append(order, c.st.id)
 	}
 	return order

@@ -28,6 +28,7 @@ type stream struct {
 	upSentAtDown uint64    // upSentHi at the last reply
 	upSentHi     uint64    // highest offset put in a packet
 	upDeferred   bool      // left out of this packet's urgent set
+	upHeld       bool      // (1.0.5-beta49) last placed outside the urgent set; sticky until served (see deferredSendCap)
 	upUrgent     bool      // in the urgent set: writes past the session budget
 	spending     rangeSet  // ranges to send or retransmit
 	sacked       rangeSet  // acked ranges above sbase
@@ -107,6 +108,25 @@ func (st *stream) advertise() {
 		st.rmax = st.rwin
 		st.s.queueCtrl(ctrl{typ: frMaxStream, id: st.id, val: st.rmax})
 	}
+}
+
+// deferredSendCap (1.0.5-beta49) is the send buffer of a bulk upload the
+// scheduler is holding back (upDeferred). In the beta48 field log Telegram
+// closed three upload connections while each still had ~0.5 MB queued in a
+// full 512 KiB buffer: parts accepted from the app that could not go out in
+// time and were sent again on a new connection. A held stream now takes only
+// 64 KiB, so the app feels the back-pressure early; the streams being served
+// keep the full SendBuffer. A stream that becomes urgent is woken (see
+// uplinkOrderLocked) and fills up to the full buffer again.
+const deferredSendCap = 64 << 10
+
+// sendCapLocked is how many bytes the app may buffer on this stream now.
+// Caller holds s.mu.
+func (st *stream) sendCapLocked() int {
+	if st.upHeld && st.s != nil && st.s.client && st.send() >= bulkStreamBytes {
+		return min(st.scap, deferredSendCap)
+	}
+	return st.scap
 }
 
 func signal(ch chan struct{}) {
@@ -398,7 +418,7 @@ func (c *Conn) Write(p []byte) (int, error) {
 			s.mu.Unlock()
 			return written, net.ErrClosed
 		}
-		room := st.scap - len(st.sbuf)
+		room := st.sendCapLocked() - len(st.sbuf)
 		// (1.0.5-beta35) session-wide upload budget: see upBudgetLocked.
 		// A stream with nothing buffered may always write
 		// upBudgetFreeFirst, so a new connection's first request never
@@ -429,7 +449,7 @@ func (c *Conn) Write(p []byte) (int, error) {
 			st.sbuf = append(st.sbuf, p[written:written+n]...)
 			st.spending.add(start, start+uint64(n))
 			written += n
-			if written == len(p) && len(st.sbuf) < st.scap {
+			if written == len(p) && len(st.sbuf) < st.sendCapLocked() {
 				signal(st.writeCh) // room left: pass the wakeup on to another writer
 			}
 			s.mu.Unlock()

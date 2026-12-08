@@ -49,6 +49,9 @@
 
 /* Local Unbar addition (1.0.14): LOG ONLY — monotonic clock in ms, so
  * the log shows stall durations without wall-clock jumps. */
+/* (1.0.5-beta49) EAGAIN run after which a TCP session is ended. */
+#define STALL_KILL_MS 60000L
+
 static long
 diag_now_ms (void)
 {
@@ -108,6 +111,20 @@ tcp_splice_f (HevSocks5SessionTCP *self)
                 if (!self->stall_active) {
                     self->stall_active = 1;
                     self->stall_since_ms = now_ms;
+                }
+                /* (1.0.5-beta49) A write side that has taken nothing for
+                 * STALL_KILL_MS is dead: the proxy behind it stopped
+                 * reading (its tunnel stream made no progress). End the
+                 * session so the app gets a reset and reconnects,
+                 * instead of holding it until the 5-minute io timeout. */
+                if (now_ms - self->stall_since_ms >= STALL_KILL_MS) {
+                    LOG_W ("%p socks5 session tcp splice_f stall-kill "
+                           "queue=%u stalled_ms=%ld",
+                           self, self->queue ? self->queue->tot_len : 0,
+                           now_ms - self->stall_since_ms);
+                    self->stall_active = 0;
+                    self->stall_killed = 1;
+                    return -1;
                 }
                 if (now_ms - self->stall_last_log_ms >= 1000) {
                     self->stall_last_log_ms = now_ms;
@@ -457,6 +474,14 @@ tcp_splice_active (HevSocks5Session *base, int size, int *res_f, int *res_b)
 
         if (*res_f >= 0)
             *res_f = tcp_splice_f (self);
+        /* (1.0.5-beta49) stall-kill ends both directions at once and
+         * skips the drain below: the session is dead, it is reset. */
+        if (self->stall_killed) {
+            *res_f = -1;
+            *res_b = -1;
+            self->buffer = NULL;
+            return -1;
+        }
         if (*res_b >= 0)
             *res_b = tcp_splice_b (self);
 

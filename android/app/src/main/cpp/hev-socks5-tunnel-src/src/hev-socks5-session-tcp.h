@@ -47,6 +47,8 @@ struct _HevSocks5SessionTCP
     int stall_active;
     long stall_since_ms;
     long stall_last_log_ms;
+    /* (1.0.5-beta49) set when the stall clock passed STALL_KILL_MS. */
+    int stall_killed;
 };
 
 struct _HevSocks5SessionTCPClass
