@@ -1894,7 +1894,19 @@ func (c *Client) fillLocked(now time.Time) {
 				return
 			}
 		}
-		p := c.pickPathLocked(now, nil)
+		var p *path
+		if hasData {
+			// (1.0.5-beta37) data goes to a data-grade path; with every one
+			// at its window, a poll elsewhere only while polls are short of
+			// want — never the rest of maxQ.
+			var gated bool
+			p, gated = c.pickDataPathLocked(now)
+			if p == nil && gated && livePolls < want {
+				p = c.pickPathLocked(now, nil)
+			}
+		} else {
+			p = c.pickPathLocked(now, nil)
+		}
 		if p == nil {
 			return
 		}
@@ -2075,6 +2087,24 @@ func (c *Client) earnPollCreditLocked(cs *clientSession, now time.Time) {
 
 // pickPathLocked returns the path with a free slot and the earliest expected answer.
 func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
+	return c.pickPathFilteredLocked(now, exclude, nil)
+}
+
+// pickDataPathLocked (1.0.5-beta37) picks the next path for a query that
+// should carry stream data. Under Config.DataGrade, while a data-grade path is
+// usable, only data-grade paths are candidates. ok is false when data-grade
+// paths exist but all are at their window: the caller then must not spend a
+// slot on a short-name path, which would only send a poll (beta36 log: a
+// name_len=101 path with window 256 took ~500 of 512 slots as empty polls,
+// emptyAns +470/s, while the upload crawled at ~1.6 KB/s).
+func (c *Client) pickDataPathLocked(now time.Time) (p *path, gated bool) {
+	if !c.cfg.DataGrade || !c.anyDataGradeLocked(now) {
+		return c.pickPathLocked(now, nil), false
+	}
+	return c.pickPathFilteredLocked(now, nil, c.isDataGradeLocked), true
+}
+
+func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func(*path) bool) *path {
 	capLoss := c.adaptiveLossCapLocked()
 	type cand struct {
 		p     *path
@@ -2084,7 +2114,7 @@ func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
 	var cands []cand
 	bestIdx := -1
 	for _, p := range c.paths {
-		if p == exclude {
+		if p == exclude || (allow != nil && !allow(p)) {
 			continue
 		}
 		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && p.inflight > 0) {
