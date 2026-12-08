@@ -14,6 +14,7 @@ func newBulkSession(t *testing.T, n, size int) (*session, []*stream) {
 	for i := 0; i < n; i++ {
 		s.mu.Lock()
 		st, _ := s.openStream()
+		st.upFull = true // (1.0.5-beta50) as if granted the full send buffer
 		s.mu.Unlock()
 		st.wdl.set(time.Now().Add(50 * time.Millisecond))
 		if w, _ := (&Conn{st: st}).Write(make([]byte, size)); w != size {

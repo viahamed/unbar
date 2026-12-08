@@ -28,7 +28,7 @@ type stream struct {
 	upSentAtDown uint64    // upSentHi at the last reply
 	upSentHi     uint64    // highest offset put in a packet
 	upDeferred   bool      // left out of this packet's urgent set
-	upHeld       bool      // (1.0.5-beta49) last placed outside the urgent set; sticky until served (see deferredSendCap)
+	upFull       bool      // (1.0.5-beta50) granted the full send buffer: last placed in the urgent set; sticky until placed outside it (see deferredSendCap)
 	upUrgent     bool      // in the urgent set: writes past the session budget
 	spending     rangeSet  // ranges to send or retransmit
 	sacked       rangeSet  // acked ranges above sbase
@@ -110,20 +110,25 @@ func (st *stream) advertise() {
 	}
 }
 
-// deferredSendCap (1.0.5-beta49) is the send buffer of a bulk upload the
-// scheduler is holding back (upDeferred). In the beta48 field log Telegram
-// closed three upload connections while each still had ~0.5 MB queued in a
-// full 512 KiB buffer: parts accepted from the app that could not go out in
-// time and were sent again on a new connection. A held stream now takes only
-// 64 KiB, so the app feels the back-pressure early; the streams being served
-// keep the full SendBuffer. A stream that becomes urgent is woken (see
-// uplinkOrderLocked) and fills up to the full buffer again.
+// deferredSendCap (1.0.5-beta49, beta50) is the send buffer of a client
+// stream the uplink scheduler has not placed in its urgent set. In the
+// beta48 field log Telegram closed upload connections while each still had
+// ~0.5 MB queued in a full 512 KiB buffer: parts accepted from the app that
+// could not go out in time and were sent again on a new connection. beta49
+// capped only streams already held back, but in its field log the first
+// three upload connections each took 512 KiB in their first write, before
+// the scheduler had seen them, and were reset at 30 s with all of it
+// unsent. So since beta50 every client stream starts at 64 KiB (well above
+// a light stream's bulkStreamBytes) and gets the full SendBuffer only once
+// it is placed in the urgent set (at most urgentMax at a time), which wakes
+// its writer (see uplinkOrderLocked). Never cap the served streams: beta46
+// held every stream to 128 KiB and each crawled at ~43 KB/s.
 const deferredSendCap = 64 << 10
 
 // sendCapLocked is how many bytes the app may buffer on this stream now.
 // Caller holds s.mu.
 func (st *stream) sendCapLocked() int {
-	if st.upHeld && st.s != nil && st.s.client && st.send() >= bulkStreamBytes {
+	if !st.upFull && !st.upUrgent && st.s != nil && st.s.client {
 		return min(st.scap, deferredSendCap)
 	}
 	return st.scap
