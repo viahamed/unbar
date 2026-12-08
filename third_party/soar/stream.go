@@ -21,16 +21,20 @@ type stream struct {
 	s  *session
 
 	// Send side. sbuf holds bytes [sbase, sbase+len(sbuf)); everything below sbase is acked.
-	sbuf      []byte
-	sbase     uint64
-	spending  rangeSet // ranges to send or retransmit
-	sacked    rangeSet // acked ranges above sbase
-	smax      uint64   // the peer's flow-control limit
-	sfin      bool     // the app closed its write side
-	sfinSent  bool     // a FIN is in flight (pending acks or loss)
-	sfinAcked bool
-	saborted  bool // the peer reset our sending; acks and losses for old ranges are moot
-	scap      int  // bytes the app may buffer
+	sbuf  []byte
+	sbase uint64
+	// Client bulk uplink admission (1.0.5-beta39, see uplinkOrderLocked).
+	upActive    bool
+	upServed    uint64
+	upWaitSince time.Time
+	spending    rangeSet // ranges to send or retransmit
+	sacked      rangeSet // acked ranges above sbase
+	smax        uint64   // the peer's flow-control limit
+	sfin        bool     // the app closed its write side
+	sfinSent    bool     // a FIN is in flight (pending acks or loss)
+	sfinAcked   bool
+	saborted    bool // the peer reset our sending; acks and losses for old ranges are moot
+	scap        int  // bytes the app may buffer
 
 	// Receive side. rbuf holds contiguous bytes from rread; rooo out-of-order segments by offset.
 	rbuf    []byte
@@ -482,6 +486,19 @@ func (c *Conn) SetCloseNote(note string) {
 		c.st.closeNote = note
 	}
 	s.mu.Unlock()
+}
+
+// UplinkQueued (1.0.5-beta39) reports whether the stream has bytes ready to
+// send that wait only for an uplink slot (it is not yet admitted, see
+// uplinkOrderLocked). Its silence is the tunnel's queue, not the destination,
+// so a reaper should not judge it. A stream held by the peer's flow control
+// is not queued.
+func (c *Conn) UplinkQueued() bool {
+	s := c.st.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := c.st
+	return s.client && !st.upActive && st.send() >= bulkStreamBytes && st.wantsSend()
 }
 
 func (c *Conn) AckedBytes() uint64 {

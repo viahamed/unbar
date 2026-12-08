@@ -672,6 +672,23 @@ func (a *activityWriter) Write(p []byte) (int, error) {
 // not a tunnel stream (a direct geo-bypass dial, tests). It unwraps the
 // core wrappers (countingConn, startupConn, dialTimingConn) down to the
 // soar.Conn.
+// uplinkQueuedOf (1.0.5-beta39) returns a function reporting whether the
+// tunnel stream under c is waiting for an uplink slot (Soar admits a few bulk
+// uploads at a time), or nil for non-tunnel conns.
+func uplinkQueuedOf(c net.Conn) func() bool {
+	for i := 0; i < 8 && c != nil; i++ {
+		if q, ok := c.(interface{ UplinkQueued() bool }); ok {
+			return q.UplinkQueued
+		}
+		u, ok := c.(interface{ Unwrap() net.Conn })
+		if !ok {
+			return nil
+		}
+		c = u.Unwrap()
+	}
+	return nil
+}
+
 func ackedBytesOf(c net.Conn) func() uint64 {
 	for i := 0; i < 8 && c != nil; i++ {
 		if a, ok := c.(interface{ AckedBytes() uint64 }); ok {
@@ -721,6 +738,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 	// Telegram file. The watchdog below samples ackedFn each tick and
 	// treats any newly acked byte as upstream progress.
 	ackedFn := ackedBytesOf(remote)
+	queuedFn := uplinkQueuedOf(remote)
 	var ackedSeen uint64
 	ackLast := start
 	go func() {
@@ -801,6 +819,16 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 						// out a still-acking upload.
 						upLast.Store(ackLast)
 					}
+				}
+				// (1.0.5-beta39) A stream waiting its turn for the tunnel
+				// uplink is idle because of our queue, not the destination:
+				// count the wait as progress and restart the rate window,
+				// so neither reaper judges it until it has been served.
+				if queuedFn != nil && queuedFn() {
+					ackLast = now.UnixMilli()
+					upLast.Store(ackLast)
+					window = window[:0]
+					continue
 				}
 				if upLast.Load() > start && time.Since(time.UnixMilli(downLast.Load())) >= grace && time.Since(time.UnixMilli(ackLast)) >= grace {
 					if id != 0 {

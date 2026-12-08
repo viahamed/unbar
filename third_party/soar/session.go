@@ -1,8 +1,10 @@
 package soar
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -87,11 +89,14 @@ type session struct {
 	peerNext     uint64                    // server: one past the highest stream id the client has used
 	peerGaps     rangeSet                  // server: ids below peerNext not yet opened (reordered opens)
 	nextStreamID uint64
-	rr           []uint64 // stream ids in round-robin order
-	upTurn       uint64   // client: bulk-scheduling packet counter (see uplinkOrderLocked)
-	upRR         uint64   // client: round-robin cursor over the non-oldest bulk streams
-	closeLog     []string // client: recent stream close records (1.0.5-beta38), capped
-	closeDropped int      // client: records dropped because closeLog was full
+	rr           []uint64  // stream ids in round-robin order
+	upRR         uint64    // client: round-robin cursor over the active bulk streams (see uplinkOrderLocked)
+	upActive     []uint64  // client: bulk streams admitted to the uplink, in admission order (1.0.5-beta39)
+	upRate       float64   // client: smoothed bulk uplink rate, bytes/s
+	upWinStart   time.Time // client: start of the current upRate sample
+	upWinBytes   int       // client: bulk bytes built in the current sample
+	closeLog     []string  // client: recent stream close records (1.0.5-beta38), capped
+	closeDropped int       // client: records dropped because closeLog was full
 	ctrlQ        []ctrl
 
 	closed   bool
@@ -775,19 +780,63 @@ func (s *session) isLightLocked(id uint64) bool {
 	return st != nil && st.send() < bulkStreamBytes
 }
 
-// bulkShareEvery: (1.0.5-beta38) one packet in this many that carries bulk
-// data is led by a younger bulk stream (round-robin over them) instead of the
-// oldest. The oldest keeps about 3/4 of the bulk uplink and finishes first,
-// but no bulk stream goes without acks for long: under pure oldest-first a
-// younger upload connection could get nothing for 30 s and more, which the
-// core's pipe reaper (and the app's own timeouts) read as a dead connection.
-const bulkShareEvery = 4
+// (1.0.5-beta39) Bulk uplink admission. An app that uploads in parallel
+// parts (Telegram opens a dozen or more connections, one 512 KB part each)
+// splits an even share of the DNS uplink so thin that no part finishes within
+// the app's per-part timeout: in the beta38 field log each connection moved
+// about 400 KB in 90 to 125 s and was closed by the app, and the upload stuck.
+// So only the cap's worth of bulk streams are admitted at a time, each with a
+// target rate of bulkStreamRate, and they share the uplink round-robin; the
+// rest wait in arrival order. Waiting streams still get any room the admitted
+// ones can't use (blocked by flow control or out of buffered bytes), so the
+// link is never left idle and no throughput is given up. An admitted stream
+// leaves when it has nothing left to send or acked, or after bulkQuantum bytes
+// while others wait, so long-lived connections take turns part by part.
+const (
+	bulkStreamRate   = 16 << 10 // B/s an admitted bulk stream should get
+	bulkActiveMin    = 2
+	bulkActiveMax    = 16
+	bulkQuantum      = 640 << 10 // a bit more than one 512 KB part plus framing
+	upRateSampleTime = 2 * time.Second
+)
 
-// uplinkOrderLocked returns the client's stream send order: light streams in
-// round-robin order, then bulk streams by ascending id (oldest first), except
-// that every bulkShareEvery-th packet with two or more bulk streams waiting
-// puts a younger one first. Called once per packet built.
-func (s *session) uplinkOrderLocked() []uint64 {
+// bulkActiveCapLocked is how many bulk streams may be admitted at once.
+func (s *session) bulkActiveCapLocked() int {
+	k := int(math.Ceil(s.upRate / bulkStreamRate))
+	return min(max(k, bulkActiveMin), bulkActiveMax)
+}
+
+// noteUpBytesLocked feeds the bulk uplink rate estimate.
+func (s *session) noteUpBytesLocked(n int, now time.Time) {
+	if s.upWinStart.IsZero() {
+		s.upWinStart = now
+	}
+	s.upWinBytes += n
+	if el := now.Sub(s.upWinStart); el >= upRateSampleTime {
+		inst := float64(s.upWinBytes) / el.Seconds()
+		if s.upRate == 0 {
+			s.upRate = inst
+		} else {
+			s.upRate = 0.7*s.upRate + 0.3*inst
+		}
+		s.upWinStart, s.upWinBytes = now, 0
+	}
+}
+
+// bulkBusy reports whether a stream still has upload work: bytes waiting,
+// bytes in flight, or an unacknowledged FIN.
+func (st *stream) bulkBusy() bool {
+	if st.reset || st.saborted {
+		return false
+	}
+	return len(st.spending) > 0 || st.sbase < st.send() || (st.sfin && !st.sfinAcked)
+}
+
+// uplinkOrderLocked returns the client's stream send order for one packet:
+// light streams round-robin first, then the admitted bulk streams rotated by
+// one each packet, then the waiting bulk streams in arrival order. Caller
+// holds s.mu.
+func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 	order := make([]uint64, 0, len(s.rr))
 	var bulk []uint64
 	for _, id := range s.rr {
@@ -797,23 +846,71 @@ func (s *session) uplinkOrderLocked() []uint64 {
 			bulk = append(bulk, id)
 		}
 	}
-	slices.Sort(bulk)
-	var waiting []int // indexes into bulk of streams with data to send
-	for i, id := range bulk {
-		if st := s.streams[id]; st != nil && st.wantsSend() {
-			waiting = append(waiting, i)
+	// Waiting: busy bulk streams not admitted, with data to send now.
+	var waiting []*stream
+	for _, id := range bulk {
+		st := s.streams[id]
+		if st == nil || st.upActive {
+			continue
+		}
+		if !st.bulkBusy() {
+			st.upWaitSince = time.Time{}
+			continue
+		}
+		if st.wantsSend() {
+			if st.upWaitSince.IsZero() {
+				st.upWaitSince = now
+			}
+			waiting = append(waiting, st)
 		}
 	}
-	if len(waiting) >= 2 {
-		s.upTurn++
-		if s.upTurn%bulkShareEvery == 0 {
-			k := waiting[1+int(s.upRR%uint64(len(waiting)-1))]
-			s.upRR++
-			id := bulk[k]
-			bulk = append([]uint64{id}, slices.Delete(bulk, k, k+1)...)
+	// Prune the admitted set.
+	kept := s.upActive[:0]
+	for _, id := range s.upActive {
+		st := s.streams[id]
+		if st == nil {
+			continue
+		}
+		if !st.bulkBusy() {
+			st.upActive, st.upServed, st.upWaitSince = false, 0, time.Time{}
+			continue
+		}
+		if st.upServed >= bulkQuantum && len(waiting) > 0 {
+			st.upActive, st.upServed, st.upWaitSince = false, 0, now
+			if st.wantsSend() {
+				waiting = append(waiting, st)
+			}
+			continue
+		}
+		kept = append(kept, id)
+	}
+	s.upActive = kept
+	slices.SortStableFunc(waiting, func(a, b *stream) int {
+		if c := a.upWaitSince.Compare(b.upWaitSince); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	// Admit up to the cap.
+	capK := s.bulkActiveCapLocked()
+	i := 0
+	for ; i < len(waiting) && len(s.upActive) < capK; i++ {
+		st := waiting[i]
+		st.upActive, st.upServed = true, 0
+		s.upActive = append(s.upActive, st.id)
+	}
+	if n := len(s.upActive); n > 0 {
+		r := int(s.upRR % uint64(n))
+		s.upRR++
+		order = append(order, s.upActive[r:]...)
+		order = append(order, s.upActive[:r]...)
+	}
+	for _, st := range waiting[i:] {
+		if !st.upActive {
+			order = append(order, st.id)
 		}
 	}
-	return append(order, bulk...)
+	return order
 }
 
 func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn uint64, out []byte, data bool, pkt *sentPkt) {
@@ -866,12 +963,12 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 	// An even share stretches every one of an app's parallel upload parts
 	// (Telegram sends several 512 KB parts at once) past the app's per-part
 	// timeout, so it cancels and re-sends them and the upload never finishes;
-	// oldest-first completes them one after another. (1.0.5-beta38) Every
-	// bulkShareEvery-th such packet is led by a younger bulk stream, so none
-	// is starved of acks (see uplinkOrderLocked).
+	// oldest-first completes them one after another. (1.0.5-beta39) Bulk
+	// streams are admitted a few at a time and share round-robin; see
+	// uplinkOrderLocked.
 	order := s.rr
 	if s.client {
-		order = s.uplinkOrderLocked()
+		order = s.uplinkOrderLocked(now)
 	}
 	for i := 0; i < len(order) && room() > 3; i++ {
 		id := order[i]
@@ -914,6 +1011,10 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 			}
 			p.streams = append(p.streams, sentRange{id: id, lo: r.lo, hi: hi, fin: fin})
 			data = true
+			if s.client && !s.isLightLocked(id) {
+				st.upServed += hi - r.lo
+				s.noteUpBytesLocked(int(hi-r.lo), now)
+			}
 		}
 	}
 	for len(b)-start < minPlain {
