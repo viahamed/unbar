@@ -1,6 +1,6 @@
-# Android.mk for the tunnel bridge 2.20.0 (Unbar).
+# Android.mk for the tunnel bridge 2.21.0 (Unbar).
 #
-# Vendored, tag 2.20.0 (MIT — see the vendored tree's LICENSE file).
+# Vendored, tag 2.21.0 (MIT — see the vendored tree's LICENSE file).
 # The vendored tree carries ONE local addition (1.0.13): answering QUIC
 # and non-DNS UDP with ICMP Port Unreachable in src/hev-socks5-tunnel.c
 # (set_reject_quic / set_reject_non_dns_udp); everything else is exactly
@@ -55,7 +55,7 @@ LOCAL_CFLAGS += -DFD_SET_DEFINED -DSOCKLEN_T_DEFINED -DENABLE_LIBRARY
 LOCAL_CFLAGS += -fno-stack-clash-protection
 # 1.0.13: drop unused sections so the .so is smaller.
 LOCAL_CFLAGS += -ffunction-sections -fdata-sections
-LOCAL_CFLAGS += -DCOMMIT_ID=\"2.20.0-unbar\"
+LOCAL_CFLAGS += -DCOMMIT_ID=\"2.21.0-unbar\"
 ifeq ($(TARGET_ARCH_ABI),armeabi-v7a)
 LOCAL_CFLAGS += -mfpu=neon
 endif

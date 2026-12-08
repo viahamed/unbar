@@ -15,13 +15,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The bridge is a widely used, battle-tested engine on
  * Android. Unbar vendors the upstream
- * release 2.20.0
+ * release 2.21.0 (1.0.5-beta47; 2.20.0 before)
  * with TWO local additions: the 1.0.13 ICMP reject (H1) — QUIC
  * (UDP/443) and non-DNS UDP are answered with ICMP Port Unreachable
  * so apps fall back to TCP at once (setRejectQuic /
  * setRejectNonDnsUdp below; both ON since 1.0.37, IPv6 included) — and the 1.0.14
  * LOG-ONLY instrumentation (E). Everything else is exactly
- * upstream 2.20.0 — the 1.0.9 GSO removal and netif->mtu fixes
+ * upstream 2.21.0 — the 1.0.9 GSO removal and netif->mtu fixes
  * were reverted in 1.0.10, and the 1.0.9 ICMP reject patch was
  * reverted then too; 1.0.13 brings back only the ICMP reject,
  * rewritten for the 2.20.0 layout.
