@@ -717,6 +717,14 @@ func clientConfig(zone string, key ed25519.PublicKey, res []string, discoveryEna
 		// 64 KiB x every open stream (~2 MB queued in the beta32 log).
 		UpBudgetMin: 128 << 10,
 		UpBudgetMax: 512 << 10,
+		// (1.0.5-beta41) per-stream send buffer 64 -> 512 KiB. It caps a
+		// stream's unacked bytes, so at a 2-4 s DNS round trip one upload
+		// connection moved at most 16-32 KB/s: about the rate a 512 KB
+		// Telegram part needs to land inside tgnet's 25 s receive timeout,
+		// so parts timed out and were sent again (27.8 MB for 8.5 MB).
+		// The session budget above still bounds the total. Takes effect
+		// only with a server window to match (soar-server -stream-window).
+		SendBuffer: 512 << 10,
 		// (1.0.5-beta35) stream data only on full-length, loss < 0.9
 		// paths while one is usable (soar.Config.DataGrade).
 		DataGrade: true,
