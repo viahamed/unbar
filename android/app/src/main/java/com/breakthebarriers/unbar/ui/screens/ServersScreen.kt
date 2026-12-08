@@ -1,6 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import androidx.annotation.StringRes
+import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -209,7 +210,8 @@ fun ServersScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            // (1.0.5-beta51): starts below the translucent top bar.
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + LocalTopBarInset.current, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Tutorial — two-level accordion at the top of the Servers

@@ -62,6 +62,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -176,8 +179,34 @@ UnbarTheme(themeMode = themeMode) {
                 // flips instantly too; the TopAppBar itself is
                 // transparent, so its internal animation has nothing
                 // visible to animate.
+                // (1.0.5-beta51): translucent, like Telegram: the
+                // screens scroll behind it. Surface at 95% at the top
+                // edge to 80% at the bar's bottom, then a 16dp fade to
+                // clear below the bar (drawn outside its bounds, so it
+                // adds nothing to the bar's height).
+                val barColor = MaterialTheme.colorScheme.surface
                 Box(
-                    modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+                    modifier = Modifier.drawBehind {
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to barColor.copy(alpha = 0.95f),
+                                1f to barColor.copy(alpha = 0.80f),
+                                startY = 0f,
+                                endY = size.height
+                            )
+                        )
+                        val fade = 16.dp.toPx()
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to barColor.copy(alpha = 0.80f),
+                                1f to barColor.copy(alpha = 0f),
+                                startY = size.height,
+                                endY = size.height + fade
+                            ),
+                            topLeft = Offset(0f, size.height),
+                            size = Size(size.width, fade)
+                        )
+                    }
                 ) {
                     // (1.0.31): the Home top bar (logo + moon) stays LTR
                     // in every language — in Persian the bar must not
@@ -271,9 +300,13 @@ UnbarTheme(themeMode = themeMode) {
             }
         }
     ) { innerPadding ->
+        // (1.0.5-beta51): the content is NOT padded below the top bar
+        // any more: the top-level screens scroll behind the
+        // translucent bar (like Telegram) and start their content
+        // LocalTopBarInset down instead.
+        CompositionLocalProvider(LocalTopBarInset provides innerPadding.calculateTopPadding()) {
         Box(
             modifier = Modifier
-                .padding(innerPadding)
                 .fillMaxSize()
         ) {
             // (A1, 1.0.15): Material motion for navigation.
@@ -687,6 +720,7 @@ UnbarTheme(themeMode = themeMode) {
                 )
             }
         }
+            } // LocalTopBarInset
     }
 }
 

@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -145,6 +146,8 @@ Column(
     modifier = Modifier
         .fillMaxSize()
         .verticalScroll(rememberScrollState())
+        // (1.0.5-beta51): starts below the translucent top bar.
+        .padding(top = LocalTopBarInset.current)
         .padding(horizontal = 16.dp, vertical = 14.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp)
 ) {
