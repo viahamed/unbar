@@ -793,7 +793,7 @@ func (s *session) isLightLocked(id uint64) bool {
 // leaves when it has nothing left to send or acked, or after bulkQuantum bytes
 // while others wait, so long-lived connections take turns part by part.
 const (
-	bulkStreamRate   = 32 << 10 // B/s an admitted bulk stream should get (1.0.5-beta40: was 16 KB/s; parts finish in ~16 s)
+	bulkStreamRate   = 16 << 10 // B/s an admitted bulk stream should get
 	bulkActiveMin    = 2
 	bulkActiveMax    = 16
 	bulkQuantum      = 640 << 10 // a bit more than one 512 KB part plus framing
