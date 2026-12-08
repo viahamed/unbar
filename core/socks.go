@@ -675,6 +675,10 @@ func (a *activityWriter) Write(p []byte) (int, error) {
 // uplinkQueuedOf (1.0.5-beta39) returns a function reporting whether the
 // tunnel stream under c is waiting for an uplink slot (Soar admits a few bulk
 // uploads at a time), or nil for non-tunnel conns.
+// pipeUploadExemptBytes (1.0.5-beta40): an upload at least this large is
+// exempt from the trickle reaper once the tunnel has delivered all of it.
+const pipeUploadExemptBytes = 256 << 10
+
 func uplinkQueuedOf(c net.Conn) func() bool {
 	for i := 0; i < 8 && c != nil; i++ {
 		if q, ok := c.(interface{ UplinkQueued() bool }); ok {
@@ -859,7 +863,13 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 					}
 					delivered := window[len(window)-1].down - window[0].down
 					upDelivered := window[len(window)-1].up - window[0].up
-					if delivered < pipeMinDownBytes && upDelivered < pipeMinUpBytes {
+					// (1.0.5-beta40) A sizeable upload whose every byte
+					// the tunnel has delivered is waiting on the
+					// destination's reply (Telegram answers a 512 KB
+					// part only once it has all of it), not trickling:
+					// leave it to the stall and grace reapers.
+					uploadDone := ackedFn != nil && upBytes.Load() >= pipeUploadExemptBytes && int64(ackedSeen) >= upBytes.Load()
+					if !uploadDone && delivered < pipeMinDownBytes && upDelivered < pipeMinUpBytes {
 						if id != 0 {
 							socksLog(id, "pipe_downstream_trickle", fmt.Sprintf("window_ms=%d down=%d up=%d", pipeMinWindow.Milliseconds(), delivered, upDelivered))
 						}
