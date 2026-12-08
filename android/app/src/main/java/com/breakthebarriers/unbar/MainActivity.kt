@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -28,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Color
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -131,8 +131,8 @@ class MainActivity : AppCompatActivity() {
         handleIncomingUri(intent)
         // (1.0.5-beta51): edge to edge. The navigation bar (Android's
         // home / back buttons) is transparent, like Telegram: the app
-        // draws behind it. The status bar keeps its old colours, now
-        // drawn by Compose (see the root Box below).
+        // draws behind it. The status bar is transparent too, with
+        // the same fade (see the root Box below).
         applySystemBars(dark = isSystemDarkNow())
 
         setContent {
@@ -177,18 +177,15 @@ class MainActivity : AppCompatActivity() {
             CompositionLocalProvider(
                 LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
             ) {
-                // Status bar area: the same colours themes.xml gave it
-                // (brand blue on light, #101722 on dark), following the
-                // app theme. The app sits below the status bar as
-                // before; at the bottom it runs behind the transparent
-                // navigation bar. The ime padding keeps text fields
+                // (1.0.5-beta51): both system bars are transparent and
+                // the app runs behind them, like Telegram. Each top bar
+                // (Material TopAppBar) still keeps its content below
+                // the status bar. The ime padding keeps text fields
                 // above the keyboard (edge to edge turns off the
                 // window's own resize).
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(if (appDark) Color(0xFF101722) else Color(0xFF1A5BAA))
-                        .windowInsetsPadding(WindowInsets.statusBars)
                         .windowInsetsPadding(WindowInsets.ime)
                 ) {
                     UnbarApp(
@@ -200,6 +197,21 @@ class MainActivity : AppCompatActivity() {
                     // buttons stay readable over content. Draw only:
                     // it takes no touches, so taps reach the app.
                     val fadeColor = if (appDark) UnbarDarkBg else UnbarLightBg
+                    // The same fade at the top, behind the status bar:
+                    // app background at the top edge to clear below it.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 16.dp)))
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to fadeColor.copy(alpha = 0.92f),
+                                    0.55f to fadeColor.copy(alpha = 0.55f),
+                                    1f to fadeColor.copy(alpha = 0f)
+                                )
+                            )
+                    )
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -229,7 +241,7 @@ class MainActivity : AppCompatActivity() {
     private fun applySystemBars(dark: Boolean) {
         val t = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(t),
+            statusBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
             navigationBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t)
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

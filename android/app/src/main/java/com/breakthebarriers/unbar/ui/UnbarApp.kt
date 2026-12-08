@@ -161,8 +161,8 @@ UnbarTheme(themeMode = themeMode) {
 
     Scaffold(
         // (1.0.5-beta51): no bottom inset — the top-level screens run
-        // behind the transparent navigation bar (the status bar is
-        // already handled in MainActivity). Drill-down screens have
+        // behind the transparent navigation bar (the TopAppBar keeps
+        // its own content below the status bar). Drill-down screens have
         // their own Scaffold, which still keeps clear of it.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
