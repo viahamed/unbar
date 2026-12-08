@@ -838,8 +838,11 @@ private fun FloatingCapsuleMenu(
             .width(capsuleWidth)
             .height(56.dp),
         shape = RoundedCornerShape(16.dp),
-        color = UnbarCapsuleBlue,
-        shadowElevation = 6.dp
+        // (1.0.5-beta51): slightly see-through, so the screen shows
+        // behind the capsule. A lighter shadow, since a full one
+        // darkens through a translucent fill.
+        color = UnbarCapsuleBlue.copy(alpha = 0.82f),
+        shadowElevation = 3.dp
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
