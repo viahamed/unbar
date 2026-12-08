@@ -864,7 +864,7 @@ private fun ScanResolversCard(
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = stringResource(R.string.test_resolvers),
+                    text = stringResource(R.string.home_resolvers_label),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)

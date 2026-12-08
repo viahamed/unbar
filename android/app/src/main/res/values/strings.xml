@@ -144,6 +144,7 @@
     <string name="custom_resolvers_range_too_large">Range too large to scan (max /20, 4096 addresses): %1$s</string>
     <string name="custom_resolvers_format_note">Type resolvers in any format, the app standardizes them (adds :53, removes extra spaces and symbols) and saves automatically.</string>
     <string name="test_resolvers">Scan resolvers</string>
+    <string name="home_resolvers_label">Resolvers</string>
     <string name="stop_scan">Stop</string>
     <string name="pause_scan">Pause</string>
     <string name="resume_scan">Resume</string>

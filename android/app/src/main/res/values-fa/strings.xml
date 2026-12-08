@@ -144,6 +144,7 @@
     <string name="custom_resolvers_range_too_large">بازه خیلی بزرگ است و اسکن نمی‌شود (حداکثر /20، ۴۰۹۶ آدرس): %1$s</string>
     <string name="custom_resolvers_format_note">ریزالورها را با هر فرمتی تایپ کنید، اپلیکیشن خودش آن‌ها را استاندارد می‌کند (:53 اضافه می‌کند، فاصله‌ها و نمادهای اضافی را حذف می‌کند) و به‌صورت خودکار ذخیره می‌کند.</string>
     <string name="test_resolvers">اسکن ریزالورها</string>
+    <string name="home_resolvers_label">ریزالورها</string>
     <string name="stop_scan">توقف</string>
     <string name="pause_scan">مکث</string>
     <string name="resume_scan">ادامه</string>
