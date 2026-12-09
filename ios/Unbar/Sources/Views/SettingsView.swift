@@ -759,9 +759,8 @@ private var bandwidthSection: some View {
 private var routingSection: some View {
     Section(header: Text(loc.tr("settings.routing")),
             footer: Text(loc.tr("settings.routing_footer"))) {
-        // Brand blue, never the stock green iOS switch.
-        Toggle(loc.tr("settings.geo_bypass"), isOn: $settings.geoBypass)
-            .toggleStyle(SwitchToggleStyle(tint: Color("BrandBlue")))
+        // (1.0.5-beta53 iOS) The app's own switch — never the system Toggle.
+        TCPModeSwitchRow(label: loc.tr("settings.geo_bypass"), isOn: $settings.geoBypass)
         GeoFilesRow()
         TextField(loc.tr("settings.bypass_placeholder"),
                   text: $settings.bypassDomains)

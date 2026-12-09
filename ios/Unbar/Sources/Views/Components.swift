@@ -98,56 +98,103 @@ public struct NoteText: View {
     }
 }
 
-/// The TCP-Mode-style pill switch (Android 1.0.19): a blue outline, a
-/// light-blue track and a white knob. OFF is knob-left, ON is
-/// knob-right with a blue-filled track. The switch is blue in BOTH
-/// states — it never goes grey. Used for TCP Mode and for the
-/// subscription auto-update switch.
+/// The app's switch (1.0.5-beta53 iOS, ports Android's UnbarSwitch,
+/// "switch model 2 blue", beta13/14/48): a 46x28 pill, a FIXED 21pt
+/// white thumb in both states (it never shrinks), inset 2pt, sliding
+/// on a stiff no-bounce spring. ON = brand-blue track and border; OFF
+/// = neutral grey track (#E3E7EA) with a grey border (#C9D2DA), grey by
+/// design — in the dark theme the dark greys #2B3646 / #465469, so an
+/// OFF switch never looks white on the dark surface. Only the on/off
+/// change animates: a light/dark switch repaints on the same frame
+/// as the rest of the app. The whole switch springs to 0.95 on press.
+/// Used for every switch in the app — never the system Toggle.
 public struct TCPModeSwitch: View {
     @Binding public var isOn: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(isOn: Binding<Bool>) {
         self._isOn = isOn
     }
 
+    private static let offTrack = Color(red: 0xE3 / 255, green: 0xE7 / 255, blue: 0xEA / 255)
+    private static let offBorder = Color(red: 0xC9 / 255, green: 0xD2 / 255, blue: 0xDA / 255)
+    private static let offTrackDark = Color(red: 0x2B / 255, green: 0x36 / 255, blue: 0x46 / 255)
+    private static let offBorderDark = Color(red: 0x46 / 255, green: 0x54 / 255, blue: 0x69 / 255)
+
     public var body: some View {
-        Button(action: { isOn.toggle() }) {
-            ZStack(alignment: isOn ? .trailing : .leading) {
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(isOn ? Color("BrandBlue")
-                          : Color("BrandBlue").opacity(0.25))
-                    .frame(width: 51, height: 31)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(Color("BrandBlue"), lineWidth: 2)
-                    )
+        let dark = colorScheme == .dark
+        let track = isOn ? Color("BrandBlue") : (dark ? Self.offTrackDark : Self.offTrack)
+        let border = isOn ? Color("BrandBlue") : (dark ? Self.offBorderDark : Self.offBorder)
+        return Button(action: { isOn.toggle() }) {
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(track)
+                    .overlay(Capsule().strokeBorder(border, lineWidth: 1.5))
+                    .animation(.easeInOut(duration: 0.2), value: isOn)
                 Circle()
                     .fill(Color.white)
-                    .frame(width: 27, height: 27)
-                    .shadow(radius: 1)
-                    .padding(2)
+                    .frame(width: 21, height: 21)
+                    .shadow(color: Color.black.opacity(0.18), radius: 1, x: 0, y: 1)
+                    // Off at x = 2, on at 46 - 2 - 21 = 23.
+                    .offset(x: isOn ? 23 : 2)
+                    .animation(.spring(response: 0.16, dampingFraction: 1), value: isOn)
             }
+            .frame(width: 46, height: 28)
+            // LTR geometry in Persian too: on is always knob-right,
+            // like the system switch.
+            .environment(\.layoutDirection, .leftToRight)
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ScaleOnPressStyle())
         .accessibility(label: Text(isOn ? "On" : "Off"))
     }
 }
 
-/// A full settings row: label on the left, TCP-Mode-style switch on
-/// the right. The switch itself carries the state; the row never uses
-/// the standard grey toggle.
+/// (1.0.5-beta53 iOS, ports Android's scaleOnPress/pressScale): the
+/// pressed element shrinks and springs back — no colour change, no
+/// dimming. 0.95 by default; small controls use a smaller scale.
+public struct ScaleOnPressStyle: ButtonStyle {
+    public var pressedScale: CGFloat = 0.95
+
+    public init(pressedScale: CGFloat = 0.95) {
+        self.pressedScale = pressedScale
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1)
+            .animation(.spring(response: 0.18, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
+/// A full settings row: label on the left, the app's switch on the
+/// right. The switch itself carries the state; the row never uses the
+/// system Toggle.
 public struct TCPModeSwitchRow: View {
     public var label: String
+    /// Optional one-line explanation under the label (Android
+    /// SwitchRow's subtitle), muted and small.
+    public var subtitle: String?
     @Binding public var isOn: Bool
 
-    public init(label: String, isOn: Binding<Bool>) {
+    public init(label: String, subtitle: String? = nil, isOn: Binding<Bool>) {
         self.label = label
+        self.subtitle = subtitle
         self._isOn = isOn
     }
 
     public var body: some View {
         HStack(alignment: .center) {
-            Text(label)
+            if let subtitle = subtitle {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label)
+                    Text(subtitle)
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text(label)
+            }
             Spacer()
             TCPModeSwitch(isOn: $isOn)
         }

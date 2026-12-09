@@ -13,8 +13,10 @@ public struct LogsView: View {
     @State private var showingClearConfirm = false
 
     // Display-time filter only: the periodic 20s path/stream lines
-    // (tags "[SoarPath]" / "[Streams]") are hidden by default. The
-    // shared log itself is untouched, so nothing is lost.
+    // (tags "[SoarPath]" / "[Streams]") are hidden by default, and
+    // (1.0.5-beta53 iOS, Android beta48) the merged "[Stats]" and
+    // "[SoarStream]" lines too. The shared log itself is untouched,
+    // so nothing is lost.
     // Note: on iOS the live stats normally travel via SharedKey.stats,
     // not the log, so this is a symmetric guard with the Android
     // screen (LogsScreen.kt) for any such line that lands here.
@@ -24,6 +26,7 @@ public struct LogsView: View {
 
     private static func isPeriodic(_ line: String) -> Bool {
         line.contains("[SoarPath]") || line.contains("[Streams]")
+            || line.contains("[Stats]") || line.contains("[SoarStream]")
     }
 
     public init() {}
@@ -31,9 +34,9 @@ public struct LogsView: View {
     public var body: some View {
         List {
             Section {
-                // Brand blue, never the stock green iOS switch.
-                Toggle(loc.tr("logs.show_details"), isOn: $showDetails)
-                    .toggleStyle(SwitchToggleStyle(tint: Color("BrandBlue")))
+                // (1.0.5-beta53 iOS) The app's own switch, like
+                // Android's UnbarSwitch — never the system Toggle.
+                TCPModeSwitchRow(label: loc.tr("logs.show_details"), isOn: $showDetails)
             }
             if displayedLines.isEmpty {
                 if lines.isEmpty {
