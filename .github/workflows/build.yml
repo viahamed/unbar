@@ -123,7 +123,9 @@ jobs:
     # Paused 2026-12-03 at Hamed's request; re-enabled 2026-12-09 for the
     # iOS 1.0.5 beta branch only (compile check, unsigned simulator build).
     if: github.ref == 'refs/heads/ios-1.0.5-beta53'
-    runs-on: macos-15
+    # macos-15 (arm64) jobs were not acquired by a hosted runner (capacity);
+    # the Intel image builds the same unsigned simulator target.
+    runs-on: macos-15-intel
     steps:
       - name: Check out
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
