@@ -12,16 +12,14 @@
 import SwiftUI
 
 /// (1.0.5-beta53 iOS, Android ServersScreen) The one alert the screen
-/// shows at a time: a failed import, or a delete confirmation. iOS 14
+/// shows at a time: a delete confirmation. iOS 14
 /// keeps only one .alert per view, so they share one item.
 private enum ServersAlert: Identifiable {
-    case importError
     case deleteServer(Server)
     case deleteSubscription(Subscription)
 
     var id: String {
         switch self {
-        case .importError: return "import"
         case .deleteServer(let s): return "server-" + s.id.uuidString
         case .deleteSubscription(let s): return "sub-" + s.id.uuidString
         }
@@ -47,6 +45,11 @@ public struct ServersView: View {
     @State private var addPage: AddSheetPage = .cards
     @State private var importText = ""
     @State private var alert: ServersAlert?
+    /// A validation error for the import alert (nil = not a valid link).
+    @State private var importErrorText: String?
+    /// Shown on the Import page itself: an alert on the screen behind
+    /// the open sheet would never appear.
+    @State private var showImportError = false
     @State private var showingScanner = false
     /// A subscription link the QR scanner read; the Subscription page
     /// opens with it once the scanner sheet has closed.
@@ -360,10 +363,6 @@ public struct ServersView: View {
     /// belongs to it. Same text as Android.
     private func makeAlert(_ which: ServersAlert) -> Alert {
         switch which {
-        case .importError:
-            return Alert(title: Text(loc.tr("common.error")),
-                         message: Text(loc.tr("servers.import_invalid")),
-                         dismissButton: .default(Text(loc.tr("common.ok"))))
         case .deleteServer(let server):
             var lines = [loc.tr("servers.delete_message", server.name)]
             if isActive(server) {
@@ -720,6 +719,13 @@ public struct ServersView: View {
                 .disabled(importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .alert(isPresented: $showImportError) {
+            Alert(title: Text(loc.tr("servers.import_error_title")),
+                  message: Text(importErrorText ?? loc.tr("servers.import_invalid")),
+                  dismissButton: .default(Text(loc.tr("common.close"))) {
+                      importErrorText = nil
+                  })
+        }
         .sheet(isPresented: $showingScanner, onDismiss: {
             // Switch pages only once the scanner has gone, so the
             // sheet's host (this page) is still there while it closes.
@@ -756,13 +762,28 @@ public struct ServersView: View {
         }
     }
 
+    /// (Android importConfigString) A valid link is never added here:
+    /// it is staged for the app-wide confirmation dialog (server, zone,
+    /// key fingerprint, resolver effect, not activated), which opens
+    /// once this sheet has closed.
     private func doImport() {
-        if let server = ConfigCodec.importServer(from: importText) {
-            settings.addServer(server)
-            importText = ""
-            showingAdd = false
-        } else {
-            alert = .importError
+        guard let config = ConfigCodec.importConfig(from: importText) else {
+            importErrorText = nil
+            showImportError = true
+            return
+        }
+        if let error = ServerValidation.validateEntry(servers: settings.servers, excludeId: nil,
+                                                      zone: config.server.zone,
+                                                      publicKeyB64: config.server.serverKeyB64) {
+            importErrorText = error
+            showImportError = true
+            return
+        }
+        importText = ""
+        showingAdd = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            settings.pendingImportResolvers = config.resolvers
+            settings.pendingImport = config.server
         }
     }
 

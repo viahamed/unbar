@@ -57,28 +57,27 @@
 "server_invalid" = "سرور فعال معتبر نیست. ناحیه و کلید آن را بررسی کنید.";
 "server_edit.add_title" = "افزودن سرور";
 "server_edit.edit_title" = "ویرایش سرور";
-"server_edit.key" = "کلید عمومی سرور (base64)";
+"server_edit.key" = "کلید عمومی سرور (Base64 Ed25519)";
 "server_edit.key_hint" = "کلید عمومی Ed25519 به‌صورت base64 که سرور چاپ می‌کند. این کلید عمومی است، نه راز.";
-"server_edit.name" = "نام";
+"server_edit.name" = "نام سرور";
 "server_edit.section" = "سرور";
 "server_edit.test" = "آزمایش اتصال";
 "server_edit.test_ok" = "اتصال برقرار شد — تأخیر %d میلی‌ثانیه";
-"server_edit.zone" = "ناحیه (برای نمونه tunnel.example.com)";
+"server_edit.zone" = "زون (مثلاً t.example.com)";
 
 "servers.add" = "افزودن سرور";
 "servers.auto_select" = "انتخاب خودکار سریع‌ترین";
 "servers.auto_select_done" = "سریع‌ترین سرور انتخاب شد: %@";
 "servers.auto_select_none" = "به هیچ سروری دسترسی پیدا نشد.";
 "servers.copy_link" = "کپی پیوند";
-"servers.export_note" = "پیوند شامل ناحیه، کلید سرور و حل‌کننده‌هاست. گذرواژهٔ SOCKS هرگز در آن نیست.";
-"servers.import" = "درون‌ریزی از پیوند";
-"servers.import_button" = "درون‌ریزی";
-"servers.import_hint" = "پیوند پیکربندی به‌اشتراک‌گذاشته‌شده از دستگاه دیگر یا کد مربوط به رمز QR را بچسبانید.";
+"servers.export_note" = "پیوند شامل زون، کلید سرور و ریزالورهاست. گذرواژهٔ SOCKS هرگز در آن نیست.";
+"servers.import" = "ورودی تنظیمات";
+"servers.import_button" = "وارد کردن";
+"servers.import_hint" = "لینک unbar:// یا JSON خروجی تنظیمات را (از QR یا کلیپ‌بورد) بچسبانید.";
 "servers.import_invalid" = "این پیوند پیکربندی معتبر Unbar نیست.";
-"servers.import_placeholder" = "پیوند unbar:// را اینجا بچسبانید";
-"servers.import_title" = "درون‌ریزی سرور";
-"servers.import_confirm_message" = "این سرور به Unbar اضافه شود؟\n\nنام: %@\nزون: %@\nاثر انگشت کلید: %@\n\nتنظیمات ریزالور DNS شما تغییر نمی‌کند و سرور فعال نمی‌شود — هر وقت آماده بودید خودتان به آن وصل شوید.";
-"servers.import_confirm_title" = "سرور اضافه شود؟";
+"servers.import_placeholder" = "unbar://... یا JSON";
+"servers.import_title" = "وارد کردن سرور";
+"servers.import_confirm_title" = "این سرور اضافه شود؟";
 "servers.latency" = "تأخیر: %d میلی‌ثانیه";
 "servers.section" = "سرورها";
 "servers.title" = "سرورها";
@@ -524,3 +523,11 @@
 
 /* (1.0.5-beta53 iOS parity) failover notice */
 "home.failover_switched" = "سرور پاسخ نمی‌دهد. به %1$@ منتقل شد.";
+"servers.import_confirm_server" = "سرور: %1$@";
+"servers.import_confirm_zone" = "زون: %1$@";
+"servers.import_confirm_key_fingerprint" = "اثر انگشت کلید (SHA-256): %1$@";
+"servers.import_confirm_resolvers_change" = "این لینک ریزالورهای شما را هم به فهرستی که دارد تغییر می‌دهد.";
+"servers.import_confirm_resolvers_unchanged" = "تنظیمات ریزالور شما تغییر نمی‌کند.";
+"servers.import_confirm_not_activated" = "سرور اضافه می‌شود ولی فعال نمی‌شود — هر وقت آماده بودید خودتان به آن وصل شوید.";
+"servers.import_confirm_add" = "افزودن سرور";
+"servers.import_error_title" = "سرور اضافه نشد";

@@ -185,6 +185,10 @@ public final class AppSettings: ObservableObject {
     /// saved: nothing from a link is added — or activated — until the
     /// user confirms it in the dialog. Set by SceneDelegate.
     @Published public var pendingImport: Server?
+    /// The resolvers the staged link carries (Android
+    /// PendingConfigImport.resolvers): on confirm they become the
+    /// Custom list; empty leaves the resolver settings untouched.
+    public var pendingImportResolvers: [String] = []
     @Published public var connectionMode: ConnectionMode = .vpn { didSet { save() } }
     @Published public var resolverMode: ResolverMode = .builtIn { didSet { save() } }
     @Published public var customResolvers: String = "" { didSet { save() } }

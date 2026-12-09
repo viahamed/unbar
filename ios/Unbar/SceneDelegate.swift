@@ -64,7 +64,8 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             VPNManager.shared.toggleFromWidget {}
             return
         }
-        guard let server = ConfigCodec.importServer(from: url.absoluteString) else { return }
-        AppSettings.shared.pendingImport = server
+        guard let config = ConfigCodec.importConfig(from: url.absoluteString) else { return }
+        AppSettings.shared.pendingImportResolvers = config.resolvers
+        AppSettings.shared.pendingImport = config.server
     }
 }

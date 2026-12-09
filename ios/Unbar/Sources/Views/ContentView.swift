@@ -10,7 +10,11 @@ public struct ContentView: View {
     @EnvironmentObject private var router: TabRouter
 
 @State private var pendingServer: Server?
+@State private var pendingResolvers: [String] = []
 @State private var showImportConfirm = false
+/// (Android import_error_title dialog) An import rejected at confirm
+/// time, e.g. the server is already there.
+@State private var importError: String?
 @State private var showSplash = true
 @State private var didAutoUpdate = false
 
@@ -91,22 +95,36 @@ public var body: some View {
         // confirmation dialog is shown (1.0.4, H1).
         if let server = server {
             pendingServer = server
+            pendingResolvers = settings.pendingImportResolvers
+            importError = nil
             showImportConfirm = true
         }
     }
     .alert(isPresented: $showImportConfirm) {
-        // Confirm BEFORE adding: name, zone, short SHA-256 key
-        // fingerprint, and the resolver effect. Imports never touch
-        // resolvers on iOS (the link's list is discarded), and the
-        // server is never auto-activated — the user connects by hand.
+        // (Android 1.0.4 H1 dialog) Confirm BEFORE adding: server,
+        // zone, SHA-256 key fingerprint, the resolver effect, and that
+        // it is not activated. Or, after a rejected confirm, the reason
+        // (Couldn't add server).
+        if let error = importError {
+            return Alert(title: Text(loc.tr("servers.import_error_title")),
+                         message: Text(error),
+                         dismissButton: .default(Text(loc.tr("common.close"))) {
+                             importError = nil
+                         })
+        }
         let server = pendingServer
+        let lines = [
+            loc.tr("servers.import_confirm_server", server?.name ?? ""),
+            loc.tr("servers.import_confirm_zone", server?.zone ?? ""),
+            loc.tr("servers.import_confirm_key_fingerprint", server?.keyFingerprint ?? ""),
+            loc.tr(pendingResolvers.isEmpty ? "servers.import_confirm_resolvers_unchanged"
+                                            : "servers.import_confirm_resolvers_change"),
+            loc.tr("servers.import_confirm_not_activated"),
+        ]
         return Alert(
             title: Text(loc.tr("servers.import_confirm_title")),
-            message: Text(loc.tr("servers.import_confirm_message",
-                                 server?.name ?? "",
-                                 server?.zone ?? "",
-                                 server?.keyFingerprint ?? "")),
-            primaryButton: .default(Text(loc.tr("servers.add_action"))) {
+            message: Text(lines.joined(separator: "\n\n")),
+            primaryButton: .default(Text(loc.tr("servers.import_confirm_add"))) {
                 confirmImport()
             },
             secondaryButton: .cancel(Text(loc.tr("common.cancel"))) {
@@ -127,23 +145,38 @@ public var body: some View {
     /// nothing is added and the active server is left alone.
     private func confirmImport() {
         guard let server = pendingServer else { return }
+        let resolvers = pendingResolvers
         pendingServer = nil
+        pendingResolvers = []
         settings.pendingImport = nil
-        let alreadyAdded = settings.servers.contains {
-            $0.zone.trimmingCharacters(in: .whitespaces).lowercased()
-                == server.zone.trimmingCharacters(in: .whitespaces).lowercased()
-                && $0.serverKeyB64.trimmingCharacters(in: .whitespaces)
-                == server.serverKeyB64.trimmingCharacters(in: .whitespaces)
+        settings.pendingImportResolvers = []
+        // (Android confirmPendingImport) The duplicate check runs again
+        // here — the list may have changed since the dialog opened.
+        if let error = ServerValidation.validateEntry(servers: settings.servers, excludeId: nil,
+                                                      zone: server.zone, publicKeyB64: server.serverKeyB64) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                importError = error
+                showImportConfirm = true
+            }
+            return
         }
-        guard !alreadyAdded else { return }
+        // Never auto-activated: the user connects to it themselves.
         settings.addServer(server, activate: false)
-        SharedLog.append("Imported server \"\(server.name)\" from a link", level: .info, tag: "Import")
+        // The link's resolvers become the Custom list ONLY when it
+        // carries some; otherwise the resolver settings stay as they are.
+        if !resolvers.isEmpty {
+            settings.customResolvers = resolvers.joined(separator: ", ")
+            settings.resolverMode = .custom
+        }
+        SharedLog.append("Imported server \(server.zone)", level: .info, tag: "Import")
     }
 
     /// Drops the pending link import without adding anything.
     private func discardImport() {
         pendingServer = nil
+        pendingResolvers = []
         settings.pendingImport = nil
+        settings.pendingImportResolvers = []
     }
 }
 

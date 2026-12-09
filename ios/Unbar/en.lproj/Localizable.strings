@@ -57,13 +57,13 @@
 "server_invalid" = "The active server is not valid. Check its zone and key.";
 "server_edit.add_title" = "Add server";
 "server_edit.edit_title" = "Edit server";
-"server_edit.key" = "Server public key (base64)";
+"server_edit.key" = "Server public key (Base64 Ed25519)";
 "server_edit.key_hint" = "The base64 Ed25519 public key printed by the server. It is a public key, not a secret.";
-"server_edit.name" = "Name";
+"server_edit.name" = "Server name";
 "server_edit.section" = "Server";
 "server_edit.test" = "Test connection";
 "server_edit.test_ok" = "Connection works — latency %d ms";
-"server_edit.zone" = "Zone (for example tunnel.example.com)";
+"server_edit.zone" = "Zone (e.g. t.example.com)";
 
 "servers.add" = "Add server";
 "servers.auto_select" = "Auto-select fastest";
@@ -71,14 +71,13 @@
 "servers.auto_select_none" = "No server could be reached.";
 "servers.copy_link" = "Copy link";
 "servers.export_note" = "The link contains the zone, server key and resolvers. The SOCKS password is never included.";
-"servers.import" = "Import from link";
+"servers.import" = "Import config";
 "servers.import_button" = "Import";
-"servers.import_hint" = "Paste a config link shared from another device, or the code from a QR code.";
+"servers.import_hint" = "Paste an unbar:// link or exported JSON config (from QR or clipboard).";
 "servers.import_invalid" = "This is not a valid Unbar config link.";
-"servers.import_placeholder" = "Paste an unbar:// link here";
+"servers.import_placeholder" = "unbar://... or JSON";
 "servers.import_title" = "Import server";
-"servers.import_confirm_message" = "Add this server to Unbar?\n\nName: %@\nZone: %@\nKey fingerprint: %@\n\nYour DNS resolver settings will not change, and the server will not be activated — connect to it yourself when you are ready.";
-"servers.import_confirm_title" = "Add server?";
+"servers.import_confirm_title" = "Add this server?";
 "servers.latency" = "Latency: %d ms";
 "servers.section" = "Servers";
 "servers.title" = "Servers";
@@ -524,3 +523,11 @@
 
 /* (1.0.5-beta53 iOS parity) failover notice */
 "home.failover_switched" = "Server not answering. Switched to %1$@.";
+"servers.import_confirm_server" = "Server: %1$@";
+"servers.import_confirm_zone" = "Zone: %1$@";
+"servers.import_confirm_key_fingerprint" = "Key fingerprint (SHA-256): %1$@";
+"servers.import_confirm_resolvers_change" = "This link also changes your resolvers to the list it carries.";
+"servers.import_confirm_resolvers_unchanged" = "Your resolver settings will not change.";
+"servers.import_confirm_not_activated" = "The server will be added but not activated — connect to it yourself when you are ready.";
+"servers.import_confirm_add" = "Add server";
+"servers.import_error_title" = "Couldn't add server";
