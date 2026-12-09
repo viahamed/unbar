@@ -1,5 +1,8 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.clickable
+import com.breakthebarriers.unbar.ui.components.pressObserver
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
@@ -443,7 +446,15 @@ Column(
             // so the VPN segment uses primary in both states
             // (before, on the blue hero, it used the lighter blue
             // while connected so it would not vanish into the card).
+            // (1.0.5-beta52): the press spring is on the whole switch,
+            // track and both segments, not on the tapped label alone
+            // (the inactive label has no fill, so only its text used
+            // to shrink).
+            val modeSwitchPress = remember { mutableStateOf(false) }
             Surface(
+                modifier = Modifier
+                    .pressScale(modeSwitchPress, 0.9f)
+                    .pressObserver(modeSwitchPress),
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
@@ -1054,8 +1065,15 @@ private fun ModeSegment(
     // inside the clickable, so the rim stays tappable.
     Box(
         modifier = Modifier
-            .scaleOnPress(enabled = !active, pressedScale = 0.85f, onClick = onClick)
             .clip(RoundedCornerShape(8.dp))
+            // (1.0.5-beta52): the switch around it springs on press,
+            // so the segment itself is a plain tap target.
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = !active,
+                onClick = onClick
+            )
             .background(fillColor)
             .padding(horizontal = 7.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center
