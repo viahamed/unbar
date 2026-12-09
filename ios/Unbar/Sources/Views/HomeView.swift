@@ -310,6 +310,11 @@ private var statusCard: some View {
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(Color("Ink"))
                             .lineLimit(1)
+                            // The name MUST expand to fill the row
+                            // (maxWidth .infinity): that is what pushes
+                            // the tag to the far right edge. Without it
+                            // the tag sits glued to the name (beta56 bug).
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if !loc.isRTL {
                             statusPill
                         }

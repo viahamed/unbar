@@ -291,7 +291,12 @@ Column(
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                // The name MUST fill the remaining width
+                                // (weight(1f), fill = true): that is what
+                                // pushes the tag to the far right edge of
+                                // the row. weight(1f, fill = false) left
+                                // the tag glued to the name (beta56 bug).
+                                modifier = Modifier.weight(1f)
                             )
                             if (!isRtl) {
                                 StatusPill(displayStatus)
