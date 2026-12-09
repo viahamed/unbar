@@ -1,5 +1,9 @@
 package com.breakthebarriers.unbar.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -170,6 +174,8 @@ UnbarTheme(themeMode = themeMode) {
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
     val showChrome = currentRoute in topLevelRoutes
     var capsuleExpanded by remember { mutableStateOf(false) }
+    // (1.0.5-beta52): any screen change closes the capsule.
+    LaunchedEffect(currentRoute) { capsuleExpanded = false }
 
     Scaffold(
         // (1.0.5-beta51): no bottom inset — the top-level screens run
@@ -646,6 +652,20 @@ UnbarTheme(themeMode = themeMode) {
                 }
             }
 
+            // (1.0.5-beta52): while the capsule is open, a touch anywhere
+            // outside it closes it (and is not passed to the screen).
+            if (showChrome && capsuleExpanded) {
+                // Composed after the NavHost, so Back closes the
+                // capsule before it leaves the screen.
+                BackHandler { capsuleExpanded = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onPress = { capsuleExpanded = false })
+                        }
+                )
+            }
             if (showChrome) {
                 FloatingCapsuleMenu(
                     currentRoute = currentRoute,
@@ -822,12 +842,12 @@ private fun FloatingCapsuleMenu(
     modifier: Modifier = Modifier,
     onNavigate: (String) -> Unit
 ) {
-    // (1.0.2): 316dp (was 340dp) — 12sp labels and 5dp pill insets
-    // let 4 items of 63dp (+8dp start inset = 260dp) hold the longest
-    // label ("Settings" / "تنظیمات") without ellipsis. The 56dp close
-    // button is unchanged, so items = 316-56.
+    // (1.0.5-beta52): no close (X) button any more. Open, the capsule
+    // holds only the four items: 4 x 63dp + 8dp inset each side =
+    // 268dp. It closes when an item is picked, on a tap outside it
+    // (the scrim in UnbarApp) or on Back.
     val capsuleWidth by animateDpAsState(
-        targetValue = if (expanded) 316.dp else 56.dp,
+        targetValue = if (expanded) 268.dp else 56.dp,
         animationSpec = tween(220),
         label = "capsuleMenuWidth"
     )
@@ -846,59 +866,65 @@ private fun FloatingCapsuleMenu(
             .height(56.dp),
         shape = RoundedCornerShape(16.dp),
         // (1.0.5-beta51): slightly see-through, so the screen shows
-        // behind the capsule. A lighter shadow, since a full one
-        // darkens through a translucent fill.
+        // behind the capsule.
         color = UnbarCapsuleBlue.copy(alpha = 0.82f),
         // (1.0.5-beta52): no shadow. Android draws an elevation shadow
         // only around the edges of a see-through shape, so the middle
         // showed as a lighter rectangle through the 82% fill.
         shadowElevation = 0.dp
     ) {
-        Row(
+        Box(
             modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
+            contentAlignment = Alignment.Center
         ) {
             AnimatedVisibility(
                 visible = expanded,
                 enter = fadeIn(animationSpec = tween(180)),
                 exit = fadeOut(animationSpec = tween(120)),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxSize()
                     .clipToBounds()
             ) {
-                Row(
-                    modifier = Modifier
-                        .requiredWidth(260.dp)
-                        .fillMaxHeight()
-                        .padding(start = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items.forEach { (route, labelRes, icon) ->
-                        val selected = currentRoute == route
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable {
-                                    onExpandedChange(false)
-                                    onNavigate(route)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CapsuleMenuItem(icon, labelRes, selected)
+                Box(contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier
+                            .requiredWidth(268.dp)
+                            .fillMaxHeight()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items.forEach { (route, labelRes, icon) ->
+                            val selected = currentRoute == route
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable {
+                                        onExpandedChange(false)
+                                        onNavigate(route)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CapsuleMenuItem(icon, labelRes, selected)
+                            }
                         }
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onExpandedChange(!expanded) },
-                contentAlignment = Alignment.Center
+            AnimatedVisibility(
+                visible = !expanded,
+                enter = fadeIn(animationSpec = tween(180)),
+                exit = fadeOut(animationSpec = tween(120))
             ) {
-                CapsuleMenuIcon(expanded = expanded)
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onExpandedChange(true) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    CapsuleMenuIcon(expanded = false)
+                }
             }
         }
     }
