@@ -69,8 +69,6 @@
 "servers.auto_select" = "Auto-select fastest";
 "servers.auto_select_done" = "Fastest server selected: %@";
 "servers.auto_select_none" = "No server could be reached.";
-"servers.copy_link" = "Copy link";
-"servers.export_note" = "The link contains the zone, server key and resolvers. The SOCKS password is never included.";
 "servers.import" = "Import config";
 "servers.import_button" = "Import";
 "servers.import_hint" = "Paste an unbar:// link or exported JSON config (from QR or clipboard).";
@@ -535,3 +533,7 @@
 "servers.import_confirm_not_activated" = "The server will be added but not activated — connect to it yourself when you are ready.";
 "servers.import_confirm_add" = "Add server";
 "servers.import_error_title" = "Couldn't add server";
+
+/* Android export_security_note / export_config */
+"servers.export_security_note" = "Local SOCKS credentials are never included in exported configs or QR codes.";
+"servers.export_config_title" = "Export config: %@";

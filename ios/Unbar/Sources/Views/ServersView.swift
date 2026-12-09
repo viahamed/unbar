@@ -947,6 +947,7 @@ private struct ExportView: View {
     var server: Server
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var loc: LocalizationManager
+    @Environment(\.presentationMode) private var presentation
     @State private var copied = false
     @State private var showSubscription = false
 
@@ -978,35 +979,52 @@ private struct ExportView: View {
                     }
                 }
                 if let link = shownText {
-                    QRCodeView(text: link)
+                    // (Android QrCodeDialog) White 210pt box, inner
+                    // radius, the QR centred in it.
+                    QRCodeView(text: link, size: 190, padding: 10,
+                               cornerRadius: UnbarRadius.inner)
                         .accessibility(label: Text(loc.tr(showSubscription
                             ? "servers.subscription_qr_a11y" : "servers.config_qr_a11y")))
                     Text(link)
-                        .font(.caption)
+                        .font(.system(.caption, design: .monospaced))
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
                         .lineLimit(3)
                         .padding(.horizontal)
-                    Button(action: {
-                        UIPasteboard.general.string = link
-                        copied = true
-                    }) {
-                        Text(copied ? loc.tr("common.copied") : loc.tr("servers.copy_link"))
+                    // Android: "Local SOCKS credentials are never
+                    // included..." under a config; the subscription
+                    // note under a subscription link.
+                    NoteText(loc.tr(showSubscription ? "servers.subscription_qr_note"
+                                                     : "servers.export_security_note"))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                    HStack(spacing: 12) {
+                        Button(action: { presentation.wrappedValue.dismiss() }) {
+                            Text(loc.tr("common.close"))
+                                .foregroundColor(Color("BrandBlue"))
+                                .padding(.horizontal, 16)
+                                .frame(height: 44)
+                        }
+                        .buttonStyle(ScaleOnPressStyle())
+                        Button(action: {
+                            UIPasteboard.general.string = link
+                            copied = true
+                        }) {
+                            Text(copied ? "✓ " + loc.tr("common.copy") : loc.tr("common.copy"))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 24)
+                                .frame(height: 44)
+                                .background(Capsule().fill(Color("BrandBlue")))
+                        }
+                        .buttonStyle(ScaleOnPressStyle())
                     }
-                    .buttonStyle(ScaleOnPressStyle(tinted: true))
-                    .padding()
-                    .background(Color("BrandBlue"))
-                    .foregroundColor(.white)
-                    .cornerRadius(10)
                 } else {
                     Text(loc.tr("common.error"))
                 }
-                NoteText(loc.tr(showSubscription ? "servers.subscription_qr_note" : "servers.export_note"))
-                    .padding(.horizontal)
                 Spacer()
             }
             .padding(.top, 24)
-            .navigationBarTitle(server.name, displayMode: .inline)
+            .navigationBarTitle(loc.tr("servers.export_config_title", server.name), displayMode: .inline)
         }
     }
 

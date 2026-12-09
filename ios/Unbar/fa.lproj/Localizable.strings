@@ -69,8 +69,6 @@
 "servers.auto_select" = "انتخاب خودکار سریع‌ترین";
 "servers.auto_select_done" = "سریع‌ترین سرور انتخاب شد: %@";
 "servers.auto_select_none" = "به هیچ سروری دسترسی پیدا نشد.";
-"servers.copy_link" = "کپی پیوند";
-"servers.export_note" = "پیوند شامل زون، کلید سرور و ریزالورهاست. گذرواژهٔ SOCKS هرگز در آن نیست.";
 "servers.import" = "ورودی تنظیمات";
 "servers.import_button" = "وارد کردن";
 "servers.import_hint" = "لینک unbar:// یا JSON خروجی تنظیمات را (از QR یا کلیپ‌بورد) بچسبانید.";
@@ -535,3 +533,7 @@
 "servers.import_confirm_not_activated" = "سرور اضافه می‌شود ولی فعال نمی‌شود — هر وقت آماده بودید خودتان به آن وصل شوید.";
 "servers.import_confirm_add" = "افزودن سرور";
 "servers.import_error_title" = "سرور اضافه نشد";
+
+/* Android export_security_note / export_config */
+"servers.export_security_note" = "رمز پراکسی SOCKS محلی هرگز در خروجی تنظیمات یا کد QR قرار نمی‌گیرد.";
+"servers.export_config_title" = "خروجی تنظیمات: %@";
