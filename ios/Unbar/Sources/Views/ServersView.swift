@@ -30,6 +30,9 @@ public struct ServersView: View {
     @State private var importText = ""
     @State private var importError = false
     @State private var showingScanner = false
+    /// A subscription link the QR scanner read; the Subscription page
+    /// opens with it once the scanner sheet has closed.
+    @State private var scannedSubscriptionURL: String?
     @State private var subURL = ""
     @State private var subAdding = false
     @State private var subStatusText: String?
@@ -195,13 +198,16 @@ public struct ServersView: View {
                             .font(.system(size: 16, weight: .bold))
                             .lineLimit(1)
                         if server.subscriptionId != nil {
+                            // (1.0.5-beta53 iOS, Android beta52): solid
+                            // orange (#F7853A), white text, radius 6.
                             Text(loc.tr("subscription.badge"))
                                 .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .foregroundColor(Color("BrandOrange"))
-                                .background(Color("BrandOrange").opacity(0.14))
-                                .clipShape(Capsule())
+                                .foregroundColor(.white)
+                                .background(UnbarColors.orange)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         Spacer()
                         latencyPill(server)
@@ -592,12 +598,31 @@ public struct ServersView: View {
                 .disabled(importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .sheet(isPresented: $showingScanner) {
+        .sheet(isPresented: $showingScanner, onDismiss: {
+            // Switch pages only once the scanner has gone, so the
+            // sheet's host (this page) is still there while it closes.
+            if let url = scannedSubscriptionURL {
+                scannedSubscriptionURL = nil
+                subURL = url
+                subStatusText = nil
+                editingSubscriptionId = nil
+                addPage = .subscription
+            }
+        }) {
             QRScannerView(onCode: { code in
-                // The scan re-opens the sheet on the Import page,
-                // pre-filled with the scanned link.
-                importText = code
-                addPage = .importConfig
+                // (1.0.5-beta53 iOS, Android beta51): a scanned
+                // subscription link (an HTTPS URL, as the export
+                // sheet's subscription QR carries) opens the
+                // Subscription page with the link filled in; the user
+                // still taps Add. Anything else re-opens the Import
+                // page, pre-filled with the scanned link.
+                let scanned = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                if scanned.lowercased().hasPrefix("https://") {
+                    scannedSubscriptionURL = scanned
+                } else {
+                    importText = code
+                    addPage = .importConfig
+                }
             })
             .environmentObject(loc)
         }
@@ -769,21 +794,55 @@ public struct ServersView: View {
 
 // MARK: - Export sheet (QR + copyable link)
 
+/// (1.0.5-beta53 iOS, Android beta51/52) For a server that came from a
+/// subscription the sheet has two modes, picked with two chips in the
+/// app's chip style: Config (the server's own unbar:// link) or
+/// Subscription link (the subscription URL), so another phone can add
+/// the whole subscription by scanning instead of typing the link. The
+/// QR, the text, the note and Copy all follow the chosen mode.
 private struct ExportView: View {
     var server: Server
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var loc: LocalizationManager
     @State private var copied = false
+    @State private var showSubscription = false
+
+    private var subscriptionURL: String? {
+        guard let id = server.subscriptionId,
+              let url = SubscriptionStore.shared.subscription(id: id)?.url,
+              !url.isEmpty else { return nil }
+        return url
+    }
+
+    private var shownText: String? {
+        if showSubscription, let url = subscriptionURL { return url }
+        return ConfigCodec.exportLink(for: server, settings: settings)
+    }
 
     var body: some View {
         NavigationView {
             VStack(spacing: 16) {
-                if let link = ConfigCodec.exportLink(for: server, settings: settings) {
+                if subscriptionURL != nil {
+                    HStack(spacing: 8) {
+                        modeChip(loc.tr("servers.qr_mode_config"), selected: !showSubscription) {
+                            showSubscription = false
+                            copied = false
+                        }
+                        modeChip(loc.tr("subscription.url_label"), selected: showSubscription) {
+                            showSubscription = true
+                            copied = false
+                        }
+                    }
+                }
+                if let link = shownText {
                     QRCodeView(text: link)
+                        .accessibility(label: Text(loc.tr(showSubscription
+                            ? "servers.subscription_qr_a11y" : "servers.config_qr_a11y")))
                     Text(link)
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
+                        .lineLimit(3)
                         .padding(.horizontal)
                     Button(action: {
                         UIPasteboard.general.string = link
@@ -798,13 +857,29 @@ private struct ExportView: View {
                 } else {
                     Text(loc.tr("common.error"))
                 }
-                NoteText(loc.tr("servers.export_note"))
+                NoteText(loc.tr(showSubscription ? "servers.subscription_qr_note" : "servers.export_note"))
                     .padding(.horizontal)
                 Spacer()
             }
             .padding(.top, 24)
             .navigationBarTitle(server.name, displayMode: .inline)
         }
+    }
+
+    /// The app's option chip (same style as the Settings MTU chips).
+    private func modeChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .frame(height: 34, alignment: .center)
+                .background(selected ? Color("BrandBlue") : Color("SurfaceVariant"))
+                .foregroundColor(selected ? .white : Color("BrandBlue"))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1))
+        }
+        .buttonStyle(ScaleOnPressStyle())
     }
 }
 

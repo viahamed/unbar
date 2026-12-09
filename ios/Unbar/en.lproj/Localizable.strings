@@ -442,3 +442,9 @@
 "home.mode_proxy" = "Proxy";
 "home.disconnecting" = "Disconnecting…";
 "home.resolvers_label" = "Resolvers";
+
+/* 1.0.5-beta53 iOS: export sheet Config / Subscription link QR */
+"servers.qr_mode_config" = "Config";
+"servers.config_qr_a11y" = "Config QR code";
+"servers.subscription_qr_a11y" = "Subscription link QR code";
+"servers.subscription_qr_note" = "Scanning this adds the whole subscription and keeps its servers up to date. Share it only with people you trust.";
