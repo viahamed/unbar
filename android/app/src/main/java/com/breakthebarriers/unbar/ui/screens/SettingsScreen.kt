@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.shrinkVertically
@@ -759,6 +761,8 @@ private fun ResolversSection(
     }
 }
 
+private const val SOCKS_AUTH_ANIM_MS = 250
+
 @Composable
 private fun ProxySection(
     socksPort: Int,
@@ -790,6 +794,8 @@ private fun ProxySection(
         // protected. The warning below tells the user how to fix
         // it (add a username, or clear the password).
         if (socksPassText.isNotBlank() && socksUserText.isBlank()) return@LaunchedEffect
+        // (1.0.5-beta52) Switched off: the switch's own effect saves.
+        if (!socksAuthOn && (socksUserText.isNotEmpty() || socksPassText.isNotEmpty())) return@LaunchedEffect
         if (port != socksPort ||
             socksUserText != socksUsername ||
             socksPassText != initialSocksPassword
@@ -823,22 +829,30 @@ private fun ProxySection(
             label = stringResource(R.string.socks_auth_label),
             subtitle = stringResource(R.string.socks_auth_subtitle),
             checked = socksAuthOn,
-            onCheckedChange = { on ->
-                socksAuthOn = on
-                if (!on) {
-                    socksUserText = ""
-                    socksPassText = ""
-                    if (socksUsername.isNotEmpty() || initialSocksPassword.isNotEmpty()) {
-                        val port = socksPortText.toIntOrNull()?.coerceIn(1024, 65535) ?: 1080
-                        onSetSocksConfig(port, "", "")
-                    }
+            onCheckedChange = { on -> socksAuthOn = on }
+        )
+        // (1.0.5-beta52): clearing and saving the credentials waits
+        // until the fields have finished folding away. Doing it in the
+        // same frame emptied the fields mid-animation and recomposed
+        // the whole Settings screen through the saved-settings flow,
+        // which made the page jerk instead of sliding up.
+        LaunchedEffect(socksAuthOn) {
+            if (!socksAuthOn && (socksUserText.isNotEmpty() || socksPassText.isNotEmpty())) {
+                delay(SOCKS_AUTH_ANIM_MS.toLong() + 50)
+                socksUserText = ""
+                socksPassText = ""
+                if (socksUsername.isNotEmpty() || initialSocksPassword.isNotEmpty()) {
+                    val port = socksPortText.toIntOrNull()?.coerceIn(1024, 65535) ?: 1080
+                    onSetSocksConfig(port, "", "")
                 }
             }
-        )
+        }
         AnimatedVisibility(
             visible = socksAuthOn,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = expandVertically(tween(SOCKS_AUTH_ANIM_MS, easing = FastOutSlowInEasing)) +
+                fadeIn(tween(SOCKS_AUTH_ANIM_MS)),
+            exit = shrinkVertically(tween(SOCKS_AUTH_ANIM_MS, easing = FastOutSlowInEasing)) +
+                fadeOut(tween(SOCKS_AUTH_ANIM_MS / 2))
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
