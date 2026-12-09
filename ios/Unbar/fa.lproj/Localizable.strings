@@ -448,3 +448,7 @@
 "servers.config_qr_a11y" = "کد QR تنظیمات";
 "servers.subscription_qr_a11y" = "کد QR لینک اشتراک";
 "servers.subscription_qr_note" = "با اسکن این کد کل اشتراک اضافه می‌شود و سرورهایش به‌روز می‌مانند. فقط با افراد مورد اعتماد به اشتراک بگذارید.";
+
+/* 1.0.5-beta53 iOS: SOCKS username & password switch */
+"settings.socks_auth_label" = "نام کاربری و رمز";
+"settings.socks_auth_subtitle" = "برنامه‌ها برای استفاده از پراکسی باید وارد شوند";

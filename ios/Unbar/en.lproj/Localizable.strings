@@ -448,3 +448,7 @@
 "servers.config_qr_a11y" = "Config QR code";
 "servers.subscription_qr_a11y" = "Subscription link QR code";
 "servers.subscription_qr_note" = "Scanning this adds the whole subscription and keeps its servers up to date. Share it only with people you trust.";
+
+/* 1.0.5-beta53 iOS: SOCKS username & password switch */
+"settings.socks_auth_label" = "Username & password";
+"settings.socks_auth_subtitle" = "Apps must sign in to use the proxy";

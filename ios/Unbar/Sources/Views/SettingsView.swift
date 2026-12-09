@@ -15,6 +15,8 @@ public struct SettingsView: View {
 
 @State private var socksPortText: String = "1080"
 @State private var socksPassword: String = ""
+// (1.0.5-beta53 iOS) The SOCKS "Username & password" switch.
+@State private var socksAuthOn = false
 @State private var showingLogs = false
 
 // Check for update: whether a check is running, the release an
@@ -75,6 +77,7 @@ public var body: some View {
         .onAppear {
             socksPortText = "\(settings.socksPort)"
             socksPassword = KeychainHelper.shared.socksPassword()
+            socksAuthOn = !settings.socksUsername.isEmpty || !socksPassword.isEmpty
             customText = settings.customResolvers
             refreshRemembered()
         }
@@ -735,13 +738,45 @@ private var proxySection: some View {
                 .multilineTextAlignment(.trailing)
                 .frame(width: 100)
         }
-        TextField(loc.tr("settings.proxy_username"), text: $settings.socksUsername)
-            .autocapitalization(.none)
-            .disableAutocorrection(true)
-        SecureField(loc.tr("settings.proxy_password"), text: $socksPassword)
-            .autocapitalization(.none)
-            .disableAutocorrection(true)
+        // (1.0.5-beta53 iOS, Android beta51/52) Authentication is opt-in
+        // behind a switch, on when credentials are saved. Off = no
+        // username/password: the two fields fold away (250 ms ease) and,
+        // once the fold has finished, the credentials are cleared and
+        // saved — clearing them mid-animation made the page jump.
+        TCPModeSwitchRow(label: loc.tr("settings.socks_auth_label"),
+                         subtitle: loc.tr("settings.socks_auth_subtitle"),
+                         isOn: socksAuthBinding)
+        if socksAuthOn {
+            TextField(loc.tr("settings.proxy_username"), text: $settings.socksUsername)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .transition(.opacity)
+            SecureField(loc.tr("settings.proxy_password"), text: $socksPassword)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .transition(.opacity)
+        }
     }
+}
+
+private var socksAuthBinding: Binding<Bool> {
+    Binding(get: { socksAuthOn }, set: { on in
+        withAnimation(.easeInOut(duration: 0.25)) {
+            socksAuthOn = on
+        }
+        guard !on else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            // Switched back on during the fold: keep what is there.
+            guard !socksAuthOn else { return }
+            if !settings.socksUsername.isEmpty {
+                settings.socksUsername = ""
+            }
+            if !socksPassword.isEmpty || !KeychainHelper.shared.socksPassword().isEmpty {
+                socksPassword = ""
+                KeychainHelper.shared.setSocksPassword("")
+            }
+        }
+    })
 }
 
 private var bandwidthSection: some View {
