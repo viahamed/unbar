@@ -3084,6 +3084,8 @@ func (t *Tunnel) Stats() string {
 	// current rates can be read (under the limiter's own lock) and
 	// reported below.
 	limiter := t.limiter
+	// (1.0.5-beta53 iOS) DNS queries the TUN stack dropped over its cap.
+	tunDev := t.tun
 	t.mu.Unlock()
 	// Tunnel path health (1.0.14, D1). Nil client (not started) →
 	// empty list + not established.
@@ -3145,6 +3147,11 @@ func (t *Tunnel) Stats() string {
 		socksUp, socksDown = socks.pipeTotals()
 		udpDropped = socks.udpDropped.Load()
 		pipeStallUp, pipeStallDown = socks.pipeStall()
+	}
+	// (1.0.5-beta53 iOS) Plus DNS queries the TUN stack (iOS VPN mode)
+	// dropped over its inflight cap (tunDevice.dnsSlots).
+	if tunDev != nil {
+		udpDropped += tunDev.dnsDropped.Load()
 	}
 	state, _ := t.state.Load().(string)
 	// Stage 2 (Soar vetting): the verified list is derived from the
