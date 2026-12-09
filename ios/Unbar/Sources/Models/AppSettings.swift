@@ -185,6 +185,10 @@ public final class AppSettings: ObservableObject {
     /// saved: nothing from a link is added — or activated — until the
     /// user confirms it in the dialog. Set by SceneDelegate.
     @Published public var pendingImport: Server?
+    /// The resolvers the staged link carries (Android
+    /// PendingConfigImport.resolvers): on confirm they become the
+    /// Custom list; empty leaves the resolver settings untouched.
+    public var pendingImportResolvers: [String] = []
     @Published public var connectionMode: ConnectionMode = .vpn { didSet { save() } }
     @Published public var resolverMode: ResolverMode = .builtIn { didSet { save() } }
     @Published public var customResolvers: String = "" { didSet { save() } }
@@ -219,6 +223,24 @@ public final class AppSettings: ObservableObject {
     @Published public var autoSelectOnConnect: Bool = false { didSet { save() } }
     @Published public var appearance: AppearanceChoice = .system { didSet { save() } }
     @Published public var language: LanguageChoice = .system { didSet { save() } }
+
+    // (1.0.5-beta53 iOS, Android "Speeds in notification", default on)
+    // The Live Activity's line shows upload/download speeds; off = the
+    // status text only. In the App Group directly, so it needs no
+    // change to the settings snapshot.
+    @Published public var showSpeedsInLiveActivity: Bool =
+        AppGroup.defaults?.object(forKey: SharedFlags.speedsInLiveActivity) as? Bool ?? true {
+        didSet { AppGroup.defaults?.set(showSpeedsInLiveActivity, forKey: SharedFlags.speedsInLiveActivity) }
+    }
+
+    // (1.0.5-beta53 iOS, Android beta48/51 "Diagnostic logs", default
+    // off) Detailed logs (the Stats line, stream closes); while on, a
+    // logs button also shows at the top of Home. The extension reads
+    // it from the App Group.
+    @Published public var diagnosticLogs: Bool =
+        AppGroup.defaults?.bool(forKey: SharedFlags.diagnosticLogs) ?? false {
+        didSet { AppGroup.defaults?.set(diagnosticLogs, forKey: SharedFlags.diagnosticLogs) }
+    }
 
     private var loading = false
 
@@ -259,28 +281,53 @@ public final class AppSettings: ObservableObject {
         return resolverMode == .builtIn
     }
 
+    /// (1.0.5-beta53 iOS, Android beta51) The saved-resolver pool of the
+    /// current mode and list: "" Built-in; Custom and Import each keep
+    /// their own Soar-verified pool per list (a hash of the normalized
+    /// list), so editing the list or importing a new file starts empty.
+    public var resolverPoolId: String {
+        switch resolverMode {
+        case .builtIn:
+            return ""
+        case .custom, .imported:
+            let normalized = ResolverNormalization.normalizeResolvers(userResolvers.joined(separator: ","))
+            return ResolverHealthStore.poolId(mode: resolverMode.rawValue, normalizedEntries: normalized)
+        }
+    }
+
+    /// (1.0.5-beta53 iOS) The store behind resolverPoolId.
+    public var poolStore: ResolverHealthStore {
+        return ResolverHealthStore.forPool(resolverPoolId)
+    }
+
     /// Resolvers handed to the core when a tunnel starts. Built-in
     /// with a remembered pool uses the top 16 (the fast-start seed:
     /// start from paths known healthy instead of re-scanning the
     /// whole bundled list); the rest of the pool goes as Discovery
     /// candidates (connectCandidates). Built-in with an empty
     /// memory falls back to "" so the core uses the bundled list.
-    /// Custom uses only the user's normalized resolvers.
+    /// (1.0.5-beta53 iOS, Android beta51) Custom and Import work the
+    /// same way once their list has a saved pool: the top 16 of it,
+    /// the rest of the pool and the whole list going as user
+    /// candidates (connectUserCandidates); with no pool yet, the
+    /// user's whole normalized list as before.
     public var connectResolvers: String {
         switch resolverMode {
         case .builtIn:
             let remembered = ResolverHealthStore.shared.freshAddrs()
             return remembered.isEmpty ? "" : Array(remembered.prefix(ResolverHealthStore.seedCount)).joined(separator: ", ")
         case .custom, .imported:
-            return effectiveResolvers
+            let pool = poolStore.freshAddrs()
+            return pool.isEmpty ? effectiveResolvers
+                : Array(pool.prefix(ResolverHealthStore.seedCount)).joined(separator: ", ")
         }
     }
 
     /// (1.0.53, item 40): the rest of the remembered pool (pool
     /// minus the fast-start seed), RTT-ordered — the Soar client
     /// vets them as Discovery candidates at connect and keeps
-    /// Want=16 healthy, replacing dead ones itself. Custom mode
-    /// has no pool: empty.
+    /// Want=16 healthy, replacing dead ones itself. Custom and
+    /// Import use connectUserCandidates instead: empty.
     public var connectCandidates: String {
         switch resolverMode {
         case .builtIn:
@@ -291,16 +338,32 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    /// (1.0.5-beta53 iOS, Android beta51 userCandidatesForSettings):
+    /// Custom / Import with a saved pool — the rest of the pool first,
+    /// then the user's whole list (the core expands it and drops what
+    /// is already a seed), vetted by Soar Discovery like the Built-in
+    /// candidates but with no bundled list. Empty in Built-in or when
+    /// the list has no pool yet (the core then runs as before).
+    public var connectUserCandidates: String {
+        guard resolverMode != .builtIn else { return "" }
+        let pool = poolStore.freshAddrs()
+        guard !pool.isEmpty else { return "" }
+        let list = ResolverNormalization.normalizeResolvers(userResolvers.joined(separator: ","))
+        return (Array(pool.dropFirst(ResolverHealthStore.seedCount)) + list).joined(separator: ", ")
+    }
+
     /// (1.0.53, item 40): the list the Go core's 30s loop
     /// re-probes — the whole remembered pool in Built-in mode
-    /// (it rotates 16 per round), the user's own resolvers in
-    /// Custom mode (unchanged).
+    /// (it rotates 16 per round); (1.0.5-beta53 iOS) in Custom and
+    /// Import the list's pool when it has one, else the user's own
+    /// resolvers.
     public var connectProbeResolvers: String {
         switch resolverMode {
         case .builtIn:
             return ResolverHealthStore.shared.freshAddrs().joined(separator: ", ")
         case .custom, .imported:
-            return effectiveResolvers
+            let pool = poolStore.freshAddrs()
+            return pool.isEmpty ? effectiveResolvers : pool.joined(separator: ", ")
         }
     }
 
@@ -560,6 +623,8 @@ public final class AppSettings: ObservableObject {
             bypassDomains: bypassDomains,
             candidates: connectCandidates,
             probeResolvers: connectProbeResolvers,
+            userCandidates: connectUserCandidates,
+            poolId: resolverPoolId,
             scanTransport: scanTransportString
         )
     }

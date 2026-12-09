@@ -49,7 +49,7 @@ struct ResolverImportView: View {
                         .frame(height: 40, alignment: .center)
                         .background(Capsule().fill(Color("BrandBlue")))
                 }
-                .buttonStyle(BorderlessButtonStyle())
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(reading)
             } else {
                 fileCard
@@ -172,7 +172,7 @@ struct ResolverImportView: View {
                     Capsule().stroke(Color("BrandBlue").opacity(0.4), lineWidth: 1)
                 )
         }
-        .buttonStyle(BorderlessButtonStyle())
+        .buttonStyle(ScaleOnPressStyle(tinted: true))
     }
 
     /// The first 200 entries, monospaced, scrolling in an 8pt panel.

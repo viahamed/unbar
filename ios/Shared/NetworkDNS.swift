@@ -22,15 +22,23 @@ public enum NetworkDNS {
     /// most 4, without the tunnel's own DNS, loopback, link-local or
     /// unspecified addresses. Empty when none is left.
     public static func systemServers() -> [String] {
-        var state = __res_9_state()
-        let rc = res_9_ninit(&state)
+        // In the SDK __res_9_state is also a function (the global
+        // resolver state), so `__res_9_state()` calls it rather than
+        // building a struct. The state is allocated through the
+        // res_9_state pointer typedef and zeroed, as res_ninit needs.
+        let size = MemoryLayout<__res_9_state>.size
+        let raw = UnsafeMutableRawPointer.allocate(byteCount: size, alignment: MemoryLayout<__res_9_state>.alignment)
+        memset(raw, 0, size)
+        let state: res_9_state = raw.bindMemory(to: __res_9_state.self, capacity: 1)
+        defer { raw.deallocate() }
+        let rc = res_9_ninit(state)
         // Safe after a failed init too: it only closes sockets and
         // frees what init allocated.
-        defer { res_9_ndestroy(&state) }
+        defer { res_9_ndestroy(state) }
         guard rc == 0 else { return [] }
         let capacity = 8
         var servers = [res_9_sockaddr_union](repeating: res_9_sockaddr_union(), count: capacity)
-        let found = Int(res_9_getservers(&state, &servers, Int32(capacity)))
+        let found = Int(res_9_getservers(state, &servers, Int32(capacity)))
         guard found > 0 else { return [] }
 
         var out: [String] = []
@@ -119,6 +127,36 @@ public final class NetworkDnsStore {
             map.removeValue(forKey: oldest)
         }
         save(map)
+    }
+
+    // (1.0.5-beta53 iOS, Android NetworkSettingsStore.networkDnsOk) The
+    // network's own DNS servers a finished network test on that network
+    // found carrying the tunnel: the next connect there puts them first
+    // (core SetNetworkResolvers preferred). A later test replaces the set.
+    private static let okKey = "networkDnsOk"
+
+    public func getOk(networkKey: String?) -> [String] {
+        guard let k = networkKey else { return [] }
+        lock.lock(); defer { lock.unlock() }
+        guard let data = AppGroup.defaults?.data(forKey: Self.okKey),
+              let map = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [] }
+        return map[k]?.servers ?? []
+    }
+
+    public func putOk(networkKey: String?, servers: [String]) {
+        guard let k = networkKey else { return }
+        lock.lock(); defer { lock.unlock() }
+        var map: [String: Entry] = [:]
+        if let data = AppGroup.defaults?.data(forKey: Self.okKey),
+           let m = try? JSONDecoder().decode([String: Entry].self, from: data) { map = m }
+        map[k] = Entry(servers: servers, savedAtMs: Int64(Date().timeIntervalSince1970 * 1000))
+        while map.count > Self.maxNetworks,
+              let oldest = map.min(by: { $0.value.savedAtMs < $1.value.savedAtMs })?.key {
+            map.removeValue(forKey: oldest)
+        }
+        if let data = try? JSONEncoder().encode(map) {
+            AppGroup.defaults?.set(data, forKey: Self.okKey)
+        }
     }
 
     public func remove(networkKey: String?) {

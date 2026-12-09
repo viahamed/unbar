@@ -15,6 +15,8 @@ public struct SettingsView: View {
 
 @State private var socksPortText: String = "1080"
 @State private var socksPassword: String = ""
+// (1.0.5-beta53 iOS) The SOCKS "Username & password" switch.
+@State private var socksAuthOn = false
 @State private var showingLogs = false
 
 // Check for update: whether a check is running, the release an
@@ -24,10 +26,16 @@ public struct SettingsView: View {
 // release page in Safari instead of downloading a file.
 @State private var updateChecking = false
 @State private var updateRelease: ReleaseInfo?
-@State private var showUpdateDialog = false
+@State private var showUpdateAlert = false
 @State private var updateNoticeTitle = ""
 @State private var updateNoticeMessage = ""
-@State private var showUpdateNotice = false
+// (Android) the Custom bypass list, one entry per line, and the two
+// bandwidth fields, saved as they change.
+@State private var bypassText = ""
+@State private var bandwidthUpText = "0"
+@State private var bandwidthDownText = "0"
+// (Android mtu_live) the MTU Auto picked for the running session.
+@State private var autoMtuInUse = 0
 
 // Custom-resolver editing: the field holds its own text and only
 // writes back to settings on a 3s debounce, so the field is never
@@ -58,14 +66,20 @@ public init() {}
 public var body: some View {
     NavigationView {
         Form {
+            // (1.0.5-beta53 iOS) Android SettingsScreen order: Tutorial,
+            // Connection, Protection, Resolvers, Proxy, Share,
+            // Bandwidth, Routing, Appearance & language, System &
+            // diagnostics.
             tutorialSection
             connectionSection
+            protectionSection
             resolverSection
             proxySection
+            // (1.0.5-beta53 iOS, Android 1.0.5) Share over hotspot / Wi-Fi.
+            ShareSection()
             bandwidthSection
             routingSection
-            protectionSection
-            systemSection
+            appearanceSection
             supportSection
             Section(footer: Color.clear.frame(height: 56)) {
                 EmptyView()
@@ -75,30 +89,36 @@ public var body: some View {
         .onAppear {
             socksPortText = "\(settings.socksPort)"
             socksPassword = KeychainHelper.shared.socksPassword()
+            socksAuthOn = !settings.socksUsername.isEmpty || !socksPassword.isEmpty
             customText = settings.customResolvers
+            bypassText = Self.bypassLines(settings.bypassDomains)
+            bandwidthUpText = "\(settings.bandwidthUpKBps)"
+            bandwidthDownText = "\(settings.bandwidthDownKBps)"
+            autoMtuInUse = AppGroup.defaults?.integer(forKey: SharedFlags.autoMtuInUse) ?? 0
             refreshRemembered()
         }
         .onDisappear {
             save()
         }
-        .alert(isPresented: $showUpdateDialog) {
-            Alert(title: Text(loc.tr("update.available_title")),
-                  message: Text(updateDialogMessage),
-                  primaryButton: .default(Text(loc.tr("update.open_release"))) {
-                      if let release = updateRelease,
-                         let url = URL(string: release.pageURL) {
-                          UIApplication.shared.open(url, options: [:], completionHandler: nil)
-                      }
-                      updateRelease = nil
-                  },
-                  secondaryButton: .cancel(Text(loc.tr("update.later"))) {
-                      updateRelease = nil
-                  })
-        }
-        .alert(isPresented: $showUpdateNotice) {
-            Alert(title: Text(updateNoticeTitle),
-                  message: Text(updateNoticeMessage),
-                  dismissButton: .default(Text(loc.tr("common.ok"))))
+        // One alert at a time (iOS 14 keeps only the last .alert on a
+        // view): the update dialog or the update notice.
+        .alert(isPresented: $showUpdateAlert) {
+            if let release = updateRelease {
+                return Alert(title: Text(loc.tr("update.available_title")),
+                             message: Text(updateDialogMessage),
+                             primaryButton: .default(Text(loc.tr("update.open_release"))) {
+                                 if let url = URL(string: release.pageURL) {
+                                     UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                                 }
+                                 updateRelease = nil
+                             },
+                             secondaryButton: .cancel(Text(loc.tr("update.later"))) {
+                                 updateRelease = nil
+                             })
+            }
+            return Alert(title: Text(updateNoticeTitle),
+                         message: Text(updateNoticeMessage),
+                         dismissButton: .default(Text(loc.tr("common.ok"))))
         }
     }
 }
@@ -144,6 +164,9 @@ private var settingsTutorialSections: [TutorialSection] {
         TutorialSection(groupTitleKey: "tutorial.settings.group_proxy_bandwidth", topics: [
             TutorialTopic(titleKey: "tutorial.settings.proxy.title",
                           bodyKey: "tutorial.settings.proxy.body"),
+            // (1.0.5-beta53 iOS, Android 1.0.5) Share connection.
+            TutorialTopic(titleKey: "tutorial.settings.share.title",
+                          bodyKey: "tutorial.settings.share.body"),
             TutorialTopic(titleKey: "tutorial.settings.bandwidth.title",
                           bodyKey: "tutorial.settings.bandwidth.body"),
         ]),
@@ -153,20 +176,32 @@ private var settingsTutorialSections: [TutorialSection] {
             TutorialTopic(titleKey: "tutorial.settings.bypass_list.title",
                           bodyKey: "tutorial.settings.bypass_list.body"),
         ]),
+        // (1.0.5-beta53 iOS, Android beta46/48) Android's order. Its
+        // notification topic is the Live Activity here; its battery
+        // topic has no iOS counterpart (iOS has no battery-optimization
+        // setting for apps), and per-app routing (Routing group) needs
+        // MDM on iOS, so both stay out.
         TutorialSection(groupTitleKey: "tutorial.settings.group_system", topics: [
+            TutorialTopic(titleKey: "tutorial.settings.notification.title",
+                          bodyKey: "tutorial.settings.notification.body"),
+            TutorialTopic(titleKey: "tutorial.settings.history.title",
+                          bodyKey: "tutorial.settings.history.body"),
+            TutorialTopic(titleKey: "tutorial.settings.appearance.title",
+                          bodyKey: "tutorial.settings.appearance.body"),
             TutorialTopic(titleKey: "tutorial.settings.update.title",
                           bodyKey: "tutorial.settings.update.body"),
             TutorialTopic(titleKey: "tutorial.settings.logs.title",
                           bodyKey: "tutorial.settings.logs.body"),
             TutorialTopic(titleKey: "tutorial.settings.paths.title",
                           bodyKey: "tutorial.settings.paths.body"),
+            TutorialTopic(titleKey: "tutorial.settings.privacy.title",
+                          bodyKey: "tutorial.settings.privacy.body"),
         ]),
     ]
 }
 
 private var connectionSection: some View {
-    Section(header: Text(loc.tr("settings.connection")),
-            footer: Text(loc.tr("settings.connection_footer"))) {
+    Section(header: Text(loc.tr("settings.connection"))) {
         Picker(loc.tr("settings.mode"), selection: $settings.connectionMode) {
             Text(loc.tr("settings.mode_vpn")).tag(ConnectionMode.vpn)
             Text(loc.tr("settings.mode_socks")).tag(ConnectionMode.socks)
@@ -185,6 +220,12 @@ private var connectionSection: some View {
                 ForEach([1280, 1400, 1500], id: \.self) { value in
                     mtuChip(value)
                 }
+            }
+            // (Android mtu_live) What Auto uses in this session.
+            if settings.mtu == 0 && autoMtuInUse > 0 && vpn.isConnected {
+                Text(loc.tr("settings.mtu_live", autoMtuInUse))
+                    .font(.footnote)
+                    .foregroundColor(Color("BrandBlue"))
             }
             NoteText(loc.tr("settings.mtu_explanation"))
         }
@@ -206,7 +247,7 @@ private var connectionSection: some View {
                 LiveAnswerSizeNote().environmentObject(loc)
             }
             NoteText(loc.tr("settings.dns_answer_size_explanation"))
-            // (1.0.5): covered by the section footer (settings.connection_footer).
+            NoteText(loc.tr("settings.connection_footer"))
         }
         // (1.0.5) What gets through on this network (read-only test).
         NavigationLink(destination: NetworkTestView()
@@ -246,7 +287,7 @@ private func mtuChip(_ value: Int) -> some View {
                     .stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1)
             )
     }
-    .buttonStyle(PlainButtonStyle())
+    .buttonStyle(ScaleOnPressStyle())
 }
 
 // DNS answer-size cap (1.0.28; 1.0.3 class boundaries): 0 = Auto,
@@ -258,7 +299,7 @@ private func answerSizeChip(_ value: Int) -> some View {
     let label = value == 0 ? loc.tr("settings.dns_answer_size_auto") : localizedNumber(value)
     return Button(action: {
         settings.maxAnswer = value
-        SharedLog.append("DNS answer size set to \(value == 0 ? "Auto" : "\(value)"); applies on next connect")
+        SharedLog.append("DNS answer size set to \(value == 0 ? "Auto" : "\(value)"); applies on next connect", level: .info, tag: "Settings")
     }) {
         Text(label)
             .font(.system(size: 15, weight: selected ? .semibold : .regular))
@@ -275,12 +316,11 @@ private func answerSizeChip(_ value: Int) -> some View {
                     .stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1)
             )
     }
-    .buttonStyle(PlainButtonStyle())
+    .buttonStyle(ScaleOnPressStyle())
 }
 
 private var resolverSection: some View {
-    Section(header: Text(loc.tr("settings.resolvers")),
-            footer: Text(loc.tr("settings.resolvers_footer"))) {
+    Section(header: Text(loc.tr("settings.resolvers"))) {
         Picker(loc.tr("settings.resolver_mode"), selection: $settings.resolverMode) {
             Text(loc.tr("settings.resolver_builtin")).tag(ResolverMode.builtIn)
             Text(loc.tr("settings.resolver_custom")).tag(ResolverMode.custom)
@@ -292,6 +332,16 @@ private var resolverSection: some View {
         // scan results — they belong to the other mode.
         .onChange(of: settings.resolverMode) { _ in
             vpn.clearScanResults()
+            // (1.0.5-beta53 iOS) each mode shows its own saved pool.
+            refreshRemembered()
+        }
+        // (1.0.5-beta53 iOS, Android beta51) A new Custom list or a new
+        // import is a new (empty) pool.
+        .onReceive(settings.$customResolvers) { _ in
+            DispatchQueue.main.async { refreshRemembered() }
+        }
+        .onReceive(settings.$importedResolvers) { _ in
+            DispatchQueue.main.async { refreshRemembered() }
         }
         if settings.resolverMode == .builtIn {
             NoteText(loc.tr("settings.resolver_builtin_note"))
@@ -306,7 +356,6 @@ private var resolverSection: some View {
                 .autocapitalization(.none)
                 .disableAutocorrection(true)
                 .keyboardType(.URL)
-            NoteText(loc.tr("settings.custom_resolvers_format_note"))
             // (1.0.33): the count is the EXPANDED number of
             // addresses the scan will probe — a /24 shows 256,
             // not 1 — so a range never reads as a single IP.
@@ -331,9 +380,13 @@ private var resolverSection: some View {
                     .foregroundColor(Color("BrandOrange"))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            // Android: the format note, then the CIDR note.
+            NoteText(loc.tr("settings.custom_resolvers_format_note"))
+            NoteText(loc.tr("settings.custom_resolvers_cidr_note"))
         }
         testResolversRow
         rememberedSection
+        NoteText(loc.tr("settings.connection_footer"))
     }
 }
 
@@ -384,7 +437,7 @@ private func scanOverChip(udpTcp: Bool) -> some View {
                     .stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1)
             )
     }
-    .buttonStyle(PlainButtonStyle())
+    .buttonStyle(ScaleOnPressStyle())
 }
 
 /// (1.0.3): the list the core will expand — Custom / Import only.
@@ -431,19 +484,23 @@ private var testResolversRow: some View {
                     Spacer()
                 }
             }
+            .buttonStyle(ScaleOnPressStyle(tinted: true))
             .disabled(isTestingResolvers || vpn.testScanRunning)
             if scanInProgress {
                 Button(action: { vpn.stopScan() }) {
                     Text(loc.tr("settings.stop_scan"))
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 if vpn.scanPaused {
                     Button(action: { vpn.resumeScan() }) {
                         Text(loc.tr("settings.resume_scan"))
                     }
+                    .buttonStyle(ScaleOnPressStyle(tinted: true))
                 } else {
                     Button(action: { vpn.pauseScan() }) {
                         Text(loc.tr("settings.pause_scan"))
                     }
+                    .buttonStyle(ScaleOnPressStyle(tinted: true))
                 }
             }
         }
@@ -639,34 +696,64 @@ private func scanStageConnector(done: Bool) -> some View {
 
 private var rememberedSection: some View {
     Group {
-        if settings.resolverMode == .builtIn && !remembered.isEmpty {
+        // (1.0.5-beta53 iOS, Android beta51): every mode shows its own
+        // pool — Custom and Import keep the resolvers a scan verified
+        // from their list, in the same box as Built-in.
+        if !remembered.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text(loc.tr("settings.remembered_resolvers_title"))
-                    .font(.headline)
-                Text(loc.tr("settings.resolvers_spread_note", remembered.count))
+                // (Android ResolversHealthSection) Title with Copy all
+                // on the same row; "N resolvers passed the check" (the
+                // live verified count, else the pool size); the best
+                // SEED_COUNT (24) rows, 5 visible and the rest
+                // scrolling; "and N more saved" under the box. Copy all
+                // still copies the whole pool.
+                HStack(alignment: .center) {
+                    Text(loc.tr("settings.remembered_resolvers_title"))
+                        .font(.headline)
+                    Spacer()
+                    Button(action: copyAllRemembered) {
+                        Text(loc.tr("settings.copy_all_resolvers", remembered.count))
+                            .font(.subheadline)
+                            .foregroundColor(Color("BrandBlue"))
+                            .lineLimit(1)
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: 1))
+                    }
+                    .buttonStyle(ScaleOnPressStyle())
+                }
+                Text(loc.tr("settings.resolvers_spread_note", spreadCount))
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                // (1.0.53, item 40): the whole remembered pool
-                // (~600) scrolls here, so the rows must stay lazy
-                // — a plain VStack would compose every row on each
-                // store update. 5 rows x ~20pt + 4 x 8pt spacing
-                // = 132pt visible; the rest scrolls.
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(remembered, id: \.addr) { entry in
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(remembered.prefix(ResolverHealthStore.seedCount)), id: \.addr) { entry in
                             rememberedRow(entry)
                         }
                     }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
                 }
                 .frame(height: 132)
-                Button(action: copyAllRemembered) {
-                    Text(loc.tr("settings.copy_all_resolvers", remembered.count))
-                        .foregroundColor(Color("BrandBlue"))
+                // Nested radius: outer card radius minus its padding.
+                .background(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous)
+                    .fill(Color("SurfaceVariant").opacity(0.5)))
+                if remembered.count > ResolverHealthStore.seedCount {
+                    Text(loc.tr("settings.remembered_resolvers_more", remembered.count - ResolverHealthStore.seedCount))
+                        .font(.footnote)
+                        .foregroundColor(.secondary)
                 }
             }
         }
     }
+}
+
+/// (Android) The live verified count when a session reports one, else
+/// the saved pool's size.
+private var spreadCount: Int {
+    let live = StatsStore.shared.verifiedCount
+    return live > 0 ? live : remembered.count
 }
 
 private func rememberedRow(_ entry: RememberedResolver) -> some View {
@@ -691,7 +778,7 @@ private func rememberedRow(_ entry: RememberedResolver) -> some View {
         // so the Persian RTL locale neither mirrors the row nor reverses the IP.
         .environment(\.layoutDirection, .leftToRight)
     }
-    .buttonStyle(PlainButtonStyle())
+    .buttonStyle(ScaleOnPressStyle())
 }
 
 /// (1.0.3): small transport tag on a remembered row — "UDP" on a
@@ -725,8 +812,7 @@ private func tagPill(_ label: String, fill: Color, text: Color) -> some View {
 }
 
 private var proxySection: some View {
-    Section(header: Text(loc.tr("settings.proxy")),
-            footer: Text(loc.tr("settings.proxy_footer"))) {
+    Section(header: Text(loc.tr("settings.proxy"))) {
         HStack {
             Text(loc.tr("settings.proxy_port"))
             Spacer()
@@ -735,39 +821,123 @@ private var proxySection: some View {
                 .multilineTextAlignment(.trailing)
                 .frame(width: 100)
         }
-        TextField(loc.tr("settings.proxy_username"), text: $settings.socksUsername)
-            .autocapitalization(.none)
-            .disableAutocorrection(true)
-        SecureField(loc.tr("settings.proxy_password"), text: $socksPassword)
-            .autocapitalization(.none)
-            .disableAutocorrection(true)
+        // (1.0.5-beta53 iOS, Android beta51/52) Authentication is opt-in
+        // behind a switch, on when credentials are saved. Off = no
+        // username/password: the two fields fold away (250 ms ease) and,
+        // once the fold has finished, the credentials are cleared and
+        // saved — clearing them mid-animation made the page jump.
+        TCPModeSwitchRow(label: loc.tr("settings.socks_auth_label"),
+                         subtitle: loc.tr("settings.socks_auth_subtitle"),
+                         isOn: socksAuthBinding)
+        if socksAuthOn {
+            TextField(loc.tr("settings.proxy_username"), text: $settings.socksUsername)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .transition(.opacity)
+            SecureField(loc.tr("settings.proxy_password"), text: $socksPassword)
+                .autocapitalization(.none)
+                .disableAutocorrection(true)
+                .transition(.opacity)
+            // (Android) A password without a username is ignored.
+            if !socksPassword.trimmingCharacters(in: .whitespaces).isEmpty
+                && settings.socksUsername.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text(loc.tr("settings.socks_password_needs_username"))
+                    .font(.footnote)
+                    .foregroundColor(Color("BrandOrange"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
+private var socksAuthBinding: Binding<Bool> {
+    Binding(get: { socksAuthOn }, set: { on in
+        withAnimation(.easeInOut(duration: 0.25)) {
+            socksAuthOn = on
+        }
+        guard !on else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            // Switched back on during the fold: keep what is there.
+            guard !socksAuthOn else { return }
+            if !settings.socksUsername.isEmpty {
+                settings.socksUsername = ""
+            }
+            if !socksPassword.isEmpty || !KeychainHelper.shared.socksPassword().isEmpty {
+                socksPassword = ""
+                KeychainHelper.shared.setSocksPassword("")
+            }
+        }
+    })
+}
+
 private var bandwidthSection: some View {
-    Section(header: Text(loc.tr("settings.bandwidth")),
-            footer: Text(loc.tr("settings.bandwidth_footer"))) {
-        Stepper(value: $settings.bandwidthUpKBps, in: 0...102400, step: 128) {
-            Text(loc.tr("settings.bandwidth_up", settings.bandwidthUpKBps))
+    // (Android) Two number fields, KB/s, 0 = unlimited; saved as typed.
+    Section(header: Text(loc.tr("settings.bandwidth"))) {
+        labeledNumberField(loc.tr("settings.bandwidth_up"), text: $bandwidthUpText) { v in
+            settings.bandwidthUpKBps = v
         }
-        Stepper(value: $settings.bandwidthDownKBps, in: 0...102400, step: 128) {
-            Text(loc.tr("settings.bandwidth_down", settings.bandwidthDownKBps))
+        labeledNumberField(loc.tr("settings.bandwidth_down"), text: $bandwidthDownText) { v in
+            settings.bandwidthDownKBps = v
         }
+    }
+}
+
+private func labeledNumberField(_ label: String, text: Binding<String>,
+                                onValue: @escaping (Int) -> Void) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+        Text(label)
+            .font(.footnote)
+            .foregroundColor(.secondary)
+        TextField("0", text: Binding(get: { text.wrappedValue }, set: { new in
+            let digits = String(new.filter { ("0"..."9").contains($0) }.prefix(6))
+            text.wrappedValue = digits
+            onValue(Int(digits) ?? 0)
+        }))
+        .keyboardType(.numberPad)
     }
 }
 
 private var routingSection: some View {
-    Section(header: Text(loc.tr("settings.routing")),
-            footer: Text(loc.tr("settings.routing_footer"))) {
-        // Brand blue, never the stock green iOS switch.
-        Toggle(loc.tr("settings.geo_bypass"), isOn: $settings.geoBypass)
-            .toggleStyle(SwitchToggleStyle(tint: Color("BrandBlue")))
+    Section(header: Text(loc.tr("settings.routing"))) {
+        // (1.0.5-beta53 iOS) The app's own switch — never the system Toggle.
+        TCPModeSwitchRow(label: loc.tr("settings.geo_bypass"), isOn: $settings.geoBypass)
+        // (Android 1.0.4 M6) The cost of turning this on, in plain
+        // words, right under the switch.
+        NoteText(loc.tr("settings.geo_bypass_warning"))
         GeoFilesRow()
-        TextField(loc.tr("settings.bypass_placeholder"),
-                  text: $settings.bypassDomains)
+        // (Android) Custom bypass list: one domain or IP per line
+        // (commas also work); saved as the core's comma list.
+        VStack(alignment: .leading, spacing: 4) {
+            Text(loc.tr("settings.bypass_placeholder"))
+                .font(.footnote)
+                .foregroundColor(.secondary)
+            TextEditor(text: Binding(get: { bypassText }, set: { new in
+                bypassText = new
+                settings.bypassDomains = Self.bypassList(new).joined(separator: ",")
+            }))
             .autocapitalization(.none)
             .disableAutocorrection(true)
+            .frame(minHeight: 66, maxHeight: 110)
+        }
+        // Android shows Per-app routing here (VPN mode); on iOS it needs
+        // enterprise management, so a note stands in for it.
+        if settings.connectionMode == .vpn {
+            NoteText(loc.tr("settings.system_footer"))
+        }
     }
+}
+
+/// Android parseLines: split on new lines and commas, trim, drop
+/// empties and duplicates.
+private static func bypassList(_ raw: String) -> [String] {
+    raw.components(separatedBy: CharacterSet(charactersIn: "\n,"))
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty }
+        .distinctPreservingOrder()
+}
+
+private static func bypassLines(_ stored: String) -> String {
+    bypassList(stored).joined(separator: "\n")
 }
 
 // (1.0.5, H5) Protection: Always-on (on-demand VPN, key kept) and
@@ -786,30 +956,93 @@ private var protectionSection: some View {
     }
 }
 
-private var systemSection: some View {
-    Section(header: Text(loc.tr("settings.system")),
-            footer: Text(loc.tr("settings.system_footer"))) {
-        Picker(loc.tr("settings.appearance"), selection: $settings.appearance) {
-            Text(loc.tr("settings.appearance_system")).tag(AppearanceChoice.system)
-            Text(loc.tr("settings.appearance_light")).tag(AppearanceChoice.light)
-            Text(loc.tr("settings.appearance_dark")).tag(AppearanceChoice.dark)
+// (Android AppearanceSection) Language and theme as chips.
+private var appearanceSection: some View {
+    Section(header: Text(loc.tr("settings.appearance_section"))) {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Language / زبان")
+                .font(.footnote)
+            HStack(spacing: 8) {
+                choiceChip(loc.tr("settings.language_system"), selected: settings.language == .system) {
+                    settings.language = .system
+                }
+                choiceChip("English", selected: settings.language == .en) {
+                    settings.language = .en
+                }
+                choiceChip("فارسی", selected: settings.language == .fa) {
+                    settings.language = .fa
+                }
+            }
         }
-        Picker(loc.tr("settings.language"), selection: $settings.language) {
-            Text(loc.tr("settings.language_system")).tag(LanguageChoice.system)
-            Text("English").tag(LanguageChoice.en)
-            Text("فارسی").tag(LanguageChoice.fa)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(loc.tr("settings.appearance"))
+                .font(.footnote)
+            HStack(spacing: 8) {
+                choiceChip(loc.tr("settings.appearance_system"), selected: settings.appearance == .system) {
+                    settings.appearance = .system
+                }
+                choiceChip(loc.tr("settings.appearance_light"), selected: settings.appearance == .light) {
+                    settings.appearance = .light
+                }
+                choiceChip(loc.tr("settings.appearance_dark"), selected: settings.appearance == .dark) {
+                    settings.appearance = .dark
+                }
+            }
         }
-        .onReceive(settings.$language) { _ in
-            // Apply the language immediately; strings reload through
-            // the LocalizationManager.
-            LocalizationManager.shared.language = settings.language
+    }
+    .onReceive(settings.$language) { _ in
+        // Apply the language immediately; strings reload through
+        // the LocalizationManager.
+        LocalizationManager.shared.language = settings.language
+    }
+    .onReceive(settings.$appearance) { _ in
+        ThemeManager.shared.appearance = settings.appearance
+    }
+}
+
+/// The app's chip (same look as the MTU chips): blue filled when
+/// selected, blue outline otherwise; 34pt, text centred.
+private func choiceChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        Text(title)
+            .font(.system(size: 15, weight: selected ? .semibold : .regular))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(height: 34, alignment: .center)
+            .background(selected ? Color("BrandBlue") : Color("SurfaceVariant"))
+            .foregroundColor(selected ? .white : Color("BrandBlue"))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1))
+    }
+    .buttonStyle(ScaleOnPressStyle())
+}
+
+private var supportSection: some View {
+    Section(header: Text(loc.tr("settings.section_diagnostics"))) {
+        // (1.0.5-beta53 iOS, Android "Speeds in notification") The Live
+        // Activity stands in for Android's notification.
+        TCPModeSwitchRow(label: loc.tr("settings.speeds_in_live_activity"),
+                         isOn: $settings.showSpeedsInLiveActivity)
+        // (1.0.5-beta53 iOS, Android beta48/51) Diagnostic logs: the
+        // detailed lines (Stats, stream closes); while on, a logs
+        // button also shows at the top of Home.
+        TCPModeSwitchRow(label: loc.tr("settings.diagnostic_logs"),
+                         subtitle: loc.tr("settings.diagnostic_logs_note"),
+                         isOn: $settings.diagnosticLogs)
+        // Android order: View logs, then History.
+        NavigationLink(destination: LogsView().environmentObject(loc)) {
+            Text(loc.tr("settings.logs"))
         }
-        .onReceive(settings.$appearance) { _ in
-            ThemeManager.shared.appearance = settings.appearance
+        NavigationLink(destination: HistoryView().environmentObject(loc)) {
+            Text(loc.tr("settings.history"))
         }
-        // Check for update: one tap checks GitHub Releases for a
-        // newer build. While a check runs the row is disabled and
-        // shows a spinner instead of the chevron.
+        // (1.0.3, Android PathDiagnosticsPanel): live per-path
+        // diagnostics inline, collapsed by default: title + subtitle and
+        // a chevron; open, the summary with Copy and one panel per path.
+        PathDiagnosticsPanel().environmentObject(loc)
+        // Check for update (Android: last row of System & diagnostics):
+        // one tap checks GitHub Releases for a newer build. While a
+        // check runs the row is disabled and shows a spinner.
         Button(action: startUpdateCheck) {
             HStack {
                 Text(loc.tr("update.check"))
@@ -823,26 +1056,8 @@ private var systemSection: some View {
                 }
             }
         }
+        .buttonStyle(ScaleOnPressStyle(tinted: true))
         .disabled(updateChecking)
-    }
-}
-
-private var supportSection: some View {
-    Section {
-        NavigationLink(destination: HistoryView().environmentObject(loc)) {
-            Text(loc.tr("settings.history"))
-        }
-        NavigationLink(destination: LogsView().environmentObject(loc)) {
-            Text(loc.tr("settings.logs"))
-        }
-        // (1.0.3): live per-path diagnostics (state, transport,
-        // RTT, loss, window, answer limit, name length) + Copy.
-        NavigationLink(destination: PathDiagnosticsView().environmentObject(loc)) {
-            Text(loc.tr("paths.title"))
-        }
-        NavigationLink(destination: AboutView().environmentObject(loc)) {
-            Text(loc.tr("settings.about"))
-        }
     }
 }
 
@@ -882,7 +1097,7 @@ private func startUpdateCheck() {
         case .upToDate:
             updateNoticeTitle = loc.tr("update.check")
             updateNoticeMessage = loc.tr("update.latest")
-            showUpdateNotice = true
+            showUpdateAlert = true
         case .failed(let kind):
             updateNoticeTitle = loc.tr("common.error")
             switch kind {
@@ -891,10 +1106,10 @@ private func startUpdateCheck() {
             default:
                 updateNoticeMessage = loc.tr("update.check_failed")
             }
-            showUpdateNotice = true
+            showUpdateAlert = true
         case .available(let release):
             updateRelease = release
-            showUpdateDialog = true
+            showUpdateAlert = true
         }
     }
 }
@@ -921,7 +1136,7 @@ private var updateDialogMessage: String {
 }
 
 private func refreshRemembered() {
-    remembered = ResolverHealthStore.shared.load()
+    remembered = settings.poolStore.load()
 }
 
 private func copyAllRemembered() {
@@ -994,44 +1209,60 @@ struct LiveAnswerSizeNote: View {
 /// Re-read every 3 s while the page is open. Nested radius: 24
 /// outer card / 16 padding / 8 inner panels. Numbers and IPs are
 /// forced LTR so the Persian layout never mirrors them.
-struct PathDiagnosticsView: View {
+struct PathDiagnosticsPanel: View {
     @EnvironmentObject private var loc: LocalizationManager
+    @State private var expanded = false
     @State private var paths: [SoarPathStat] = []
     @State private var copied = false
     private let timer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: {
+                withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                copied = false
+                if expanded { reload() }
+            }) {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(loc.tr("paths.title"))
+                            .foregroundColor(.primary)
+                        Text(loc.tr("paths.subtitle"))
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 24, height: 24, alignment: .center)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ScaleOnPressStyle(pressedScale: 0.98))
+            if expanded {
                 HStack(alignment: .center, spacing: 12) {
                     Text(paths.isEmpty
                          ? loc.tr("paths.empty")
                          : loc.tr("paths.summary", paths.count, paths.filter { isHealthy($0) }.count))
-                        .font(.subheadline)
+                        .font(.footnote)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button(action: copyReport) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.on.doc")
-                            Text(copied ? loc.tr("common.copied") : loc.tr("common.copy"))
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(Color("BrandBlue"))
+                        OutlinedPillLabel(copied ? loc.tr("common.copied") : loc.tr("common.copy"),
+                                          systemImage: "doc.on.doc")
                     }
+                    .buttonStyle(ScaleOnPressStyle())
                 }
                 ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
                     row(path)
                 }
             }
-            .padding(UnbarRadius.cardPadding)
-            .background(Color("Surface"))
-            .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
-            .padding()
         }
-        .background(Color("AppBackground"))
-        .navigationBarTitle(loc.tr("paths.title"), displayMode: .inline)
-        .onAppear(perform: reload)
-        .onReceive(timer) { _ in reload() }
+        .padding(.vertical, 4)
+        .onReceive(timer) { _ in if expanded { reload() } }
     }
 
     private func reload() {
@@ -1084,7 +1315,7 @@ struct PathDiagnosticsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color("SurfaceVariant"))
+        .background(Color("SurfaceVariant").opacity(0.5))
         .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
     }
 
@@ -1103,6 +1334,11 @@ struct PathDiagnosticsView: View {
 
     private func copyReport() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        guard !paths.isEmpty else {
+            UIPasteboard.general.string = "Unbar \(version) path diagnostics: no paths"
+            copied = true
+            return
+        }
         var lines = ["Unbar \(version) path diagnostics: \(paths.count) paths, \(paths.filter { isHealthy($0) }.count) healthy"]
         for p in paths {
             let state: String
@@ -1143,6 +1379,7 @@ private struct GeoFilesRow: View {
             Button(loc.tr("settings.geo_files_update")) {
                 vpn.updateGeoFiles { info = $0 ?? info }
             }
+            .buttonStyle(ScaleOnPressStyle(tinted: true))
             .disabled(info?.updating == true)
         }
         .onAppear { vpn.geoFilesInfo(reload: true) { info = $0 } }
@@ -1207,17 +1444,22 @@ struct NetworkTestView: View {
                     Text(loc.tr("nettest.intro"))
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 12) {
+                    // (Android) Start is a filled button; while the
+                    // test runs, an outlined Stop and a small spinner.
+                    HStack(spacing: 8) {
                         if model.running {
-                            Button(loc.tr("nettest.stop")) { model.stop(vpn: vpn) }
-                                .foregroundColor(Color("BrandBlue"))
-                            ProgressView()
-                        } else {
-                            Button(loc.tr("nettest.start")) {
-                                model.start(vpn: vpn) { ok in notStarted = !ok }
+                            Button(action: { model.stop(vpn: vpn) }) {
+                                OutlinedPillLabel(loc.tr("nettest.stop"))
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(Color("BrandBlue"))
+                            .buttonStyle(ScaleOnPressStyle())
+                            ActivityIndicator(color: UIColor(named: "BrandBlue"))
+                        } else {
+                            Button(action: {
+                                model.start(vpn: vpn) { ok in notStarted = !ok }
+                            }) {
+                                FilledPillLabel(loc.tr("nettest.start"))
+                            }
+                            .buttonStyle(ScaleOnPressStyle())
                         }
                         Spacer()
                     }
@@ -1240,13 +1482,18 @@ struct NetworkTestView: View {
                         Text(loc.tr("nettest.saved", tcpLabel(e.tcpOn), sizeLabel(e.maxAnswer)))
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button(loc.tr("nettest.forget")) {
+                        Button(action: {
                             let key = ResolverHealthStore.shared.currentNetworkKey()
                             NetworkSettingsStore.shared.remove(networkKey: key)
                             NetworkDnsStore.shared.remove(networkKey: key)
                             saved = nil
+                        }) {
+                            Text(loc.tr("nettest.forget"))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(Color("BrandBlue"))
+                                .frame(minHeight: 40)
                         }
-                        .foregroundColor(Color("BrandBlue"))
+                        .buttonStyle(ScaleOnPressStyle())
                     }
                 }
                 if model.networkDnsSkipped && (model.running || model.result != nil) {
@@ -1321,7 +1568,7 @@ struct NetworkTestView: View {
                 Text(loc.tr("nettest.suggest", tcpLabel(tcpOn), sizeLabel(s.recMaxAnswer)))
                     .font(.subheadline)
                 if saved?.tcpOn != tcpOn || saved?.maxAnswer != s.recMaxAnswer {
-                    Button(loc.tr("nettest.use")) {
+                    Button(action: {
                         if let key = ResolverHealthStore.shared.currentNetworkKey() {
                             NetworkSettingsStore.shared.put(networkKey: key, tcpOn: tcpOn, maxAnswer: s.recMaxAnswer)
                             saved = NetworkSettingsStore.shared.get(networkKey: key)
@@ -1329,19 +1576,31 @@ struct NetworkTestView: View {
                         } else {
                             noNetwork = true
                         }
+                    }) {
+                        FilledPillLabel(loc.tr("nettest.use"))
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(Color("BrandBlue"))
+                    .buttonStyle(ScaleOnPressStyle())
                 }
                 if noNetwork {
                     Text(loc.tr("nettest.no_network")).font(.footnote).foregroundColor(Color("BrandOrange"))
                 }
             }
-            Button(copied ? loc.tr("common.copied") : loc.tr("nettest.copy_report")) {
-                UIPasteboard.general.string = r.report
-                copied = true
+            // (Android network_test_share) Share report opens the share
+            // sheet; Copy report stays beside it (iOS addition).
+            HStack(spacing: 8) {
+                Button(action: { ShareSheet.share(text: r.report) }) {
+                    OutlinedPillLabel(loc.tr("nettest.share_report"), systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(ScaleOnPressStyle())
+                Button(action: {
+                    UIPasteboard.general.string = r.report
+                    copied = true
+                }) {
+                    OutlinedPillLabel(copied ? loc.tr("common.copied") : loc.tr("nettest.copy_report"),
+                                      systemImage: "doc.on.doc")
+                }
+                .buttonStyle(ScaleOnPressStyle())
             }
-            .foregroundColor(Color("BrandBlue"))
             NoteText(loc.tr("nettest.report_note"))
         }
     }

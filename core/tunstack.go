@@ -38,6 +38,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -81,7 +82,21 @@ type tunDevice struct {
 	done   chan struct{}
 	wg     sync.WaitGroup
 	// DNS answers are cached in the shared sharedDNSCache (dnscache.go).
+	// dnsSlots (1.0.5-beta53 iOS, the tunstack side of Android's beta48
+	// UDP inflight cap) bounds the DNS queries answered at once: each
+	// one is a goroutine waiting on DoH through the tunnel, and a burst
+	// (an app storm, a DNS flood from a misbehaving app) must not grow
+	// the iOS extension's memory without bound (~50 MB limit). A query
+	// over the cap is dropped (the app's resolver retries) and counted
+	// in dnsDropped, which Stats reports in udpDropped. nil = no cap
+	// (test devices).
+	dnsSlots   chan struct{}
+	dnsDropped atomic.Int64
 }
+
+// tunDNSMaxInflight caps concurrent DNS answers per TUN device (see
+// tunDevice.dnsSlots).
+const tunDNSMaxInflight = 64
 
 // connKey identifies one app TCP connection. Addresses are netip.Addr
 // (2026-12-04) so IPv4 and IPv6 share one map; an IPv4 key always holds
@@ -114,6 +129,8 @@ func newTunDevice(fd int, t *Tunnel) (*tunDevice, error) {
 		tun:    f,
 		conns:  make(map[connKey]*tcpConn),
 		done:   make(chan struct{}),
+		// (1.0.5-beta53 iOS) see dnsSlots.
+		dnsSlots: make(chan struct{}, tunDNSMaxInflight),
 	}
 	d.wg.Add(1)
 	go d.readLoop()
@@ -388,7 +405,7 @@ func (d *tunDevice) handleTCP(pkt []byte, ihl int, srcIP, dstIP netip.Addr) {
 			c.sendTCP(tcpAck, c.mySeq, c.peerSeq, nil)
 			if toWrite != nil && c.remote != nil {
 				c.mu.Unlock()
-				_, werr := c.remote.Write(toWrite)
+				_, werr := writeWithStallLimit(c.remote, toWrite)
 				c.mu.Lock()
 				if werr != nil && !c.closed {
 					c.sendTCP(tcpRst|tcpAck, c.mySeq, c.peerSeq, nil)
@@ -410,6 +427,29 @@ func (d *tunDevice) handleTCP(pkt []byte, ihl int, srcIP, dstIP netip.Addr) {
 			remove = true
 		}
 	}
+}
+
+// tunWriteStallTimeout (1.0.5-beta53 iOS, the tunstack side of Android's
+// beta49 hev fix): a TCP session whose tunnel write side accepted
+// nothing for this long is dropped (RST to the app, stream closed).
+// The write runs on the single TUN read loop (handleTCP), so without a
+// bound one stalled Soar stream froze every connection on the phone
+// until the stream died; now it is at most this long, and the session
+// that caused it is reset so the app reconnects. One write is one TCP
+// segment (at most the MTU), so a write that has not finished in 60 s
+// means the stream took nothing in that time. A var so tests can
+// shorten it.
+var tunWriteStallTimeout = 60 * time.Second
+
+// writeWithStallLimit writes b to c with a write deadline of
+// tunWriteStallTimeout, then clears the deadline. Soar streams
+// (countingConn wraps soar.Conn) and direct TCP conns both honour
+// write deadlines.
+func writeWithStallLimit(c net.Conn, b []byte) (int, error) {
+	_ = c.SetWriteDeadline(time.Now().Add(tunWriteStallTimeout))
+	n, err := c.Write(b)
+	_ = c.SetWriteDeadline(time.Time{})
+	return n, err
 }
 
 // dialRemote dials the destination through the tunnel (or direct when
@@ -444,7 +484,7 @@ func (c *tcpConn) dialRemote(dst string) {
 	// later packet is forwarded (handleTCP holds c.mu, so nothing can
 	// interleave while we write the buffered bytes).
 	for _, p := range c.pending {
-		if _, err := c.remote.Write(p); err != nil {
+		if _, err := writeWithStallLimit(c.remote, p); err != nil {
 			c.sendTCP(tcpRst|tcpAck, c.mySeq, c.peerSeq, nil)
 			c.closed = true
 			c.mu.Unlock()
@@ -643,7 +683,21 @@ func (d *tunDevice) handleUDP(pkt []byte, ihl int, srcIP, dstIP netip.Addr) {
 	payload := udp[8:]
 	resolver := net.JoinHostPort(dstIP.String(), "53")
 	query := append([]byte(nil), payload...)
-	go d.answerDNS(srcIP, srcPort, dstIP, resolver, query)
+	if d.dnsSlots == nil {
+		go d.answerDNS(srcIP, srcPort, dstIP, resolver, query)
+		return
+	}
+	select {
+	case d.dnsSlots <- struct{}{}:
+	default:
+		// Over the cap: drop, the app's resolver retries.
+		d.dnsDropped.Add(1)
+		return
+	}
+	go func() {
+		defer func() { <-d.dnsSlots }()
+		d.answerDNS(srcIP, srcPort, dstIP, resolver, query)
+	}()
 }
 
 // answerDNS forwards one DNS query and writes the response back to the

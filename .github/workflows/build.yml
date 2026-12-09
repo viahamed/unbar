@@ -18,7 +18,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, ios-1.0.5-beta53]
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -120,10 +120,12 @@ jobs:
     # run per push to main. macOS runners cost 10x Linux, so this job runs
     # on main pushes only — never on tag pushes (the release job handles
     # those) and never on pull requests.
-    # Paused 2026-12-03 at Hamed's request: Android only until he says
-    # otherwise. Restore: if: github.ref == 'refs/heads/main'
-    if: false
-    runs-on: macos-15
+    # Paused 2026-12-03 at Hamed's request; re-enabled 2026-12-09 for the
+    # iOS 1.0.5 beta branch only (compile check, unsigned simulator build).
+    if: github.ref == 'refs/heads/ios-1.0.5-beta53'
+    # macos-15 (arm64) jobs were not acquired by a hosted runner (capacity);
+    # the Intel image builds the same unsigned simulator target.
+    runs-on: macos-15-intel
     steps:
       - name: Check out
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

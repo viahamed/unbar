@@ -11,6 +11,10 @@
 // live set is not forgotten — it stays until the 30s probe loop
 // evicts it (3 missed probes) or it goes stale (7 days).
 //
+// (1.0.5-beta53 iOS, Android beta51) Custom and Import keep their own
+// pool per list (namespace below), written the same way and shown in
+// the same saved-resolvers box after a scan.
+//
 // Fast reconnect: when starting a tunnel in Built-in mode the top
 // 16 (the seed) are handed to the core as the explicit resolvers
 // and the rest of the pool goes as Discovery candidates, so
@@ -148,23 +152,45 @@ public struct RememberedResolver: Codable, Equatable {
     /// "tcp" or "udp+tcp". Optional, so entries saved before 1.0.3
     /// (no "transport" key) still decode; nil shows no tag.
     public var transport: String?
+    /// (Android 1.0.5-beta13) The path's measured loss (0...1) when the
+    /// core reported one; nil = unknown (older saves), ranked by raw RTT.
+    public var loss: Double?
 
-    public init(addr: String, rttMs: Int, checkedAtMs: Int64, transport: String? = nil) {
+    public init(addr: String, rttMs: Int, checkedAtMs: Int64, transport: String? = nil,
+                loss: Double? = nil) {
         self.addr = addr
         self.rttMs = rttMs
         self.checkedAtMs = checkedAtMs
         self.transport = transport
+        self.loss = loss
+    }
+
+    /// The rank key: ResolverHealthStore.qualityScoreMs.
+    public var qualityScoreMs: Double {
+        return ResolverHealthStore.qualityScoreMs(rttMs: rttMs, loss: loss ?? 0)
     }
 }
 
 public final class ResolverHealthStore {
     public static let shared = ResolverHealthStore()
 
-    /// Fast-start seed (1.0.53, item 40): the top 16 healthiest
-    /// (lowest ping), handed to the Soar client as explicit
-    /// Resolvers at connect; the rest of the pool goes as Discovery
-    /// candidates. The store itself holds the whole pool.
-    public static let seedCount = 16
+    /// Fast-start seed (1.0.53, item 40): the top 24 healthiest
+    /// (lowest quality score — effective RTT, see qualityScoreMs),
+    /// handed to the Soar client as explicit Resolvers at connect;
+    /// the rest of the pool goes as Discovery candidates. The store
+    /// itself holds the whole pool. (Android 1.0.5-beta13): 16 -> 24,
+    /// matching Discovery.Want 24.
+    public static let seedCount = 24
+
+    /// (Android 1.0.5-beta13) Quality score a resolver is ranked by:
+    /// the measured RTT divided by the share of queries that arrive,
+    /// RTT/(1-loss) — the expected time per successful answer. Loss is
+    /// clamped to [0, 0.95]; loss 0 scores exactly the RTT, so entries
+    /// without loss data rank exactly as before.
+    public static func qualityScoreMs(rttMs: Int, loss: Double) -> Double {
+        let l = min(max(loss, 0), 0.95)
+        return Double(rttMs) / (1.0 - l)
+    }
 
     /// Entries older than this are stale and re-tested before use.
     public static let staleAfterMs: Int64 = 7 * 24 * 60 * 60 * 1000
@@ -176,16 +202,68 @@ public final class ResolverHealthStore {
     /// (the active interface name); nil -> NetworkIdentity guesses.
     public var interfaceNameOverride: String?
 
-    private let healthKey = "healthyResolvers"
-    private let networkIndexKey = "healthyResolversNetworkIndex"
-    private let lastTestKey = "healthyResolversLastTestMs"
-    private let lastBackgroundScanKey = "healthyResolversLastBackgroundScanMs"
+    /// (1.0.5-beta53 iOS, Android beta51) Which pool this store reads
+    /// and writes. "" is the Built-in pool (the original key names,
+    /// unchanged). Custom and Import each get their own pool, keyed by
+    /// the mode AND a hash of the list ("custom#<sig>|"), so editing
+    /// the list or importing a new file starts an empty pool: a
+    /// resolver kept for an old list never shows up, or gets used,
+    /// under a new one. Same per-network layout, same 7-day freshness.
+    public let namespace: String
 
-    public init() {}
+    private let healthKey: String
+    private let networkIndexKey: String
+    private let lastTestKey: String
+    private let lastBackgroundScanKey: String
 
-    /// (1.0.3): the current network's key (nil = global only).
+    public init(namespace: String = "") {
+        self.namespace = namespace
+        healthKey = namespace + "healthyResolvers"
+        networkIndexKey = namespace + "healthyResolversNetworkIndex"
+        lastTestKey = namespace + "healthyResolversLastTestMs"
+        lastBackgroundScanKey = namespace + "healthyResolversLastBackgroundScanMs"
+    }
+
+    /// (1.0.5-beta53 iOS) This store's pool id ("" = Built-in).
+    public var id: String { namespace }
+
+    /// (1.0.5-beta53 iOS) The store for a pool id: "" -> the shared
+    /// Built-in store; otherwise a Custom / Import list's own pool.
+    public static func forPool(_ poolId: String) -> ResolverHealthStore {
+        return poolId.isEmpty ? .shared : ResolverHealthStore(namespace: poolId)
+    }
+
+    /// (1.0.5-beta53 iOS, Android beta51 ResolverHealthStore.forMode)
+    /// The pool id of a Custom ("custom") or Import ("import") list:
+    /// the mode, then 16 hex chars of SHA-256 over the normalized,
+    /// sorted list. The app computes it (it owns the normalization)
+    /// and hands it to the extension in the tunnel config, so both
+    /// sides land on the same pool.
+    public static func poolId(mode: String, normalizedEntries: [String]) -> String {
+        let joined = normalizedEntries.sorted().joined(separator: ",")
+        let digest = SHA256.hash(data: Data(joined.utf8))
+        let hex = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return mode + "#" + hex + "|"
+    }
+
+    /// (1.0.3): the current network's key (nil = global only). A
+    /// Custom / Import store follows the shared store's interface
+    /// (the extension sets it from its path monitor).
     public func currentNetworkKey() -> String? {
-        return NetworkIdentity.currentKey(interfaceName: interfaceNameOverride)
+        let override = interfaceNameOverride ?? (namespace.isEmpty ? nil : ResolverHealthStore.shared.interfaceNameOverride)
+        return NetworkIdentity.currentKey(interfaceName: override)
+    }
+
+    /// (1.0.5-beta53 iOS, Android beta51) Drop every key of this mode
+    /// that belongs to an older list (another signature), so edited
+    /// lists don't pile up. Built-in has nothing to drop.
+    private func dropOtherLists(_ defaults: UserDefaults) {
+        guard let hash = namespace.firstIndex(of: "#") else { return }
+        let modePrefix = String(namespace[...hash])
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix(modePrefix) && !key.hasPrefix(namespace) {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     private func poolKey(_ networkKey: String) -> String {
@@ -199,7 +277,7 @@ public final class ResolverHealthStore {
             return []
         }
         let nowMs = currentMs()
-        return entries.filter { isFresh($0, nowMs: nowMs) }.sorted { $0.rttMs < $1.rttMs }
+        return entries.filter { isFresh($0, nowMs: nowMs) }.sorted { $0.qualityScoreMs < $1.qualityScoreMs }
     }
 
     /// The effective remembered list — the current network's own
@@ -247,8 +325,8 @@ public final class ResolverHealthStore {
         guard let defaults = AppGroup.defaults else { return }
         let nowMs = currentMs()
         let trimmed = entries
-            .sorted { $0.rttMs < $1.rttMs }
-            .map { $0.checkedAtMs > 0 ? $0 : RememberedResolver(addr: $0.addr, rttMs: $0.rttMs, checkedAtMs: nowMs, transport: $0.transport) }
+            .sorted { $0.qualityScoreMs < $1.qualityScoreMs }
+            .map { $0.checkedAtMs > 0 ? $0 : RememberedResolver(addr: $0.addr, rttMs: $0.rttMs, checkedAtMs: nowMs, transport: $0.transport, loss: $0.loss) }
         guard let data = try? JSONEncoder().encode(Array(trimmed)) else { return }
         defaults.set(data, forKey: healthKey)
         defaults.set(nowMs, forKey: lastTestKey)
@@ -272,20 +350,29 @@ public final class ResolverHealthStore {
                 // (1.0.3): a fresh verdict without a transport (older
                 // core) keeps the one already stored.
                 let transport = (entry.transport?.isEmpty == false) ? entry.transport : byAddr[entry.addr]?.transport
+                // (Android 1.0.5-beta13, B2) The fresh verdict's loss
+                // wins only when measured; without it the stored loss
+                // stays, so a thin-sample 0 never erases a real loss.
+                let loss = entry.loss ?? byAddr[entry.addr]?.loss
                 byAddr[entry.addr] = RememberedResolver(
                     addr: entry.addr,
                     rttMs: entry.rttMs,
                     checkedAtMs: entry.checkedAtMs > 0 ? entry.checkedAtMs : nowMs,
-                    transport: transport)
+                    transport: transport,
+                    loss: loss)
             }
-            return Array(byAddr.values)
+            // Android: rows with a 0 ping never enter a pool.
+            return byAddr.values.filter { $0.rttMs > 0 }
+        }
+        if let defaults = AppGroup.defaults {
+            dropOtherLists(defaults)
         }
         // Global pool (unchanged behaviour).
         save(merged(loadGlobal()))
         // (1.0.3): this network's own pool, merged separately so it
         // only ever holds resolvers verified on this network.
         guard let key = currentNetworkKey(), let defaults = AppGroup.defaults else { return }
-        let own = merged(decode(poolKey(key))).sorted { $0.rttMs < $1.rttMs }
+        let own = merged(decode(poolKey(key))).sorted { $0.qualityScoreMs < $1.qualityScoreMs }
         if let data = try? JSONEncoder().encode(own) {
             defaults.set(data, forKey: poolKey(key))
         }

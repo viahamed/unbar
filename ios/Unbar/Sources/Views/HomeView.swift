@@ -14,27 +14,45 @@ public struct HomeView: View {
 @State private var showError = false
 @State private var errorKey = ""
 @State private var showLogs = false
+/// (1.0.5-beta53 iOS) The status-card mode switch is held down.
+@State private var modeSwitchPressed = false
 
 public init() {}
 
 public var body: some View {
     NavigationView {
         ScrollView {
-            VStack(spacing: 16) {
-                brandHeader
+            // (1.0.5-beta53 iOS, Android beta22 onward) Android's Home:
+            // Guide, the status card, the no-server card (only with no
+            // server), the stats grid. The logo lockup sits in the top
+            // bar (no "Home" title, no server row: the status card shows
+            // the server). 14pt between items, 16 x 14 page padding.
+            VStack(spacing: 14) {
                 tutorialSection
                 statusCard
+                // (Android failover_switched, shown there in the
+                // connection notification) iOS cannot change the Live
+                // Activity from the tunnel, so the notice also shows
+                // here for ~10 s after an automatic server switch.
+                if let switched = stats.failoverSwitchedTo, vpn.isConnected {
+                    Text(loc.tr("home.failover_switched", switched))
+                        .font(.footnote)
+                        .foregroundColor(Color("BrandOrange"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
+                if settings.servers.isEmpty {
+                    noServerCard
+                }
                 statsGrid
-                serverRow
                 if vpn.state == .connected && settings.connectionMode == .socks {
                     NoteText(loc.tr("home.socks_note"))
                 }
-                if let error = vpn.lastError, vpn.state == .disconnected {
-                    NoteText(error)
-                }
-                Spacer().frame(height: 60)
+                Spacer().frame(height: 68)
             }
-            .padding()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
         // Page background (1.0.2 Cloud: light #F2F6FB, dark #101722).
         .background(Color("AppBackground"))
@@ -43,8 +61,11 @@ public var body: some View {
         // NavigationView environment below, so the title stays left
         // and the moon toggle stays right.
         .environment(\.layoutDirection, loc.isRTL ? .rightToLeft : .leftToRight)
-        .navigationBarTitle(loc.tr("home.title"), displayMode: .large)
-        .navigationBarItems(trailing: topBarButtons)
+        // (1.0.5-beta53 iOS, Android UnbarApp top bar) The logo lockup
+        // is the bar's title on Home; logs (only with Diagnostic logs
+        // on) and the theme toggle on the end side, 8pt in from the edge.
+        .navigationBarTitle("", displayMode: .inline)
+        .navigationBarItems(leading: brandHeader, trailing: topBarButtons)
         // Hidden link driven by the debug shortcut button.
         .background(
             NavigationLink(destination: LogsView().environmentObject(loc), isActive: $showLogs) {
@@ -56,10 +77,16 @@ public var body: some View {
     // in every language — in Persian the bar must not mirror.
     .environment(\.layoutDirection, .leftToRight)
     .onAppear {
+        // (Android homeVisible) The live latency re-pings only while
+        // Home is on screen.
+        stats.homeVisible = true
         if vpn.isConnected {
             stats.startPolling()
             vpn.maybeBackgroundRescan()
         }
+    }
+    .onDisappear {
+        stats.homeVisible = false
     }
     .onReceive(NotificationCenter.default.publisher(
         for: UIApplication.willEnterForegroundNotification)) { _ in
@@ -99,13 +126,22 @@ public var body: some View {
 /// logs screen. The theme toggle stays at the far edge.
 private var topBarButtons: some View {
     HStack(spacing: 4) {
-        Button(action: { showLogs = true }) {
-            Image(systemName: "ladybug.fill")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundColor(Color("BrandBlue"))
+        // (1.0.5-beta53 iOS, Android beta51) Only while Diagnostic logs
+        // is on.
+        if settings.diagnosticLogs {
+            Button(action: { showLogs = true }) {
+                Image(systemName: "ladybug.fill")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(Color("BrandBlue"))
+                    .frame(width: 40, height: 40, alignment: .center)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ScaleOnPressStyle(pressedScale: 0.85))
+            .accessibility(label: Text(loc.tr("settings.logs")))
         }
-        .accessibility(label: Text(loc.tr("settings.logs")))
         themeToggleButton
+        // (Android beta51) the theme toggle sits a little in from the edge.
+        Spacer().frame(width: 8)
     }
 }
 
@@ -131,7 +167,11 @@ private var themeToggleButton: some View {
         Image(systemName: isDarkMode ? "sun.max.fill" : "moon.fill")
             .font(.system(size: 18, weight: .medium))
             .foregroundColor(Color("BrandBlue"))
+            .frame(width: 40, height: 40, alignment: .center)
+            .contentShape(Rectangle())
     }
+    .buttonStyle(ScaleOnPressStyle(pressedScale: 0.85))
+    .accessibility(label: Text(loc.tr(isDarkMode ? "home.cd_theme_to_light" : "home.cd_theme_to_dark")))
 }
 
 // MARK: - Brand header + status card
@@ -141,21 +181,20 @@ private var themeToggleButton: some View {
 /// (light/dark variants in the asset). Hamed chose this (option B,
 /// 2026-12-02) over the tagline beside a text title.
 private var brandHeader: some View {
-    HStack {
-        Image("Logo")
-            .resizable()
-            .scaledToFit()
-            .frame(height: 52)
-            .accessibilityLabel(Text("Unbar"))
-        Spacer()
-    }
-    // (1.0.31): the brand header (logo) stays LTR in every language.
-    .environment(\.layoutDirection, .leftToRight)
+    // (1.0.5-beta53 iOS) In the top bar like Android (UnbarLogo with
+    // the tagline): the lockup's height fits the 44pt inline bar.
+    Image("Logo")
+        .resizable()
+        .scaledToFit()
+        .frame(height: 38)
+        .accessibilityLabel(Text("Unbar"))
+        // (1.0.31): the brand header (logo) stays LTR in every language.
+        .environment(\.layoutDirection, .leftToRight)
 }
 
 // MARK: - Home tutorial (1.0.53, item 45)
 //
-// The 13 Home topics, in one ungrouped section like the Servers
+// The 14 Home topics, in one ungrouped section like the Servers
 // tutorial. Text via loc.tr — keys tutorial.home.<topic>.title/body.
 
 private var tutorialSection: some View {
@@ -164,6 +203,9 @@ private var tutorialSection: some View {
 
 private var homeTutorialTopics: [TutorialTopic] {
     [
+        // (1.0.5-beta53 iOS, Android beta48) First-time overview.
+        TutorialTopic(titleKey: "tutorial.home.start.title",
+                      bodyKey: "tutorial.home.start.body"),
         TutorialTopic(titleKey: "tutorial.home.status.title",
                       bodyKey: "tutorial.home.status.body"),
         // (1.0.5) Kill switch notice: blocked / not protected.
@@ -206,116 +248,195 @@ private var unprotectedAfterError: Bool {
     vpn.state == .disconnected && vpn.lastError != nil && !settings.killSwitch
 }
 
+/// (1.0.5-beta53 iOS, ports Android beta22/48/52/53) The status card
+/// stays on the surface colour in every state — the state is the
+/// Connect / Disconnect word in the footer, not a coloured card. It
+/// shows the server name on its own line, then (connected) the IP in
+/// monospace with the country as a small two-letter pill (no flags
+/// anywhere in the app). A failed connect tints the card pale orange
+/// (orange 14% over the surface). The footer holds Connect /
+/// Disconnect (orange) on the start side and the VPN / Proxy switch on
+/// the end side. Every colour is read straight from the theme, so a
+/// light/dark switch repaints the card, the footer and the switch on
+/// the same frame as the rest of the app; only the error tint and the
+/// switch fill animate their strength.
 private var statusCard: some View {
     let blocked = trafficBlocked
     let connected = vpn.isConnected && !blocked
-    let connecting = vpn.state == .connecting || vpn.state == .reasserting
+    let busy = vpn.isTransitioning
+    let failed = vpn.state == .disconnected && vpn.lastError != nil
     let unprotected = unprotectedAfterError
-    return VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .center, spacing: 8) {
-            Image(systemName: connected ? "shield.fill"
-                : blocked ? "lock.shield.fill" : "shield.slash.fill")
-                .font(.system(size: 28))
-                .foregroundColor(.white)
-            Text(connected ? loc.tr("home.protected")
-                : blocked ? loc.tr("home.traffic_blocked")
-                : connecting ? loc.tr("home.connecting")
-                : unprotected ? loc.tr("home.traffic_unprotected")
-                : loc.tr("home.not_protected"))
-                .font(.system(size: 28, weight: .bold))  // 1.0.4 title size for every state; long titles wrap
-                .foregroundColor(.white)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        if blocked {
-            // Steady (no spinner): the extension retries on its own.
-            Text(loc.tr("home.traffic_blocked_hint"))
-                .font(.subheadline)
-                .foregroundColor(.white.opacity(0.85))
-        } else if connected {
-            if !stats.serverIP.isEmpty {
-                if stats.serverCountry.isEmpty {
-                    Text(loc.tr("home.server_ip", stats.serverIP))
-                        .font(.subheadline)
-                        .foregroundColor(.white)
-                } else {
-                    // Country flag (bundled asset, all ISO codes)
-                    // right after the code, e.g. "Server: 1.1.1.1
-                    // (DE)" + German flag; no asset -> text only.
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(String(format: loc.tr("home.server_ip_country"),
-                                    locale: Locale(identifier: loc.effectiveCode),
-                                    stats.serverIP, stats.serverCountry))
-                            .font(.subheadline)
-                            .foregroundColor(.white)
-                        if let flag = flagImage(for: stats.serverCountry) {
-                            flag
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 20, height: 15)
-                                .cornerRadius(2)
+    return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let server = settings.activeServer {
+                    Text(server.name)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(Color("Ink"))
+                        .lineLimit(1)
+                    if connected && !stats.serverIP.isEmpty {
+                        HStack(alignment: .center, spacing: 8) {
+                            // IP stays left-to-right in Persian too.
+                            Text(stats.serverIP)
+                                .font(.system(size: 14, design: .monospaced))
+                                .foregroundColor(Color("Muted"))
+                                .lineLimit(1)
+                                .environment(\.layoutDirection, .leftToRight)
+                            if stats.serverCountry.count == 2 {
+                                Text(stats.serverCountry.uppercased())
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(Color("Muted"))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color("SurfaceVariant")))
+                            }
                         }
                     }
+                } else {
+                    Text(loc.tr("home.no_server"))
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(Color("Ink"))
                 }
             }
-            if let server = settings.activeServer {
-                Text(server.name)
-                    .font(.subheadline)
-                    .foregroundColor(.white.opacity(0.85))
+            // (1.0.5) Kill switch hold: a steady orange line (never
+            // red/green) while traffic is blocked and the extension
+            // retries. Radius 10 = hero 30 - 20 card padding.
+            if blocked {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Image(systemName: "lock.shield.fill")
+                            .font(.system(size: 16))
+                        Text(loc.tr("home.traffic_blocked"))
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundColor(UnbarColors.orange)
+                    Text(loc.tr("home.traffic_blocked_hint"))
+                        .font(.system(size: 12))
+                        .foregroundColor(Color("Muted"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(UnbarColors.orange.opacity(0.14))
+                )
             }
-            HStack(spacing: 16) {
-                Text(loc.tr("home.session_total",
-                            StatsStore.formatBytes(stats.upBytes + stats.downBytes)))
-                Text(streamText)
+            // A failed connect: the error in orange under the server
+            // (with the kill switch off, first say traffic is going
+            // outside the tunnel).
+            if failed, let error = vpn.lastError {
+                VStack(alignment: .leading, spacing: 2) {
+                    if unprotected {
+                        Text(loc.tr("home.traffic_unprotected"))
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    Text(error)
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundColor(UnbarColors.orange)
             }
-            .font(.subheadline)
-            .foregroundColor(.white.opacity(0.85))
-        } else {
-            Text(loc.tr(unprotected ? "home.traffic_unprotected_hint" : "home.not_protected_hint"))
-                .font(.subheadline)
-                .foregroundColor(.white.opacity(0.85))
         }
-        // (1.0.53, item 45, variant D): the big Connect button is
-        // gone — the card footer connects/disconnects. iOS footer
-        // text is ALWAYS white (the card is always colored: blue
-        // connected / orange disconnected); the divider is white
-        // 20% alpha. The mode switcher, server name and IP rows
-        // above are unchanged. iOS has no mode switcher on the
-        // card (mode is a SegmentedPicker in Settings).
+        .padding(.horizontal, 20)
+        .padding(.top, 20)
         Rectangle()
-            .fill(Color.white.opacity(0.2))
+            .fill(Color("SurfaceVariant"))
             .frame(height: 1)
             .padding(.top, 10)
-        Button(action: toggleConnection) {
-            HStack(alignment: .center, spacing: 10) {
-                if vpn.isTransitioning {
-                    ProgressViewPlaceholder()
-                    Text(connecting ? loc.tr("home.connecting") : loc.tr("home.working"))
-                } else {
-                    Image(systemName: "power")
-                        .font(.system(size: 22, weight: .medium))
-                    // Blocked is still a live session: the footer
-                    // disconnects it.
-                    Text(vpn.isConnected ? loc.tr("home.disconnect") : loc.tr("home.connect"))
+        HStack(alignment: .center) {
+            Button(action: toggleConnection) {
+                HStack(alignment: .center, spacing: 10) {
+                    if busy {
+                        ProgressViewPlaceholder(color: failed ? UIColor(named: "Ink") : UnbarColors.orangeUI)
+                            .frame(width: 20, height: 20)
+                        Text(vpn.state == .disconnecting ? loc.tr("home.disconnecting") : loc.tr("home.connecting"))
+                    } else {
+                        Image(systemName: "power")
+                            .font(.system(size: 20, weight: .medium))
+                        // Blocked is still a live session: the footer
+                        // disconnects it.
+                        Text(vpn.isConnected ? loc.tr("home.disconnect") : loc.tr("home.connect"))
+                    }
                 }
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(failed ? Color("Ink") : UnbarColors.orange)
+                .contentShape(Rectangle())
             }
-            .font(.system(size: 17, weight: .bold))
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
+            .buttonStyle(ScaleOnPressStyle())
+            .disabled(settings.activeServer == nil && !vpn.isConnected && !busy)
+            Spacer(minLength: 12)
+            modeSwitch
         }
-        .buttonStyle(PlainButtonStyle())
-        .disabled(vpn.isTransitioning || settings.activeServer == nil)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
-    .padding(20)
     .frame(maxWidth: .infinity, alignment: .leading)
-    // (1.0.2) Cloud theme: connected = HeroBlue (follows light/dark,
-    // like Android's UnbarHeroBlue); disconnected stays orange.
-    // (1.0.5, H5) Kill-switch blocked is orange too: not protected
-    // by a working tunnel, but nothing leaks.
-    .background(connected ? Color("HeroBlue") : Color("AccentColor"))
-    // Nested-radius rule: no inner element hugs the corner (iOS has
-    // no mode switch on the card), so it is a plain 24pt card.
+    .background(
+        ZStack {
+            Color("Surface")
+            UnbarColors.orange.opacity(0.14)
+                .opacity(failed ? 1 : 0)
+                .animation(.easeInOut(duration: 0.3), value: failed)
+        }
+    )
     .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.hero, style: .continuous))
+}
+
+/// (1.0.5-beta53 iOS, ports Android's status-card mode switcher,
+/// 1.0.52 + beta14/18/48/52/53): a compact VPN | Proxy segmented
+/// switch in the footer. The active segment is filled blue (VPN) or
+/// orange (Proxy); the inactive one is plain text in the muted colour
+/// in every state (beta53: it stays dark while connected) and is the
+/// tap target. While connected the tap reconnects in the new mode;
+/// while disconnected it only stores the mode for the next connect.
+/// The whole switch — track and both segments — springs to 0.9 on
+/// press (beta52). Only the fill's strength animates (200 ms), so a
+/// light/dark switch repaints it at once. Radius 10 (8 + 2 inset).
+private var modeSwitch: some View {
+    HStack(spacing: 0) {
+        modeSegment(label: loc.tr("home.mode_vpn"), mode: .vpn, activeColor: Color("BrandBlue"))
+        modeSegment(label: loc.tr("home.mode_proxy"), mode: .socks, activeColor: UnbarColors.orange)
+    }
+    .padding(2)
+    .background(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Color("SurfaceVariant"))
+    )
+    .scaleEffect(modeSwitchPressed ? 0.9 : 1)
+    .animation(.spring(response: 0.18, dampingFraction: 0.8), value: modeSwitchPressed)
+    // The segments are Latin labels in a fixed order (VPN first).
+    .environment(\.layoutDirection, .leftToRight)
+}
+
+private func modeSegment(label: String, mode: ConnectionMode, activeColor: Color) -> some View {
+    let active = settings.connectionMode == mode
+    // Dark theme: the VPN fill is the light blue (#6E9FDB), where white
+    // text is too faint — dark navy on it, like Android.
+    let activeText: Color = (mode == .vpn && colorScheme == .dark)
+        ? Color(red: 0x0B / 255, green: 0x1E / 255, blue: 0x36 / 255)
+        : .white
+    return Button(action: {
+        // The active segment is not a target: tapping it does nothing.
+        guard !active else { return }
+        vpn.switchMode(mode)
+    }) {
+        Text(label)
+            .font(.system(size: 11, weight: .semibold))
+            .lineLimit(1)
+            .foregroundColor(active ? activeText : Color("Muted"))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(activeColor)
+                    .opacity(active ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.2), value: active)
+            )
+            .contentShape(Rectangle())
+    }
+    .buttonStyle(PressReportingStyle(pressed: $modeSwitchPressed))
 }
 
 /// "Streams: 12/256" while connected (max 0 = just the live count).
@@ -378,17 +499,6 @@ private var statsGrid: some View {
                      customIcon: .swapHoriz)
         }
     }
-}
-
-/// Bundled flag image for a 2-letter country code ("flag_de"),
-/// or nil when the code has no asset — the caller then shows
-/// just the code text, never a broken image.
-private func flagImage(for countryCode: String) -> Image? {
-    guard countryCode.count == 2,
-          UIImage(named: "flag_" + countryCode.lowercased()) != nil else {
-        return nil
-    }
-    return Image("flag_" + countryCode.lowercased())
 }
 
 /// Connection quality card: same card shell as StatCard, but the
@@ -471,7 +581,9 @@ private var scanResolversCard: some View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 16, height: 16)
-            Text(loc.tr("settings.test_resolvers"))
+            // (1.0.5-beta53 iOS, Android beta48) The card reads
+            // "Resolvers"; its Scan pill is the action.
+            Text(loc.tr("home.resolvers_label"))
                 .font(.caption)
                 .foregroundColor(.secondary)
             Spacer()
@@ -484,8 +596,9 @@ private var scanResolversCard: some View {
                     .background(running ? Color("SurfaceVariant") : Color("BrandOrange"))
                     .cornerRadius(11)
             }
+            .buttonStyle(ScaleOnPressStyle(tinted: true))
             .disabled(running)
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
         }
         HStack(alignment: .center, spacing: 0) {
             scanStepNode(scanStage1State)
@@ -583,32 +696,43 @@ private func formatElapsed(_ seconds: TimeInterval) -> String {
 
 // MARK: - Server row
 
-private var serverRow: some View {
-    HStack(alignment: .center) {
-        Image(systemName: "server.rack")
-            .foregroundColor(Color("BrandBlue"))
-        if let server = settings.activeServer {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(server.name).font(.headline)
-                Text(server.zone).font(.caption).foregroundColor(.secondary)
-            }
-        } else {
-            Text(loc.tr("home.no_server")).font(.headline)
-        }
-        Spacer()
+/// (1.0.5-beta53 iOS, Android HomeScreen) Only with no server: a
+/// secondary-container card, the "No server configured" line and an
+/// outlined "+ Add server" button that opens Servers. 24pt outer
+/// radius, 14pt padding.
+private var noServerCard: some View {
+    HStack(alignment: .center, spacing: 8) {
+        Text(loc.tr("home.no_server_configured"))
+            .font(.footnote)
+            .foregroundColor(Color("Ink"))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         Button(action: { router.selectedTab = 1 }) {
-            Text(loc.tr("home.change"))
-                .font(.subheadline)
-                .foregroundColor(Color("BrandBlue"))
+            HStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 16, height: 16, alignment: .center)
+                Text(loc.tr("home.add_server_cta"))
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .foregroundColor(Color("BrandBlue"))
+            .padding(.horizontal, 16)
+            .frame(height: 40)
+            .overlay(Capsule().stroke(Color("Outline"), lineWidth: 1))
+            .contentShape(Capsule())
         }
+        .buttonStyle(ScaleOnPressStyle(tinted: true))
     }
-    .padding(UnbarRadius.cardPadding)
-    .background(Color("Surface"))
+    .padding(14)
+    .background(Color("SecondaryContainer"))
     .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
 }
 
 private func toggleConnection() {
-    if vpn.isConnected {
+    // (1.0.5-beta53 iOS, like Android) Connected or still connecting:
+    // the footer stops it. A pending mode-switch reconnect stands down.
+    vpn.cancelModeSwitch()
+    if vpn.isConnected || vpn.isTransitioning {
         vpn.disconnect()
         return
     }
@@ -622,15 +746,32 @@ private func toggleConnection() {
 
 }
 
+/// (1.0.5-beta53 iOS) Reports a button's pressed state into a
+/// binding, so a group of buttons (the mode switch) can spring as one.
+private struct PressReportingStyle: ButtonStyle {
+    @Binding var pressed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { isPressed in
+                pressed = isPressed
+            }
+    }
+}
+
 /// The button shows a spinning activity indicator from UIKit instead of SwiftUI's ProgressView.
 private struct ProgressViewPlaceholder: UIViewRepresentable {
+    var color: UIColor?
+
     func makeUIView(context: Context) -> UIActivityIndicatorView {
         let view = UIActivityIndicatorView(style: .medium)
-        view.color = .white
+        view.color = color ?? .white
         view.startAnimating()
         return view
     }
 
-    func updateUIView(_ uiView: UIActivityIndicatorView, context: Context) {}
+    func updateUIView(_ uiView: UIActivityIndicatorView, context: Context) {
+        uiView.color = color ?? .white
+    }
 
 }

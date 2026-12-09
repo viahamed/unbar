@@ -74,29 +74,44 @@ public struct AboutView: View {
     private var heroCard: some View {
         VStack(spacing: 0) {
             // Logo row keeps LTR order in RTL too (Unbar first, then BTB).
+            // (1.0.5-beta53 iOS, Android beta48) "Divider" layout: a
+            // smaller lockup (54pt), a thin 1 x 76pt vertical rule with
+            // 18pt either side, then a larger BTB mark (76pt light, 66pt
+            // on its white tile in dark) — both about 76pt tall.
             HStack(spacing: 0) {
                 Image("Logo")
                     .resizable()
                     .scaledToFit()
-                    .frame(height: 60)
+                    .frame(height: 54)
                     .accessibility(label: Text("Unbar"))
-                Spacer(minLength: 12)
+                Spacer(minLength: 0)
+                Rectangle()
+                    .fill(Color("Outline"))
+                    .frame(width: 1, height: 76)
+                    .padding(.horizontal, 18)
                 HeroBTBMark()
             }
             .environment(\.layoutDirection, .leftToRight)
             .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 16)
-            Text(loc.tr("about.line2"))
-                .font(.system(size: 15, weight: .medium))
-                .lineSpacing(4)
-                .foregroundColor(.white)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-                .background(Color("HeroBlue"))
+            .padding(.vertical, 16)
+            // (Android AboutScreen) The hero lines, then the tagline
+            // under them, smaller and lighter (#CFE0F0).
+            VStack(alignment: .leading, spacing: 12) {
+                Text(loc.tr("about.line2"))
+                    .font(.system(size: 15, weight: .medium))
+                    .lineSpacing(4)
+                    .foregroundColor(.white)
+                Text(loc.tr("about.line3"))
+                    .font(.system(size: 13))
+                    .lineSpacing(3)
+                    .foregroundColor(Color(red: 0xCF / 255, green: 0xE0 / 255, blue: 0xF0 / 255))
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .background(Color("HeroBlue"))
             HStack(spacing: 0) {
                 heroStat(appVersion(), loc.tr("about.stat_app"))
                 Rectangle().fill(Color("Outline")).frame(width: 1)
@@ -136,21 +151,21 @@ public struct AboutView: View {
                              title: loc.tr("about.link_website"),
                              detail: "unbar.cc")
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             Rectangle().fill(Color("Outline")).frame(height: 1).padding(.vertical, 10)
             Button(action: { openURL(telegramURL) }) {
                 AboutLinkRow(icon: Image(systemName: "paperplane.fill"),
                              title: loc.tr("about.link_telegram"),
                              detail: "@Unbarapp")
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             Rectangle().fill(Color("Outline")).frame(height: 1).padding(.vertical, 10)
             Button(action: { openURL(sourceURL) }) {
                 AboutLinkRow(icon: Image(systemName: "chevron.left.slash.chevron.right"),
                              title: loc.tr("about.source"),
                              detail: "github.com/viahamed/unbar")
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
         }
         .padding(UnbarRadius.cardPadding)
         .background(Color("Surface"))
@@ -178,7 +193,7 @@ public struct AboutView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             if donationExpanded {
                 Text(loc.tr("about.donate_text"))
                     .font(.system(size: 13))
@@ -221,7 +236,7 @@ public struct AboutView: View {
                         .background(Color("SurfaceVariant"))
                         .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
                 }
-                .buttonStyle(PlainButtonStyle())
+                .buttonStyle(ScaleOnPressStyle())
                 .accessibility(label: Text(loc.tr("common.copy")))
             }
             .environment(\.layoutDirection, .leftToRight)
@@ -259,10 +274,10 @@ private struct HeroBTBMark: View {
             Image("ChannelLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(height: 36)
+                .frame(height: 66)
                 .environment(\.colorScheme, .light)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
                 .accessibility(label: Text("Break The Barriers"))
@@ -270,7 +285,7 @@ private struct HeroBTBMark: View {
             Image("ChannelLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(height: 44)
+                .frame(height: 76)
                 .accessibility(label: Text("Break The Barriers"))
         }
     }

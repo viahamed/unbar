@@ -139,7 +139,7 @@ public final class VPNManager: ObservableObject {
     private func refreshManager(completion: (() -> Void)? = nil) {
         NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, error in
             if let error = error {
-                SharedLog.append("Failed to load VPN managers: \(error.localizedDescription)")
+                SharedLog.append("Failed to load VPN managers: \(error.localizedDescription)", level: .error, tag: "VPNManager")
                 DispatchQueue.main.async { completion?() }
                 return
             }
@@ -162,13 +162,40 @@ public final class VPNManager: ObservableObject {
         // (1.0.5) "Fastest" on the Servers screen: test the saved
         // servers first and make the fastest the active one. When none
         // answers, connect to the user's server as before.
-        if settings.autoSelectOnConnect && settings.servers.count > 1 {
+        // (Android 1.0.5-beta8 shouldAutoSelectFastest) With the setting
+        // off, still test first when the stored results say it is worth
+        // it: a wide spread of fresh round trips, or the user's server
+        // failed its last test. A one-connect decision; nothing saved.
+        let worthIt = !settings.autoSelectOnConnect && settings.servers.count > 1
+            && Self.shouldAutoSelectFastest(settings.servers, active: settings.activeServer)
+        if worthIt {
+            SharedLog.append("Connect: auto-testing servers (setting off: wide stored RTT spread or active server unhealthy)",
+                             level: .info, tag: "VPNManager")
+        }
+        if (settings.autoSelectOnConnect || worthIt) && settings.servers.count > 1 {
             autoSelectFastest { [weak self] _ in
                 self?.connectActive(completion: completion)
             }
             return
         }
         connectActive(completion: completion)
+    }
+
+    /// Android UnbarVpnService.shouldAutoSelectFastest: fresh (< 7 days)
+    /// round trips of two or more servers where the best is under half
+    /// the worst or 500+ ms apart, or the active server is unhealthy.
+    static func shouldAutoSelectFastest(_ servers: [Server], active: Server?) -> Bool {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let fresh: [Int] = servers.compactMap { s in
+            guard let rtt = s.lastLatencyMs, rtt > 0, let at = s.lastTestedAtMs,
+                  nowMs - at < ResolverHealthStore.staleAfterMs else { return nil }
+            return rtt
+        }
+        if fresh.count >= 2, let best = fresh.min(), let worst = fresh.max(),
+           best * 2 < worst || worst - best > 500 {
+            return true
+        }
+        return active?.lastTestFailed == true
     }
 
     private func connectActive(completion: @escaping (String?) -> Void) {
@@ -236,7 +263,7 @@ public final class VPNManager: ObservableObject {
         let start: (NETunnelProviderManager) -> Void = { [weak self] manager in
             manager.loadFromPreferences { error in
                 if let error = error {
-                    SharedLog.append("Reload after save failed: \(error.localizedDescription)")
+                    SharedLog.append("Reload after save failed: \(error.localizedDescription)", level: .error, tag: "VPNManager")
                     DispatchQueue.main.async { completion("save_failed") }
                     return
                 }
@@ -252,7 +279,7 @@ public final class VPNManager: ObservableObject {
                         completion(nil)
                     }
                 } catch {
-                    SharedLog.append("startVPNTunnel failed: \(error.localizedDescription)")
+                    SharedLog.append("startVPNTunnel failed: \(error.localizedDescription)", level: .error, tag: "VPNManager")
                     DispatchQueue.main.async { completion("start_failed") }
                 }
             }
@@ -262,7 +289,7 @@ public final class VPNManager: ObservableObject {
             configure(existing)
             existing.saveToPreferences { error in
                 if let error = error {
-                    SharedLog.append("Save failed: \(error.localizedDescription)")
+                    SharedLog.append("Save failed: \(error.localizedDescription)", level: .error, tag: "VPNManager")
                     DispatchQueue.main.async { completion("save_failed") }
                     return
                 }
@@ -273,7 +300,7 @@ public final class VPNManager: ObservableObject {
             configure(fresh)
             fresh.saveToPreferences { [weak self] error in
                 if let error = error {
-                    SharedLog.append("Save failed: \(error.localizedDescription)")
+                    SharedLog.append("Save failed: \(error.localizedDescription)", level: .error, tag: "VPNManager")
                     DispatchQueue.main.async { completion("save_failed") }
                     return
                 }
@@ -307,9 +334,93 @@ public final class VPNManager: ObservableObject {
         manager.isOnDemandEnabled = false
         manager.saveToPreferences { error in
             if let error = error {
-                SharedLog.append("Disconnect: turning Always-on off failed: \(error.localizedDescription)")
+                SharedLog.append("Disconnect: turning Always-on off failed: \(error.localizedDescription)", level: .warn, tag: "VPNManager")
             }
             DispatchQueue.main.async { stop() }
+        }
+    }
+
+    /// (1.0.5-beta53 iOS, Android ToggleWidgetAction) The widget's /
+    /// Live Activity's button, run in the app process (iOS 17
+    /// LiveActivityIntent) or from an unbar://toggle link (iOS 14-16).
+    /// Reads the LIVE state after reloading the saved configuration
+    /// (the app may just have been launched for it): connected,
+    /// connecting or disconnecting -> disconnect; otherwise connect.
+    public func toggleFromWidget(completion: @escaping () -> Void) {
+        refreshManager { [weak self] in
+            guard let self = self else { completion(); return }
+            self.refreshStatus()
+            switch self.state {
+            case .connected, .connecting, .disconnecting, .reasserting:
+                SharedLog.append("Widget: disconnect", level: .info, tag: "VPNManager")
+                self.disconnect()
+                completion()
+            default:
+                guard AppSettings.shared.activeServer != nil else {
+                    completion()
+                    return
+                }
+                SharedLog.append("Widget: connect", level: .info, tag: "VPNManager")
+                self.connect { error in
+                    if let error = error {
+                        SharedLog.append("Widget: connect failed (\(error))", level: .warn, tag: "VPNManager")
+                    }
+                    completion()
+                }
+            }
+        }
+    }
+
+    /// Guards a running mode switch: a newer switch (or a user
+    /// connect/disconnect in between) makes an older one stand down.
+    private var modeSwitchGeneration = 0
+
+    /// (1.0.5-beta53 iOS, ports Android MainViewModel.switchMode) The
+    /// Home VPN / Proxy switch. The mode is stored at once. While
+    /// disconnected that is all: it applies on the next connect. While
+    /// connected (or connecting) the tunnel is stopped, then — once it
+    /// reports disconnected (at most 15 s) and a further 6 s for the
+    /// old session to wind down fully — started again in the new mode,
+    /// about 10 s in all. If the stop does not complete in 15 s the
+    /// mode stays switched but the tunnel stays down.
+    public func switchMode(_ mode: ConnectionMode) {
+        let settings = AppSettings.shared
+        guard mode != settings.connectionMode else { return }
+        settings.connectionMode = mode
+        guard state == .connected || state == .connecting || state == .reasserting else { return }
+        modeSwitchGeneration += 1
+        let generation = modeSwitchGeneration
+        SharedLog.append("Mode switch: reconnecting in \(mode.rawValue) mode", level: .info, tag: "VPNManager")
+        disconnect()
+        waitForModeSwitchStop(generation: generation, deadline: Date().addingTimeInterval(15))
+    }
+
+    /// A user Connect / Disconnect on Home overrides a pending mode
+    /// switch reconnect.
+    public func cancelModeSwitch() {
+        modeSwitchGeneration += 1
+    }
+
+    private func waitForModeSwitchStop(generation: Int, deadline: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self = self, generation == self.modeSwitchGeneration else { return }
+            if self.state == .disconnected || self.state == .invalid {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                    guard let self = self, generation == self.modeSwitchGeneration,
+                          self.state == .disconnected || self.state == .invalid else { return }
+                    self.connect { error in
+                        if let error = error {
+                            SharedLog.append("Mode switch: reconnect failed (\(error))", level: .warn, tag: "VPNManager")
+                        }
+                    }
+                }
+                return
+            }
+            guard Date() < deadline else {
+                SharedLog.append("Mode switch: disconnect did not complete in 15s; staying disconnected", level: .warn, tag: "VPNManager")
+                return
+            }
+            self.waitForModeSwitchStop(generation: generation, deadline: deadline)
         }
     }
 
@@ -353,54 +464,88 @@ public final class VPNManager: ObservableObject {
 
     // MARK: - Server testing (Core in the app process)
 
-    /// Tests one server with a throwaway Core tunnel: Start, then
-    /// Test(). Completion gives latency in ms, or an error message.
+    /// Tests one server with a throwaway Core tunnel: Start, Test(),
+    /// then (Android TunnelManager.testServer, 1.0.15 C6) the real
+    /// generate_204 latency through the tunnel (TestLatency()), falling
+    /// back to the dial time — labelled "dial" — when the ping fails
+    /// but the dial worked. Completion gives latency in ms, an error
+    /// message, and the probe ("204" / "dial"). The result is saved on
+    /// the server (latency + probe, or the failure, which the card shows
+    /// as Unreachable), like Android's updateServerTestResult.
     /// Runs off the main thread; Test() can block for up to ~30s.
     public func testServer(_ server: Server,
-                           completion: @escaping (Int?, String?) -> Void) {
+                           completion: @escaping (Int?, String?, String?) -> Void) {
         testGeneration += 1
         let generation = testGeneration
-        let settings = AppSettings.shared
         workQueue.async {
-            guard let tunnel = CoreNewTunnel() else {
-                DispatchQueue.main.async { completion(nil, "core_unavailable") }
-                return
-            }
-            tunnel.setMTU(settings.mtu)
-            tunnel.setMaxAnswer(settings.maxAnswer)
-            do {
-                try tunnel.start(server.zone.trimmingCharacters(in: .whitespaces),
-                                 serverKeyB64: server.serverKeyB64.trimmingCharacters(in: .whitespaces),
-                                 resolvers: settings.connectResolvers,
-                                 discoveryEnabled: settings.connectDiscoveryEnabled,
-                                 country: "IR",
-                                 tcpMode: settings.tcpModeString)
-            } catch {
-                DispatchQueue.main.async {
-                    if generation == self.testGeneration {
-                        completion(nil, error.localizedDescription)
-                    }
-                }
-                return
-            }
-            let start = Date()
-            let failure = tunnel.test()
-            let latencyMs = Int(Date().timeIntervalSince(start) * 1000)
-            try? tunnel.stop()
+            let result = Self.runServerTest(server)
             DispatchQueue.main.async {
+                Self.persistTestResult(server, result)
                 if generation == self.testGeneration {
-                    if failure.isEmpty {
-                        completion(latencyMs, nil)
-                    } else {
-                        completion(nil, failure)
-                    }
+                    completion(result.latency, result.error, result.probe)
                 }
             }
         }
     }
 
+    private struct ServerTestResult {
+        var latency: Int?
+        var error: String?
+        var probe: String?
+    }
+
+    /// One server test on the calling queue (never the main thread).
+    private static func runServerTest(_ server: Server) -> ServerTestResult {
+        let settings = AppSettings.shared
+        guard let tunnel = CoreNewTunnel() else {
+            return ServerTestResult(latency: nil, error: "core_unavailable", probe: nil)
+        }
+        tunnel.setMTU(settings.mtu)
+        tunnel.setMaxAnswer(settings.maxAnswer)
+        do {
+            try tunnel.start(server.zone.trimmingCharacters(in: .whitespaces),
+                             serverKeyB64: server.serverKeyB64.trimmingCharacters(in: .whitespaces),
+                             resolvers: settings.connectResolvers,
+                             discoveryEnabled: settings.connectDiscoveryEnabled,
+                             country: "IR",
+                             tcpMode: settings.tcpModeString)
+        } catch {
+            SharedLog.append("ServerTest: \(server.name): \(error.localizedDescription)", level: .error, tag: "ServerTest")
+            return ServerTestResult(latency: nil, error: error.localizedDescription, probe: nil)
+        }
+        let start = Date()
+        let failure = tunnel.test()
+        let dialMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
+        guard failure.isEmpty else {
+            try? tunnel.stop()
+            SharedLog.append("ServerTest: \(server.name): \(failure)", level: .error, tag: "ServerTest")
+            return ServerTestResult(latency: nil, error: failure, probe: nil)
+        }
+        let ping = tunnel.testLatency()
+        try? tunnel.stop()
+        let result = ping > 0
+            ? ServerTestResult(latency: Int(ping), error: nil, probe: Server.probePing)
+            : ServerTestResult(latency: dialMs, error: nil, probe: Server.probeDial)
+        SharedLog.append("ServerTest: \(server.name): \(result.latency ?? 0)ms (\(result.probe ?? ""))", level: .info, tag: "ServerTest")
+        return result
+    }
+
+    /// Saves a test result on the stored server (main thread) — only
+    /// when the tested zone and key are the stored ones (an unsaved
+    /// edit's test never lands on the saved server).
+    private static func persistTestResult(_ tested: Server, _ result: ServerTestResult) {
+        guard var stored = AppSettings.shared.servers.first(where: { $0.id == tested.id }),
+              stored.zone == tested.zone, stored.serverKeyB64 == tested.serverKeyB64 else { return }
+        stored.lastLatencyMs = result.latency
+        stored.lastTestError = result.error ?? ""
+        stored.lastLatencyProbe = result.probe
+        stored.lastTestedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        AppSettings.shared.updateServer(stored)
+    }
+
     /// Tests every server and picks the fastest that works. The winner
-    /// becomes the active server.
+    /// becomes the active server. Each result is saved on its server,
+    /// like Android's auto-select (every test is persisted).
     public func autoSelectFastest(completion: @escaping (Server?) -> Void) {
         let servers = AppSettings.shared.servers
         guard !servers.isEmpty else {
@@ -415,14 +560,12 @@ public final class VPNManager: ObservableObject {
             var best: (server: Server, latency: Int)?
             // Test sequentially: parallel tunnels fight over resolvers.
             for server in servers {
-                let semaphore = DispatchSemaphore(value: 0)
-                var result: (Int?, String?) = (nil, nil)
-                self.testServerWithoutGuard(server) { latency, error in
-                    result = (latency, error)
-                    semaphore.signal()
+                var result = ServerTestResult()
+                self.workQueue.sync {
+                    result = Self.runServerTest(server)
                 }
-                semaphore.wait()
-                if let latency = result.0 {
+                DispatchQueue.main.async { Self.persistTestResult(server, result) }
+                if let latency = result.latency {
                     if best == nil || latency < best!.latency {
                         best = (server, latency)
                     }
@@ -435,41 +578,6 @@ public final class VPNManager: ObservableObject {
                 }
             } else {
                 DispatchQueue.main.async { completion(nil) }
-            }
-        }
-    }
-
-    /// Test used by auto-select: same as testServer but without the
-    /// generation guard (the sequential caller owns ordering).
-    private func testServerWithoutGuard(_ server: Server,
-                                        completion: @escaping (Int?, String?) -> Void) {
-        let settings = AppSettings.shared
-        workQueue.async {
-            guard let tunnel = CoreNewTunnel() else {
-                completion(nil, "core_unavailable")
-                return
-            }
-            tunnel.setMTU(settings.mtu)
-            tunnel.setMaxAnswer(settings.maxAnswer)
-            do {
-                try tunnel.start(server.zone.trimmingCharacters(in: .whitespaces),
-                                 serverKeyB64: server.serverKeyB64.trimmingCharacters(in: .whitespaces),
-                                 resolvers: settings.connectResolvers,
-                                 discoveryEnabled: settings.connectDiscoveryEnabled,
-                                 country: "IR",
-                                 tcpMode: settings.tcpModeString)
-            } catch {
-                completion(nil, error.localizedDescription)
-                return
-            }
-            let start = Date()
-            let failure = tunnel.test()
-            let latencyMs = Int(Date().timeIntervalSince(start) * 1000)
-            try? tunnel.stop()
-            if failure.isEmpty {
-                completion(latencyMs, nil)
-            } else {
-                completion(nil, failure)
             }
         }
     }
@@ -549,6 +657,9 @@ public final class VPNManager: ObservableObject {
             self.scanTunnel = tunnel
             let discovery = settings.discoveryEnabled
             let probeCsv = discovery ? "" : settings.effectiveResolvers
+            // (1.0.5-beta53 iOS, Android beta51): the pool this scan
+            // saves into — Built-in's, or this Custom / Import list's.
+            let scanPoolId = settings.resolverPoolId
             // (1.0.35): hand the selected server's credentials to
             // the scan's stage-2 vetting, so it can Soar-vet its
             // responders even before the first connect in this app
@@ -628,7 +739,7 @@ public final class VPNManager: ObservableObject {
                 self.scanVerifiedCount = final?.scanVerifiedCount ?? 0
                 self.scanListDropped = final?.resolverListDropped ?? 0
                 for warning in final?.resolverListWarnings ?? [] {
-                    SharedLog.append("Resolver list: \(warning)")
+                    SharedLog.append("Resolver list: \(warning)", level: .warn, tag: "VPNManager")
                 }
                 self.scanTestedCount = final?.testedResolvers ?? 0
                 self.scanTotalCount = final?.totalResolvers ?? 0
@@ -645,14 +756,25 @@ public final class VPNManager: ObservableObject {
                 // until the 30s loop evicts it or it goes stale.
                 // An empty vetted list (nothing verified, or a
                 // scan before the first connect) stores nothing.
-                if settings.resolverMode == .builtIn,
-                   let verified = final?.scanVerifiedResolvers, !verified.isEmpty {
-                    ResolverHealthStore.shared.merge(verified.map {
-                        RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport)
+                // (1.0.5-beta53 iOS, Android beta51): every mode saves
+                // into its own pool (Custom / Import per list).
+                if let verified = final?.scanVerifiedResolvers, !verified.isEmpty {
+                    ResolverHealthStore.forPool(scanPoolId).merge(verified.map {
+                        RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport, loss: $0.loss)
                     })
                 }
+                // (1.0.5-beta53 iOS, Android beta13 live candidate
+                // feed) While connected, hand the scan's verified
+                // resolvers to the live session in the extension
+                // (core AddDiscoveryCandidates), so Discovery vets them
+                // now instead of on the next connect. The core dedups;
+                // the network's own DNS never goes this way.
+                if self.isConnected, let verified = final?.scanVerifiedResolvers, !verified.isEmpty {
+                    let csv = verified.map { $0.addr }.joined(separator: ",")
+                    self.sendNetTestMessage(ScanFeedMessage.prefix + csv) { _ in }
+                }
                 if timedOut {
-                    SharedLog.append("Test resolvers timed out after 240s")
+                    SharedLog.append("Test resolvers timed out after 240s", level: .warn, tag: "VPNManager")
                 }
                 completion?(!timedOut)
             }
@@ -676,12 +798,28 @@ public final class VPNManager: ObservableObject {
         let store = ResolverHealthStore.shared
         let fresh = store.load()
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let thin = fresh.count < 32
+        // (Android 1.0.5-beta8 + beta13 S5) The thin-pool threshold
+        // (32-64) and the re-scan interval (12-48 h) follow the pool's
+        // health and the last scan's yield (responding / tested; under
+        // 100 tested counts as healthy): critical (< seed 24) or a poor
+        // yield -> 64 and 12 h; low (< 48) or a weak yield -> 48 and
+        // 24 h; otherwise 32 (seed + an 8-entry bench) and 48 h.
+        // The live core keeps the last scan's counts in Stats.
+        let tested = StatsStore.shared.testedResolvers
+        let lastYield = tested >= 100
+            ? Double(StatsStore.shared.respondingResolvers) / Double(tested) : 1.0
+        let poolCritical = fresh.count < ResolverHealthStore.seedCount
+        let poolLow = fresh.count < 48
+        let yieldPoor = lastYield < 0.05
+        let yieldWeak = lastYield < 0.2
+        let minFresh = (poolCritical || yieldPoor) ? 64 : ((poolLow || yieldWeak) ? 48 : 32)
+        let intervalH: Int64 = (poolCritical || yieldPoor) ? 12 : ((poolLow || yieldWeak) ? 24 : 48)
+        let thin = fresh.count < minFresh
         let stale = nowMs - store.lastTestMs() > ResolverHealthStore.staleAfterMs
         guard thin || stale else { return }
-        guard nowMs - store.lastBackgroundScanMs() > 24 * 60 * 60 * 1000 else { return }
+        guard nowMs - store.lastBackgroundScanMs() >= intervalH * 60 * 60 * 1000 else { return }
         store.markBackgroundScan(nowMs: nowMs)
-        SharedLog.append("Background re-scan: pool thin=\(thin) stale=\(stale) (\(fresh.count) fresh)")
+        SharedLog.append("Background re-scan: pool thin=\(thin) stale=\(stale) (\(fresh.count) fresh, threshold=\(minFresh), interval=\(intervalH)h, yield=\(String(format: "%.2f", lastYield)))", level: .info, tag: "VPNManager")
         testResolvers(silent: true)
     }
 
@@ -805,7 +943,7 @@ extension VPNManager {
     private static func logGeoError(_ info: GeoFilesInfo?) {
         guard let i = info, !i.updating, !i.error.isEmpty, i.errorAtMs != geoErrorLoggedAt else { return }
         geoErrorLoggedAt = i.errorAtMs
-        SharedLog.append("Geo files: update failed (\(i.errorCode.isEmpty ? "unknown" : i.errorCode)): \(i.error)")
+        SharedLog.append("Geo files: update failed (\(i.errorCode.isEmpty ? "unknown" : i.errorCode)): \(i.error)", level: .error, tag: "VPNManager")
     }
     private static let geoQueue = DispatchQueue(label: "org.breakthebarriers.unbar.geo", qos: .utility)
 
@@ -956,6 +1094,8 @@ public final class NetworkTestModel: ObservableObject {
 
     private var localTunnel: CoreTunnel?
     private var inExtension = false
+    /// (1.0.5-beta53 iOS) The network key at test start.
+    private var testNetworkKey: String?
     private var generation = 0
     private let queue = DispatchQueue(label: "org.breakthebarriers.unbar.nettest", qos: .utility)
 
@@ -974,6 +1114,7 @@ public final class NetworkTestModel: ObservableObject {
         guard !running else { completion(false); return }
         let csv = resolversCsv()
         let networkKey = ResolverHealthStore.shared.currentNetworkKey()
+        testNetworkKey = networkKey
         generation += 1
         let gen = generation
         if vpn.isConnected {
@@ -992,7 +1133,7 @@ public final class NetworkTestModel: ObservableObject {
                 if ok {
                     self.networkDnsSkipped = skipped
                     let note = fromStore && !skipped ? " (remembered for this network)" : ""
-                    SharedLog.append("Network test: \(system.count) network DNS" + note)
+                    SharedLog.append("Network test: \(system.count) network DNS" + note, level: .info, tag: "VPNManager")
                 }
                 completion(ok)
                 if ok { self.running = true; self.poll(vpn: vpn, gen: gen, startedAt: Date()) }
@@ -1018,7 +1159,7 @@ public final class NetworkTestModel: ObservableObject {
             if ok {
                 // Kept for a test on this network while connected.
                 NetworkDnsStore.shared.put(networkKey: networkKey, servers: system)
-                SharedLog.append("Network test: \(system.count) network DNS")
+                SharedLog.append("Network test: \(system.count) network DNS", level: .info, tag: "VPNManager")
             }
             DispatchQueue.main.async {
                 if ok { self.networkDnsSkipped = false }
@@ -1045,6 +1186,21 @@ public final class NetworkTestModel: ObservableObject {
                     || Date().timeIntervalSince(startedAt) > 180
                 if done {
                     self.running = false
+                    // (1.0.5-beta53 iOS, Android 2026-12-04) Remember
+                    // which of this network's own DNS servers carried
+                    // the tunnel, so the next connect here puts them
+                    // first (SetNetworkResolvers). Only a finished,
+                    // uncancelled test with a server counts, and only
+                    // if the network did not change mid-test.
+                    if let r = r, !r.running, !r.canceled, !r.noServer, r.stage >= 4 {
+                        let key = ResolverHealthStore.shared.currentNetworkKey()
+                        if key == self.testNetworkKey {
+                            NetworkDnsStore.shared.putOk(networkKey: key,
+                                servers: r.rows.filter { $0.system && $0.verified }.map { $0.resolver })
+                        } else {
+                            SharedLog.append("Network test: network changed mid-test; not saving network DNS", level: .warn, tag: "VPNManager")
+                        }
+                    }
                 } else {
                     self.poll(vpn: vpn, gen: gen, startedAt: startedAt)
                 }

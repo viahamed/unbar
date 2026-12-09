@@ -157,8 +157,8 @@ root = objects[proj["rootObject"]]
 assert root["isa"] == "PBXProject", "root is not PBXProject"
 targets = [objects[t] for t in root["targets"]]
 target_names = sorted(t["name"] for t in targets)
-if target_names == ["Unbar", "UnbarTunnel"]:
-    ok("both targets present: Unbar + UnbarTunnel")
+if target_names == ["Unbar", "UnbarTunnel", "UnbarWidget"]:
+    ok("all three targets present: Unbar + UnbarTunnel + UnbarWidget")
 else:
     err("targets are %s" % target_names)
 
@@ -252,12 +252,27 @@ if ext_settings.get("PRODUCT_BUNDLE_IDENTIFIER") != "org.breakthebarriers.unbar.
     err("extension bundle id wrong")
 if ext_settings.get("APPLICATION_EXTENSION_API_ONLY") != "YES":
     err("extension APPLICATION_EXTENSION_API_ONLY not YES")
+# (1.0.5-beta53) The WidgetKit extension.
+widget_target = [t for t in targets if t["name"] == "UnbarWidget"][0]
+for cfg_uid in objects[widget_target["buildConfigurationList"]]["buildConfigurations"]:
+    ws = objects[cfg_uid]["buildSettings"]
+    if ws.get("IPHONEOS_DEPLOYMENT_TARGET") != "14.0":
+        err("widget deployment target is %s" % ws.get("IPHONEOS_DEPLOYMENT_TARGET"))
+    if ws.get("PRODUCT_BUNDLE_IDENTIFIER") != "org.breakthebarriers.unbar.UnbarWidget":
+        err("widget bundle id wrong")
+    if ws.get("APPLICATION_EXTENSION_API_ONLY") != "YES":
+        err("widget APPLICATION_EXTENSION_API_ONLY not YES")
+    if "UNBAR_WIDGET" not in ws.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", ""):
+        err("widget lacks UNBAR_WIDGET")
+    if ws.get("CURRENT_PROJECT_VERSION") != app_settings.get("CURRENT_PROJECT_VERSION") or \
+            ws.get("MARKETING_VERSION") != app_settings.get("MARKETING_VERSION"):
+        err("widget version differs from the app")
 ok("bundle ids, plists, entitlements paths correct")
 
 # Extension is embedded in the app.
 embed = [objects[u] for u in by_isa.get("PBXCopyFilesBuildPhase", [])]
-if embed and embed[0].get("dstSubfolderSpec") == "13":
-    ok("Embed App Extensions phase targets PlugIns")
+if embed and embed[0].get("dstSubfolderSpec") == "13" and len(embed[0].get("files", [])) == 2:
+    ok("Embed App Extensions phase targets PlugIns (tunnel + widget)")
 else:
     err("Embed App Extensions phase missing or wrong subfolder")
 
@@ -287,14 +302,15 @@ if scheme is not None:
         ids.add(ref.get("BlueprintIdentifier"))
     target_uids = set(root["targets"])
     if ids == target_uids:
-        ok("scheme references exactly the two targets")
+        ok("scheme references exactly the three targets")
     else:
         err("scheme target ids %s vs project %s" % (ids, target_uids))
 
 # ---------------------------------------------------------------- plists / json / xml
 
 for rel in ["Unbar/Info.plist", "Unbar/Unbar.entitlements",
-            "UnbarTunnel/Info.plist", "UnbarTunnel/UnbarTunnel.entitlements"]:
+            "UnbarTunnel/Info.plist", "UnbarTunnel/UnbarTunnel.entitlements",
+            "UnbarWidget/Info.plist", "UnbarWidget/UnbarWidget.entitlements"]:
     try:
         with open(os.path.join(IOS, rel), "rb") as f:
             plistlib.load(f)
@@ -302,7 +318,8 @@ for rel in ["Unbar/Info.plist", "Unbar/Unbar.entitlements",
     except Exception as e:
         err("%s invalid plist: %s" % (rel, e))
 
-for base, _d, files in os.walk(os.path.join(IOS, "Unbar", "Assets.xcassets")):
+for base, _d, files in list(os.walk(os.path.join(IOS, "Unbar", "Assets.xcassets"))) + \
+        list(os.walk(os.path.join(IOS, "UnbarWidget", "Assets.xcassets"))):
     for name in files:
         if name == "Contents.json":
             p = os.path.join(base, name)
@@ -330,6 +347,16 @@ except Exception as e:
     err("storyboard invalid: %s" % e)
 
 # ---------------------------------------------------------------- Swift checks
+
+# APIs newer than the iOS 14.0 deployment target (whole identifiers).
+IOS15_API = re.compile(
+    r"(?<![A-Za-z0-9_])(?:(?:NavigationStack|NavigationSplitView|AsyncImage|ViewThatFits|"
+    r"ShareLink|FocusState|Grid)(?![A-Za-z0-9_])"
+    r"|\.task\s*[({]|\.refreshable|\.searchable|\.foregroundStyle|\.confirmationDialog"
+    r"|\.swipeActions|\.badge\(|\.submitLabel|\.focused\(|\.textSelection"
+    r"|\.listRowSeparator|\.safeAreaInset|\.overlay\(alignment:|\.background\(alignment:"
+    r"|\.tint\(|\.scrollContentBackground|\.presentationDetents|\.toolbarBackground)")
+
 
 def strip_swift(src):
     """Remove comments and string literals (incl. interpolations)."""
@@ -407,12 +434,15 @@ for path in sorted(swift_files):
         warn("%s: mentions the real server zone (must only be an example, never a default)" % rel)
     if "TODO" in src or "FIXME" in src:
         warn("%s: contains TODO/FIXME" % rel)
-    if "@StateObject" in stripped or ".task(" in stripped or "NavigationStack" in stripped \
-            or "ProgressView(" in stripped or "preferredColorScheme" in stripped \
-            or "Label(" in stripped or ".title2" in stripped:
-        err("%s: uses an API that needs iOS 14+" % rel)
+    # The deployment target is iOS 14.0, so @StateObject, ProgressView,
+    # Label, .title2 and preferredColorScheme are fine. Flag only APIs
+    # that need iOS 15 or later, matched as whole identifiers so
+    # accessibilityLabel(, tcpLabel( and the like never match.
+    hits = sorted({m.group(0) for m in IOS15_API.finditer(stripped)})
+    if hits:
+        err("%s: uses an API that needs iOS 15+: %s" % (rel, ", ".join(hits)))
 if not errors:
-    ok("all Swift files have balanced delimiters, no iOS 14+ APIs, no sample IP")
+    ok("all Swift files have balanced delimiters, no iOS 15+ APIs, no sample IP")
 
 # Localization keys: used in code vs defined in both .strings files.
 key_re = re.compile(r'\.tr\("([A-Za-z0-9_.]+)"')
@@ -435,7 +465,24 @@ for lang in ("en", "fa"):
         err("%s Localizable.strings missing keys: %s" % (lang, missing))
     else:
         ok("%s Localizable.strings covers all %d used keys" % (lang, len(used)))
-extra_en = sorted(defined["en"] - used)
+# A key counts as used when it appears anywhere as a string literal
+# (keys picked with ?:, kept in arrays or passed as values), or when
+# it matches an interpolated literal such as "tutorial.home.\\(id).title".
+all_src = "".join(open(p2).read() for p2 in swift_files)
+literals = set(re.findall(r'"([A-Za-z0-9_.]+)"', all_src))
+patterns = []
+for lit in re.findall(r'"((?:[A-Za-z0-9_.]|\\\([^)"]*\))+)"', all_src):
+    if "\\(" not in lit:
+        continue
+    parts = re.split(r'\\\([^)"]*\)', lit)
+    patterns.append(re.compile("^" + "[A-Za-z0-9_]+".join(re.escape(x) for x in parts) + "$"))
+# A literal built on with + ("share.kind_" + rawValue) covers every key
+# it starts.
+prefixes = re.findall(r'"([A-Za-z0-9_.]+[._])"\s*\+', all_src)
+patterns += [re.compile("^" + re.escape(x)) for x in prefixes]
+referenced = used | {k for k in defined["en"] if k in literals
+                     or any(pt.match(k) for pt in patterns)}
+extra_en = sorted(defined["en"] - referenced)
 if extra_en:
     warn("en strings defined but not used in code: %s" % extra_en)
 extra_fa = sorted(defined["fa"] - defined["en"])

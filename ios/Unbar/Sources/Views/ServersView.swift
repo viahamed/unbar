@@ -11,6 +11,21 @@
 
 import SwiftUI
 
+/// (1.0.5-beta53 iOS, Android ServersScreen) The one alert the screen
+/// shows at a time: a delete confirmation. iOS 14
+/// keeps only one .alert per view, so they share one item.
+private enum ServersAlert: Identifiable {
+    case deleteServer(Server)
+    case deleteSubscription(Subscription)
+
+    var id: String {
+        switch self {
+        case .deleteServer(let s): return "server-" + s.id.uuidString
+        case .deleteSubscription(let s): return "sub-" + s.id.uuidString
+        }
+    }
+}
+
 private enum AddSheetPage {
     case cards
     case importConfig
@@ -22,14 +37,23 @@ public struct ServersView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var vpn: VPNManager
     @EnvironmentObject private var loc: LocalizationManager
+    @EnvironmentObject private var router: TabRouter
     @ObservedObject private var subscriptions = SubscriptionStore.shared
 
     @State private var editingServer: Server?
     @State private var showingAdd = false
     @State private var addPage: AddSheetPage = .cards
     @State private var importText = ""
-    @State private var importError = false
+    @State private var alert: ServersAlert?
+    /// A validation error for the import alert (nil = not a valid link).
+    @State private var importErrorText: String?
+    /// Shown on the Import page itself: an alert on the screen behind
+    /// the open sheet would never appear.
+    @State private var showImportError = false
     @State private var showingScanner = false
+    /// A subscription link the QR scanner read; the Subscription page
+    /// opens with it once the scanner sheet has closed.
+    @State private var scannedSubscriptionURL: String?
     @State private var subURL = ""
     @State private var subAdding = false
     @State private var subStatusText: String?
@@ -49,28 +73,12 @@ public struct ServersView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     TutorialAccordion(sections: serversTutorialSections, asCard: true)
-                    if settings.servers.isEmpty {
-                        Text(loc.tr("servers.empty"))
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        ForEach(settings.servers) { server in
-                            serverRow(server)
-                        }
-                    }
+                    // (1.0.5-beta53 iOS, Android ServersScreen order):
+                    // tutorial, subscriptions, the two chips, then the
+                    // servers (or the empty-state card).
                     subscriptionSection
-                    Button(action: openAddSheet) {
-                        HStack(alignment: .center) {
-                            Image(systemName: "plus")
-                            Text(loc.tr("servers.add"))
-                            Spacer()
-                        }
-                        .padding(UnbarRadius.cardPadding)
-                        .background(Color("Surface"))
-                        .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
-                        .foregroundColor(Color("BrandBlue"))
-                    }
-                    .buttonStyle(PlainButtonStyle())
+                    // (1.0.5-beta53 iOS, Android) Adding is the floating
+                    // + button now (overlay below), not a row.
                     // (1.0.5) Two toggle chips, side by side, in the app's
                     // own chip style (like the MTU chips in Settings).
                     // "Fastest" picks the fastest server on every connect
@@ -100,10 +108,25 @@ public struct ServersView: View {
                             .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if settings.servers.isEmpty {
+                        emptyCard
+                    } else {
+                        ForEach(settings.servers) { server in
+                            serverRow(server)
+                        }
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                // Room for the floating + button over the last row.
+                .padding(.bottom, 72)
             }
+            // (1.0.5-beta53 iOS, Android ServersScreen FAB) The floating
+            // + button: orange, white plus, 56pt, 16pt corners, bottom
+            // end 16pt in, on the capsule's row; scales on press. Hidden
+            // while the capsule is open (the see-through capsule would
+            // show it behind, Android beta52).
+            .overlay(addFab, alignment: .bottomTrailing)
             // (1.0.2) Cloud theme: page background behind the cards.
             .background(Color("AppBackground").edgesIgnoringSafeArea(.all))
             .navigationBarTitle(loc.tr("servers.title"), displayMode: .large)
@@ -124,12 +147,32 @@ public struct ServersView: View {
                     .environmentObject(settings)
                     .environmentObject(loc)
             }
-            .alert(isPresented: $importError) {
-                Alert(title: Text(loc.tr("common.error")),
-                      message: Text(loc.tr("servers.import_invalid")),
-                      dismissButton: .default(Text(loc.tr("common.ok"))))
+            .alert(item: $alert) { which in
+                makeAlert(which)
             }
         }
+    }
+
+    private var addFab: some View {
+        Group {
+            if !router.capsuleExpanded {
+                Button(action: openAddSheet) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 56, height: 56, alignment: .center)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color("BrandOrange")))
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(ScaleOnPressStyle())
+                .accessibility(label: Text(loc.tr("servers.add_sheet_title")))
+                .padding(.trailing, 16)
+                .padding(.bottom, 16)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: router.capsuleExpanded)
     }
 
     // MARK: - Tutorial (1.0.30)
@@ -178,7 +221,7 @@ public struct ServersView: View {
             .clipShape(Capsule())
             .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1))
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ScaleOnPressStyle())
     }
 
     private func serverRow(_ server: Server) -> some View {
@@ -195,13 +238,16 @@ public struct ServersView: View {
                             .font(.system(size: 16, weight: .bold))
                             .lineLimit(1)
                         if server.subscriptionId != nil {
+                            // (1.0.5-beta53 iOS, Android beta52): solid
+                            // orange (#F7853A), white text, radius 6.
                             Text(loc.tr("subscription.badge"))
                                 .font(.system(size: 11, weight: .semibold))
+                                .lineLimit(1)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .foregroundColor(Color("BrandOrange"))
-                                .background(Color("BrandOrange").opacity(0.14))
-                                .clipShape(Capsule())
+                                .foregroundColor(.white)
+                                .background(UnbarColors.orange)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         Spacer()
                         latencyPill(server)
@@ -210,16 +256,9 @@ public struct ServersView: View {
                         .font(.system(.caption, design: .monospaced))
                         .foregroundColor(.secondary)
                         .padding(.leading, 16)
-                    if server.lastLatencyMs == nil,
-                       let error = server.lastTestError, !error.isEmpty {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundColor(Color("BrandOrange"))
-                            .lineLimit(2)
-                    }
                 }
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             Divider()
                 .padding(.top, 10)
             HStack(alignment: .center, spacing: 0) {
@@ -230,24 +269,34 @@ public struct ServersView: View {
                         Image(systemName: "gauge")
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(testingId != nil)
                 .frame(maxWidth: .infinity)
+                // (Android contentDescription) Screen-reader names for
+                // the icon-only buttons: Test, Export config, Edit, Delete.
+                .accessibility(label: Text(loc.tr("servers.test")))
                 Button(action: { exportingServer = server }) {
                     Image(systemName: "qrcode")
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
+                .accessibility(label: Text(loc.tr("servers.export_config")))
                 Button(action: { editingServer = server }) {
                     Image(systemName: "pencil")
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
-                Button(action: { deleteServer(server) }) {
+                .accessibility(label: Text(loc.tr("common.edit")))
+                Button(action: { alert = .deleteServer(server) }) {
                     Image(systemName: "trash")
                         .foregroundColor(Color("AccentColor"))
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
+                .accessibility(label: Text(loc.tr("common.delete")))
             }
             .foregroundColor(Color("BrandBlue"))
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             .padding(.top, 6)
         }
         .padding(UnbarRadius.cardPadding)
@@ -259,22 +308,100 @@ public struct ServersView: View {
         )
     }
 
-    /// The latency at the right of the card's top row: a light-blue
-    /// pill while a measurement exists, a spinner while testing,
-    /// nothing when never tested.
+    /// The latency at the right of the card's top row (Android
+    /// ServersScreen): a spinner while testing; a light-blue pill
+    /// while a measurement exists, followed by "(dial)" when it is the
+    /// connect-time dial time rather than the real generate_204 ping;
+    /// orange "Unreachable" when the last test failed; nothing when
+    /// never tested.
     @ViewBuilder
     private func latencyPill(_ server: Server) -> some View {
         if testingId == server.id {
             ActivityIndicator()
         } else if let latency = server.lastLatencyMs {
-            Text("\u{200E}\(latency) ms")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundColor(Color("BrandBlue"))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color("BrandBlue").opacity(0.12))
-                .clipShape(Capsule())
+            HStack(alignment: .center, spacing: 4) {
+                Text("\u{200E}\(latency) ms")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(Color("BrandBlue"))
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color("BrandBlue").opacity(0.12))
+                    .clipShape(Capsule())
+                if server.lastLatencyProbe == Server.probeDial {
+                    Text(loc.tr("servers.latency_probe_dial"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } else if server.lastTestFailed {
+            Text(loc.tr("servers.unreachable"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(Color("BrandOrange"))
+                .lineLimit(1)
         }
+    }
+
+    /// (Android servers_empty card) Shown instead of the server list
+    /// while no server exists: bold title and the no-preset note.
+    private var emptyCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(loc.tr("servers.empty_title"))
+                .font(.system(size: 17, weight: .bold))
+            Text(loc.tr("servers.empty_body"))
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .background(Color("Surface"))
+        .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
+    }
+
+    // MARK: - Alerts
+
+    /// (1.0.5-beta5 H5 on Android) Delete confirmations: the server
+    /// dialog names the server and says what happens to the active
+    /// server; the subscription dialog names the link and the number
+    /// of servers that go with it, and says so when the active server
+    /// belongs to it. Same text as Android.
+    private func makeAlert(_ which: ServersAlert) -> Alert {
+        switch which {
+        case .deleteServer(let server):
+            var lines = [loc.tr("servers.delete_message", server.name)]
+            if isActive(server) {
+                if let next = settings.servers.first(where: { $0.id != server.id }) {
+                    lines.append(loc.tr("servers.delete_active_switch", next.name))
+                } else {
+                    lines.append(loc.tr("servers.delete_active_last"))
+                }
+            }
+            return Alert(title: Text(loc.tr("servers.delete_title")),
+                         message: Text(lines.joined(separator: "\n\n")),
+                         primaryButton: .default(Text(loc.tr("common.delete"))) {
+                             deleteServer(server)
+                         },
+                         secondaryButton: .cancel(Text(loc.tr("common.cancel"))))
+        case .deleteSubscription(let sub):
+            var lines = [loc.tr("subscription.delete_message", sub.url, sub.serverCount)]
+            let activeId = settings.activeServer?.id
+            if settings.servers.contains(where: { $0.subscriptionId == sub.id && $0.id == activeId }) {
+                lines.append(loc.tr("subscription.delete_active_note"))
+            }
+            return Alert(title: Text(loc.tr("subscription.delete_title")),
+                         message: Text(lines.joined(separator: "\n\n")),
+                         primaryButton: .default(Text(loc.tr("common.delete"))) {
+                             subscriptions.deleteSubscription(id: sub.id)
+                         },
+                         secondaryButton: .cancel(Text(loc.tr("common.cancel"))))
+        }
+    }
+
+    private func isActive(_ server: Server) -> Bool {
+        settings.activeServerId == server.id
+            || (settings.activeServerId == nil && settings.servers.first?.id == server.id)
     }
 
     /// Delete one server (trash icon in the card action row): the
@@ -408,6 +535,7 @@ public struct ServersView: View {
                         Text(loc.tr("subscription.refresh"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(subscriptions.updatingIds.contains(sub.id))
                 Button(action: { editSubscription(sub) }) {
                     HStack(spacing: 4) {
@@ -415,17 +543,19 @@ public struct ServersView: View {
                         Text(loc.tr("common.edit"))
                     }
                 }
-                Button(action: { subscriptions.deleteSubscription(id: sub.id) }) {
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
+                Button(action: { alert = .deleteSubscription(sub) }) {
                     HStack(spacing: 4) {
                         Image(systemName: "trash")
                         Text(loc.tr("common.delete"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .foregroundColor(Color("BrandOrange"))
             }
             .font(.subheadline)
             .foregroundColor(Color("BrandBlue"))
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
         }
     }
 
@@ -545,7 +675,7 @@ public struct ServersView: View {
             }
             .padding(.vertical, 6)
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ScaleOnPressStyle())
     }
 
     private var backButton: some View {
@@ -556,7 +686,7 @@ public struct ServersView: View {
             }
             .foregroundColor(Color("BrandBlue"))
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ScaleOnPressStyle())
     }
 
     // MARK: - Import page
@@ -580,24 +710,53 @@ public struct ServersView: View {
                         Text(loc.tr("servers.scan_qr"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 Button(action: pasteImport) {
                     HStack {
                         Image(systemName: "doc.on.clipboard")
                         Text(loc.tr("common.paste"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 Button(action: doImport) {
                     Text(loc.tr("servers.import_button"))
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .sheet(isPresented: $showingScanner) {
+        .alert(isPresented: $showImportError) {
+            Alert(title: Text(loc.tr("servers.import_error_title")),
+                  message: Text(importErrorText ?? loc.tr("servers.import_invalid")),
+                  dismissButton: .default(Text(loc.tr("common.close"))) {
+                      importErrorText = nil
+                  })
+        }
+        .sheet(isPresented: $showingScanner, onDismiss: {
+            // Switch pages only once the scanner has gone, so the
+            // sheet's host (this page) is still there while it closes.
+            if let url = scannedSubscriptionURL {
+                scannedSubscriptionURL = nil
+                subURL = url
+                subStatusText = nil
+                editingSubscriptionId = nil
+                addPage = .subscription
+            }
+        }) {
             QRScannerView(onCode: { code in
-                // The scan re-opens the sheet on the Import page,
-                // pre-filled with the scanned link.
-                importText = code
-                addPage = .importConfig
+                // (1.0.5-beta53 iOS, Android beta51): a scanned
+                // subscription link (an HTTPS URL, as the export
+                // sheet's subscription QR carries) opens the
+                // Subscription page with the link filled in; the user
+                // still taps Add. Anything else re-opens the Import
+                // page, pre-filled with the scanned link.
+                let scanned = code.trimmingCharacters(in: .whitespacesAndNewlines)
+                if scanned.lowercased().hasPrefix("https://") {
+                    scannedSubscriptionURL = scanned
+                } else {
+                    importText = code
+                    addPage = .importConfig
+                }
             })
             .environmentObject(loc)
         }
@@ -609,13 +768,28 @@ public struct ServersView: View {
         }
     }
 
+    /// (Android importConfigString) A valid link is never added here:
+    /// it is staged for the app-wide confirmation dialog (server, zone,
+    /// key fingerprint, resolver effect, not activated), which opens
+    /// once this sheet has closed.
     private func doImport() {
-        if let server = ConfigCodec.importServer(from: importText) {
-            settings.addServer(server)
-            importText = ""
-            showingAdd = false
-        } else {
-            importError = true
+        guard let config = ConfigCodec.importConfig(from: importText) else {
+            importErrorText = nil
+            showImportError = true
+            return
+        }
+        if let error = ServerValidation.validateEntry(servers: settings.servers, excludeId: nil,
+                                                      zone: config.server.zone,
+                                                      publicKeyB64: config.server.serverKeyB64) {
+            importErrorText = error
+            showImportError = true
+            return
+        }
+        importText = ""
+        showingAdd = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            settings.pendingImportResolvers = config.resolvers
+            settings.pendingImport = config.server
         }
     }
 
@@ -640,6 +814,7 @@ public struct ServersView: View {
                         Text(loc.tr("common.paste"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 Button(action: saveSubscription) {
                     HStack {
                         Text(loc.tr(editingSubscriptionId != nil ? "common.save" : "servers.add_action"))
@@ -649,6 +824,7 @@ public struct ServersView: View {
                         }
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(subURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                           || subAdding)
                 if let status = subStatusText {
@@ -740,12 +916,10 @@ public struct ServersView: View {
 
     private func test(_ server: Server) {
         testingId = server.id
-        vpn.testServer(server) { latency, error in
+        // VPNManager saves the result on the server (latency + probe,
+        // or the failure shown as Unreachable).
+        vpn.testServer(server) { _, _, _ in
             testingId = nil
-            var updated = server
-            updated.lastLatencyMs = latency
-            updated.lastTestError = error
-            settings.updateServer(updated)
         }
     }
 
@@ -769,42 +943,111 @@ public struct ServersView: View {
 
 // MARK: - Export sheet (QR + copyable link)
 
+/// (1.0.5-beta53 iOS, Android beta51/52) For a server that came from a
+/// subscription the sheet has two modes, picked with two chips in the
+/// app's chip style: Config (the server's own unbar:// link) or
+/// Subscription link (the subscription URL), so another phone can add
+/// the whole subscription by scanning instead of typing the link. The
+/// QR, the text, the note and Copy all follow the chosen mode.
 private struct ExportView: View {
     var server: Server
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var loc: LocalizationManager
+    @Environment(\.presentationMode) private var presentation
     @State private var copied = false
+    @State private var showSubscription = false
+
+    private var subscriptionURL: String? {
+        guard let id = server.subscriptionId,
+              let url = SubscriptionStore.shared.subscription(id: id)?.url,
+              !url.isEmpty else { return nil }
+        return url
+    }
+
+    private var shownText: String? {
+        if showSubscription, let url = subscriptionURL { return url }
+        return ConfigCodec.exportLink(for: server, settings: settings)
+    }
 
     var body: some View {
         NavigationView {
             VStack(spacing: 16) {
-                if let link = ConfigCodec.exportLink(for: server, settings: settings) {
-                    QRCodeView(text: link)
+                if subscriptionURL != nil {
+                    HStack(spacing: 8) {
+                        modeChip(loc.tr("servers.qr_mode_config"), selected: !showSubscription) {
+                            showSubscription = false
+                            copied = false
+                        }
+                        modeChip(loc.tr("subscription.url_label"), selected: showSubscription) {
+                            showSubscription = true
+                            copied = false
+                        }
+                    }
+                }
+                if let link = shownText {
+                    // (Android QrCodeDialog) White 210pt box, inner
+                    // radius, the QR centred in it.
+                    QRCodeView(text: link, size: 190, padding: 10,
+                               cornerRadius: UnbarRadius.inner)
+                        .accessibility(label: Text(loc.tr(showSubscription
+                            ? "servers.subscription_qr_a11y" : "servers.config_qr_a11y")))
                     Text(link)
-                        .font(.caption)
+                        .font(.system(.caption, design: .monospaced))
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
+                        .lineLimit(3)
                         .padding(.horizontal)
-                    Button(action: {
-                        UIPasteboard.general.string = link
-                        copied = true
-                    }) {
-                        Text(copied ? loc.tr("common.copied") : loc.tr("servers.copy_link"))
+                    // Android: "Local SOCKS credentials are never
+                    // included..." under a config; the subscription
+                    // note under a subscription link.
+                    NoteText(loc.tr(showSubscription ? "servers.subscription_qr_note"
+                                                     : "servers.export_security_note"))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                    HStack(spacing: 12) {
+                        Button(action: { presentation.wrappedValue.dismiss() }) {
+                            Text(loc.tr("common.close"))
+                                .foregroundColor(Color("BrandBlue"))
+                                .padding(.horizontal, 16)
+                                .frame(height: 44)
+                        }
+                        .buttonStyle(ScaleOnPressStyle())
+                        Button(action: {
+                            UIPasteboard.general.string = link
+                            copied = true
+                        }) {
+                            Text(copied ? "✓ " + loc.tr("common.copy") : loc.tr("common.copy"))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 24)
+                                .frame(height: 44)
+                                .background(Capsule().fill(Color("BrandBlue")))
+                        }
+                        .buttonStyle(ScaleOnPressStyle())
                     }
-                    .padding()
-                    .background(Color("BrandBlue"))
-                    .foregroundColor(.white)
-                    .cornerRadius(10)
                 } else {
                     Text(loc.tr("common.error"))
                 }
-                NoteText(loc.tr("servers.export_note"))
-                    .padding(.horizontal)
                 Spacer()
             }
             .padding(.top, 24)
-            .navigationBarTitle(server.name, displayMode: .inline)
+            .navigationBarTitle(loc.tr("servers.export_config_title", server.name), displayMode: .inline)
         }
+    }
+
+    /// The app's option chip (same style as the Settings MTU chips).
+    private func modeChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                .lineLimit(1)
+                .padding(.horizontal, 16)
+                .frame(height: 34, alignment: .center)
+                .background(selected ? Color("BrandBlue") : Color("SurfaceVariant"))
+                .foregroundColor(selected ? .white : Color("BrandBlue"))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1))
+        }
+        .buttonStyle(ScaleOnPressStyle())
     }
 }
 
@@ -909,7 +1152,7 @@ public struct TutorialAccordion: View {
                 }
                 .padding(.vertical, 6)
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             if expanded {
                 ForEach(sections.indices, id: \.self) { index in
                     let section = sections[index]
@@ -949,7 +1192,7 @@ public struct TutorialAccordion: View {
                 }
                 .padding(.vertical, 8)
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             if isOpen {
                 Text(loc.tr(topic.bodyKey))
                     .font(.subheadline)

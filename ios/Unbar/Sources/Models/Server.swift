@@ -21,10 +21,29 @@ public struct Server: Identifiable, Codable, Equatable {
     /// The subscription this server came from, if any (nil = added
     /// manually). The UI shows a "Subscription" badge for these.
     public var subscriptionId: UUID?
+    /// (Android ServerEntity.lastLatencyProbe) What lastLatencyMs is:
+    /// "204" = the real generate_204 ping through the tunnel, "dial" =
+    /// only the time to open a stream (shown with "(dial)" so it is
+    /// never mistaken for a real round trip). nil = older save / none.
+    public var lastLatencyProbe: String?
+    /// (Android ServerEntity.lastTestedAtMs) Unix ms of the last test or
+    /// live latency save; nil = never. Feeds the failover policy and the
+    /// connect-time "worth auto-testing" check.
+    public var lastTestedAtMs: Int64?
+
+    public static let probePing = "204"
+    public static let probeDial = "dial"
+
+    /// (Android lastHealthy == false) The last test failed: the card
+    /// shows "Unreachable".
+    public var lastTestFailed: Bool {
+        lastLatencyMs == nil && !(lastTestError ?? "").isEmpty
+    }
 
     public init(id: UUID = UUID(), name: String, zone: String,
                 serverKeyB64: String, lastLatencyMs: Int? = nil,
-                lastTestError: String? = nil, subscriptionId: UUID? = nil) {
+                lastTestError: String? = nil, subscriptionId: UUID? = nil,
+                lastLatencyProbe: String? = nil) {
         self.id = id
         self.name = name
         self.zone = zone
@@ -32,6 +51,7 @@ public struct Server: Identifiable, Codable, Equatable {
         self.lastLatencyMs = lastLatencyMs
         self.lastTestError = lastTestError
         self.subscriptionId = subscriptionId
+        self.lastLatencyProbe = lastLatencyProbe
     }
 
     /// True when the zone looks plausible and the key decodes to 32 bytes.
