@@ -924,7 +924,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         for rec in raw.split(separator: "\n") where !rec.isEmpty {
             // Hide only a plain peer reset with nothing pending.
             let routine = rec.contains("first=abort:soar: stream reset by peer@") && rec.contains("unacked=0")
-            if !routine { SharedLog.append(rec, tag: "SoarStream") }
+            if !routine { SharedLog.append(String(rec), tag: "SoarStream") }
         }
     }
 
