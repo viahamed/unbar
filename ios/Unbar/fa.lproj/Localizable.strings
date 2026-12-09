@@ -6,7 +6,7 @@
 "about.soar_version" = "نسخه‌ی پروتکل تونل Soar: v0.2.6";
 "about.source" = "کد منبع";
 "about.soar" = "Soar";
-"about.title" = "درباره‌ی آنبار";
+"about.title" = "دربارهٔ آنبار";
 "about.version" = "نسخهٔ %@";
 
 "common.cancel" = "لغو";
@@ -21,15 +21,15 @@
 "home.connecting" = "در حال برقراری تونل DNS…";
 "home.connection_time" = "زمان اتصال";
 "home.connection_quality" = "کیفیت اتصال";
-"home.data_today" = "امروز";
+"home.data_today" = "مصرف امروز";
 "home.data_total" = "مجموع نشست";
 "home.disconnect" = "قطع اتصال";
-"home.download" = "دریافت";
+"home.download" = "دانلود";
 "home.latency" = "تأخیر";
 "home.no_server" = "هنوز سروری اضافه نشده است";
 "home.not_protected" = "شما محافظت نمی‌شوید";
 "home.not_protected_hint" = "ترافیک شما هنوز از تونل عبور نمی‌کند.";
-"home.protected" = "شما محافظت می‌شوید";
+"home.protected" = "شما محافظت می‌شوید.";
 "home.quality_excellent" = "عالی";
 "home.quality_fair" = "متوسط";
 "home.quality_good" = "خوب";
@@ -41,20 +41,20 @@
 "home.test_not_tested" = "هنوز اسکن نشده";
 "home.test_testing" = "در حال اسکن… %d از %d";
 "home.test_verified" = "تأییدشده: %d";
-"home.title" = "Unbar";
-"home.upload" = "ارسال";
+"home.title" = "آنبار";
+"home.upload" = "آپلود";
 "home.working" = "لطفاً صبر کنید…";
 
-"logs.clear" = "پاک‌کردن";
+"logs.clear" = "پاک کردن";
 "logs.clear_message" = "همهٔ لاگ‌ها حذف می‌شوند. اگر هنوز لازمشان دارید، اول خروجی بگیرید.";
 "logs.clear_title" = "لاگ پاک شود؟";
 "logs.empty" = "هنوز لاگی ثبت نشده است.";
 "logs.show_details" = "نمایش جزئیات";
-"logs.title" = "گزارش‌ها";
+"logs.title" = "لاگ‌ها";
 
 "no_server" = "نخست یک سرور اضافه کنید.";
 "save_failed" = "پیکربندی VPN ذخیره نشد.";
-"server_invalid" = "سرور فعال معتبر نیست. ناحیه و کلید آن را بررسی کنید.";
+"server_invalid" = "سرور فعال معتبر نیست. زون و کلید آن را بررسی کنید.";
 "server_edit.add_title" = "افزودن سرور";
 "server_edit.edit_title" = "ویرایش سرور";
 "server_edit.key" = "کلید عمومی سرور (Base64 Ed25519)";
@@ -84,36 +84,32 @@
 
 "session_unavailable" = "نشست VPN در دسترس نیست.";
 "settings.about" = "درباره";
-"settings.appearance" = "ظاهر";
+"settings.appearance" = "پوسته";
 "settings.appearance_dark" = "تیره";
 "settings.appearance_light" = "روشن";
 "settings.appearance_system" = "سیستم";
 "settings.auto_select" = "انتخاب خودکار سریع‌ترین سرور";
 "settings.bandwidth" = "محدودیت پهنای باند";
-"settings.bandwidth_down" = "سقف دریافت: %d کیلوبایت/ثانیه";
-"settings.bandwidth_footer" = "سقف جداگانه برای ارسال و دریافت. ۰ یعنی نامحدود.";
-"settings.bandwidth_up" = "سقف ارسال: %d کیلوبایت/ثانیه";
-"settings.bypass_placeholder" = "دامنه یا آی‌پی بیشتر، با ویرگول جدا شود";
+"settings.bandwidth_down" = "سقف دریافت (کیلوبایت/ثانیه، ۰ = نامحدود)";
+"settings.bandwidth_up" = "سقف ارسال (کیلوبایت/ثانیه، ۰ = نامحدود)";
+"settings.bypass_placeholder" = "لیست عبور سفارشی (هر دامنه یا IP در یک خط)";
 "settings.connection" = "اتصال";
-"settings.connection_footer" = "تنظیمات اتصال در اتصال بعدی اعمال می‌شوند. VPN حالت اصلی در iOS است.";
+"settings.connection_footer" = "تغییرات اتصال با اتصال بعدی اعمال می‌شوند.";
 "settings.geo_bypass" = "عبور مستقیم ایران (سایت‌ها و IPهای ایران)";
 "settings.language" = "زبان";
 "settings.language_system" = "سیستم";
 "settings.logs" = "مشاهدهٔ لاگ‌ها";
 "settings.mode" = "حالت";
-"settings.mode_socks" = "SOCKS";
-"settings.mode_vpn" = "VPN";
+"settings.mode_socks" = "حالت SOCKS";
+"settings.mode_vpn" = "حالت VPN";
 "settings.on_demand" = "VPN همیشه روشن";
-"settings.proxy" = "پراکسی SOCKS";
-"settings.proxy_footer" = "مشخصات پراکسی از پراکسی محلی روی این دستگاه محافظت می‌کنند. گذرواژه در Keychain ذخیره می‌شود و هرگز صادر نمی‌شود.";
-"settings.proxy_password" = "گذرواژه (اختیاری)";
-"settings.proxy_port" = "درگاه";
+"settings.proxy" = "پراکسی SOCKS محلی";
+"settings.proxy_password" = "رمز (اختیاری، در Keychain آی‌اواس ذخیره می‌شود)";
+"settings.proxy_port" = "پورت (پیش‌فرض ۱۰۸۰)";
 "settings.proxy_username" = "نام کاربری (اختیاری)";
-"settings.resolver_mode" = "حالت حل‌کننده";
-"settings.resolvers" = "حل‌کننده‌ها";
-"settings.resolvers_footer" = "حل‌کننده‌ها تونل را حمل می‌کنند. داخلی از ریزالورهای ایرانی داخلی استفاده می‌کند؛ سفارشی فقط از ریزالورهایی که تایپ می‌کنید استفاده می‌کند. فقط ریزالورهای تأییدشده سالم محسوب می‌شوند.";
+"settings.resolver_mode" = "حالت ریزالور";
+"settings.resolvers" = "ریزالورها";
 "settings.routing" = "مسیریابی";
-"settings.routing_footer" = "وقتی روشن است، دامنه‌های .ir و آی‌پی‌های ایرانی مستقیم و بیرون از تونل می‌روند و IP واقعی شما دیده می‌شود — فقط اگر این را می‌دانید روشن کنید. وقتی خاموش است، از تونل می‌گذرند.";
 "settings.socks_note" = "حالت SOCKS فقط یک پراکسی محلی روی 127.0.0.1 ارائه می‌دهد. iOS امکانات برنامه‌های دیگر را با آن محدود می‌کند، پس VPN توصیه می‌شود.";
 "settings.system" = "سیستم";
 "settings.system_footer" = "VPN برای هر برنامه نیازمند مدیریت سازمانی است.";
@@ -149,17 +145,17 @@
 "history.duration_seconds" = "%d ثانیه";
 "history.empty" = "هنوز نشستی ثبت نشده است. یک بار وصل شوید تا نشست اینجا نمایش داده شود.";
 "history.month_total" = "این ماه: %@";
-"history.title" = "سابقه‌ی اتصال";
+"history.title" = "سابقهٔ اتصال";
 
 "home.healthy_resolvers" = "ریزالورهای فعال";
 "home.server_ip_country" = "سرور: %@ (%@)";
 "home.session_total" = "مجموع نشست: %@";
-"home.streams" = "جریان‌ها";
+"home.streams" = "استریم‌ها";
 "home.tagline" = "by Break The Barriers";
 
 "servers.add_action" = "افزودن";
 "servers.add_card_import_subtitle" = "لینک unbar:// یا JSON را بچسبانید یا کد QR را اسکن کنید.";
-"servers.add_card_server_subtitle" = "نام سرور، zone و کلید عمومی را تایپ کنید.";
+"servers.add_card_server_subtitle" = "نام سرور، زون و کلید عمومی را تایپ کنید.";
 "servers.add_card_subscription_subtitle" = "لینک اشتراک اضافه کنید تا سرورها به‌روز بمانند.";
 "servers.add_sheet_title" = "افزودن";
 "servers.scan_qr" = "اسکن کد QR";
@@ -167,12 +163,12 @@
 "servers.scan_qr_no_permission" = "برای اسکن کد QR به دسترسی دوربین نیاز است";
 
 "settings.custom_resolvers_count" = "%d ریزالور";
-"settings.custom_resolvers_format_note" = "ریزالورها را با هر فرمتی تایپ کنید، اپلیکیشن خودش آن‌ها را استاندارد می‌کند (:53 اضافه می‌کند، فاصله‌ها و نمادهای اضافی را حذف می‌کند) و به‌صورت خودکار ذخیره می‌کند. بازه‌های CIDR هم پشتیبانی می‌شوند — 0.0.0.0/24 کل بازه را اسکن می‌کند.";
+"settings.custom_resolvers_format_note" = "ریزالورها را با هر فرمتی تایپ کنید، برنامه خودش آن‌ها را استاندارد می‌کند (:53 اضافه می‌کند، فاصله‌ها و نمادهای اضافی را حذف می‌کند) و به‌صورت خودکار ذخیره می‌کند.";
 "settings.custom_resolvers_ignored" = "نادیده گرفته شد (آدرس یا بازهٔ IPv4/IPv6 معتبر نیست): %1$@";
 "settings.custom_resolvers_range_too_large" = "بازه خیلی بزرگ است و اسکن نمی‌شود (حداکثر /20، ۴۰۹۶ آدرس): %@";
 "settings.custom_resolvers_label" = "ریزالورهای سفارشی";
-"settings.copy_all_resolvers" = "کپی همه‌ی %d";
-"settings.history" = "سابقه‌ی اتصال";
+"settings.copy_all_resolvers" = "کپی همهٔ %d";
+"settings.history" = "سابقهٔ اتصال";
 "settings.dns_answer_size_auto" = "خودکار";
 "settings.dns_answer_size_live" = "خودکار الآن %d بایت استفاده می‌کند.";
 "settings.dns_answer_size_explanation" = "بیشترین داده‌ای که یک جواب DNS حمل می‌کند. روی خودکار بماند؛ در شبکهٔ پرخطا مقدار کوچک‌تر را امتحان کنید.";
@@ -182,16 +178,16 @@
 "settings.mtu_auto" = "خودکار";
 "settings.remembered_resolvers_title" = "ریزالورهای سالم ذخیره‌شده";
 "settings.resolver_builtin" = "داخلی";
-"settings.resolver_builtin_note" = "از ۲٬۳۰۷ ریزالور ایرانی داخلی استفاده می‌شود.";
+"settings.resolver_builtin_note" = "از لیست داخلی بازه‌های آی‌پی ایران استفاده می‌شود.";
 "settings.resolver_custom" = "سفارشی";
-"settings.resolvers_responding" = "پاسخ‌دهنده: %d";
-"settings.resolvers_spread_note" = "Soar می‌تواند ترافیک را روی %d ریزالور سالم پخش کند.";
-"settings.resolvers_verified" = "تأییدشده: %d";
-"settings.scan_saved" = "ذخیره‌شده %d";
-"settings.scan_stage1_title" = "غربال DNS و RTT";
-"settings.scan_stage2_title" = "هندشیک Soar";
-"settings.scan_stage3_title" = "رتبه‌بندی و ذخیره تأییدشده‌ها";
-"settings.scan_tested" = "اسکن‌شده %d از %d";
+"settings.resolvers_responding" = "پاسخ‌دهنده: %1$d";
+"settings.resolvers_spread_note" = "%1$d ریزالور بررسی را با موفقیت پشت سر گذاشتند. آنبار از بهترین‌های آن‌ها استفاده می‌کند و اگر یکی از کار بیفتد، دیگری را جایگزینش می‌کند.";
+"settings.resolvers_verified" = "تأییدشده: %1$d";
+"settings.scan_saved" = "ذخیره‌شده: %1$d";
+"settings.scan_stage1_title" = "پیدا کردن ریزالورهایی که جواب می‌دهند";
+"settings.scan_stage2_title" = "بررسی رسیدن به سرور شما";
+"settings.scan_stage3_title" = "رتبه‌بندی و ذخیرهٔ بهترین‌ها";
+"settings.scan_tested" = "اسکن‌شده: %1$d از %2$d";
 "settings.tcp_mode" = "حالت TCP";
 "settings.tcp_mode_explanation" = "کنار UDP برای هر ریزالور یک مسیر TCP هم اضافه می‌کند. اگر UDP مسدود است روشنش کنید؛ باتری بیشتری مصرف می‌کند.";
 "settings.test_resolvers" = "اسکن ریزالورها";
@@ -207,7 +203,7 @@
 "subscription.error_invalid_format" = "امکان خواندن سرورها از این اشتراک وجود ندارد.";
 "subscription.error_invalid_url" = "لینک اشتراک نامعتبر است.";
 "subscription.error_http_status" = "سرور خطای HTTP %@ برگرداند.";
-"subscription.error_network" = "خطا در به‌روزرسانی اشتراک: %@";
+"subscription.error_network" = "خطا در به‌روزرسانی اشتراک: %1$@";
 "subscription.https_note" = "فقط لینک‌های HTTPS پذیرفته می‌شوند.";
 "subscription.last_updated" = "آخرین به‌روزرسانی: %@";
 "subscription.never_updated" = "هرگز به‌روزرسانی نشده";
@@ -243,7 +239,7 @@
 "tutorial.settings.tcp.body" = "آنبار معمولاً از راه UDP با ریزالورها صحبت می‌کند. حالت TCP برای هر ریزالور یک مسیر دوم از راه TCP هم باز می‌کند. این کار در شبکه‌هایی که UDP را مسدود یا کند می‌کنند کمک می‌کند، اما باتری و حجم بیشتری مصرف می‌کند. حتی وقتی خاموش است، آنبار برای ریزالورهایی که UDP آن‌ها کار نمی‌کند از TCP استفاده می‌کند. اگر اتصال کند است یا مدام قطع می‌شود، آن را روشن کنید. تغییر از اتصال بعدی اعمال می‌شود.";
 "tutorial.settings.mtu.title" = "MTU";
 "tutorial.settings.mtu.body" = "بزرگ‌ترین اندازهٔ بسته‌ای که VPN می‌فرستد (فقط در حالت VPN). گزینهٔ «خودکار» آن را برای شبکهٔ شما انتخاب می‌کند و برای بیشتر کاربران درست است. اگر صفحه‌ها گیر می‌کنند یا عکس‌ها نیمه باز می‌شوند، ۱۲۸۰ را امتحان کنید؛ روی اتصال پایدار، ۱۵۰۰ ممکن است کمی سریع‌تر باشد. تغییر از اتصال بعدی اعمال می‌شود.";
-"tutorial.settings.answer_size.title" = "اندازهٔ پاسخ DNS";
+"tutorial.settings.answer_size.title" = "سایز جواب DNS";
 "tutorial.settings.answer_size.body" = "مقدار داده‌ای که هر پاسخ DNS می‌تواند برایتان بیاورد. اندازهٔ بزرگ‌تر سریع‌تر است و اندازهٔ کوچک‌تر روی شبکهٔ ضعیف یا فیلترشده بهتر دوام می‌آورد. گزینهٔ «خودکار» از اندازهٔ کوچک شروع می‌کند و خودش تا جایی که شبکه اجازه دهد بزرگش می‌کند؛ برای بیشتر کاربران بهترین انتخاب است. اگر برنامه‌ها گیر می‌کنند، اندازهٔ کوچک‌تری انتخاب کنید. «تست شبکه» می‌تواند اندازهٔ مناسب شبکهٔ شما را پیشنهاد دهد. تغییر از اتصال بعدی اعمال می‌شود.";
 "tutorial.settings.resolvers.title" = "ریزالورها";
 "tutorial.settings.resolvers.body" = "ریزالورها سرورهای DNS‌ای هستند که ترافیک شما از آن‌ها عبور می‌کند. حالت «داخلی» از فهرست داخلی آنبار استفاده می‌کند و برای بیشتر کاربران مناسب است؛ این حالت به خاطر می‌سپارد کدام ریزالورها روی هر شبکه (سیم‌کارت یا وای‌فای شما) کار کرده‌اند تا اتصال دوباره در همان شبکه سریع‌تر شود. حالت «سفارشی» فقط از ریزالورهایی که خودتان وارد کرده‌اید استفاده می‌کند و «وارد کردن» آن‌ها را از یک فایل ‎.txt شامل IPها و بازه‌ها می‌خواند و خودش مرتبشان می‌کند. «سفارشی» و «وارد کردن» هم بعد از اسکن، ریزالورهای ذخیره‌شدهٔ خودشان را نگه می‌دارند و مثل «داخلی» اول با بهترین‌هایشان وصل می‌شوند.";
@@ -288,7 +284,7 @@
 
 /* (1.0.2) Resolver list import */
 "settings.resolver_import" = "وارد کردن";
-"import.note" = "یک فایل ‎.txt‎ با آی‌پی ریزالورها انتخاب کنید. آی‌پی تکی و رنج (مثل 0.0.0.0/24)، هر کدام در یک خط یا جدا با کاما یا فاصله.";
+"import.note" = "یک فایل ‎.txt‎ با آی‌پی ریزالورها انتخاب کنید. آی‌پی تکی و بازه (مثل 0.0.0.0/24)، هر کدام در یک خط یا جدا با کاما یا فاصله.";
 "import.note_custom_kept" = "برنامه لیست را خودکار تمیز و مرتب می‌کند. لیست Custom شما دست نمی‌خورد.";
 "import.choose_file" = "انتخاب فایل ‎.txt‎";
 "import.replace_file" = "جایگزینی فایل";
@@ -305,9 +301,9 @@
 "import.fixed_title" = "%1$d مورد خودکار اصلاح شد";
 "import.fix_cleaned" = "%1$d مورد تمیز شد (فاصله، نماد، عدد فارسی، متن اضافه)";
 "import.fix_duplicates" = "%1$d تکراری حذف شد";
-"import.fix_inside_range" = "%1$d مورد که داخل یک رنج بود حذف شد";
-"import.fix_ranges" = "%1$d رنج به آدرس شبکهٔ درست اصلاح شد";
-"import.fix_dash" = "%1$d رنج خط‌تیره‌دار به CIDR تبدیل شد";
+"import.fix_inside_range" = "%1$d مورد که داخل یک بازه بود حذف شد";
+"import.fix_ranges" = "%1$d بازه به آدرس شبکهٔ درست اصلاح شد";
+"import.fix_dash" = "%1$d بازهٔ خط‌تیره‌دار به CIDR تبدیل شد";
 "import.ignored" = "%1$d خط نادیده گرفته شد (فقط ریزالور IPv4): %2$@";
 
 /* (1.0.3) Path diagnostics */
@@ -331,7 +327,7 @@
 "settings.dns_answer_size_next_connect" = "اندازهٔ پاسخ DNS با اتصال بعدی اعمال می‌شود.";
 
 /* (1.0.3) Resolver list trimmed by the core (ranges > /20 skipped, 5000 cap) */
-"settings.resolver_list_trimmed_warning" = "برخی رنج‌ها بیش از حد بزرگ بودند (بزرگ‌تر از /20) و کنار گذاشته شدند، یا لیست به ۵۰۰۰ ریزالور کوتاه شد — %d آدرس اسکن نشد.";
+"settings.resolver_list_trimmed_warning" = "برخی بازه‌ها بیش از حد بزرگ بودند (بزرگ‌تر از /20) و کنار گذاشته شدند، یا لیست به ۵۰۰۰ ریزالور کوتاه شد — %d آدرس اسکن نشد.";
 
 /* (1.0.3) About redesign */
 "about.by_btb" = "by Break The Barriers";
@@ -348,7 +344,7 @@
 "settings.scan_over" = "اسکن روی";
 "settings.scan_over_note" = "‏UDP + TCP ریزالورهایی را هم نگه می‌دارد که فقط از راه TCP جواب می‌دهند؛ اسکن طولانی‌تر می‌شود.";
 "settings.resolver_list_check_count" = "این لیست از %d ریزالور استفاده می‌کند.";
-"settings.resolver_list_check_dropped" = "%d آدرس کنار گذاشته می‌شود (رنج‌های بزرگ‌تر از ‎/20‎ رد می‌شوند و لیست حداکثر ۵۰۰۰ تاست).";
+"settings.resolver_list_check_dropped" = "%d آدرس کنار گذاشته می‌شود (بازه‌های بزرگ‌تر از ‎/20‎ رد می‌شوند و لیست حداکثر ۵۰۰۰ تاست).";
 
 /* (1.0.5) Automatic server failover */
 "servers.auto_failover" = "تعویض خودکار سرور";
@@ -363,8 +359,8 @@
 "settings.protection" = "محافظت";
 "settings.protection_footer" = "کیل‌سوئیچ در حالت VPN کار می‌کند. تغییر آن از اتصال بعدی به‌طور کامل اعمال می‌شود.";
 "settings.on_demand_hint" = "هر وقت شبکه در دسترس باشد VPN خودش وصل می‌شود. «قطع اتصال» آن را تا اتصال بعدی خاموش می‌کند.";
-"settings.kill_switch" = "کیل‌سوئیچ (قطع اینترنت هنگام قطع VPN)";
-"settings.kill_switch_hint" = "اگر تونل از کار بیفتد، ترافیک مسدود می‌شود — هرگز بیرون از VPN نمی‌رود — تا Unbar دوباره وصل شود.";
+"settings.kill_switch" = "قطع اینترنت هنگام قطع VPN (Kill switch)";
+"settings.kill_switch_hint" = "اگر اتصال قطع شود، همهٔ ترافیک مسدود می‌شود.";
 "home.traffic_blocked" = "ترافیک مسدود است تا اتصال برقرار شود";
 "home.traffic_blocked_hint" = "کیل‌سوئیچ ترافیک شما را نگه داشته تا Unbar دوباره وصل شود. چیزی بیرون از تونل نمی‌رود.";
 "home.traffic_unprotected" = "ترافیک محافظت نمی‌شود";
@@ -383,7 +379,7 @@
 "settings.geo_files_updating" = "در حال دانلود فهرست سایت‌ها و IPهای ایران…";
 "settings.geo_files_version" = "نسخه: %@";
 "settings.geo_files_updated" = "آخرین به‌روزرسانی: %@";
-"settings.geo_files_none" = "فهرست‌ها هنوز دانلود نشده‌اند. بعد از اولین اتصال یک بار دانلود می‌شوند؛ تا آن موقع فقط سایت‌های .ir مستقیم می‌روند.";
+"settings.geo_files_none" = "فهرست‌ها هنوز دانلود نشده‌اند. وقتی با «عبور مستقیم ایران» روشن وصل هستید خودکار دانلود می‌شوند (حداکثر روزی یک بار)؛ تا آن موقع فقط سایت‌های .ir مستقیم می‌روند.";
 "settings.geo_files_failed" = "آخرین به‌روزرسانی ناموفق بود: %@";
 "settings.geo_error.timeout" = "زمان تمام شد؛ اتصال کند است";
 "settings.geo_error.no_network" = "اینترنت در دسترس نیست";
@@ -523,6 +519,14 @@
 
 /* (1.0.5-beta53 iOS parity) failover notice */
 "home.failover_switched" = "سرور پاسخ نمی‌دهد. به %1$@ منتقل شد.";
+
+/* (1.0.5-beta53 iOS parity) Settings, import dialog */
+"settings.geo_bypass_warning" = "اگر این را روشن کنید، سایت‌ها و IPهای ایران مستقیم وصل می‌شوند و از تونل نمی‌گذرند — IP واقعی شما برای آن سایت‌ها دیده می‌شود.";
+"settings.custom_resolvers_cidr_note" = "بازه‌های CIDR هم پشتیبانی می‌شوند — مثلاً 0.0.0.0/24 کل بازه را اسکن می‌کند.";
+"settings.remembered_resolvers_more" = "و %1$d مورد ذخیره‌شدهٔ دیگر";
+"settings.mtu_live" = "خودکار الآن %1$d استفاده می‌کند.";
+"settings.socks_password_needs_username" = "رمز فقط با نام کاربری کار می‌کند — یک نام کاربری وارد کنید یا رمز را پاک کنید. رمزی که بدون نام کاربری ذخیره شده باشد نادیده گرفته می‌شود و پراکسی بدون احراز هویت کار می‌کند.";
+"settings.appearance_section" = "ظاهر و زبان";
 "servers.import_confirm_server" = "سرور: %1$@";
 "servers.import_confirm_zone" = "زون: %1$@";
 "servers.import_confirm_key_fingerprint" = "اثر انگشت کلید (SHA-256): %1$@";

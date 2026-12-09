@@ -29,7 +29,7 @@
 "home.no_server" = "No server added yet";
 "home.not_protected" = "You are not protected";
 "home.not_protected_hint" = "Your traffic is not going through the tunnel yet.";
-"home.protected" = "You are protected";
+"home.protected" = "You are protected.";
 "home.quality_excellent" = "Excellent";
 "home.quality_fair" = "Fair";
 "home.quality_good" = "Good";
@@ -84,36 +84,32 @@
 
 "session_unavailable" = "The VPN session is not available.";
 "settings.about" = "About";
-"settings.appearance" = "Appearance";
+"settings.appearance" = "Theme";
 "settings.appearance_dark" = "Dark";
 "settings.appearance_light" = "Light";
 "settings.appearance_system" = "System";
 "settings.auto_select" = "Auto-select fastest server";
 "settings.bandwidth" = "Bandwidth limit";
-"settings.bandwidth_down" = "Download limit: %d KB/s";
-"settings.bandwidth_footer" = "Separate upload and download caps. 0 means unlimited.";
-"settings.bandwidth_up" = "Upload limit: %d KB/s";
-"settings.bypass_placeholder" = "Extra domains or IPs, comma-separated";
+"settings.bandwidth_down" = "Download limit (KB/s, 0 = unlimited)";
+"settings.bandwidth_up" = "Upload limit (KB/s, 0 = unlimited)";
+"settings.bypass_placeholder" = "Custom bypass list (one domain/IP per line)";
 "settings.connection" = "Connection";
-"settings.connection_footer" = "Connection settings apply the next time you connect. VPN is the primary mode on iOS.";
+"settings.connection_footer" = "Connection changes apply on the next connect.";
 "settings.geo_bypass" = "Iran geo bypass (Iranian sites & IPs)";
 "settings.language" = "Language";
 "settings.language_system" = "System";
 "settings.logs" = "View logs";
 "settings.mode" = "Mode";
-"settings.mode_socks" = "SOCKS";
-"settings.mode_vpn" = "VPN";
+"settings.mode_socks" = "SOCKS mode";
+"settings.mode_vpn" = "VPN mode";
 "settings.on_demand" = "Always-on VPN";
-"settings.proxy" = "SOCKS proxy";
-"settings.proxy_footer" = "The proxy credentials protect the local proxy on this device. The password is stored in the Keychain and is never exported.";
-"settings.proxy_password" = "Password (optional)";
-"settings.proxy_port" = "Port";
+"settings.proxy" = "Local SOCKS proxy";
+"settings.proxy_password" = "Password (optional, stored in the iOS Keychain)";
+"settings.proxy_port" = "Port (default 1080)";
 "settings.proxy_username" = "Username (optional)";
 "settings.resolver_mode" = "Resolver mode";
 "settings.resolvers" = "Resolvers";
-"settings.resolvers_footer" = "Resolvers carry the tunnel. Built-in uses the bundled Iranian resolvers; Custom uses only the resolvers you type. Only Soar-verified resolvers count as healthy.";
 "settings.routing" = "Routing";
-"settings.routing_footer" = "When on, .ir domains and Iranian IPs go direct, outside the tunnel, with your real IP visible — only turn it on if you understand that. When off, they go through the tunnel.";
 "settings.socks_note" = "SOCKS mode only offers a local proxy on 127.0.0.1. iOS limits what other apps can do with it, so VPN is recommended.";
 "settings.system" = "System";
 "settings.system_footer" = "Per-app VPN needs enterprise management.";
@@ -167,7 +163,7 @@
 "servers.scan_qr_no_permission" = "Camera permission is needed to scan a QR code";
 
 "settings.custom_resolvers_count" = "%d resolvers";
-"settings.custom_resolvers_format_note" = "Type resolvers in any format, the app standardizes them (adds :53, removes extra spaces and symbols) and saves automatically. CIDR ranges are supported too — 0.0.0.0/24 scans the whole range.";
+"settings.custom_resolvers_format_note" = "Type resolvers in any format, the app standardizes them (adds :53, removes extra spaces and symbols) and saves automatically.";
 "settings.custom_resolvers_ignored" = "Ignored (not an IPv4/IPv6 address or range): %1$@";
 "settings.custom_resolvers_range_too_large" = "Range too large to scan (max /20, 4096 addresses): %@";
 "settings.custom_resolvers_label" = "Custom resolvers";
@@ -180,18 +176,18 @@
 "settings.mtu_explanation" = "Packet size for the tunnel. Keep Auto; try 1280 if pages stall.";
 "settings.mtu_label" = "MTU (VPN mode only)";
 "settings.mtu_auto" = "Auto";
-"settings.remembered_resolvers_title" = "Remembered healthy resolvers";
+"settings.remembered_resolvers_title" = "Saved working resolvers";
 "settings.resolver_builtin" = "Built-in";
-"settings.resolver_builtin_note" = "Uses the bundled 2,307 Iranian resolvers.";
+"settings.resolver_builtin_note" = "Uses the built-in Iran IP ranges list.";
 "settings.resolver_custom" = "Custom";
-"settings.resolvers_responding" = "Responding: %d";
-"settings.resolvers_spread_note" = "Soar can spread traffic over %d healthy resolvers.";
-"settings.resolvers_verified" = "Soar-verified: %d";
-"settings.scan_saved" = "Saved %d";
-"settings.scan_stage1_title" = "DNS + RTT screening";
-"settings.scan_stage2_title" = "Soar handshake vetting";
-"settings.scan_stage3_title" = "Ranking + saving verified resolvers";
-"settings.scan_tested" = "Scanned %d of %d";
+"settings.resolvers_responding" = "Answering: %1$d";
+"settings.resolvers_spread_note" = "%1$d resolvers passed the check. Unbar uses the best of them and swaps in another when one stops working.";
+"settings.resolvers_verified" = "Verified: %1$d";
+"settings.scan_saved" = "Saved: %1$d";
+"settings.scan_stage1_title" = "Finding resolvers that answer";
+"settings.scan_stage2_title" = "Checking they reach your server";
+"settings.scan_stage3_title" = "Ranking and saving the best";
+"settings.scan_tested" = "Scanned: %1$d / %2$d";
 "settings.tcp_mode" = "TCP Mode";
 "settings.tcp_mode_explanation" = "Adds a TCP path next to UDP for every resolver. Turn it on if UDP is blocked; it uses more battery.";
 "settings.test_resolvers" = "Scan resolvers";
@@ -207,7 +203,7 @@
 "subscription.error_invalid_format" = "Could not read servers from this subscription.";
 "subscription.error_invalid_url" = "Invalid subscription link.";
 "subscription.error_http_status" = "Server returned HTTP %@.";
-"subscription.error_network" = "Failed to update subscription: %@.";
+"subscription.error_network" = "Failed to update subscription: %1$@";
 "subscription.https_note" = "Only HTTPS links are accepted.";
 "subscription.last_updated" = "Last updated: %@";
 "subscription.never_updated" = "Never updated";
@@ -363,8 +359,8 @@
 "settings.protection" = "Protection";
 "settings.protection_footer" = "The kill switch works in VPN mode. A change to it takes full effect on the next connect.";
 "settings.on_demand_hint" = "Connects the VPN by itself whenever a network is available. Disconnect turns it off until you connect again.";
-"settings.kill_switch" = "Kill switch (block internet when VPN drops)";
-"settings.kill_switch_hint" = "If the tunnel fails, traffic is blocked — never sent outside the VPN — while Unbar reconnects.";
+"settings.kill_switch" = "Kill switch";
+"settings.kill_switch_hint" = "Blocks all traffic if the connection drops.";
 "home.traffic_blocked" = "Traffic blocked until reconnected";
 "home.traffic_blocked_hint" = "The kill switch is holding your traffic while Unbar reconnects. Nothing goes outside the tunnel.";
 "home.traffic_unprotected" = "Traffic is not protected";
@@ -383,7 +379,7 @@
 "settings.geo_files_updating" = "Downloading the Iranian site and IP lists…";
 "settings.geo_files_version" = "Version: %@";
 "settings.geo_files_updated" = "Last updated: %@";
-"settings.geo_files_none" = "Lists not downloaded yet. They download once after you first connect; until then only .ir sites go direct.";
+"settings.geo_files_none" = "Lists not downloaded yet. They download by themselves while you are connected with Iran geo bypass on (one try a day at most); until then only .ir sites go direct.";
 "settings.geo_files_failed" = "Last update failed: %@";
 "settings.geo_error.timeout" = "Timed out; the connection is slow";
 "settings.geo_error.no_network" = "No internet connection";
@@ -523,6 +519,14 @@
 
 /* (1.0.5-beta53 iOS parity) failover notice */
 "home.failover_switched" = "Server not answering. Switched to %1$@.";
+
+/* (1.0.5-beta53 iOS parity) Settings, import dialog */
+"settings.geo_bypass_warning" = "If you turn this on, Iranian sites and IPs connect directly, bypassing the tunnel — your real IP is visible to those sites.";
+"settings.custom_resolvers_cidr_note" = "CIDR ranges are supported too — e.g. 0.0.0.0/24 scans the whole range.";
+"settings.remembered_resolvers_more" = "and %1$d more saved";
+"settings.mtu_live" = "Auto is using %1$d now.";
+"settings.socks_password_needs_username" = "A password only works with a username — enter a username above, or clear the password. A password saved without a username is ignored and the proxy runs without authentication.";
+"settings.appearance_section" = "Appearance & language";
 "servers.import_confirm_server" = "Server: %1$@";
 "servers.import_confirm_zone" = "Zone: %1$@";
 "servers.import_confirm_key_fingerprint" = "Key fingerprint (SHA-256): %1$@";
