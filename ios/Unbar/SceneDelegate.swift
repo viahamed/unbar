@@ -18,6 +18,8 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             .environmentObject(LocalizationManager.shared)
             .environmentObject(ThemeManager.shared)
             .environmentObject(TabRouter.shared)
+        // (1.0.5-beta53 iOS) Translucent top bar, before any bar exists.
+        UnbarTopBar.apply()
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = UIHostingController(rootView: contentView)
         self.window = window
