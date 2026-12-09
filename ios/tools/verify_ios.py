@@ -348,6 +348,16 @@ except Exception as e:
 
 # ---------------------------------------------------------------- Swift checks
 
+# APIs newer than the iOS 14.0 deployment target (whole identifiers).
+IOS15_API = re.compile(
+    r"(?<![A-Za-z0-9_])(?:(?:NavigationStack|NavigationSplitView|AsyncImage|ViewThatFits|"
+    r"ShareLink|FocusState|Grid)(?![A-Za-z0-9_])"
+    r"|\.task\s*[({]|\.refreshable|\.searchable|\.foregroundStyle|\.confirmationDialog"
+    r"|\.swipeActions|\.badge\(|\.submitLabel|\.focused\(|\.textSelection"
+    r"|\.listRowSeparator|\.safeAreaInset|\.overlay\(alignment:|\.background\(alignment:"
+    r"|\.tint\(|\.scrollContentBackground|\.presentationDetents|\.toolbarBackground)")
+
+
 def strip_swift(src):
     """Remove comments and string literals (incl. interpolations)."""
     out = []
@@ -424,12 +434,15 @@ for path in sorted(swift_files):
         warn("%s: mentions the real server zone (must only be an example, never a default)" % rel)
     if "TODO" in src or "FIXME" in src:
         warn("%s: contains TODO/FIXME" % rel)
-    if "@StateObject" in stripped or ".task(" in stripped or "NavigationStack" in stripped \
-            or "ProgressView(" in stripped or "preferredColorScheme" in stripped \
-            or "Label(" in stripped or ".title2" in stripped:
-        err("%s: uses an API that needs iOS 14+" % rel)
+    # The deployment target is iOS 14.0, so @StateObject, ProgressView,
+    # Label, .title2 and preferredColorScheme are fine. Flag only APIs
+    # that need iOS 15 or later, matched as whole identifiers so
+    # accessibilityLabel(, tcpLabel( and the like never match.
+    hits = sorted({m.group(0) for m in IOS15_API.finditer(stripped)})
+    if hits:
+        err("%s: uses an API that needs iOS 15+: %s" % (rel, ", ".join(hits)))
 if not errors:
-    ok("all Swift files have balanced delimiters, no iOS 14+ APIs, no sample IP")
+    ok("all Swift files have balanced delimiters, no iOS 15+ APIs, no sample IP")
 
 # Localization keys: used in code vs defined in both .strings files.
 key_re = re.compile(r'\.tr\("([A-Za-z0-9_.]+)"')
@@ -452,7 +465,24 @@ for lang in ("en", "fa"):
         err("%s Localizable.strings missing keys: %s" % (lang, missing))
     else:
         ok("%s Localizable.strings covers all %d used keys" % (lang, len(used)))
-extra_en = sorted(defined["en"] - used)
+# A key counts as used when it appears anywhere as a string literal
+# (keys picked with ?:, kept in arrays or passed as values), or when
+# it matches an interpolated literal such as "tutorial.home.\\(id).title".
+all_src = "".join(open(p2).read() for p2 in swift_files)
+literals = set(re.findall(r'"([A-Za-z0-9_.]+)"', all_src))
+patterns = []
+for lit in re.findall(r'"((?:[A-Za-z0-9_.]|\\\([^)"]*\))+)"', all_src):
+    if "\\(" not in lit:
+        continue
+    parts = re.split(r'\\\([^)"]*\)', lit)
+    patterns.append(re.compile("^" + "[A-Za-z0-9_]+".join(re.escape(x) for x in parts) + "$"))
+# A literal built on with + ("share.kind_" + rawValue) covers every key
+# it starts.
+prefixes = re.findall(r'"([A-Za-z0-9_.]+[._])"\s*\+', all_src)
+patterns += [re.compile("^" + re.escape(x)) for x in prefixes]
+referenced = used | {k for k in defined["en"] if k in literals
+                     or any(pt.match(k) for pt in patterns)}
+extra_en = sorted(defined["en"] - referenced)
 if extra_en:
     warn("en strings defined but not used in code: %s" % extra_en)
 extra_fa = sorted(defined["fa"] - defined["en"])
