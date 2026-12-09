@@ -16,19 +16,21 @@ public struct LogsView: View {
     @State private var copied = false
 
     // Display-time filter only: the periodic 20s path/stream lines
-    // (tags "[SoarPath]" / "[Streams]") are hidden by default, and
-    // (1.0.5-beta53 iOS, Android beta48) the merged "[Stats]" and
-    // "[SoarStream]" lines too. The shared log itself is untouched,
-    // so nothing is lost.
-    // Note: on iOS the live stats normally travel via SharedKey.stats,
-    // not the log, so this is a symmetric guard with the Android
-    // screen (LogsScreen.kt) for any such line that lands here.
+    // (tags "SoarPath" / "Streams") are hidden by default, and
+    // (1.0.5-beta53 iOS, Android beta48) the merged "Stats" and
+    // "SoarStream" lines too. The shared log itself is untouched, so
+    // nothing is lost and Copy still copies the whole buffer.
     private var displayedLines: [String] {
         showDetails ? lines : lines.filter { !Self.isPeriodic($0) }
     }
 
+    private static let periodicTags: Set<String> = ["SoarPath", "Streams", "Stats", "SoarStream"]
+
     private static func isPeriodic(_ line: String) -> Bool {
-        line.contains("[SoarPath]") || line.contains("[Streams]")
+        let entry = SharedLog.parse(line)
+        if periodicTags.contains(entry.tag) { return true }
+        // Lines written before tags existed carried "[Stats] " etc.
+        return line.contains("[SoarPath]") || line.contains("[Streams]")
             || line.contains("[Stats]") || line.contains("[SoarStream]")
     }
 
@@ -36,21 +38,25 @@ public struct LogsView: View {
 
     public var body: some View {
         List {
-            Section {
-                // (1.0.5-beta53 iOS) The app's own switch, like
-                // Android's UnbarSwitch — never the system Toggle.
-                TCPModeSwitchRow(label: loc.tr("logs.show_details"), isOn: $showDetails)
-            }
-            if displayedLines.isEmpty {
-                if lines.isEmpty {
-                    Text(loc.tr("logs.empty"))
-                        .foregroundColor(.secondary)
+            // (Android LogsScreen) The Show details row only while
+            // there is something to show.
+            if !lines.isEmpty {
+                Section {
+                    // (1.0.5-beta53 iOS) The app's own switch, like
+                    // Android's UnbarSwitch — never the system Toggle.
+                    TCPModeSwitchRow(label: loc.tr("logs.show_details"), isOn: $showDetails)
                 }
             }
-            ForEach(displayedLines, id: \.self) { line in
-                Text(line)
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
+            if lines.isEmpty {
+                Text(loc.tr("logs.empty"))
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+            // Newest first, like Android: time, LEVEL (orange for
+            // errors and warnings, blue for info) and tag in monospace
+            // on the first line, the message under it.
+            ForEach(Array(displayedLines.reversed().enumerated()), id: \.offset) { _, line in
+                logRow(SharedLog.parse(line))
             }
         }
         .navigationBarTitle("\(loc.tr("settings.logs")) (\(lines.count)/\(SharedLog.maxLines))", displayMode: .inline)
@@ -91,5 +97,28 @@ public struct LogsView: View {
                   },
                   secondaryButton: .cancel(Text(loc.tr("common.cancel"))))
         }
+    }
+
+    private func logRow(_ entry: LogEntry) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                if !entry.time.isEmpty {
+                    Text(entry.time).foregroundColor(.secondary)
+                }
+                Text(entry.level.rawValue)
+                    .foregroundColor(entry.level == .info ? Color("BrandBlue") : Color("BrandOrange"))
+                if !entry.tag.isEmpty {
+                    Text(entry.tag).foregroundColor(.secondary)
+                }
+            }
+            .font(.system(size: 11, design: .monospaced))
+            Text(entry.message)
+                .font(.system(size: 12, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        // Log text is English, numbers and addresses: left-to-right
+        // even in the Persian locale.
+        .environment(\.layoutDirection, .leftToRight)
+        .padding(.vertical, 2)
     }
 }

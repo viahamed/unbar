@@ -11,6 +11,23 @@
 
 import SwiftUI
 
+/// (1.0.5-beta53 iOS, Android ServersScreen) The one alert the screen
+/// shows at a time: a failed import, or a delete confirmation. iOS 14
+/// keeps only one .alert per view, so they share one item.
+private enum ServersAlert: Identifiable {
+    case importError
+    case deleteServer(Server)
+    case deleteSubscription(Subscription)
+
+    var id: String {
+        switch self {
+        case .importError: return "import"
+        case .deleteServer(let s): return "server-" + s.id.uuidString
+        case .deleteSubscription(let s): return "sub-" + s.id.uuidString
+        }
+    }
+}
+
 private enum AddSheetPage {
     case cards
     case importConfig
@@ -29,7 +46,7 @@ public struct ServersView: View {
     @State private var showingAdd = false
     @State private var addPage: AddSheetPage = .cards
     @State private var importText = ""
-    @State private var importError = false
+    @State private var alert: ServersAlert?
     @State private var showingScanner = false
     /// A subscription link the QR scanner read; the Subscription page
     /// opens with it once the scanner sheet has closed.
@@ -53,15 +70,9 @@ public struct ServersView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     TutorialAccordion(sections: serversTutorialSections, asCard: true)
-                    if settings.servers.isEmpty {
-                        Text(loc.tr("servers.empty"))
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        ForEach(settings.servers) { server in
-                            serverRow(server)
-                        }
-                    }
+                    // (1.0.5-beta53 iOS, Android ServersScreen order):
+                    // tutorial, subscriptions, the two chips, then the
+                    // servers (or the empty-state card).
                     subscriptionSection
                     // (1.0.5-beta53 iOS, Android) Adding is the floating
                     // + button now (overlay below), not a row.
@@ -93,6 +104,13 @@ public struct ServersView: View {
                             .font(.footnote)
                             .foregroundColor(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    if settings.servers.isEmpty {
+                        emptyCard
+                    } else {
+                        ForEach(settings.servers) { server in
+                            serverRow(server)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -126,10 +144,8 @@ public struct ServersView: View {
                     .environmentObject(settings)
                     .environmentObject(loc)
             }
-            .alert(isPresented: $importError) {
-                Alert(title: Text(loc.tr("common.error")),
-                      message: Text(loc.tr("servers.import_invalid")),
-                      dismissButton: .default(Text(loc.tr("common.ok"))))
+            .alert(item: $alert) { which in
+                makeAlert(which)
             }
         }
     }
@@ -237,13 +253,6 @@ public struct ServersView: View {
                         .font(.system(.caption, design: .monospaced))
                         .foregroundColor(.secondary)
                         .padding(.leading, 16)
-                    if server.lastLatencyMs == nil,
-                       let error = server.lastTestError, !error.isEmpty {
-                        Text(error)
-                            .font(.caption)
-                            .foregroundColor(Color("BrandOrange"))
-                            .lineLimit(2)
-                    }
                 }
             }
             .buttonStyle(ScaleOnPressStyle())
@@ -270,7 +279,7 @@ public struct ServersView: View {
                 }
                 .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
-                Button(action: { deleteServer(server) }) {
+                Button(action: { alert = .deleteServer(server) }) {
                     Image(systemName: "trash")
                         .foregroundColor(Color("AccentColor"))
                 }
@@ -290,22 +299,104 @@ public struct ServersView: View {
         )
     }
 
-    /// The latency at the right of the card's top row: a light-blue
-    /// pill while a measurement exists, a spinner while testing,
-    /// nothing when never tested.
+    /// The latency at the right of the card's top row (Android
+    /// ServersScreen): a spinner while testing; a light-blue pill
+    /// while a measurement exists, followed by "(dial)" when it is the
+    /// connect-time dial time rather than the real generate_204 ping;
+    /// orange "Unreachable" when the last test failed; nothing when
+    /// never tested.
     @ViewBuilder
     private func latencyPill(_ server: Server) -> some View {
         if testingId == server.id {
             ActivityIndicator()
         } else if let latency = server.lastLatencyMs {
-            Text("\u{200E}\(latency) ms")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundColor(Color("BrandBlue"))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color("BrandBlue").opacity(0.12))
-                .clipShape(Capsule())
+            HStack(alignment: .center, spacing: 4) {
+                Text("\u{200E}\(latency) ms")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(Color("BrandBlue"))
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color("BrandBlue").opacity(0.12))
+                    .clipShape(Capsule())
+                if server.lastLatencyProbe == Server.probeDial {
+                    Text(loc.tr("servers.latency_probe_dial"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        } else if server.lastTestFailed {
+            Text(loc.tr("servers.unreachable"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(Color("BrandOrange"))
+                .lineLimit(1)
         }
+    }
+
+    /// (Android servers_empty card) Shown instead of the server list
+    /// while no server exists: bold title and the no-preset note.
+    private var emptyCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(loc.tr("servers.empty_title"))
+                .font(.system(size: 17, weight: .bold))
+            Text(loc.tr("servers.empty_body"))
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(22)
+        .background(Color("Surface"))
+        .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
+    }
+
+    // MARK: - Alerts
+
+    /// (1.0.5-beta5 H5 on Android) Delete confirmations: the server
+    /// dialog names the server and says what happens to the active
+    /// server; the subscription dialog names the link and the number
+    /// of servers that go with it, and says so when the active server
+    /// belongs to it. Same text as Android.
+    private func makeAlert(_ which: ServersAlert) -> Alert {
+        switch which {
+        case .importError:
+            return Alert(title: Text(loc.tr("common.error")),
+                         message: Text(loc.tr("servers.import_invalid")),
+                         dismissButton: .default(Text(loc.tr("common.ok"))))
+        case .deleteServer(let server):
+            var lines = [loc.tr("servers.delete_message", server.name)]
+            if isActive(server) {
+                if let next = settings.servers.first(where: { $0.id != server.id }) {
+                    lines.append(loc.tr("servers.delete_active_switch", next.name))
+                } else {
+                    lines.append(loc.tr("servers.delete_active_last"))
+                }
+            }
+            return Alert(title: Text(loc.tr("servers.delete_title")),
+                         message: Text(lines.joined(separator: "\n\n")),
+                         primaryButton: .default(Text(loc.tr("common.delete"))) {
+                             deleteServer(server)
+                         },
+                         secondaryButton: .cancel(Text(loc.tr("common.cancel"))))
+        case .deleteSubscription(let sub):
+            var lines = [loc.tr("subscription.delete_message", sub.url, sub.serverCount)]
+            let activeId = settings.activeServer?.id
+            if settings.servers.contains(where: { $0.subscriptionId == sub.id && $0.id == activeId }) {
+                lines.append(loc.tr("subscription.delete_active_note"))
+            }
+            return Alert(title: Text(loc.tr("subscription.delete_title")),
+                         message: Text(lines.joined(separator: "\n\n")),
+                         primaryButton: .default(Text(loc.tr("common.delete"))) {
+                             subscriptions.deleteSubscription(id: sub.id)
+                         },
+                         secondaryButton: .cancel(Text(loc.tr("common.cancel"))))
+        }
+    }
+
+    private func isActive(_ server: Server) -> Bool {
+        settings.activeServerId == server.id
+            || (settings.activeServerId == nil && settings.servers.first?.id == server.id)
     }
 
     /// Delete one server (trash icon in the card action row): the
@@ -448,7 +539,7 @@ public struct ServersView: View {
                     }
                 }
                 .buttonStyle(ScaleOnPressStyle(tinted: true))
-                Button(action: { subscriptions.deleteSubscription(id: sub.id) }) {
+                Button(action: { alert = .deleteSubscription(sub) }) {
                     HStack(spacing: 4) {
                         Image(systemName: "trash")
                         Text(loc.tr("common.delete"))
@@ -671,7 +762,7 @@ public struct ServersView: View {
             importText = ""
             showingAdd = false
         } else {
-            importError = true
+            alert = .importError
         }
     }
 
@@ -798,12 +889,10 @@ public struct ServersView: View {
 
     private func test(_ server: Server) {
         testingId = server.id
-        vpn.testServer(server) { latency, error in
+        // VPNManager saves the result on the server (latency + probe,
+        // or the failure shown as Unreachable).
+        vpn.testServer(server) { _, _, _ in
             testingId = nil
-            var updated = server
-            updated.lastLatencyMs = latency
-            updated.lastTestError = error
-            settings.updateServer(updated)
         }
     }
 

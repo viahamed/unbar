@@ -46,9 +46,9 @@
 "home.working" = "Please wait…";
 
 "logs.clear" = "Clear";
-"logs.clear_message" = "All log entries will be removed.";
+"logs.clear_message" = "All log entries will be deleted. Export the log first if you still need it.";
 "logs.clear_title" = "Clear the log?";
-"logs.empty" = "No log entries yet.";
+"logs.empty" = "No log entries recorded.";
 "logs.show_details" = "Show details";
 "logs.title" = "Logs";
 
@@ -70,7 +70,6 @@
 "servers.auto_select_done" = "Fastest server selected: %@";
 "servers.auto_select_none" = "No server could be reached.";
 "servers.copy_link" = "Copy link";
-"servers.empty" = "No servers yet. Add your own Soar server.";
 "servers.export_note" = "The link contains the zone, server key and resolvers. The SOCKS password is never included.";
 "servers.import" = "Import from link";
 "servers.import_button" = "Import";
@@ -509,3 +508,16 @@
 "home.add_server_cta" = "Add server";
 "home.cd_theme_to_light" = "Switch to light theme";
 "home.cd_theme_to_dark" = "Switch to dark theme";
+
+/* (1.0.5-beta53 iOS parity) delete confirmations, test labels, empty state */
+"servers.delete_title" = "Delete server?";
+"servers.delete_message" = "%1$@ will be deleted.";
+"servers.delete_active_switch" = "It is the active server. %1$@ will become the active server instead.";
+"servers.delete_active_last" = "It is the active server. There will be no active server afterwards.";
+"subscription.delete_title" = "Delete subscription?";
+"subscription.delete_message" = "The subscription %1$@ and all %2$d of its servers will be deleted.";
+"subscription.delete_active_note" = "The active server belongs to this subscription and will be removed.";
+"servers.unreachable" = "Unreachable";
+"servers.latency_probe_dial" = "(dial)";
+"servers.empty_title" = "No servers added";
+"servers.empty_body" = "Unbar ships with no pre-configured server. Add your own server (zone + Ed25519 public key) to connect.";

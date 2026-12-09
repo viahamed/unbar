@@ -147,7 +147,7 @@ public final class SystemSurfaces {
                                                               contentState: state, pushType: nil)
             lastLine = c.title + "\n" + c.line
         } catch {
-            SharedLog.append("Live Activity could not start: \(error.localizedDescription)")
+            SharedLog.append("Live Activity could not start: \(error.localizedDescription)", level: .error, tag: "LiveActivity")
         }
         activityStarting = false
         #endif

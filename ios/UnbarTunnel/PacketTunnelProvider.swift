@@ -164,7 +164,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         if networkPaused {
             if let path = pathMonitor?.currentPath, path.status != .satisfied {
                 let message = "Network is unavailable; refusing tunnel start while paused"
-                SharedLog.append("startTunnel: \(message)")
+                SharedLog.append("startTunnel: \(message)", level: .error, tag: "PacketTunnel")
                 completionHandler(tunnelError(message))
                 return
             }
@@ -178,7 +178,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
               let dict = proto.providerConfiguration,
               var config = TunnelConfig.fromDictionary(dict) else {
             let error = tunnelError("Missing tunnel configuration")
-            SharedLog.append("startTunnel: no provider configuration")
+            SharedLog.append("startTunnel: no provider configuration", level: .error, tag: "PacketTunnel")
             completionHandler(error)
             return
         }
@@ -204,15 +204,15 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         let effectiveMtu = resolveMTU(config.mtu, interfaceName: activeInterface)
         if config.mtu == 0 {
-            SharedLog.append("MTU Auto resolved to \(effectiveMtu)")
+            SharedLog.append("MTU Auto resolved to \(effectiveMtu)", level: .info, tag: "PacketTunnel")
             config.mtu = effectiveMtu
         }
         self.config = config
-        SharedLog.append("Starting tunnel for zone \(config.zone) (mode: \(config.mode))")
+        SharedLog.append("Starting tunnel for zone \(config.zone) (mode: \(config.mode))", level: .info, tag: "PacketTunnel")
 
         guard let tunnel = CoreNewTunnel() else {
             let error = tunnelError("The tunnel core could not be created")
-            SharedLog.append("startTunnel: CoreNewTunnel returned nil")
+            SharedLog.append("startTunnel: CoreNewTunnel returned nil", level: .error, tag: "PacketTunnel")
             completionHandler(error)
             return
         }
@@ -247,7 +247,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         tunnel.setNetworkResolvers(networkDns.joined(separator: ","),
                                    preferredCsv: networkDns.filter { networkDnsOk.contains($0) }.joined(separator: ","))
         if !networkDns.isEmpty {
-            SharedLog.append("Network DNS: \(networkDns.count) server(s) added for this session")
+            SharedLog.append("Network DNS: \(networkDns.count) server(s) added for this session", level: .info, tag: "PacketTunnel")
         }
         // (1.0.5-beta53 iOS, Android beta4/48) Diagnostic logs switch
         // and the screen state (battery: the 30 s background probe goes
@@ -263,7 +263,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         let effTcpMode = savedForNetwork.map { $0.tcpOn ? "on" : "auto" } ?? config.tcpMode
         let effMaxAnswer = savedForNetwork?.maxAnswer ?? config.maxAnswer
         if let saved = savedForNetwork {
-            SharedLog.append("Using settings saved for this network: TCP \(effTcpMode), answer \(saved.maxAnswer == 0 ? "auto" : String(saved.maxAnswer))")
+            SharedLog.append("Using settings saved for this network: TCP \(effTcpMode), answer \(saved.maxAnswer == 0 ? "auto" : String(saved.maxAnswer))", level: .info, tag: "PacketTunnel")
         }
 
         do {
@@ -275,7 +275,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                              tcpMode: effTcpMode)
         } catch {
             let message = "Start failed: \(error.localizedDescription)"
-            SharedLog.append(message)
+            SharedLog.append(message, level: .error, tag: "PacketTunnel")
             setLastError(message)
             completionHandler(tunnelError(message))
             return
@@ -312,10 +312,10 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                 try tunnel.startSocks(config.socksPort,
                                       username: config.socksUsername,
                                       password: config.socksPassword)
-                SharedLog.append("SOCKS proxy listening on 127.0.0.1:\(config.socksPort)")
+                SharedLog.append("SOCKS proxy listening on 127.0.0.1:\(config.socksPort)", level: .info, tag: "PacketTunnel")
             } catch {
                 let message = "SOCKS start failed: \(error.localizedDescription)"
-                SharedLog.append(message)
+                SharedLog.append(message, level: .error, tag: "PacketTunnel")
                 setLastError(message)
                 try? tunnel.stop()
                 self.coreTunnel = nil
@@ -328,7 +328,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         if config.mode == "vpn" {
             if !attachTun(tunnel: tunnel) {
                 let message = "Could not obtain the tunnel file descriptor"
-                SharedLog.append(message)
+                SharedLog.append(message, level: .error, tag: "PacketTunnel")
                 setLastError(message)
                 try? tunnel.stop()
                 self.coreTunnel = nil
@@ -342,7 +342,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let self = self else { return }
             if let error = error {
                 let message = "Network settings failed: \(error.localizedDescription)"
-                SharedLog.append(message)
+                SharedLog.append(message, level: .error, tag: "PacketTunnel")
                 self.setLastError(message)
                 try? tunnel.stop()
                 self.coreTunnel = nil
@@ -353,7 +353,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             self.failover?.onConnected(self.currentServerId, nowMs: Self.nowMs())
             self.startTimers()
             self.startPathMonitor()
-            SharedLog.append("Tunnel started (mode: \(config.mode))")
+            SharedLog.append("Tunnel started (mode: \(config.mode))", level: .info, tag: "PacketTunnel")
             // (1.0.5-beta53 iOS) Sharing follows the live tunnel.
             self.share.start()
             WidgetState.tunnelDidChange(connected: true, serverName: self.sessionServer?.name)
@@ -381,7 +381,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                 .split(separator: ",").map(String.init).filter { !sessionOnly.contains($0) }
             if !addrs.isEmpty {
                 tunnel.addDiscoveryCandidates(addrs.joined(separator: ","))
-                SharedLog.append("Scan: \(addrs.count) verified resolver(s) handed to the live session")
+                SharedLog.append("Scan: \(addrs.count) verified resolver(s) handed to the live session", level: .info, tag: "PacketTunnel")
             }
             completionHandler?(nil)
             return
@@ -392,7 +392,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             // the tunnel's DNS.
             let parts = NetTestMessage.parseStart(message)
             let ok = tunnel.startNetworkTest(parts.system, resolversCsv: parts.resolvers)
-            SharedLog.append("Network test: \(ok ? "started in the extension" : "not started")")
+            SharedLog.append("Network test: \(ok ? "started in the extension" : "not started")", level: .info, tag: "PacketTunnel")
             completionHandler?((ok ? "1" : "0").data(using: .utf8))
             return
         }
@@ -407,7 +407,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler?(tunnel.networkTestResult().data(using: .utf8))
         case GeoFiles.messageUpdate:
             if tunnel.updateGeoFiles() {
-                SharedLog.append("Geo files: update started (through the tunnel)")
+                SharedLog.append("Geo files: update started (through the tunnel)", level: .info, tag: "PacketTunnel")
             }
             completionHandler?(tunnel.geoFilesInfo().data(using: .utf8))
         case GeoFiles.messageInfo:
@@ -421,7 +421,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
 
     public override func stopTunnel(with reason: NEProviderStopReason,
                                     completionHandler: @escaping () -> Void) {
-        SharedLog.append("Stopping tunnel (reason: \(reason.rawValue))")
+        SharedLog.append("Stopping tunnel (reason: \(reason.rawValue))", level: .info, tag: "PacketTunnel")
         // The session is over: stop observing first, so no path
         // callback can pause or resume this teardown, and a stale
         // pause must not survive into the next start.
@@ -524,7 +524,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                 lastSyncedVerifiedAddrs = []
                 lastSeenProbeAddrs = []
                 let label = newKey.map { String($0.split(separator: ":").first ?? "") } ?? "global"
-                SharedLog.append("Resolver memory: network=\(label) pool=\(store.load().count)")
+                SharedLog.append("Resolver memory: network=\(label) pool=\(store.load().count)", level: .info, tag: "PacketTunnel")
             }
         }
         // Satisfied means a usable path exists; anything else
@@ -555,7 +555,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         guard !providerStopped, !networkPaused, coreTunnel != nil else { return }
         networkPaused = true
         consecutiveHealthFailures = 0
-        SharedLog.append("Network lost; pausing tunnel until a network returns")
+        SharedLog.append("Network lost; pausing tunnel until a network returns", level: .warn, tag: "PacketTunnel")
         pauseWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             self?.pauseTunnelForOffline()
@@ -597,7 +597,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             } else {
                 writeStoppedStats()
             }
-            SharedLog.append("Tunnel paused: no network; will resume when one returns")
+            SharedLog.append("Tunnel paused: no network; will resume when one returns", level: .warn, tag: "PacketTunnel")
         }
     }
 
@@ -607,7 +607,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
     private func resumeIfPaused() {
         guard networkPaused, !providerStopped else { return }
         networkPaused = false
-        SharedLog.append("Network available; resuming paused tunnel")
+        SharedLog.append("Network available; resuming paused tunnel", level: .info, tag: "PacketTunnel")
         restartTunnel()
     }
 
@@ -620,7 +620,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             guard let self = self else { return }
             if let error = error {
                 let message = "Resume failed: \(error.localizedDescription)"
-                SharedLog.append(message)
+                SharedLog.append(message, level: .error, tag: "PacketTunnel")
                 self.setLastError(message)
                 // (1.0.5, H5) Kill switch: the network is back but the
                 // tunnel is not — keep traffic blocked and retry with
@@ -631,7 +631,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                     self.scheduleKillSwitchRetry()
                 }
             } else {
-                SharedLog.append("Tunnel resumed")
+                SharedLog.append("Tunnel resumed", level: .info, tag: "PacketTunnel")
             }
         }
     }
@@ -643,25 +643,25 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         if let fd = directTunnelFd() {
             do {
                 try tunnel.attachTun(Int(fd))
-                SharedLog.append("Attached direct TUN fd \(fd)")
+                SharedLog.append("Attached direct TUN fd \(fd)", level: .info, tag: "PacketTunnel")
                 return true
             } catch {
-                SharedLog.append("Direct TUN attach failed: \(error.localizedDescription)")
+                SharedLog.append("Direct TUN attach failed: \(error.localizedDescription)", level: .error, tag: "PacketTunnel")
             }
         } else {
-            SharedLog.append("Direct TUN fd not available; using the packet bridge")
+            SharedLog.append("Direct TUN fd not available; using the packet bridge", level: .warn, tag: "PacketTunnel")
         }
         guard let bridge = PacketBridge(provider: self) else {
-            SharedLog.append("Packet bridge creation failed")
+            SharedLog.append("Packet bridge creation failed", level: .error, tag: "PacketTunnel")
             return false
         }
         do {
             try tunnel.attachTun(Int(bridge.coreFd))
             self.bridge = bridge
-            SharedLog.append("Attached packet-bridge fd \(bridge.coreFd)")
+            SharedLog.append("Attached packet-bridge fd \(bridge.coreFd)", level: .info, tag: "PacketTunnel")
             return true
         } catch {
-            SharedLog.append("Bridge TUN attach failed: \(error.localizedDescription)")
+            SharedLog.append("Bridge TUN attach failed: \(error.localizedDescription)", level: .error, tag: "PacketTunnel")
             bridge.stop()
             return false
         }
@@ -819,14 +819,14 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             let line = "streams=\(streams) | bridge - | go up=\(n("up")) down=\(n("down")) wireUp=\(n("wireUp")) wireDown=\(n("wireDown")) | pipe up=\(n("socksUp")) down=\(n("socksDown")) udpDrop=\(n("udpDropped"))"
             if line != lastStatsLine {
                 lastStatsLine = line
-                SharedLog.append("[Stats] " + line)
+                SharedLog.append(line, tag: "Stats")
             }
         }
         let raw = tunnel.drainStreamLog()
         for rec in raw.split(separator: "\n") where !rec.isEmpty {
             // Hide only a plain peer reset with nothing pending.
             let routine = rec.contains("first=abort:soar: stream reset by peer@") && rec.contains("unacked=0")
-            if !routine { SharedLog.append("[SoarStream] " + rec) }
+            if !routine { SharedLog.append(rec, tag: "SoarStream") }
         }
     }
 
@@ -925,7 +925,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                     return
                 }
                 let message = "Tunnel did not connect within 45 seconds"
-                SharedLog.append(message)
+                SharedLog.append(message, level: .error, tag: "PacketTunnel")
                 failTunnel(message)
             }
             return
@@ -948,11 +948,12 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                 var next: FailoverServer?
                 if verdict == CoreFailoverSwitch { next = pickFailoverServer() }
                 if let n = next {
-                    SharedLog.append("Server silent for \(silent / 1000)s; switching to \(n.name)")
+                    SharedLog.append("Server silent for \(silent / 1000)s; switching to \(n.name)", level: .warn, tag: "PacketTunnel")
                     sessionServer = n
                 } else {
                     SharedLog.append("Server silent for \(silent / 1000)s; reconnecting it" +
-                                     (verdict == CoreFailoverSwitch ? " (no other server available)" : ""))
+                                     (verdict == CoreFailoverSwitch ? " (no other server available)" : ""),
+                                     level: .warn, tag: "PacketTunnel")
                 }
                 restartForFailover()
                 return
@@ -967,7 +968,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                     self.consecutiveHealthFailures = 0
                 } else {
                     self.consecutiveHealthFailures += 1
-                    SharedLog.append("Health check failed (\(self.consecutiveHealthFailures)): \(failure)")
+                    SharedLog.append("Health check failed (\(self.consecutiveHealthFailures)): \(failure)", level: .error, tag: "PacketTunnel")
                     if self.consecutiveHealthFailures >= 2 {
                         // The tunnel this probe ran on may already be
                         // gone (failover restart, kill-switch teardown).
@@ -1062,10 +1063,10 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let f = failover else { return false }
         f.onConnectFailed(currentServerId, nowMs: Self.nowMs())
         guard let next = pickFailoverServer() else {
-            SharedLog.append("Connect failed (\(reason)); no other server left to try")
+            SharedLog.append("Connect failed (\(reason)); no other server left to try", level: .error, tag: "PacketTunnel")
             return false
         }
-        SharedLog.append("Connect failed (\(reason)); switching to \(next.name)")
+        SharedLog.append("Connect failed (\(reason)); switching to \(next.name)", level: .warn, tag: "PacketTunnel")
         sessionServer = next
         restartForFailover()
         return true
@@ -1094,11 +1095,11 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                     guard let self = self else { return }
                     self.failoverInProgress = false
                     guard let error = error else {
-                        SharedLog.append("Tunnel restarted")
+                        SharedLog.append("Tunnel restarted", level: .info, tag: "PacketTunnel")
                         return
                     }
                     let message = "Restart failed: \(error.localizedDescription)"
-                    SharedLog.append(message)
+                    SharedLog.append(message, level: .error, tag: "PacketTunnel")
                     // Offline: the path monitor resumes it; not the server's fault.
                     if self.networkPaused { return }
                     if Self.autoFailoverEnabled(), self.switchAfterConnectFailure(reason: message) {
@@ -1146,7 +1147,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             cancelTunnelWithError(tunnelError(message))
             return
         }
-        SharedLog.append("Kill switch: \(message); traffic blocked until reconnected")
+        SharedLog.append("Kill switch: \(message); traffic blocked until reconnected", level: .warn, tag: "PacketTunnel")
         stopTimers()
         // Take the bridge and the core out first (as
         // restartForFailover does) so nothing else stops them twice.
@@ -1169,7 +1170,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         let delays: [TimeInterval] = [5, 10, 20, 30]
         let delay = delays[min(killSwitchAttempt, delays.count - 1)]
         killSwitchAttempt += 1
-        SharedLog.append("Kill switch: reconnecting in \(Int(delay))s (attempt \(killSwitchAttempt))")
+        SharedLog.append("Kill switch: reconnecting in \(Int(delay))s (attempt \(killSwitchAttempt))", level: .info, tag: "PacketTunnel")
         let item = DispatchWorkItem { [weak self] in
             self?.killSwitchRetry()
         }
@@ -1187,7 +1188,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         killSwitchRetryItem = nil
         guard !providerStopped else { return }
         if networkPaused {
-            SharedLog.append("Kill switch: offline; the reconnect waits for a network")
+            SharedLog.append("Kill switch: offline; the reconnect waits for a network", level: .warn, tag: "PacketTunnel")
             return
         }
         // Something else (a resume, a failover restart) already
@@ -1204,11 +1205,11 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         startTunnelCore { [weak self] error in
             guard let self = self else { return }
             guard let error = error else {
-                SharedLog.append("Kill switch: tunnel restarted; waiting for it to connect")
+                SharedLog.append("Kill switch: tunnel restarted; waiting for it to connect", level: .info, tag: "PacketTunnel")
                 return
             }
             let message = "Reconnect failed: \(error.localizedDescription)"
-            SharedLog.append(message)
+            SharedLog.append(message, level: .error, tag: "PacketTunnel")
             self.setLastError(message)
             if self.providerStopped || self.networkPaused { return }
             self.discardFailedCore()
@@ -1242,7 +1243,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         guard let item = killSwitchRetryItem, !providerStopped, !networkPaused else { return }
         item.cancel()
         killSwitchRetryItem = nil
-        SharedLog.append("Kill switch: network changed; reconnecting now")
+        SharedLog.append("Kill switch: network changed; reconnecting now", level: .info, tag: "PacketTunnel")
         killSwitchRetry()
     }
 

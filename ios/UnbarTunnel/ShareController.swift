@@ -99,12 +99,12 @@ final class ShareController {
                 running = want
                 lastError = nil
                 failedConfig = nil
-                SharedLog.append("Share: sharing on port \(cfg.port) (\(addresses.count) LAN address(es))")
+                SharedLog.append("Share: sharing on port \(cfg.port) (\(addresses.count) LAN address(es))", level: .info, tag: "Share")
             } catch {
                 let msg = error.localizedDescription
                 lastError = msg
                 failedConfig = want
-                SharedLog.append("Share: sharing could not start: \(msg)")
+                SharedLog.append("Share: sharing could not start: \(msg)", level: .error, tag: "Share")
             }
         } else if fresh != addresses {
             addresses = fresh

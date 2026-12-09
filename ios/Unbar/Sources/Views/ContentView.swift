@@ -137,7 +137,7 @@ public var body: some View {
         }
         guard !alreadyAdded else { return }
         settings.addServer(server, activate: false)
-        SharedLog.append("Imported server \"\(server.name)\" from a link")
+        SharedLog.append("Imported server \"\(server.name)\" from a link", level: .info, tag: "Import")
     }
 
     /// Drops the pending link import without adding anything.

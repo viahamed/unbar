@@ -46,9 +46,9 @@
 "home.working" = "لطفاً صبر کنید…";
 
 "logs.clear" = "پاک‌کردن";
-"logs.clear_message" = "همهٔ موارد گزارش حذف خواهند شد.";
-"logs.clear_title" = "گزارش پاک شود؟";
-"logs.empty" = "هنوز گزارشی ثبت نشده است.";
+"logs.clear_message" = "همهٔ لاگ‌ها حذف می‌شوند. اگر هنوز لازمشان دارید، اول خروجی بگیرید.";
+"logs.clear_title" = "لاگ پاک شود؟";
+"logs.empty" = "هنوز لاگی ثبت نشده است.";
 "logs.show_details" = "نمایش جزئیات";
 "logs.title" = "گزارش‌ها";
 
@@ -70,7 +70,6 @@
 "servers.auto_select_done" = "سریع‌ترین سرور انتخاب شد: %@";
 "servers.auto_select_none" = "به هیچ سروری دسترسی پیدا نشد.";
 "servers.copy_link" = "کپی پیوند";
-"servers.empty" = "هنوز سروری نیست. سرور Soar خود را اضافه کنید.";
 "servers.export_note" = "پیوند شامل ناحیه، کلید سرور و حل‌کننده‌هاست. گذرواژهٔ SOCKS هرگز در آن نیست.";
 "servers.import" = "درون‌ریزی از پیوند";
 "servers.import_button" = "درون‌ریزی";
@@ -509,3 +508,16 @@
 "home.add_server_cta" = "افزودن سرور";
 "home.cd_theme_to_light" = "رفتن به پوستهٔ روشن";
 "home.cd_theme_to_dark" = "رفتن به پوستهٔ تیره";
+
+/* (1.0.5-beta53 iOS parity) delete confirmations, test labels, empty state */
+"servers.delete_title" = "این سرور حذف شود؟";
+"servers.delete_message" = "%1$@ حذف خواهد شد.";
+"servers.delete_active_switch" = "این سرور فعال است. %1$@ به‌جای آن سرور فعال می‌شود.";
+"servers.delete_active_last" = "این سرور فعال است. پس از آن هیچ سرور فعالی نخواهد بود.";
+"subscription.delete_title" = "این اشتراک حذف شود؟";
+"subscription.delete_message" = "اشتراک %1$@ و همهٔ %2$d سرور آن حذف خواهند شد.";
+"subscription.delete_active_note" = "سرور فعال متعلق به این اشتراک است و حذف خواهد شد.";
+"servers.unreachable" = "در دسترس نیست";
+"servers.latency_probe_dial" = "(زمان اتصال)";
+"servers.empty_title" = "هیچ سروری اضافه نشده است";
+"servers.empty_body" = "آنبار بدون هیچ سرور پیش‌فرضی عرضه می‌شود. برای اتصال، سرور خودتان (زون و کلید عمومی Ed25519) را اضافه کنید.";

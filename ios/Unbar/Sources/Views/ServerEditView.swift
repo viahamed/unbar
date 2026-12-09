@@ -30,6 +30,8 @@ public struct ServerEditView: View {
         case failed(String)
     }
 
+    @State private var testProbe: String?
+
     public init(server: Server?, onBack: (() -> Void)? = nil) {
         self.existing = server
         self.onBack = onBack
@@ -49,7 +51,8 @@ public struct ServerEditView: View {
                       serverKeyB64: serverKey.trimmingCharacters(in: .whitespaces),
                       lastLatencyMs: existing?.lastLatencyMs,
                       lastTestError: existing?.lastTestError,
-                      subscriptionId: existing?.subscriptionId)
+                      subscriptionId: existing?.subscriptionId,
+                      lastLatencyProbe: existing?.lastLatencyProbe)
     }
 
     /// The first entry error (zone, then key, then duplicate), or nil.
@@ -136,7 +139,8 @@ public struct ServerEditView: View {
 
     private func test() {
         testState = .testing
-        vpn.testServer(draft) { latency, error in
+        vpn.testServer(draft) { latency, error, probe in
+            testProbe = probe
             if let latency = latency {
                 testState = .ok(latency)
             } else {
@@ -149,7 +153,8 @@ public struct ServerEditView: View {
         var server = draft
         if case .ok(let ms) = testState {
             server.lastLatencyMs = ms
-            server.lastTestError = nil
+            server.lastTestError = ""
+            server.lastLatencyProbe = testProbe
         }
         if existing == nil {
             settings.addServer(server)

@@ -279,7 +279,7 @@ private func answerSizeChip(_ value: Int) -> some View {
     let label = value == 0 ? loc.tr("settings.dns_answer_size_auto") : localizedNumber(value)
     return Button(action: {
         settings.maxAnswer = value
-        SharedLog.append("DNS answer size set to \(value == 0 ? "Auto" : "\(value)"); applies on next connect")
+        SharedLog.append("DNS answer size set to \(value == 0 ? "Auto" : "\(value)"); applies on next connect", level: .info, tag: "Settings")
     }) {
         Text(label)
             .font(.system(size: 15, weight: selected ? .semibold : .regular))
