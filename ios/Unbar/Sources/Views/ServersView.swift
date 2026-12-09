@@ -272,22 +272,28 @@ public struct ServersView: View {
                 .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(testingId != nil)
                 .frame(maxWidth: .infinity)
+                // (Android contentDescription) Screen-reader names for
+                // the icon-only buttons: Test, Export config, Edit, Delete.
+                .accessibility(label: Text(loc.tr("servers.test")))
                 Button(action: { exportingServer = server }) {
                     Image(systemName: "qrcode")
                 }
                 .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
+                .accessibility(label: Text(loc.tr("servers.export_config")))
                 Button(action: { editingServer = server }) {
                     Image(systemName: "pencil")
                 }
                 .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
+                .accessibility(label: Text(loc.tr("common.edit")))
                 Button(action: { alert = .deleteServer(server) }) {
                     Image(systemName: "trash")
                         .foregroundColor(Color("AccentColor"))
                 }
                 .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
+                .accessibility(label: Text(loc.tr("common.delete")))
             }
             .foregroundColor(Color("BrandBlue"))
             .buttonStyle(ScaleOnPressStyle())

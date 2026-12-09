@@ -508,3 +508,7 @@
 
 /* Android about_line_3 */
 "about.line3" = "برای کسانی که حاضر نیستند قطع شوند.";
+
+/* Android test / export_config (screen-reader names) */
+"servers.test" = "تست";
+"servers.export_config" = "خروجی تنظیمات";

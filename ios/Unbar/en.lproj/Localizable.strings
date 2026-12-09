@@ -508,3 +508,7 @@
 
 /* Android about_line_3 */
 "about.line3" = "For people who refuse to be cut off.";
+
+/* Android test / export_config (screen-reader names) */
+"servers.test" = "Test";
+"servers.export_config" = "Export config";
