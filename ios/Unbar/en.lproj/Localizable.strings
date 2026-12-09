@@ -436,3 +436,9 @@
 "tutorial.settings.nettest.title" = "Network test";
 "tutorial.settings.nettest.body" = "Settings › Connection › Network test checks, step by step, what gets through on the network you are on: plain DNS, DNS reaching your server (over UDP and TCP), and a real tunnel handshake. It changes nothing. When it finds settings that work, it suggests a TCP mode and the exact answer size the tunnel reached here (a 48-byte step such as 1088, or Auto if it reached 1232), and you can tap Use for this network: that TCP mode and answer size are then used whenever you connect on this network, and other networks keep your Settings. These settings are saved only if you tap it. Copy report copies the result without your server's address or key. Forget removes a network's saved settings; up to 16 networks are kept. The network's own DNS servers are tested first (marked network DNS). While connected, iPhone can't see them behind the VPN, so the ones found by your last test on this network while disconnected are used (only their addresses are kept, for up to 16 networks); if there are none yet, disconnect and test once.";
 "nettest.copy_report" = "Copy report";
+
+/* 1.0.5-beta53 iOS: Home status card (Android beta22-53) */
+"home.mode_vpn" = "VPN";
+"home.mode_proxy" = "Proxy";
+"home.disconnecting" = "Disconnecting…";
+"home.resolvers_label" = "Resolvers";

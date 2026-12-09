@@ -313,6 +313,59 @@ public final class VPNManager: ObservableObject {
         }
     }
 
+    /// Guards a running mode switch: a newer switch (or a user
+    /// connect/disconnect in between) makes an older one stand down.
+    private var modeSwitchGeneration = 0
+
+    /// (1.0.5-beta53 iOS, ports Android MainViewModel.switchMode) The
+    /// Home VPN / Proxy switch. The mode is stored at once. While
+    /// disconnected that is all: it applies on the next connect. While
+    /// connected (or connecting) the tunnel is stopped, then — once it
+    /// reports disconnected (at most 15 s) and a further 6 s for the
+    /// old session to wind down fully — started again in the new mode,
+    /// about 10 s in all. If the stop does not complete in 15 s the
+    /// mode stays switched but the tunnel stays down.
+    public func switchMode(_ mode: ConnectionMode) {
+        let settings = AppSettings.shared
+        guard mode != settings.connectionMode else { return }
+        settings.connectionMode = mode
+        guard state == .connected || state == .connecting || state == .reasserting else { return }
+        modeSwitchGeneration += 1
+        let generation = modeSwitchGeneration
+        SharedLog.append("Mode switch: reconnecting in \(mode.rawValue) mode")
+        disconnect()
+        waitForModeSwitchStop(generation: generation, deadline: Date().addingTimeInterval(15))
+    }
+
+    /// A user Connect / Disconnect on Home overrides a pending mode
+    /// switch reconnect.
+    public func cancelModeSwitch() {
+        modeSwitchGeneration += 1
+    }
+
+    private func waitForModeSwitchStop(generation: Int, deadline: Date) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self = self, generation == self.modeSwitchGeneration else { return }
+            if self.state == .disconnected || self.state == .invalid {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                    guard let self = self, generation == self.modeSwitchGeneration,
+                          self.state == .disconnected || self.state == .invalid else { return }
+                    self.connect { error in
+                        if let error = error {
+                            SharedLog.append("Mode switch: reconnect failed (\(error))")
+                        }
+                    }
+                }
+                return
+            }
+            guard Date() < deadline else {
+                SharedLog.append("Mode switch: disconnect did not complete in 15s; staying disconnected")
+                return
+            }
+            self.waitForModeSwitchStop(generation: generation, deadline: deadline)
+        }
+    }
+
     /// Apply a settings change (e.g. on-demand toggled) without
     /// reconnecting: rewrites the saved configuration.
     /// (1.0.5, H5) On-demand is only armed here while a session is

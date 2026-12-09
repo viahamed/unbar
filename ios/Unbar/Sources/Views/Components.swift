@@ -16,15 +16,38 @@ public enum UnbarRadius {
     /// Panels, list boxes, text fields and inner cards inside a
     /// top-level card (24 - 16 padding).
     public static let inner: CGFloat = 8
-    /// The Home status (hero) card. Android's is 30 because its
-    /// VPN/Proxy switch (radius 10) sits 20 from the corner; iOS has
-    /// no switch on the card, so it is a plain top-level card.
-    public static let hero: CGFloat = 24
+    /// The Home status (hero) card, 30 like Android's: its VPN/Proxy
+    /// switch (radius 10) sits 20 from the corner (1.0.5-beta53 iOS).
+    public static let hero: CGFloat = 30
     /// Floating capsule menu and its selected pill (16 - 5 inset).
     public static let capsule: CGFloat = 16
     public static let capsulePill: CGFloat = 11
     /// Standard padding inside a top-level card.
     public static let cardPadding: CGFloat = 16
+}
+
+/// (1.0.5-beta53 iOS) Fixed brand colours that do not change with the
+/// theme, like Android's UnbarOrange (#F7853A): the status-card footer,
+/// the Proxy segment and the solid subscription badge.
+public enum UnbarColors {
+    public static let orange = Color(red: 0xF7 / 255, green: 0x85 / 255, blue: 0x3A / 255)
+    public static let orangeUI = UIColor(red: 0xF7 / 255, green: 0x85 / 255, blue: 0x3A / 255, alpha: 1)
+}
+
+/// (1.0.5-beta53 iOS, Android beta48 splitStatValue) Splits a Home stat
+/// value into its number and unit: "1.2 KB/s" -> ("1.2", "KB/s"),
+/// "412 ms" -> ("412", "ms"), "39/128" -> ("39", "/128"). A value with
+/// no unit ("01:42:07", "—", a count) comes back whole.
+public func splitStatValue(_ raw: String) -> (number: String, unit: String) {
+    let v = raw.replacingOccurrences(of: "\u{200E}", with: "").trimmingCharacters(in: .whitespaces)
+    if let space = v.lastIndex(of: " "), space > v.startIndex {
+        return (String(v[..<space]), String(v[v.index(after: space)...]))
+    }
+    if let slash = v.firstIndex(of: "/"), slash > v.startIndex,
+       v[..<slash].allSatisfy({ $0.isNumber }) {
+        return (String(v[..<slash]), String(v[slash...]))
+    }
+    return (v, "")
 }
 
 /// Shared fixed height for every Home stat card — the simple
@@ -69,8 +92,11 @@ public struct StatCard: View {
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            Text(value)
-                .font(.headline)
+            // (1.0.5-beta53 iOS, Android beta48) Style B: the number
+            // large and bold, its unit small and grey beside it, so the
+            // eye lands on the value. LRM keeps "12 ms" in that order
+            // in Persian.
+            statValueText
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }
@@ -79,6 +105,18 @@ public struct StatCard: View {
         .frame(height: statCardHeight)
         .background(Color("Surface"))
         .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
+    }
+}
+
+extension StatCard {
+    fileprivate var statValueText: Text {
+        let parts = splitStatValue(value)
+        let number = Text("\u{200E}" + parts.number)
+            .font(.system(size: 22, weight: .bold))
+        guard !parts.unit.isEmpty else { return number }
+        return number + Text(" " + parts.unit)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(Color("Muted").opacity(0.7))
     }
 }
 
