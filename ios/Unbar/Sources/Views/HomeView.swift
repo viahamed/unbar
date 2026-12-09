@@ -30,6 +30,18 @@ public var body: some View {
             VStack(spacing: 14) {
                 tutorialSection
                 statusCard
+                // (Android failover_switched, shown there in the
+                // connection notification) iOS cannot change the Live
+                // Activity from the tunnel, so the notice also shows
+                // here for ~10 s after an automatic server switch.
+                if let switched = stats.failoverSwitchedTo, vpn.isConnected {
+                    Text(loc.tr("home.failover_switched", switched))
+                        .font(.footnote)
+                        .foregroundColor(Color("BrandOrange"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
                 if settings.servers.isEmpty {
                     noServerCard
                 }
@@ -65,10 +77,16 @@ public var body: some View {
     // in every language — in Persian the bar must not mirror.
     .environment(\.layoutDirection, .leftToRight)
     .onAppear {
+        // (Android homeVisible) The live latency re-pings only while
+        // Home is on screen.
+        stats.homeVisible = true
         if vpn.isConnected {
             stats.startPolling()
             vpn.maybeBackgroundRescan()
         }
+    }
+    .onDisappear {
+        stats.homeVisible = false
     }
     .onReceive(NotificationCenter.default.publisher(
         for: UIApplication.willEnterForegroundNotification)) { _ in

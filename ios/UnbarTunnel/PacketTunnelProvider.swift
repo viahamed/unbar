@@ -206,6 +206,10 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         if config.mtu == 0 {
             SharedLog.append("MTU Auto resolved to \(effectiveMtu)", level: .info, tag: "PacketTunnel")
             config.mtu = effectiveMtu
+            // (Android mtu_live) Settings shows "Auto is using N now."
+            AppGroup.defaults?.set(effectiveMtu, forKey: SharedFlags.autoMtuInUse)
+        } else {
+            AppGroup.defaults?.set(0, forKey: SharedFlags.autoMtuInUse)
         }
         self.config = config
         SharedLog.append("Starting tunnel for zone \(config.zone) (mode: \(config.mode))", level: .info, tag: "PacketTunnel")
@@ -775,13 +779,79 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         guard !networkPaused else { return }
         guard let tunnel = coreTunnel else { return }
         let statsJSON = tunnel.stats()
-        guard let snapshot = StatsSnapshot.fromStatsJSON(statsJSON) else { return }
+        guard var snapshot = StatsSnapshot.fromStatsJSON(statsJSON) else { return }
         diagnosticsTick(tunnel: tunnel, statsJSON: statsJSON)
+        latencyTick(tunnel: tunnel, state: snapshot.state)
+        // (Android 1.0.10) The shown latency is the live generate_204
+        // ping; the core's connect-time round trip only until one lands.
+        if liveLatencyMs > 0 {
+            snapshot.rttMs = liveLatencyMs
+            snapshot.rttProbe = "204"
+        } else {
+            snapshot.rttProbe = snapshot.rttMs > 0 ? "dial" : ""
+        }
+        snapshot.sessionZone = sessionServer?.zone ?? config?.zone ?? ""
         if let data = snapshot.encode() {
             AppGroup.defaults?.set(data, forKey: SharedKey.stats)
             AppGroup.defaults?.set(snapshot.updatedAt, forKey: SharedKey.statsUpdatedAt)
         }
         syncVerifiedResolvers(snapshot)
+    }
+
+    // MARK: - Live latency (Android TunnelManager latency ping)
+
+    /// The last live ping (ms) of the current core tunnel; 0 = none yet.
+    private var liveLatencyMs: Int64 = 0
+    private var latencyTunnel: CoreTunnel?
+    private var latencyPingInFlight = false
+    private var lastLatencyPingAt = Date.distantPast
+    /// 10 s, backed off to 60 s while the latency is stable, back to
+    /// 10 s on a jump (Android 1.0.5-beta8).
+    private var latencyPingIntervalS: TimeInterval = 10
+
+    /// Every stats tick: one ping right after connect, then a re-ping
+    /// while Home is on screen and the phone is in use — each ping opens
+    /// a tunnel stream, so nobody pays for a value nobody sees. One ping
+    /// at a time; TestLatency has its own 15 s timeout.
+    private func latencyTick(tunnel: CoreTunnel, state: String) {
+        if latencyTunnel !== tunnel {
+            latencyTunnel = tunnel
+            liveLatencyMs = 0
+            latencyPingIntervalS = 10
+            lastLatencyPingAt = .distantPast
+            // A new core session: its one-shot diagnostics log again.
+            geoErrorLogged = false
+            pipeStallUpLogged = false
+            pipeStallDownLogged = false
+            soarPathUnavailableLogged = false
+            unhealthyResolvers = []
+        }
+        guard state == "connected" else { return }
+        let first = lastLatencyPingAt == .distantPast
+        let due = Date().timeIntervalSince(lastLatencyPingAt) >= latencyPingIntervalS
+        guard first || (due && SharedFlags.homeVisibleNow && (lastScreenOn ?? true)) else { return }
+        guard !latencyPingInFlight else { return }
+        latencyPingInFlight = true
+        lastLatencyPingAt = Date()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let ms = tunnel.testLatency()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.latencyPingInFlight = false
+                guard self.coreTunnel === tunnel, ms > 0 else { return }
+                let prev = self.liveLatencyMs
+                self.liveLatencyMs = ms
+                // Stable = within ~±20%; a jump is 2x or +200 ms.
+                let stable = prev > 0 && abs(ms - prev) * 100 <= prev * 20
+                let jumped = prev > 0 && (ms >= prev * 2 || ms - prev >= 200)
+                let next: TimeInterval = jumped ? 10 : (stable ? 60 : self.latencyPingIntervalS)
+                if next != self.latencyPingIntervalS {
+                    self.latencyPingIntervalS = next
+                    SharedLog.append("Latency ping interval: \(Int(next))s (last=\(ms)ms prev=\(prev)ms)",
+                                     level: .info, tag: "PacketTunnel")
+                }
+            }
+        }
     }
 
     // MARK: - Diagnostics (1.0.5-beta53 iOS, Android beta48 log diet)
@@ -811,9 +881,37 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                 tunnel.setScreenOn(on)
             }
         }
+        let statsObj = statsJSON.data(using: .utf8)
+            .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        if let o = statsObj {
+            // (Android 2026-12-04) IPv6 through the tunnel, once per change.
+            let v6 = o["ipv6"] as? String ?? ""
+            if !v6.isEmpty && v6 != lastIpv6State {
+                lastIpv6State = v6
+                let dev = (o["deviceIpv6"] as? Bool) == true ? "yes" : "no"
+                SharedLog.append("IPv6 through the tunnel: \(v6) (phone IPv6: \(dev))", level: .info, tag: "PacketTunnel")
+            }
+            // (Android 1.0.12) The country lookup's failure, logged once.
+            let geoErr = o["geoError"] as? String ?? ""
+            if !geoErr.isEmpty && !geoErrorLogged {
+                geoErrorLogged = true
+                SharedLog.append("GeoIP country lookup failed: \(geoErr)", level: .warn, tag: "PacketTunnel")
+            }
+        }
         guard diag, diagTicks % 20 == 0 else { return }
-        if let data = statsJSON.data(using: .utf8),
-           let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+        if let o = statsObj {
+            // (Android) Pipe stalls, once each per session.
+            if (o["pipeStallUp"] as? Bool) == true && !pipeStallUpLogged {
+                pipeStallUpLogged = true
+                SharedLog.append("PipeStall up: no pipe progress for >10s while a connection is open", level: .warn, tag: "PacketTunnel")
+            }
+            if (o["pipeStallDown"] as? Bool) == true && !pipeStallDownLogged {
+                pipeStallDownLogged = true
+                SharedLog.append("PipeStall down: no pipe progress for >10s while a connection is open", level: .warn, tag: "PacketTunnel")
+            }
+            soarPathLog(o["pathStats"] as? [[String: Any]] ?? [])
+        }
+        if let o = statsObj {
             func n(_ k: String) -> Int64 { return (o[k] as? NSNumber)?.int64Value ?? 0 }
             let streams = n("maxStreams") > 0 ? "\(n("activeStreams"))/\(n("maxStreams"))" : "\(n("activeStreams"))"
             let line = "streams=\(streams) | bridge - | go up=\(n("up")) down=\(n("down")) wireUp=\(n("wireUp")) wireDown=\(n("wireDown")) | pipe up=\(n("socksUp")) down=\(n("socksDown")) udpDrop=\(n("udpDropped"))"
@@ -828,6 +926,60 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             let routine = rec.contains("first=abort:soar: stream reset by peer@") && rec.contains("unacked=0")
             if !routine { SharedLog.append(rec, tag: "SoarStream") }
         }
+    }
+
+    private var lastIpv6State = ""
+    private var geoErrorLogged = false
+    private var pipeStallUpLogged = false
+    private var pipeStallDownLogged = false
+    private var soarPathUnavailableLogged = false
+    private var lastPathSummary: String?
+    private var lastPathListAt = Date.distantPast
+    private var unhealthyResolvers: Set<String> = []
+
+    /// (Android 1.0.5-beta48 log diet, "SoarPath") A summary line when it
+    /// changes, the compact path list every 2 minutes, a resolver when it
+    /// turns unhealthy and the ones that recovered. Diagnostic logs only.
+    private func soarPathLog(_ paths: [[String: Any]]) {
+        func d(_ p: [String: Any], _ k: String) -> Double { (p[k] as? NSNumber)?.doubleValue ?? 0 }
+        func i(_ p: [String: Any], _ k: String) -> Int64 { (p[k] as? NSNumber)?.int64Value ?? 0 }
+        func b(_ p: [String: Any], _ k: String) -> Bool { (p[k] as? Bool) ?? false }
+        func str(_ p: [String: Any], _ k: String) -> String { (p[k] as? String) ?? "" }
+        func f2(_ v: Double) -> String { String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), v) }
+        guard !paths.isEmpty else {
+            if !soarPathUnavailableLogged {
+                soarPathUnavailableLogged = true
+                SharedLog.append("pathStats unavailable", tag: "SoarPath")
+            }
+            return
+        }
+        let healthy = paths.filter { b($0, "healthy") }.count
+        let suspended = paths.filter { b($0, "suspended") }.count
+        let best = paths.max { d($0, "window") < d($1, "window") }
+        let p0 = paths[0]
+        let summary = "summary: \(paths.count) paths, \(healthy) healthy, best window \(best.map { d($0, "window") } ?? 0) @ \(best.map { str($0, "resolver") } ?? ""), \(suspended) suspended, dataAns=\(i(p0, "dataAns")) emptyAns=\(i(p0, "emptyAns")) downBytes=\(i(p0, "downBytes")) upBytes=\(i(p0, "upBytes")) liveQ=\(i(p0, "liveQueries")) wantQ=\(i(p0, "wantQueries")) backlog=\(i(p0, "backlog")) maxQ=\(i(p0, "maxInflight"))"
+        if summary != lastPathSummary {
+            lastPathSummary = summary
+            SharedLog.append(summary, tag: "SoarPath")
+        }
+        if Date().timeIntervalSince(lastPathListAt) >= 120 {
+            lastPathListAt = Date()
+            let compact = paths.map { p in
+                "\(str(p, "resolver")) w\(d(p, "window")) l\(f2(d(p, "loss"))) s\(i(p, "succ"))/l\(i(p, "late"))/n\(i(p, "never"))/e\(i(p, "expired")) nl=\(i(p, "name_len"))"
+            }.joined(separator: " | ")
+            SharedLog.append("paths: " + compact, tag: "SoarPath")
+        }
+        let unhealthyNow = paths.filter { b($0, "suspended") || d($0, "loss") > 0.5 || d($0, "window") <= 1.0 || !b($0, "verified") }
+        let nowSet = Set(unhealthyNow.map { str($0, "resolver") })
+        for p in unhealthyNow where !unhealthyResolvers.contains(str(p, "resolver")) {
+            SharedLog.append("unhealthy resolver=\(str(p, "resolver")) transport=\(str(p, "transport")) verified=\(b(p, "verified")) suspended=\(b(p, "suspended")) rtt=\(i(p, "rtt") / 1_000_000)ms loss=\(f2(d(p, "loss"))) window=\(d(p, "window")) name_len=\(i(p, "name_len")) answer_limit=\(i(p, "answer_limit")) succ=\(i(p, "succ")) late=\(i(p, "late")) exp=\(i(p, "expired")) never=\(i(p, "never")) held=\(i(p, "heldMeanMs"))/\(i(p, "heldMaxMs"))ms", tag: "SoarPath")
+        }
+        let present = Set(paths.map { str($0, "resolver") })
+        let recovered = unhealthyResolvers.filter { !nowSet.contains($0) && present.contains($0) }.sorted()
+        if !recovered.isEmpty {
+            SharedLog.append("recovered: " + recovered.joined(separator: ", "), tag: "SoarPath")
+        }
+        unhealthyResolvers = nowSet
     }
 
     /// Remember the Soar-verified resolvers (1.0.53, item 40).
@@ -866,7 +1018,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // evict nothing.
         let evicted: Set<String> = probeAddrs.isEmpty ? [] : lastHandedProbeAddrs.subtracting(probeAddrs)
         store.merge(verified.map {
-            RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport)
+            RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport, loss: $0.loss)
         }, evicting: evicted)
         // Hand the pool to the Go core when it changed, so its
         // 30s loop rotates over the fresh pool. (The old code
@@ -950,6 +1102,10 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                 if let n = next {
                     SharedLog.append("Server silent for \(silent / 1000)s; switching to \(n.name)", level: .warn, tag: "PacketTunnel")
                     sessionServer = n
+                    // (Android failover_switched) "Server not answering.
+                    // Switched to …" in the app and the Live Activity.
+                    AppGroup.defaults?.set(n.name, forKey: SharedFlags.failoverNoticeName)
+                    AppGroup.defaults?.set(Date().timeIntervalSince1970, forKey: SharedFlags.failoverNoticeAt)
                 } else {
                     SharedLog.append("Server silent for \(silent / 1000)s; reconnecting it" +
                                      (verdict == CoreFailoverSwitch ? " (no other server available)" : ""),
@@ -1044,9 +1200,11 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             let id = Self.serverId(uuid)
             byId[id] = FailoverServer(id: id, name: s["name"] as? String ?? zone, zone: zone, keyB64: key)
             // lastTestError: absent = never tested, "" = ok, else failed.
-            // The app keeps no test time, so a tested server counts as fresh.
+            // testedAtMs: the app's lastTestedAtMs (Android); a result
+            // saved before it existed counts as fresh.
             let err = s["lastTestError"] as? String
-            var c: [String: Any] = ["id": id, "testedAtMs": err == nil ? Int64(0) : now]
+            let testedAt = (s["lastTestedAtMs"] as? NSNumber)?.int64Value ?? (err == nil ? Int64(0) : now)
+            var c: [String: Any] = ["id": id, "testedAtMs": testedAt]
             if let e = err { c["healthy"] = e.isEmpty } else { c["healthy"] = NSNull() }
             if let lat = s["lastLatencyMs"] as? NSNumber { c["latencyMs"] = lat } else { c["latencyMs"] = NSNull() }
             candidates.append(c)

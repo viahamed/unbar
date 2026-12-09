@@ -26,6 +26,10 @@ public struct Server: Identifiable, Codable, Equatable {
     /// only the time to open a stream (shown with "(dial)" so it is
     /// never mistaken for a real round trip). nil = older save / none.
     public var lastLatencyProbe: String?
+    /// (Android ServerEntity.lastTestedAtMs) Unix ms of the last test or
+    /// live latency save; nil = never. Feeds the failover policy and the
+    /// connect-time "worth auto-testing" check.
+    public var lastTestedAtMs: Int64?
 
     public static let probePing = "204"
     public static let probeDial = "dial"

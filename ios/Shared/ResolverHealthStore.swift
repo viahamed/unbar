@@ -152,23 +152,45 @@ public struct RememberedResolver: Codable, Equatable {
     /// "tcp" or "udp+tcp". Optional, so entries saved before 1.0.3
     /// (no "transport" key) still decode; nil shows no tag.
     public var transport: String?
+    /// (Android 1.0.5-beta13) The path's measured loss (0...1) when the
+    /// core reported one; nil = unknown (older saves), ranked by raw RTT.
+    public var loss: Double?
 
-    public init(addr: String, rttMs: Int, checkedAtMs: Int64, transport: String? = nil) {
+    public init(addr: String, rttMs: Int, checkedAtMs: Int64, transport: String? = nil,
+                loss: Double? = nil) {
         self.addr = addr
         self.rttMs = rttMs
         self.checkedAtMs = checkedAtMs
         self.transport = transport
+        self.loss = loss
+    }
+
+    /// The rank key: ResolverHealthStore.qualityScoreMs.
+    public var qualityScoreMs: Double {
+        return ResolverHealthStore.qualityScoreMs(rttMs: rttMs, loss: loss ?? 0)
     }
 }
 
 public final class ResolverHealthStore {
     public static let shared = ResolverHealthStore()
 
-    /// Fast-start seed (1.0.53, item 40): the top 16 healthiest
-    /// (lowest ping), handed to the Soar client as explicit
-    /// Resolvers at connect; the rest of the pool goes as Discovery
-    /// candidates. The store itself holds the whole pool.
-    public static let seedCount = 16
+    /// Fast-start seed (1.0.53, item 40): the top 24 healthiest
+    /// (lowest quality score — effective RTT, see qualityScoreMs),
+    /// handed to the Soar client as explicit Resolvers at connect;
+    /// the rest of the pool goes as Discovery candidates. The store
+    /// itself holds the whole pool. (Android 1.0.5-beta13): 16 -> 24,
+    /// matching Discovery.Want 24.
+    public static let seedCount = 24
+
+    /// (Android 1.0.5-beta13) Quality score a resolver is ranked by:
+    /// the measured RTT divided by the share of queries that arrive,
+    /// RTT/(1-loss) — the expected time per successful answer. Loss is
+    /// clamped to [0, 0.95]; loss 0 scores exactly the RTT, so entries
+    /// without loss data rank exactly as before.
+    public static func qualityScoreMs(rttMs: Int, loss: Double) -> Double {
+        let l = min(max(loss, 0), 0.95)
+        return Double(rttMs) / (1.0 - l)
+    }
 
     /// Entries older than this are stale and re-tested before use.
     public static let staleAfterMs: Int64 = 7 * 24 * 60 * 60 * 1000
@@ -255,7 +277,7 @@ public final class ResolverHealthStore {
             return []
         }
         let nowMs = currentMs()
-        return entries.filter { isFresh($0, nowMs: nowMs) }.sorted { $0.rttMs < $1.rttMs }
+        return entries.filter { isFresh($0, nowMs: nowMs) }.sorted { $0.qualityScoreMs < $1.qualityScoreMs }
     }
 
     /// The effective remembered list — the current network's own
@@ -303,8 +325,8 @@ public final class ResolverHealthStore {
         guard let defaults = AppGroup.defaults else { return }
         let nowMs = currentMs()
         let trimmed = entries
-            .sorted { $0.rttMs < $1.rttMs }
-            .map { $0.checkedAtMs > 0 ? $0 : RememberedResolver(addr: $0.addr, rttMs: $0.rttMs, checkedAtMs: nowMs, transport: $0.transport) }
+            .sorted { $0.qualityScoreMs < $1.qualityScoreMs }
+            .map { $0.checkedAtMs > 0 ? $0 : RememberedResolver(addr: $0.addr, rttMs: $0.rttMs, checkedAtMs: nowMs, transport: $0.transport, loss: $0.loss) }
         guard let data = try? JSONEncoder().encode(Array(trimmed)) else { return }
         defaults.set(data, forKey: healthKey)
         defaults.set(nowMs, forKey: lastTestKey)
@@ -328,13 +350,19 @@ public final class ResolverHealthStore {
                 // (1.0.3): a fresh verdict without a transport (older
                 // core) keeps the one already stored.
                 let transport = (entry.transport?.isEmpty == false) ? entry.transport : byAddr[entry.addr]?.transport
+                // (Android 1.0.5-beta13, B2) The fresh verdict's loss
+                // wins only when measured; without it the stored loss
+                // stays, so a thin-sample 0 never erases a real loss.
+                let loss = entry.loss ?? byAddr[entry.addr]?.loss
                 byAddr[entry.addr] = RememberedResolver(
                     addr: entry.addr,
                     rttMs: entry.rttMs,
                     checkedAtMs: entry.checkedAtMs > 0 ? entry.checkedAtMs : nowMs,
-                    transport: transport)
+                    transport: transport,
+                    loss: loss)
             }
-            return Array(byAddr.values)
+            // Android: rows with a 0 ping never enter a pool.
+            return byAddr.values.filter { $0.rttMs > 0 }
         }
         if let defaults = AppGroup.defaults {
             dropOtherLists(defaults)
@@ -344,7 +372,7 @@ public final class ResolverHealthStore {
         // (1.0.3): this network's own pool, merged separately so it
         // only ever holds resolvers verified on this network.
         guard let key = currentNetworkKey(), let defaults = AppGroup.defaults else { return }
-        let own = merged(decode(poolKey(key))).sorted { $0.rttMs < $1.rttMs }
+        let own = merged(decode(poolKey(key))).sorted { $0.qualityScoreMs < $1.qualityScoreMs }
         if let data = try? JSONEncoder().encode(own) {
             defaults.set(data, forKey: poolKey(key))
         }

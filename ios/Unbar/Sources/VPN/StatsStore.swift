@@ -9,6 +9,7 @@
 
 import Foundation
 import Combine
+import UIKit
 
 public final class StatsStore: ObservableObject {
     public static let shared = StatsStore()
@@ -51,6 +52,17 @@ public final class StatsStore: ObservableObject {
     /// Live tunnel stream count and its cap (256).
     @Published public var activeStreams: Int = 0
     @Published public var maxStreams: Int = 0
+    /// "204" = rttMs is the live generate_204 ping, "dial" = the core's
+    /// connect-time round trip (no live ping yet).
+    @Published public var rttProbe: String = ""
+    /// (Android failover_switched) The server failover just switched
+    /// to, for about 10 s after the switch; nil otherwise.
+    @Published public var failoverSwitchedTo: String? = nil
+    /// Set by Home while it is on screen: the extension re-pings the
+    /// live latency only then (Android homeVisible).
+    public var homeVisible = false
+    private var lastLatencySaveAt = Date.distantPast
+    private var lastLatencySaveIP = ""
 
     private var timer: Timer?
     private var previousUp: Int64?
@@ -126,6 +138,15 @@ public final class StatsStore: ObservableObject {
         upBytes = snapshot.up
         downBytes = snapshot.down
         rttMs = snapshot.rttMs
+        rttProbe = snapshot.rttProbe
+        if homeVisible && UIApplication.shared.applicationState == .active {
+            defaults.set(now.timeIntervalSince1970, forKey: SharedFlags.homeVisibleAt)
+        }
+        let noticeAt = defaults.double(forKey: SharedFlags.failoverNoticeAt)
+        let notice = now.timeIntervalSince1970 - noticeAt < 10
+            ? defaults.string(forKey: SharedFlags.failoverNoticeName) : nil
+        if notice != failoverSwitchedTo { failoverSwitchedTo = notice }
+        saveLiveLatency(snapshot, now: now)
         serverIP = snapshot.serverIP
         serverCountry = snapshot.serverCountry
         tunnelState = snapshot.state
@@ -155,6 +176,29 @@ public final class StatsStore: ObservableObject {
         }
         activeStreams = snapshot.activeStreams
         maxStreams = snapshot.maxStreams
+    }
+
+    /// (Android TunnelManager, 1.0.5-beta5 H9) Every 5 minutes while
+    /// connected (and when the server IP changes), the session server's
+    /// latency is saved on it: the live ping labelled "204", or the
+    /// connect-time value labelled "dial" until a live ping exists —
+    /// so the Servers card never shows a stale number as fresh.
+    private func saveLiveLatency(_ snapshot: StatsSnapshot, now: Date) {
+        guard snapshot.state == "connected", !snapshot.serverIP.isEmpty,
+              snapshot.rttMs > 0, !snapshot.sessionZone.isEmpty else { return }
+        guard snapshot.serverIP != lastLatencySaveIP
+                || now.timeIntervalSince(lastLatencySaveAt) >= 300 else { return }
+        lastLatencySaveIP = snapshot.serverIP
+        lastLatencySaveAt = now
+        let settings = AppSettings.shared
+        guard var server = settings.servers.first(where: {
+            $0.zone.trimmingCharacters(in: .whitespaces) == snapshot.sessionZone
+        }) else { return }
+        server.lastLatencyMs = Int(snapshot.rttMs)
+        server.lastLatencyProbe = snapshot.rttProbe == Server.probePing ? Server.probePing : Server.probeDial
+        server.lastTestError = ""
+        server.lastTestedAtMs = Int64(now.timeIntervalSince1970 * 1000)
+        settings.updateServer(server)
     }
 
     // MARK: - Formatting

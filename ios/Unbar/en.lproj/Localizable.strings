@@ -521,3 +521,6 @@
 "servers.latency_probe_dial" = "(dial)";
 "servers.empty_title" = "No servers added";
 "servers.empty_body" = "Unbar ships with no pre-configured server. Add your own server (zone + Ed25519 public key) to connect.";
+
+/* (1.0.5-beta53 iOS parity) failover notice */
+"home.failover_switched" = "Server not answering. Switched to %1$@.";

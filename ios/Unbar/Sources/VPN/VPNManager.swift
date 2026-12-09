@@ -162,13 +162,40 @@ public final class VPNManager: ObservableObject {
         // (1.0.5) "Fastest" on the Servers screen: test the saved
         // servers first and make the fastest the active one. When none
         // answers, connect to the user's server as before.
-        if settings.autoSelectOnConnect && settings.servers.count > 1 {
+        // (Android 1.0.5-beta8 shouldAutoSelectFastest) With the setting
+        // off, still test first when the stored results say it is worth
+        // it: a wide spread of fresh round trips, or the user's server
+        // failed its last test. A one-connect decision; nothing saved.
+        let worthIt = !settings.autoSelectOnConnect && settings.servers.count > 1
+            && Self.shouldAutoSelectFastest(settings.servers, active: settings.activeServer)
+        if worthIt {
+            SharedLog.append("Connect: auto-testing servers (setting off: wide stored RTT spread or active server unhealthy)",
+                             level: .info, tag: "VPNManager")
+        }
+        if (settings.autoSelectOnConnect || worthIt) && settings.servers.count > 1 {
             autoSelectFastest { [weak self] _ in
                 self?.connectActive(completion: completion)
             }
             return
         }
         connectActive(completion: completion)
+    }
+
+    /// Android UnbarVpnService.shouldAutoSelectFastest: fresh (< 7 days)
+    /// round trips of two or more servers where the best is under half
+    /// the worst or 500+ ms apart, or the active server is unhealthy.
+    static func shouldAutoSelectFastest(_ servers: [Server], active: Server?) -> Bool {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let fresh: [Int] = servers.compactMap { s in
+            guard let rtt = s.lastLatencyMs, rtt > 0, let at = s.lastTestedAtMs,
+                  nowMs - at < ResolverHealthStore.staleAfterMs else { return nil }
+            return rtt
+        }
+        if fresh.count >= 2, let best = fresh.min(), let worst = fresh.max(),
+           best * 2 < worst || worst - best > 500 {
+            return true
+        }
+        return active?.lastTestFailed == true
     }
 
     private func connectActive(completion: @escaping (String?) -> Void) {
@@ -512,6 +539,7 @@ public final class VPNManager: ObservableObject {
         stored.lastLatencyMs = result.latency
         stored.lastTestError = result.error ?? ""
         stored.lastLatencyProbe = result.probe
+        stored.lastTestedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
         AppSettings.shared.updateServer(stored)
     }
 
@@ -732,7 +760,7 @@ public final class VPNManager: ObservableObject {
                 // into its own pool (Custom / Import per list).
                 if let verified = final?.scanVerifiedResolvers, !verified.isEmpty {
                     ResolverHealthStore.forPool(scanPoolId).merge(verified.map {
-                        RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport)
+                        RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport, loss: $0.loss)
                     })
                 }
                 // (1.0.5-beta53 iOS, Android beta13 live candidate
@@ -770,12 +798,28 @@ public final class VPNManager: ObservableObject {
         let store = ResolverHealthStore.shared
         let fresh = store.load()
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let thin = fresh.count < 32
+        // (Android 1.0.5-beta8 + beta13 S5) The thin-pool threshold
+        // (32-64) and the re-scan interval (12-48 h) follow the pool's
+        // health and the last scan's yield (responding / tested; under
+        // 100 tested counts as healthy): critical (< seed 24) or a poor
+        // yield -> 64 and 12 h; low (< 48) or a weak yield -> 48 and
+        // 24 h; otherwise 32 (seed + an 8-entry bench) and 48 h.
+        // The live core keeps the last scan's counts in Stats.
+        let tested = StatsStore.shared.testedResolvers
+        let lastYield = tested >= 100
+            ? Double(StatsStore.shared.respondingResolvers) / Double(tested) : 1.0
+        let poolCritical = fresh.count < ResolverHealthStore.seedCount
+        let poolLow = fresh.count < 48
+        let yieldPoor = lastYield < 0.05
+        let yieldWeak = lastYield < 0.2
+        let minFresh = (poolCritical || yieldPoor) ? 64 : ((poolLow || yieldWeak) ? 48 : 32)
+        let intervalH: Int64 = (poolCritical || yieldPoor) ? 12 : ((poolLow || yieldWeak) ? 24 : 48)
+        let thin = fresh.count < minFresh
         let stale = nowMs - store.lastTestMs() > ResolverHealthStore.staleAfterMs
         guard thin || stale else { return }
-        guard nowMs - store.lastBackgroundScanMs() > 24 * 60 * 60 * 1000 else { return }
+        guard nowMs - store.lastBackgroundScanMs() >= intervalH * 60 * 60 * 1000 else { return }
         store.markBackgroundScan(nowMs: nowMs)
-        SharedLog.append("Background re-scan: pool thin=\(thin) stale=\(stale) (\(fresh.count) fresh)", level: .info, tag: "VPNManager")
+        SharedLog.append("Background re-scan: pool thin=\(thin) stale=\(stale) (\(fresh.count) fresh, threshold=\(minFresh), interval=\(intervalH)h, yield=\(String(format: "%.2f", lastYield)))", level: .info, tag: "VPNManager")
         testResolvers(silent: true)
     }
 

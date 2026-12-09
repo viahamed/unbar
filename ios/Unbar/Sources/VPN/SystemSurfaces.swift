@@ -59,6 +59,13 @@ public final class SystemSurfaces {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _ in self?.updateActivity() }
             .store(in: &bag)
+        stats.$failoverSwitchedTo
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.updateActivity() }
+            }
+            .store(in: &bag)
         settings.$showSpeedsInLiveActivity
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -118,7 +125,10 @@ public final class SystemSurfaces {
         let name = WidgetState.serverName.trimmingCharacters(in: .whitespaces)
         let title = name.isEmpty ? loc.tr("app.name") : name
         let line: String
-        if AppSettings.shared.showSpeedsInLiveActivity {
+        if let switched = StatsStore.shared.failoverSwitchedTo {
+            // (Android failover_switched) for ~10 s after a switch.
+            line = loc.tr("home.failover_switched", switched)
+        } else if AppSettings.shared.showSpeedsInLiveActivity {
             let s = StatsStore.shared
             // Upload first, like Android (and v2rayNG).
             line = "↑ \(StatsStore.formatSpeed(max(0, s.upSpeedBps)))   ↓ \(StatsStore.formatSpeed(max(0, s.downSpeedBps)))"

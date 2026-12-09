@@ -69,6 +69,28 @@ public enum SharedFlags {
     public static var diagnosticLogsOn: Bool {
         return AppGroup.defaults?.bool(forKey: diagnosticLogs) ?? false
     }
+
+    /// (Android TunnelManager homeVisible) Unix time the app last saw
+    /// Home on screen (written about once a second while it is). The
+    /// extension re-pings the live latency only while this is fresh,
+    /// like Android pings only while Home is visible and the screen on.
+    public static let homeVisibleAt = "homeVisibleAt"
+
+    public static var homeVisibleNow: Bool {
+        let at = AppGroup.defaults?.double(forKey: homeVisibleAt) ?? 0
+        return Date().timeIntervalSince1970 - at < 5
+    }
+
+    /// (Android failover_switched notification) The server the
+    /// extension switched to after the connected one went silent, and
+    /// when (unix seconds). The app shows "Server not answering.
+    /// Switched to …" for a short while.
+    public static let failoverNoticeName = "failoverNoticeName"
+    public static let failoverNoticeAt = "failoverNoticeAt"
+
+    /// (Android mtu_live) The MTU Auto picked for this session; 0 when
+    /// the MTU is set by hand or no session ran.
+    public static let autoMtuInUse = "autoMtuInUse"
 }
 
 /// Resolver selection: the bundled list, or the user's own resolvers.
@@ -249,11 +271,16 @@ public struct VerifiedResolver: Codable, Equatable {
     /// "tcp" or "udp+tcp" (core Stats "transport"). nil = unknown
     /// (older core); the UI then shows no tag.
     public var transport: String?
+    /// (Android 1.0.5-beta13) The path's loss when the core measured
+    /// it ("loss" key); nil when absent — never defaulted to 0, which
+    /// would erase a stored loss.
+    public var loss: Double?
 
-    public init(addr: String, rttMs: Int64, transport: String? = nil) {
+    public init(addr: String, rttMs: Int64, transport: String? = nil, loss: Double? = nil) {
         self.addr = addr
         self.rttMs = rttMs
         self.transport = transport
+        self.loss = loss
     }
 }
 
@@ -389,6 +416,14 @@ public struct StatsSnapshot: Codable {
     /// (1.0.5-beta53 iOS, Android beta48) Datagrams/DNS queries dropped
     /// by the core's inflight caps (Stats "udpDropped").
     public var udpDropped: Int64 = 0
+    /// (Android liveLatencyMs) What rttMs is: "204" = the live
+    /// generate_204 ping through the tunnel, "dial" = the core's
+    /// connect-time round trip (no live ping yet). "" when stopped.
+    public var rttProbe: String = ""
+    /// The zone of the server this session runs on (after a failover
+    /// switch, the server it switched to), so the app can save the
+    /// live latency on the right server, like Android every 5 min.
+    public var sessionZone: String = ""
 
     public init(up: Int64, down: Int64, rttMs: Int64, state: String,
                 serverIP: String, updatedAt: TimeInterval,
@@ -476,7 +511,8 @@ public struct StatsSnapshot: Codable {
                 verified.append(VerifiedResolver(
                     addr: addr,
                     rttMs: (item["rttMs"] as? NSNumber)?.int64Value ?? 0,
-                    transport: (item["transport"] as? String).flatMap { $0.isEmpty ? nil : $0 }))
+                    transport: (item["transport"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    loss: (item["loss"] as? NSNumber)?.doubleValue))
             }
         }
         // (1.0.33): the last scan's own vetted list, same shape.
@@ -487,7 +523,8 @@ public struct StatsSnapshot: Codable {
                 scanVerified.append(VerifiedResolver(
                     addr: addr,
                     rttMs: (item["rttMs"] as? NSNumber)?.int64Value ?? 0,
-                    transport: (item["transport"] as? String).flatMap { $0.isEmpty ? nil : $0 }))
+                    transport: (item["transport"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    loss: (item["loss"] as? NSNumber)?.doubleValue))
             }
         }
         var dialErrors: [DialErrorEntry] = []
@@ -612,6 +649,8 @@ public struct StatsSnapshot: Codable {
         updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? 0
         networkResolvers = try c.decodeIfPresent([String].self, forKey: .networkResolvers) ?? []
         udpDropped = try c.decodeIfPresent(Int64.self, forKey: .udpDropped) ?? 0
+        rttProbe = try c.decodeIfPresent(String.self, forKey: .rttProbe) ?? ""
+        sessionZone = try c.decodeIfPresent(String.self, forKey: .sessionZone) ?? ""
     }
 }
 
