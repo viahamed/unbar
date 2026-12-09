@@ -54,11 +54,15 @@ public struct HistoryView: View {
         }
     }
 
+    /// (1.0.5-beta53 iOS, Android beta48) Month names and digits follow
+    /// the app language (Persian in fa), always on the Gregorian calendar
+    /// whatever the phone's calendar setting, as "MMM d, HH:mm" in the
+    /// language's own order.
     private func formatDate(_ date: Date) -> String {
         let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
+        formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: loc.effectiveCode)
+        formatter.setLocalizedDateFormatFromTemplate("MMMd HHmm")
         return formatter.string(from: date)
     }
 

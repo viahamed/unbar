@@ -74,19 +74,26 @@ public struct AboutView: View {
     private var heroCard: some View {
         VStack(spacing: 0) {
             // Logo row keeps LTR order in RTL too (Unbar first, then BTB).
+            // (1.0.5-beta53 iOS, Android beta48) "Divider" layout: a
+            // smaller lockup (54pt), a thin 1 x 76pt vertical rule with
+            // 18pt either side, then a larger BTB mark (76pt light, 66pt
+            // on its white tile in dark) — both about 76pt tall.
             HStack(spacing: 0) {
                 Image("Logo")
                     .resizable()
                     .scaledToFit()
-                    .frame(height: 60)
+                    .frame(height: 54)
                     .accessibility(label: Text("Unbar"))
-                Spacer(minLength: 12)
+                Spacer(minLength: 0)
+                Rectangle()
+                    .fill(Color("Outline"))
+                    .frame(width: 1, height: 76)
+                    .padding(.horizontal, 18)
                 HeroBTBMark()
             }
             .environment(\.layoutDirection, .leftToRight)
             .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 16)
+            .padding(.vertical, 16)
             Text(loc.tr("about.line2"))
                 .font(.system(size: 15, weight: .medium))
                 .lineSpacing(4)
@@ -259,10 +266,10 @@ private struct HeroBTBMark: View {
             Image("ChannelLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(height: 36)
+                .frame(height: 66)
                 .environment(\.colorScheme, .light)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
                 .background(Color.white)
                 .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
                 .accessibility(label: Text("Break The Barriers"))
@@ -270,7 +277,7 @@ private struct HeroBTBMark: View {
             Image("ChannelLogo")
                 .resizable()
                 .scaledToFit()
-                .frame(height: 44)
+                .frame(height: 76)
                 .accessibility(label: Text("Break The Barriers"))
         }
     }
