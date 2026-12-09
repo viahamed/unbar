@@ -19,8 +19,8 @@ android {
         applicationId = "com.breakthebarriers.unbar"
         minSdk = 21
         targetSdk = 35
-        versionCode = 59
-        versionName = "1.0.5-beta55"
+        versionCode = 60
+        versionName = "1.0.5-beta56"
 
         multiDexEnabled = true
 
