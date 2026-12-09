@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.breakthebarriers.unbar.R
@@ -86,8 +87,12 @@ import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.data.tunnel.ResolverScanStatus
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.ConnectionMode
+import com.breakthebarriers.unbar.model.DisplayStatus
+import com.breakthebarriers.unbar.model.DisplayStatusTone
 import com.breakthebarriers.unbar.model.TunnelStats
 import com.breakthebarriers.unbar.model.TunnelStatus
+import com.breakthebarriers.unbar.model.stringRes
+import com.breakthebarriers.unbar.model.tone
 import com.breakthebarriers.unbar.model.TunnelUiSnapshot
 import com.breakthebarriers.unbar.ui.components.TutorialAccordion
 import com.breakthebarriers.unbar.ui.components.TutorialGroup
@@ -108,6 +113,9 @@ import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 @Composable
 fun HomeScreen(
     snapshotFlow: StateFlow<TunnelUiSnapshot>,
+    // (1.0.5, F1) The display state for the status pill — the single
+    // source (TunnelManager.displayStatus), NOT derived here.
+    displayStatusFlow: StateFlow<DisplayStatus>,
     latchedErrorFlow: StateFlow<String?>,
     // (1.0.5) Kill switch hold: traffic is blocked while the service
     // reconnects; the reason is the last failed attempt (may be null).
@@ -134,6 +142,11 @@ fun HomeScreen(
         }
     }
     val latchedError by latchedErrorFlow.collectAsStateWithLifecycle()
+    // (1.0.5, F1) The pill reads the display state directly. The frame
+    // snapshot above strips the live stats (only the country stays),
+    // so the pill must NOT derive from it — serverSilentMs /
+    // serverEverAuth never reach it.
+    val displayStatus by displayStatusFlow.collectAsStateWithLifecycle()
     val killSwitchHolding by killSwitchHoldingFlow.collectAsStateWithLifecycle()
     val killSwitchReason by killSwitchReasonFlow.collectAsStateWithLifecycle()
     val scanStatus by resolverScanStatusFlow.collectAsStateWithLifecycle()
@@ -157,7 +170,7 @@ Column(
     // (1.0.53, item 45): Home tutorial — two-level accordion at
     // the top of Home, same pattern as Settings/Servers: only
     // the "Guide" header shows first; tapping it reveals the
-    // 13 topics, each explaining one Home option.
+    // 15 topics, each explaining one Home option.
     TutorialAccordion(
         titleRes = R.string.guide_title,
         groups = listOf(
@@ -166,6 +179,8 @@ Column(
                 topics = listOf(
                     // (1.0.5-beta48) First-time overview for new users.
                     TutorialTopic(R.string.tutorial_home_start_title, R.string.tutorial_home_start_body),
+                    // (1.0.5) DNS-tunnel detectability: content is hidden, use is not.
+                    TutorialTopic(R.string.tutorial_home_detectability_title, R.string.tutorial_home_detectability_body),
                     TutorialTopic(R.string.tutorial_home_status_title, R.string.tutorial_home_status_body),
                     // (1.0.5) Kill switch notice on the status card.
                     TutorialTopic(R.string.tutorial_home_blocked_title, R.string.tutorial_home_blocked_body),
@@ -247,12 +262,30 @@ Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                     if (activeServer != null) {
-                        Text(
-                            text = activeServer.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
+                        // (1.0.5, F1) Variant 2 pill: coloured
+                        // background, no dot, in the SAME row as the
+                        // server name, on the end side. The name takes
+                        // the remaining width (ellipsised) so a long
+                        // name can never push the pill off the card;
+                        // the pill itself is ~23px tall (12sp, 3x9
+                        // padding), the same height as the name line,
+                        // so the card size does not change. The country
+                        // pill below stays as it is.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = activeServer.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            StatusPill(displayStatus)
+                        }
                         if (isConnected && snapshot.connectedServerIp.isNotBlank()) {
                             val country = snapshot.stats.serverCountry
                             Row(
@@ -1091,6 +1124,46 @@ private fun ModeSegment(
                 // while connected.
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
+        )
+    }
+}
+
+// (1.0.5, F1) Variant 2 status pill: coloured background, NO dot,
+// ~23px tall (12sp, 3x9 padding), same row as the server name.
+// Colours are theme tokens, so both themes match the spec's light
+// values exactly and the dark theme uses the matching dark tokens:
+//   Protected  light bg #E2ECF9 (= primaryContainer) / text #1A5BAA
+//              (= UnbarBlue); dark bg #1E3352 / text #6E9FDB.
+//   Grey       light bg #E9F0F8 (= surfaceContainerHigh) / text #5B6B82
+//              (= onSurfaceVariant); dark bg #202B3A / text #8FA0B6.
+//   Attention  light bg #FFEEDF (= secondaryContainer) / text #F7853A
+//              (= UnbarOrange); dark bg #3B2716 / text #F7954A.
+// Only brand blue/orange + greys, never red/green.
+@Composable
+private fun StatusPill(displayStatus: DisplayStatus) {
+    val (bgColor, textColor) = when (displayStatus.tone) {
+        // primary = UnbarBlue #1A5BAA (light) / UnbarBlueLight #6E9FDB
+        // (dark); secondary = UnbarOrange #F7853A / UnbarOrangeDark
+        // #F7954A — the theme's own tokens, so the app's forced
+        // light/dark choice (not just the system setting) is honoured.
+        DisplayStatusTone.BLUE -> MaterialTheme.colorScheme.primaryContainer to
+            MaterialTheme.colorScheme.primary
+        DisplayStatusTone.ORANGE -> MaterialTheme.colorScheme.secondaryContainer to
+            MaterialTheme.colorScheme.secondary
+        DisplayStatusTone.GREY -> MaterialTheme.colorScheme.surfaceContainerHigh to
+            MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = bgColor
+    ) {
+        Text(
+            text = stringResource(displayStatus.stringRes()),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
         )
     }
 }

@@ -1237,8 +1237,10 @@ func (t *Tunnel) TestLatency() int64 {
 // IP (the resolvers route the queries), which is why the zone has no such
 // records. The echo services are tried in order; the fetch retries until
 // the tunnel is up (Start launches this before the probe finishes). If
-// every echo service fails, it falls back to the NS lookup, which works
-// for zones that do publish NS records.
+// every echo service fails, the server IP simply stays blank — there is
+// no fallback that leaves the tunnel (the old NS lookup to 1.1.1.1 /
+// 8.8.8.8 was removed 1.0.5, item 2: it queried outside the tunnel and
+// could never answer for a zone with no NS records anyway).
 func (t *Tunnel) resolveServerIP() {
 	// (1.0.5-beta4, battery) No keep-alive: see tunnelHTTPClient.
 	tr := &http.Transport{
@@ -1267,9 +1269,8 @@ func (t *Tunnel) resolveServerIP() {
 		case <-time.After(3 * time.Second):
 		}
 	}
-	// Echo services all failed; try the NS lookup (works for zones that
-	// publish NS records).
-	t.resolveServerIPViaNS()
+	// Echo services all failed; the server IP stays blank (no
+	// out-of-tunnel fallback — see the doc comment above).
 }
 
 // fetchEgressIP asks an IP-echo service for the public IP as seen from the
@@ -1298,49 +1299,6 @@ func fetchEgressIP(client *http.Client) string {
 		}
 	}
 	return ""
-}
-
-// resolveServerIPViaNS is the old NS-lookup path, kept as a fallback for
-// zones that publish NS records. It queries a public resolver (1.1.1.1,
-// then 8.8.8.8) directly instead of the system resolver: the zone has no
-// public A record, so an A lookup of the zone itself returns nothing, and
-// the system resolver may be unhelpful while the VPN is up.
-func (t *Tunnel) resolveServerIPViaNS() {
-	for _, dnsServer := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
-		r := &net.Resolver{
-			PreferGo: true,
-			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-				d := net.Dialer{Timeout: 5 * time.Second}
-				return d.DialContext(ctx, "udp", dnsServer)
-			},
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		ns, err := r.LookupNS(ctx, t.zone)
-		cancel()
-		if err != nil || len(ns) == 0 {
-			continue
-		}
-		for _, n := range ns {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			ips, err := r.LookupIP(ctx, "ip", n.Host)
-			cancel()
-			if err != nil || len(ips) == 0 {
-				continue
-			}
-			for _, ip := range ips {
-				if v4 := ip.To4(); v4 != nil {
-					t.mu.Lock()
-					t.serverIP = v4.String()
-					t.mu.Unlock()
-					return
-				}
-			}
-			t.mu.Lock()
-			t.serverIP = ips[0].String()
-			t.mu.Unlock()
-			return
-		}
-	}
 }
 
 // resolverProbe is one resolver's stage-1 (plain DNS + RTT) result

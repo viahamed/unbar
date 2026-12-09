@@ -1,2 +1,12 @@
 /* (1.0.5-beta53 iOS) Widget gallery text, Android widget_description. */
 "widget.description" = "اتصال یا قطع تونل آنبار از صفحهٔ اصلی.";
+
+/* Status pill (F1, 1.0.5): the eight display states, same labels as the home card. */
+"status.pill.disconnected" = "قطع";
+"status.pill.connecting" = "در حالِ اتصال…";
+"status.pill.authenticating" = "در حالِ تأیید…";
+"status.pill.protected" = "محافظت‌شده";
+"status.pill.not_answering" = "سرور بی‌پاسخ";
+"status.pill.reconnecting" = "اتصالِ دوباره…";
+"status.pill.blocked" = "ترافیک مسدود";
+"status.pill.proxy_ready" = "پراکسی آماده";

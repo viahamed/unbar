@@ -21,6 +21,8 @@ import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.DiscoveryMode
+import com.breakthebarriers.unbar.model.DisplayStatus
+import com.breakthebarriers.unbar.model.DisplayStatusTracker
 import com.breakthebarriers.unbar.model.SystemVpnProtection
 import com.breakthebarriers.unbar.model.userResolvers
 import com.breakthebarriers.unbar.model.TunnelStats
@@ -97,6 +99,45 @@ CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 private val _snapshot = MutableStateFlow(TunnelUiSnapshot())
 val snapshot: StateFlow<TunnelUiSnapshot> = _snapshot.asStateFlow()
+
+// (1.0.5, F1) The DISPLAY state — the single source every surface
+// (home pill, notification, widget, tile) reads. NOT gated by
+// statsChangedMaterially: the stats loop feeds it the fresh stats
+// directly each tick, so a growing serverSilentMs flips the pill
+// even when the snapshot itself does not emit. Updated from the
+// mark* transitions and from every stats-loop tick (refreshDisplayStatus).
+private val displayStatusTracker = DisplayStatusTracker()
+private val _displayStatus = MutableStateFlow(DisplayStatus.DISCONNECTED)
+val displayStatus: StateFlow<DisplayStatus> = _displayStatus.asStateFlow()
+
+// Recomputes the display state from the current snapshot + hold flag
+// and publishes it when it changed. mark* callers pass
+// notifySurfaces = false (they refresh the widget/tile themselves);
+// the stats loop passes true so a display-state change that happens
+// mid-session (server stops answering, auth lands, hold ends) reaches
+// the widget and the tile at once.
+private fun refreshDisplayStatus(
+    status: TunnelStatus = _snapshot.value.status,
+    stats: TunnelStats = _snapshot.value.stats,
+    isStatsTick: Boolean = false,
+    notifySurfaces: Boolean = false
+) {
+    val next = displayStatusTracker.update(
+        status = status,
+        stats = stats,
+        killSwitchHolding = _killSwitchHolding.value,
+        mode = _snapshot.value.mode,
+        isStatsTick = isStatsTick
+    )
+    if (next == _displayStatus.value) return
+    _displayStatus.value = next
+    if (notifySurfaces) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            UnbarTileService.requestUpdate(context)
+        }
+        UnbarWidgetUpdater.update(context)
+    }
+}
 
 // (1.0.5) Kill switch: true while the service holds all traffic in
 // a blackhole VPN interface and keeps retrying (the tunnel failed
@@ -388,6 +429,10 @@ fun requestDisconnect() {
 }
 
 fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
+    // (1.0.5, S3-temp) No tunnel yet, but one is being established:
+    // suppress the direct fallback until a terminal state clears it
+    // (markConnected / markDisconnected / markError).
+    TunnelHttp.suppressDirect = true
     _autoMtu.value = 0
     lastRecordedUp = 0L
     lastRecordedDown = 0L
@@ -403,6 +448,7 @@ fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
         // has none yet, so this stays null until markConnected.
         connectedSinceMs = sessionStartedAtMs
     )
+    refreshDisplayStatus()
     UnbarWidgetUpdater.update(context)
 }
 
@@ -427,9 +473,15 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
             connectedSinceMs = sessionStartedAtMs ?: nowMs
         )
     }
+    refreshDisplayStatus()
     startStatsLoop(server.id, resolvedIp, server.zone)
     // (1.0.5, privacy): the app's own fetches use the tunnel now.
     TunnelHttp.route = bridge
+    // (1.0.5, S3-temp) Connected: the route above is what fetch()
+    // uses, so the suppression is no longer needed. Cleared after
+    // the route write, so a racing fetch sees the tunnel, never a
+    // direct fallback.
+    TunnelHttp.suppressDirect = false
     // (1.0.15, C8): open a history session only if none is open
     // (a reconnect reuses the existing row); reset the byte
     // accumulators for a genuinely new session. The start time is
@@ -473,12 +525,20 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
 
 fun markDisconnecting() {
     TunnelHttp.route = null
+    // (1.0.5, S3-temp) suppressDirect is deliberately left alone
+    // here: this state is transient and markDisconnected follows it
+    // at once (same disconnect path) and clears it, so a fetch in
+    // this window still fails closed instead of going direct.
     _snapshot.update { it.copy(status = TunnelStatus.DISCONNECTING) }
+    refreshDisplayStatus()
     UnbarWidgetUpdater.update(context)
 }
 
 fun markDisconnected() {
     TunnelHttp.route = null
+    // (1.0.5, S3-temp) Fully disconnected: direct fallback is
+    // allowed again — this is the bootstrap case.
+    TunnelHttp.suppressDirect = false
     _autoMtu.value = 0
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
@@ -490,6 +550,7 @@ fun markDisconnected() {
     // totals before the snapshot is reset (which clears them).
     finishCurrentSession()
     _snapshot.value = TunnelUiSnapshot(status = TunnelStatus.DISCONNECTED)
+    refreshDisplayStatus()
     // (1.0.15, C1/C7): refresh the tile and widget (tile
     // guard at the call site — TileService is API 24+).
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -503,6 +564,9 @@ fun markDisconnected() {
 
 fun markError(message: String) {
     TunnelHttp.route = null
+    // (1.0.5, S3-temp) Error with no hold: direct fallback is
+    // allowed again — same bootstrap case as disconnected.
+    TunnelHttp.suppressDirect = false
     _autoMtu.value = 0
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
@@ -521,6 +585,7 @@ fun markError(message: String) {
             connectedSinceMs = null
         )
     }
+    refreshDisplayStatus()
     // (1.0.15, C1/C7): refresh the tile and widget (tile
     // guard at the call site — TileService is API 24+).
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -537,6 +602,10 @@ fun markError(message: String) {
 // Disconnect — and no error text is shown.
 fun markKillSwitchHolding(reason: String?) {
     TunnelHttp.route = null
+    // (1.0.5, S3-temp) The blackhole is up and the tunnel is down:
+    // suppress the direct fallback until the retry connects
+    // (markConnected) or the hold ends (markDisconnected/markError).
+    TunnelHttp.suppressDirect = true
     cancelStatsJob() // (1.0.5-beta48)
     flushPendingUsage()
     flushPendingPoolWrite()
@@ -553,6 +622,7 @@ fun markKillSwitchHolding(reason: String?) {
     }
     _killSwitchHolding.value = true
     _killSwitchReason.value = reason?.takeIf { it.isNotBlank() }
+    refreshDisplayStatus()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         UnbarTileService.requestUpdate(context)
     }
@@ -1460,6 +1530,17 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 if (newIp == current.connectedServerIp && !statsChangedMaterially(current.stats, newStats)) current
                 else current.copy(connectedServerIp = newIp, stats = newStats)
             }
+            // (1.0.5, F1) The display state is fed the fresh stats
+            // directly — serverSilentMs is NOT "material" above, so
+            // the snapshot may not emit while silence grows, but the
+            // pill still flips. A change here refreshes the widget
+            // and the tile at once.
+            refreshDisplayStatus(
+                status = _snapshot.value.status,
+                stats = newStats,
+                isStatsTick = true,
+                notifySurfaces = true
+            )
 
             // (1.0.38, e-i): accumulate usage in memory; flush to
             // Room every ~30s (or on disconnect via

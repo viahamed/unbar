@@ -391,6 +391,7 @@ UnbarTheme(themeMode = themeMode) {
                     val settings by viewModel.settings.collectAsStateWithLifecycle()
                     HomeScreen(
                         snapshotFlow = viewModel.tunnelSnapshot,
+                        displayStatusFlow = viewModel.displayStatus,
                         latchedErrorFlow = viewModel.latchedError,
                         killSwitchHoldingFlow = viewModel.killSwitchHolding,
                         killSwitchReasonFlow = viewModel.killSwitchReason,

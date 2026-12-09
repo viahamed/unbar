@@ -194,7 +194,7 @@ private var brandHeader: some View {
 
 // MARK: - Home tutorial (1.0.53, item 45)
 //
-// The 14 Home topics, in one ungrouped section like the Servers
+// The 15 Home topics, in one ungrouped section like the Servers
 // tutorial. Text via loc.tr — keys tutorial.home.<topic>.title/body.
 
 private var tutorialSection: some View {
@@ -206,6 +206,9 @@ private var homeTutorialTopics: [TutorialTopic] {
         // (1.0.5-beta53 iOS, Android beta48) First-time overview.
         TutorialTopic(titleKey: "tutorial.home.start.title",
                       bodyKey: "tutorial.home.start.body"),
+        // (1.0.5) DNS-tunnel detectability: content is hidden, use is not.
+        TutorialTopic(titleKey: "tutorial.home.detectability.title",
+                      bodyKey: "tutorial.home.detectability.body"),
         TutorialTopic(titleKey: "tutorial.home.status.title",
                       bodyKey: "tutorial.home.status.body"),
         // (1.0.5) Kill switch notice: blocked / not protected.
@@ -248,6 +251,20 @@ private var unprotectedAfterError: Bool {
     vpn.state == .disconnected && vpn.lastError != nil && !settings.killSwitch
 }
 
+/// (1.0.5, F1) Variant 2 status pill: coloured background, no dot,
+/// ~23pt tall (12pt, 3x9 padding). Reads the single display-state
+/// source (StatsStore.displayStatus) — never derived here.
+private var statusPill: some View {
+    let colors = stats.displayStatus.pillColors(isDark: isDarkMode)
+    return Text(loc.tr(stats.displayStatus.labelKey))
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundColor(colors.text)
+        .lineLimit(1)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(colors.bg))
+}
+
 /// (1.0.5-beta53 iOS, ports Android beta22/48/52/53) The status card
 /// stays on the surface colour in every state — the state is the
 /// Connect / Disconnect word in the footer, not a coloured card. It
@@ -270,14 +287,32 @@ private var statusCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
                 if let server = settings.activeServer {
-                    Text(server.name)
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(Color("Ink"))
-                        .lineLimit(1)
-                    if connected && !stats.serverIP.isEmpty {
+                    // (1.0.5, F1) Variant 2 pill: coloured background,
+                    // no dot, in the SAME row as the server name, on
+                    // the end side. The name truncates so a long name
+                    // can never push the pill off the card; the pill
+                    // is ~23pt tall (12pt, 3x9 padding), the same
+                    // height as the name line, so the card size does
+                    // not change. The country pill below stays as is.
+                    HStack(alignment: .center, spacing: 8) {
+                        Text(server.name)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(Color("Ink"))
+                            .lineLimit(1)
+                        statusPill
+                    }
+                    // (1.0.5, item 2) Display-only: the live IP wins;
+                    // while Go has not resolved it yet, show this
+                    // server's last-known IP instead of a blank row —
+                    // the Android home card's connectedServerIp, which
+                    // is seeded from ServerEntity.lastServerIp at
+                    // connect and replaced by the live value after.
+                    let displayIP = stats.serverIP.isEmpty
+                        ? (server.lastServerIp ?? "") : stats.serverIP
+                    if connected && !displayIP.isEmpty {
                         HStack(alignment: .center, spacing: 8) {
                             // IP stays left-to-right in Persian too.
-                            Text(stats.serverIP)
+                            Text(displayIP)
                                 .font(.system(size: 14, design: .monospaced))
                                 .foregroundColor(Color("Muted"))
                                 .lineLimit(1)

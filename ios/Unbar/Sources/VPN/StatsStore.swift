@@ -22,6 +22,17 @@ public final class StatsStore: ObservableObject {
     @Published public var serverIP: String = ""
     @Published public var serverCountry: String = ""
     @Published public var tunnelState: String = "stopped"
+    /// (1.0.5, F1) Server liveness from the extension's snapshot
+    /// (Go core Stats() "serverSilentMs" / "serverEverAuth") — the
+    /// same fields Android parses in CoreTunnelBridge.
+    @Published public var serverSilentMs: Int64 = 0
+    @Published public var serverEverAuth: Bool = false
+    /// (1.0.5, F1) The DISPLAY state — the single source the home
+    /// pill, the Live Activity and the widget all read. Computed by
+    /// DisplayStatusTracker from the VPN state + the liveness above
+    /// + the kill-switch hold + the connection mode. Recomputed on
+    /// every stats poll (1s tick) and on every VPN state change.
+    @Published public private(set) var displayStatus: DisplayStatus = .disconnected
     @Published public var todayBytes: Int64 = 0
     @Published public var monthBytes: Int64 = 0
     /// Soar-verified healthy resolver count (never plain-DNS alone).
@@ -71,8 +82,34 @@ public final class StatsStore: ObservableObject {
     /// EMA state for the quality score (alpha 0.3) — loss is a
     /// 20-outcome window, so the raw score jumps each poll.
     private var smoothedQualityScore: Double? = nil
+    /// (1.0.5, F1) The display-state machine + the VPN-state
+    /// subscription that recomputes it between polls (connecting /
+    /// disconnecting have no stats ticks — the poll only runs while
+    /// the tunnel is up).
+    private let displayStatusTracker = DisplayStatusTracker()
+    private var bag = Set<AnyCancellable>()
 
-    private init() {}
+    private init() {
+        VPNManager.shared.$state
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.recomputeDisplayStatus(isStatsTick: false) }
+            .store(in: &bag)
+    }
+
+    /// (1.0.5, F1) Recomputes the display state from the current VPN
+    /// state + liveness + hold + mode and publishes it on change.
+    private func recomputeDisplayStatus(isStatsTick: Bool) {
+        let state = VPNManager.shared.state
+        let blocked = state == .connected && tunnelState == "blocked"
+        let next = displayStatusTracker.update(
+            vpnState: state,
+            blocked: blocked,
+            serverSilentMs: serverSilentMs,
+            serverEverAuth: serverEverAuth,
+            mode: AppSettings.shared.connectionMode,
+            isStatsTick: isStatsTick)
+        if next != displayStatus { displayStatus = next }
+    }
 
     public func startPolling() {
         stopPolling()
@@ -89,6 +126,15 @@ public final class StatsStore: ObservableObject {
     public func stopPolling() {
         timer?.invalidate()
         timer = nil
+        // (1.0.5, F1) No live snapshot any more: the display state
+        // goes back to Disconnected and the liveness resets, so a
+        // later session never inherits the previous one's values —
+        // including a stale "blocked" (a reconnect would otherwise
+        // flash "Reconnecting…" until the first poll lands).
+        tunnelState = "stopped"
+        serverSilentMs = 0
+        serverEverAuth = false
+        if displayStatus != .disconnected { displayStatus = .disconnected }
     }
 
     private func dayKey(_ date: Date) -> String {
@@ -150,6 +196,8 @@ public final class StatsStore: ObservableObject {
         serverIP = snapshot.serverIP
         serverCountry = snapshot.serverCountry
         tunnelState = snapshot.state
+        serverSilentMs = snapshot.serverSilentMs
+        serverEverAuth = snapshot.serverEverAuth
         healthyResolverCount = snapshot.healthyResolvers
         healthyProbeCount = snapshot.healthyProbeCount
         totalResolvers = snapshot.totalResolvers
@@ -176,6 +224,9 @@ public final class StatsStore: ObservableObject {
         }
         activeStreams = snapshot.activeStreams
         maxStreams = snapshot.maxStreams
+        // (1.0.5, F1) One stats tick: the display state follows the
+        // fresh liveness, with the hysteresis exit counting here.
+        recomputeDisplayStatus(isStatsTick: true)
     }
 
     /// (Android TunnelManager, 1.0.5-beta5 H9) Every 5 minutes while
@@ -198,6 +249,10 @@ public final class StatsStore: ObservableObject {
         server.lastLatencyProbe = snapshot.rttProbe == Server.probePing ? Server.probePing : Server.probeDial
         server.lastTestError = ""
         server.lastTestedAtMs = Int64(now.timeIntervalSince1970 * 1000)
+        // (1.0.5, item 2) Last-known server IP, like Android's stats
+        // loop persist: the guard above already requires a non-empty
+        // live IP, so this never blanks a saved value.
+        server.lastServerIp = snapshot.serverIP
         settings.updateServer(server)
     }
 

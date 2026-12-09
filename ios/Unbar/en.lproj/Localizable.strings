@@ -27,6 +27,17 @@
 "home.test_button" = "Scan";
 "home.upload" = "Upload";
 
+// Status pill (F1, 1.0.5): the eight display states of the home
+// status card, the Live Activity, and the widget.
+"status.pill.disconnected" = "Disconnected";
+"status.pill.connecting" = "Connecting…";
+"status.pill.authenticating" = "Authenticating…";
+"status.pill.protected" = "Protected";
+"status.pill.not_answering" = "Server not responding";
+"status.pill.reconnecting" = "Reconnecting…";
+"status.pill.blocked" = "Traffic blocked";
+"status.pill.proxy_ready" = "Proxy ready";
+
 "logs.clear" = "Clear";
 "logs.clear_message" = "All log entries will be deleted. Export the log first if you still need it.";
 "logs.clear_title" = "Clear the log?";
@@ -407,6 +418,8 @@
 /* 1.0.5-beta53 iOS: guide rewritten in plain words (Android beta48/52) */
 "tutorial.home.start.title" = "Start here";
 "tutorial.home.start.body" = "Unbar gets you online when normal internet is cut and only DNS still works. It hides your traffic inside ordinary DNS lookups and sends them through DNS servers (called resolvers) to your own Unbar server, which then reaches the open internet.\nTo get going:\n1. Open Servers and add a server: tap + and type its details, or import a link or QR code someone gave you. The app comes with no server.\n2. Come back to Home and tap Connect. The first connect can take up to a minute while Unbar finds resolvers that work on your network.\n3. When the button reads Disconnect, you are online. Leave the rest on its defaults; the topics below explain each part when you need it.";
+"tutorial.home.detectability.title" = "What the tunnel hides — and what it doesn't";
+"tutorial.home.detectability.body" = "Your traffic inside the tunnel is encrypted, so no one watching the network can read what you send or receive. But they can still tell you are using a DNS tunnel: all your lookups go to one tunnel domain, and their shape, timing and volume stand out from ordinary DNS traffic. While a session lasts, it can also be linked across the resolvers it uses. This is how DNS tunneling works, not a flaw in the app — anyone who can see your DNS traffic, such as your network operator, can tell a tunnel is in use, even though they cannot read what is inside it.";
 "tutorial.settings.history.title" = "Connection history";
 "tutorial.settings.history.body" = "Your past sessions: which server, when, for how long and how much data. The top card shows this month's total.";
 "tutorial.settings.appearance.title" = "Appearance and language";

@@ -59,6 +59,21 @@ public final class SystemSurfaces {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _, _ in self?.updateActivity() }
             .store(in: &bag)
+        // (1.0.5, F1) The display state drives the Live Activity line
+        // and the widget pill: refresh both on every change, not only
+        // when the speeds move (an idle tunnel's speeds never change,
+        // but its display state does — e.g. into "Server not
+        // responding").
+        stats.$displayStatus
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.writeWidget()
+                    self?.updateActivity()
+                }
+            }
+            .store(in: &bag)
         stats.$failoverSwitchedTo
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -107,6 +122,10 @@ public final class SystemSurfaces {
         let status = widgetStatus(VPNManager.shared.state)
         WidgetState.writeLabels(connect: loc.tr("home.connect"), disconnect: loc.tr("home.disconnect"),
                                 rtl: loc.isRTL)
+        // (1.0.5, F1) The widget pill follows the home card, from the
+        // same display-state source. Written before the early return
+        // below, so a connected widget gets it too.
+        WidgetState.writeDisplayStatus(StatsStore.shared.displayStatus.rawValue)
         // While connected the extension's name stands (it is the
         // server failover switched to, when it did).
         if status == "connected" && !WidgetState.serverName.isEmpty {
@@ -128,12 +147,23 @@ public final class SystemSurfaces {
         if let switched = StatsStore.shared.failoverSwitchedTo {
             // (Android failover_switched) for ~10 s after a switch.
             line = loc.tr("home.failover_switched", switched)
-        } else if AppSettings.shared.showSpeedsInLiveActivity {
-            let s = StatsStore.shared
-            // Upload first, like Android (and v2rayNG).
-            line = "↑ \(StatsStore.formatSpeed(max(0, s.upSpeedBps)))   ↓ \(StatsStore.formatSpeed(max(0, s.downSpeedBps)))"
         } else {
-            line = loc.tr("home.protected")
+            // (1.0.5, F1) The Live Activity follows the same display
+            // state as the home card: while the tunnel is not healthy
+            // (authenticating, not answering, blocked, reconnecting)
+            // the line says so instead of the speeds or "You are
+            // protected." — speeds would imply a working tunnel.
+            // Healthy (protected / proxy ready): speeds when the
+            // switch is on, else the pill label.
+            let s = StatsStore.shared
+            let display = s.displayStatus
+            if display == .protected || display == .proxyReady,
+               AppSettings.shared.showSpeedsInLiveActivity {
+                // Upload first, like Android (and v2rayNG).
+                line = "↑ \(StatsStore.formatSpeed(max(0, s.upSpeedBps)))   ↓ \(StatsStore.formatSpeed(max(0, s.downSpeedBps)))"
+            } else {
+                line = loc.tr(display.labelKey)
+            }
         }
         return (title, line, loc.tr("home.disconnect"), loc.isRTL)
     }

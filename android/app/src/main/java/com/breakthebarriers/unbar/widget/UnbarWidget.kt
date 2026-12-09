@@ -39,10 +39,16 @@ import androidx.glance.unit.ColorProvider
 import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
+import com.breakthebarriers.unbar.model.DisplayStatus
+import com.breakthebarriers.unbar.model.DisplayStatusTone
 import com.breakthebarriers.unbar.model.TunnelStatus
+import com.breakthebarriers.unbar.model.stringRes
+import com.breakthebarriers.unbar.model.tone
 import com.breakthebarriers.unbar.ui.components.renderWordmarkBitmap
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
+import com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
+import com.breakthebarriers.unbar.ui.theme.UnbarOrangeDark
 import kotlin.math.roundToInt
 
 // Widget state keys (Glance Preferences state). Written by UnbarWidgetUpdater whenever the tunnel state or active server changes; read by provideGlance to draw the Model A 4x1 slim bar.
@@ -50,6 +56,10 @@ val WIDGET_STATUS_KEY = stringPreferencesKey("status")
 val WIDGET_SERVER_NAME_KEY = stringPreferencesKey("server_name")
 val WIDGET_SERVER_IP_KEY = stringPreferencesKey("server_ip")
 val WIDGET_COUNTRY_KEY = stringPreferencesKey("country")
+// (1.0.5, F1) The display state (DisplayStatus.name), so the widget
+// shows the same status pill as the home card — not just
+// connected/connecting. Written together with the status above.
+val WIDGET_DISPLAY_STATUS_KEY = stringPreferencesKey("display_status")
 
 class UnbarWidget : GlanceAppWidget() {
 
@@ -65,6 +75,21 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
         val serverName = prefs[WIDGET_SERVER_NAME_KEY] ?: ""
         val isConnected = status == "connected"
         val isBusy = status == "connecting" || status == "disconnecting"
+        // (1.0.5, F1) The status pill — the same display state as the
+        // home card, from WIDGET_DISPLAY_STATUS_KEY. Unknown / missing
+        // (an older stored state) reads as Disconnected.
+        val displayStatus = runCatching {
+            DisplayStatus.valueOf(prefs[WIDGET_DISPLAY_STATUS_KEY] ?: "DISCONNECTED")
+        }.getOrDefault(DisplayStatus.DISCONNECTED)
+        // Pill tones, same values as the home card (light/dark).
+        val (pillBg, pillText) = when (displayStatus.tone) {
+            DisplayStatusTone.BLUE -> Color(if (isDark) 0xFF1E3352 else 0xFFE2ECF9) to
+                if (isDark) UnbarBlueLight else UnbarBlue
+            DisplayStatusTone.ORANGE -> Color(if (isDark) 0xFF3B2716 else 0xFFFFEEDF) to
+                if (isDark) UnbarOrangeDark else UnbarOrange
+            DisplayStatusTone.GREY -> Color(if (isDark) 0xFF202B3A else 0xFFE9F0F8) to
+                Color(if (isDark) 0xFF8FA0B6 else 0xFF5B6B82)
+        }
 
         val bgColor = ColorProvider(R.color.widget_bg)
         val bodyColor = ColorProvider(R.color.widget_body)
@@ -103,6 +128,27 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                 )
             } else {
                 Spacer(modifier = GlanceModifier.defaultWeight())
+            }
+
+            // (1.0.5, F1) Status pill, same label and tone as the home
+            // card. Sits between the server name and the action button.
+            Box(
+                modifier = GlanceModifier
+                    .background(ColorProvider(pillBg))
+                    .cornerRadius(16.dp)
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                    .padding(end = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = context.getString(displayStatus.stringRes()),
+                    style = TextStyle(
+                        color = ColorProvider(pillText),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1
+                )
             }
 
             Box(

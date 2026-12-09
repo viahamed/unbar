@@ -424,6 +424,16 @@ public struct StatsSnapshot: Codable {
     /// switch, the server it switched to), so the app can save the
     /// live latency on the right server, like Android every 5 min.
     public var sessionZone: String = ""
+    /// (1.0.5, F1) Server liveness from the Go core's Stats()
+    /// ("serverSilentMs", "serverEverAuth") — the same fields Android
+    /// parses in CoreTunnelBridge. serverSilentMs: how long the server
+    /// has left the client's queries without an authenticated answer
+    /// (0 while idle); serverEverAuth: whether the server ever
+    /// authenticated this session. 0 / false on an older snapshot —
+    /// the display state then reads as "Authenticating…", never as a
+    /// false "Protected".
+    public var serverSilentMs: Int64 = 0
+    public var serverEverAuth: Bool = false
 
     public init(up: Int64, down: Int64, rttMs: Int64, state: String,
                 serverIP: String, updatedAt: TimeInterval,
@@ -444,7 +454,8 @@ public struct StatsSnapshot: Codable {
                 pipeStallUp: Bool = false, pipeStallDown: Bool = false,
                 pathStats: [SoarPathStat] = [], established: Bool = false,
                 upLimit: Int64 = 0, downLimit: Int64 = 0,
-                resolverListWarnings: [String] = [], resolverListDropped: Int = 0) {
+                resolverListWarnings: [String] = [], resolverListDropped: Int = 0,
+                serverSilentMs: Int64 = 0, serverEverAuth: Bool = false) {
         self.up = up
         self.down = down
         self.rttMs = rttMs
@@ -478,6 +489,8 @@ public struct StatsSnapshot: Codable {
         self.upLimit = upLimit
         self.downLimit = downLimit
         self.updatedAt = updatedAt
+        self.serverSilentMs = serverSilentMs
+        self.serverEverAuth = serverEverAuth
     }
 
     public static func fromStatsJSON(_ json: String) -> StatsSnapshot? {
@@ -596,6 +609,8 @@ public struct StatsSnapshot: Codable {
         )
         snap.networkResolvers = obj["networkResolvers"] as? [String] ?? []
         snap.udpDropped = int64("udpDropped")
+        snap.serverSilentMs = int64("serverSilentMs")
+        snap.serverEverAuth = bool("serverEverAuth")
         return snap
     }
 
@@ -651,6 +666,8 @@ public struct StatsSnapshot: Codable {
         udpDropped = try c.decodeIfPresent(Int64.self, forKey: .udpDropped) ?? 0
         rttProbe = try c.decodeIfPresent(String.self, forKey: .rttProbe) ?? ""
         sessionZone = try c.decodeIfPresent(String.self, forKey: .sessionZone) ?? ""
+        serverSilentMs = try c.decodeIfPresent(Int64.self, forKey: .serverSilentMs) ?? 0
+        serverEverAuth = try c.decodeIfPresent(Bool.self, forKey: .serverEverAuth) ?? false
     }
 }
 

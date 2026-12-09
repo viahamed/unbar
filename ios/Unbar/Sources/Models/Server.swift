@@ -30,6 +30,13 @@ public struct Server: Identifiable, Codable, Equatable {
     /// live latency save; nil = never. Feeds the failover policy and the
     /// connect-time "worth auto-testing" check.
     public var lastTestedAtMs: Int64?
+    /// (Android ServerEntity.lastServerIp, 1.0.5 item 2) Last-known IP
+    /// of this server, as resolved by the Go core through the tunnel
+    /// (IP-echo, Stats "serverIP"). The home card shows it while the
+    /// live value is still blank at connect; a live value always wins.
+    /// nil = never resolved yet. Saved by Codable like the other
+    /// last-* fields; older saves decode it as nil.
+    public var lastServerIp: String?
 
     public static let probePing = "204"
     public static let probeDial = "dial"

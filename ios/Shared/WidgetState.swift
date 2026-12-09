@@ -20,11 +20,28 @@ public enum WidgetState {
     private static let connectLabelKey = "widgetConnectLabel"
     private static let disconnectLabelKey = "widgetDisconnectLabel"
     private static let rtlKey = "widgetRtl"
+    private static let displayStatusKey = "widgetDisplayStatus"
 
     /// "connected" | "connecting" | "disconnecting" | "disconnected"
     /// (Android WIDGET_STATUS_KEY values).
     public static var status: String {
         return AppGroup.defaults?.string(forKey: statusKey) ?? "disconnected"
+    }
+
+    /// (1.0.5, F1) The display state (DisplayStatus raw value), so
+    /// the widget shows the same status pill as the home card.
+    /// Written by the app from StatsStore.displayStatus on every
+    /// change, and by the extension at tunnel start/stop (below).
+    /// "disconnected" when never written.
+    public static var displayStatus: String {
+        return AppGroup.defaults?.string(forKey: displayStatusKey) ?? "disconnected"
+    }
+
+    public static func writeDisplayStatus(_ status: String) {
+        let d = AppGroup.defaults
+        guard d?.string(forKey: displayStatusKey) != status else { return }
+        d?.set(status, forKey: displayStatusKey)
+        reload()
     }
 
     public static var serverName: String {
@@ -68,8 +85,16 @@ public enum WidgetState {
 
     /// The extension: the tunnel came up (on serverName when failover
     /// switched it) or went down.
+    /// (1.0.5, F1) Also writes the display status: a fresh core
+    /// session is never authenticated yet, so a start is
+    /// "authenticating" (rule 4's initial state) — never "protected"
+    /// and never a stale value from the previous session. The app
+    /// overwrites it with the true polled state within ~1s when it
+    /// runs; while suspended, "authenticating" stands until then,
+    /// which is honest for a just-started tunnel.
     public static func tunnelDidChange(connected: Bool, serverName: String? = nil) {
         AppGroup.defaults?.set(connected ? "connected" : "disconnected", forKey: statusKey)
+        AppGroup.defaults?.set(connected ? "authenticating" : "disconnected", forKey: displayStatusKey)
         if let name = serverName, !name.isEmpty {
             AppGroup.defaults?.set(name, forKey: serverNameKey)
         }

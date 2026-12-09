@@ -1,2 +1,12 @@
 /* (1.0.5-beta53 iOS) Widget gallery text, Android widget_description. */
 "widget.description" = "Connect or disconnect the Unbar tunnel from the home screen.";
+
+/* Status pill (F1, 1.0.5): the eight display states, same labels as the home card. */
+"status.pill.disconnected" = "Disconnected";
+"status.pill.connecting" = "Connecting…";
+"status.pill.authenticating" = "Authenticating…";
+"status.pill.protected" = "Protected";
+"status.pill.not_answering" = "Server not responding";
+"status.pill.reconnecting" = "Reconnecting…";
+"status.pill.blocked" = "Traffic blocked";
+"status.pill.proxy_ready" = "Proxy ready";

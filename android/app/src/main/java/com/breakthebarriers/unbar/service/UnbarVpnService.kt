@@ -30,8 +30,11 @@ import com.breakthebarriers.unbar.data.datastore.ResolverHealthStore
 import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.ConnectionMode
+import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 import com.breakthebarriers.unbar.model.SystemVpnProtection
+import com.breakthebarriers.unbar.model.isProblem
+import com.breakthebarriers.unbar.model.stringRes
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
 import com.breakthebarriers.unbar.tunnel.HevStallCounter
 import kotlinx.coroutines.CoroutineScope
@@ -86,6 +89,14 @@ class UnbarVpnService : VpnService() {
     // notification title (speeds go on the line under it). Only the name
     // the user gave the server, never its IP or zone. Null = app name.
     @Volatile private var notifServerName: String? = null
+    // (1.0.5, F1) The text the foreground notification is actually
+    // showing: every updateNotification write records it, so the
+    // notification collector only notifies on a real change — including
+    // after a direct write from the failover / kill-switch paths.
+    @Volatile private var lastNotificationText: String? = null
+    // (1.0.5, F1) When the failover notice ("Switched to …") was last
+    // shown; the collector leaves it alone for 10s.
+    @Volatile private var lastFailoverNoticeAtMs = 0L
 
     // Dedicated thread for stopping the bridge (FIX 1.0.12): nativeStop() is
     // a JNI call that can block indefinitely when the bridge's threads are
@@ -617,11 +628,13 @@ class UnbarVpnService : VpnService() {
                 closeBlackhole()
                 publishSystemVpnProtection()
                 failover.onConnected(server.id, System.currentTimeMillis())
-                // Notification shows only the protected status, never
-                // the server IP (privacy). The IP stays on the Home
+                // (1.0.5, F1) Notification shows the display-state
+                // label (here: "Authenticating…" — the tunnel is up
+                // but the server has not answered yet), never the
+                // server IP (privacy). The IP stays on the Home
                 // status card via markConnected.
                 notifServerName = server.name.ifBlank { null }
-                updateNotification(getString(R.string.status_protected))
+                updateNotification(getString(container.tunnelManager.displayStatus.value.stringRes()))
                 container.logStore.info(TAG, if (serverIp.isBlank()) "Connected to ${server.zone}" else "Connected to ${server.zone} ($serverIp)")
 
                 startNotificationUpdates(settings)
@@ -714,6 +727,7 @@ class UnbarVpnService : VpnService() {
             "Server ${from.name} silent for ${silentMs / 1000}s; switching to ${to.name}"
         )
         notifServerName = to.name.ifBlank { null }
+        lastFailoverNoticeAtMs = System.currentTimeMillis()
         updateNotification(getString(R.string.failover_switched, to.name))
         // Kill switch: blackhole first, so the switch never leaks.
         engageKillSwitch(lastSessionSettings)
@@ -914,37 +928,66 @@ class UnbarVpnService : VpnService() {
         container.tunnelManager.setSystemVpnProtection(value)
     }
 
-    // Keeps the foreground notification's text live with up/down speed
-    // (when the "Speeds in notification" switch is on), refreshed by the
-    // TunnelManager stats loop. The notification itself is mandatory
+    // (1.0.5, F1) Keeps the foreground notification's text live from
+    // the ONE display-state source (TunnelManager.displayStatus),
+    // refreshed by the stats loop. The notification itself is mandatory
     // while the VPN runs, so there is no toggle to hide it.
+    //
+    // Text, in order:
+    //   - kill-switch hold: the existing "Reconnecting… traffic blocked
+    //     until reconnected" line (unchanged — the pill on the card
+    //     already says "Reconnecting…").
+    //   - a problem state (server not responding / traffic blocked):
+    //     the pill label — speeds would lie while the server is not
+    //     answering, so they are not shown then.
+    //   - healthy + speeds switch on: the live speeds (unchanged).
+    //   - healthy + speeds switch off: the pill label ("Protected" /
+    //     "Proxy ready" / "Authenticating…") instead of the old fixed
+    //     "You are protected." — that claim was the F1 lie.
+    // The 10s failover guard keeps the "Server not answering. Switched
+    // to …" line visible after a switch, like iOS's 10s notice window.
     private fun startNotificationUpdates(settings: AppSettings) {
         notificationJob?.cancel()
-        if (!settings.showSpeedsInNotification) return
         notificationJob = serviceScope.launch {
-            // (1.0.38, e-iii): only notify when the formatted text
-            // actually changes — the snapshot ticks every 1.5s and
-            // every notify() rebuilds the notification, even when
-            // the displayed speeds are identical.
-            var lastText: String? = null
+            // (1.0.38, e-iii): only notify when the shown text actually
+            // changes — the snapshot ticks every 1.5s and every notify()
+            // rebuilds the notification, even when the displayed speeds
+            // are identical. Compared against lastNotificationText (the
+            // text actually shown, including direct writes from the
+            // failover / kill-switch paths), not a local copy, so a
+            // transient message is never mistaken for the current text.
             // (1.0.5-beta4, battery) No updates while the screen is off
             // (nobody sees them); when it turns back on the combine
             // re-emits and the notification is refreshed once at once.
-            combine(container.tunnelManager.snapshot, container.tunnelManager.screenOn) { snap, on -> snap to on }.collect { (snap, on) ->
+            combine(
+                container.tunnelManager.displayStatus,
+                container.tunnelManager.snapshot,
+                container.tunnelManager.screenOn
+            ) { display, snap, on -> Triple(display, snap, on) }.collect { (display, snap, on) ->
                 if (!isActive || userRequestedStop) return@collect
                 if (!on) {
-                    lastText = null
+                    lastNotificationText = null
                     return@collect
                 }
-                val up = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedUpBps)
-                val down = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedDownBps)
-                // No server IP here: the notification must never show
-                // it (privacy). The IP stays on the Home status card.
-                // (1.0.5) Server name is the title; this line under it
-                // carries only the speeds, upload first (like v2rayNG).
-                val text = "↑ $up   ↓ $down"
-                if (text != lastText) {
-                    lastText = text
+                // Failover notice (10s): let "Switched to …" stand.
+                if (System.currentTimeMillis() - lastFailoverNoticeAtMs < 10_000L) return@collect
+                val text = when {
+                    display == DisplayStatus.RECONNECTING ->
+                        getString(R.string.kill_switch_notif_blocked)
+                    display.isProblem ->
+                        getString(display.stringRes())
+                    settings.showSpeedsInNotification -> {
+                        val up = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedUpBps)
+                        val down = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedDownBps)
+                        // No server IP here: the notification must never show
+                        // it (privacy). The IP stays on the Home status card.
+                        // (1.0.5) Server name is the title; this line under it
+                        // carries only the speeds, upload first (like v2rayNG).
+                        "↑ $up   ↓ $down"
+                    }
+                    else -> getString(display.stringRes())
+                }
+                if (text != lastNotificationText) {
                     updateNotification(text)
                 }
             }
@@ -1763,6 +1806,7 @@ class UnbarVpnService : VpnService() {
     }
 
     private fun updateNotification(statusText: String) {
+        lastNotificationText = statusText
         val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
         nm?.notify(NOTIFICATION_ID, buildNotification(statusText))
     }

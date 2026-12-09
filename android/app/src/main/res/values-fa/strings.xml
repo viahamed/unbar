@@ -12,6 +12,16 @@
     <string name="status_protected">شما محافظت می‌شوید.</string>
     <string name="status_connecting">در حال برقراری تونل DNS…</string>
     <string name="status_disconnecting">در حال قطع اتصال…</string>
+    <!-- F1 status pill (1.0.5): the eight display states of the home
+         status card, the notification, the widget and the tile. -->
+    <string name="status_pill_disconnected">قطع</string>
+    <string name="status_pill_connecting">در حالِ اتصال…</string>
+    <string name="status_pill_authenticating">در حالِ تأیید…</string>
+    <string name="status_pill_protected">محافظت‌شده</string>
+    <string name="status_pill_not_answering">سرور بی‌پاسخ</string>
+    <string name="status_pill_reconnecting">اتصالِ دوباره…</string>
+    <string name="status_pill_blocked">ترافیک مسدود</string>
+    <string name="status_pill_proxy_ready">پراکسی آماده</string>
     <string name="no_server_configured">هیچ سروری پیکربندی نشده است. ابتدا سرور خود را اضافه کنید.</string>
     <string name="add_server_cta">افزودن سرور</string>
     <string name="add_sheet_title">افزودن</string>
@@ -468,6 +478,8 @@
     <string name="tutorial_settings_battery_body">اندروید ممکن است برای صرفه‌جویی در باتری، برنامه‌ها را در پس‌زمینه متوقف کند و این کار تونل را قطع کند. روی «غیرفعال‌سازی بهینه‌سازی باتری» بزنید؛ وقتی انجام شد، «معاف شده» نمایش داده می‌شود. دسترسی اعلان‌ها هم باید «مجاز» باشد، وگرنه وضعیت اتصال را نمی‌بینید.</string>
     <string name="tutorial_home_start_title">از اینجا شروع کنید</string>
     <string name="tutorial_home_start_body">آنبار وقتی اینترنت معمولی قطع است و فقط DNS کار می‌کند، شما را به اینترنت وصل می‌کند. ترافیک شما در قالب درخواست‌های معمولی DNS پنهان می‌شود، از سرورهای DNS (که به آن‌ها ریزالور می‌گوییم) می‌گذرد و به سرور آنبار شما می‌رسد، و سرور آن را به اینترنت آزاد می‌فرستد.\nبرای شروع:\n۱. به صفحهٔ سرورها بروید و یک سرور اضافه کنید: روی + بزنید و مشخصات را وارد کنید، یا لینک یا کد QR‌ای را که به شما داده‌اند وارد کنید. برنامه هیچ سرور پیش‌فرضی ندارد.\n۲. به خانه برگردید و روی «اتصال» بزنید. اولین اتصال ممکن است تا یک دقیقه طول بکشد، چون آنبار دنبال ریزالورهایی می‌گردد که روی شبکهٔ شما کار می‌کنند.\n۳. وقتی دکمه «قطع اتصال» شد، وصل هستید. بقیهٔ تنظیمات را روی پیش‌فرض بگذارید؛ هر وقت لازم شد، بخش‌های زیر هر قسمت را توضیح می‌دهند.</string>
+    <string name="tutorial_home_detectability_title">تونل چه چیزی را پنهان می‌کند — و چه چیزی را نه</string>
+    <string name="tutorial_home_detectability_body">ترافیکی که داخل تونل می‌رود رمزگذاری شده است، پس کسی که شبکه را زیر نظر دارد نمی‌تواند ببیند چه می‌فرستید یا چه می‌گیرید. اما می‌تواند بفهمد که دارید از یک تونل DNS استفاده می‌کنید: همهٔ درخواست‌های شما به یک دامنهٔ تونل می‌روند و شکل، زمان‌بندی و حجم آن‌ها با DNS معمولی فرق دارد. تا وقتی یک نشست ادامه دارد، می‌توان آن را بین ریزالورهای مختلف هم به هم پیوند داد. این ذات تونل DNS است، نه اشکال برنامه — هر کسی که ترافیک DNS شما را ببیند، مثل اپراتور شبکه‌تان، می‌تواند بفهمد تونلی در کار است، هرچند نمی‌تواند ببیند داخل آن چیست.</string>
 
     <!-- (1.0.5-beta48) Former hard-coded UI text, now translated. -->
     <string name="cd_theme_to_light">رفتن به پوستهٔ روشن</string>

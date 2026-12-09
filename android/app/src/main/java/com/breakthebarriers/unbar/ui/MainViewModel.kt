@@ -29,6 +29,7 @@ import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.DiscoveryMode
+import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.userResolvers
 import com.breakthebarriers.unbar.model.InstalledAppInfo
 import com.breakthebarriers.unbar.model.LogEntry
@@ -241,6 +242,10 @@ fun refreshSystemStatuses() {
 }
 
 val tunnelSnapshot: StateFlow<TunnelUiSnapshot> = tunnelManager.snapshot
+
+// (1.0.5, F1) The display state (home pill, notification, widget,
+// tile) — the single source, computed in TunnelManager.
+val displayStatus: StateFlow<DisplayStatus> = tunnelManager.displayStatus
 
 // (1.0.5) Kill switch hold (Home's orange "traffic blocked" line) and
 // Android's Always-on VPN state as read by the running service

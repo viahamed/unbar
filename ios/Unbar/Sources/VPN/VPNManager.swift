@@ -492,6 +492,11 @@ public final class VPNManager: ObservableObject {
         var latency: Int?
         var error: String?
         var probe: String?
+        /// (1.0.5, item 2) Live server IP from the Go core's Stats()
+        /// ("serverIP"), like Android's testServer reading
+        /// probeBridge.stats().serverIp. nil when Go had not resolved
+        /// it yet — the stored last-known IP is then kept.
+        var serverIP: String? = nil
     }
 
     /// One server test on the calling queue (never the main thread).
@@ -522,10 +527,14 @@ public final class VPNManager: ObservableObject {
             return ServerTestResult(latency: nil, error: failure, probe: nil)
         }
         let ping = tunnel.testLatency()
+        // (1.0.5, item 2) Live server IP while the test tunnel is
+        // still up — StatsSnapshot.fromStatsJSON is already used for
+        // tunnel.stats() elsewhere in this file (testResolvers).
+        let liveIP = StatsSnapshot.fromStatsJSON(tunnel.stats())?.serverIP
         try? tunnel.stop()
         let result = ping > 0
-            ? ServerTestResult(latency: Int(ping), error: nil, probe: Server.probePing)
-            : ServerTestResult(latency: dialMs, error: nil, probe: Server.probeDial)
+            ? ServerTestResult(latency: Int(ping), error: nil, probe: Server.probePing, serverIP: liveIP)
+            : ServerTestResult(latency: dialMs, error: nil, probe: Server.probeDial, serverIP: liveIP)
         SharedLog.append("ServerTest: \(server.name): \(result.latency ?? 0)ms (\(result.probe ?? ""))", level: .info, tag: "ServerTest")
         return result
     }
@@ -540,6 +549,15 @@ public final class VPNManager: ObservableObject {
         stored.lastTestError = result.error ?? ""
         stored.lastLatencyProbe = result.probe
         stored.lastTestedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
+        // (1.0.5, item 2) Only a real IP overwrites the last-known
+        // one: on failure (nil) or before Go resolved it (""), the
+        // stored value survives — like Android's failure branch,
+        // which keeps server.lastServerIp. (Android's success branch
+        // writes stats.serverIp even when blank; the guard here is
+        // deliberate — a blank write would defeat the last-known IP.)
+        if let ip = result.serverIP, !ip.isEmpty {
+            stored.lastServerIp = ip
+        }
         AppSettings.shared.updateServer(stored)
     }
 
