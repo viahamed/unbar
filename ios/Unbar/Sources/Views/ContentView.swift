@@ -48,6 +48,15 @@ public var body: some View {
                     })
             }
 
+            // (1.0.5-beta53 iOS, Android beta51) A soft fade behind
+            // the home indicator, from the app background (bottom,
+            // 92%) to clear (top), ending under the capsule. Draw
+            // only: it takes no touches. The top edge needs no extra
+            // fade: the translucent navigation bar already starts
+            // behind the status bar (surface 95%), so a second layer
+            // there would darken it twice.
+            SystemBarFade()
+
             FloatingCapsuleMenu(selectedTab: $router.selectedTab,
                                 isExpanded: $router.capsuleExpanded,
                                 loc: loc)
@@ -135,6 +144,31 @@ public var body: some View {
     private func discardImport() {
         pendingServer = nil
         settings.pendingImport = nil
+    }
+}
+
+/// (1.0.5-beta53 iOS, Android beta51 MainActivity) The fade behind the
+/// bottom system area: height = the bottom safe area (home indicator)
+/// + 16pt, so it ends exactly under the capsule (which sits 16pt above
+/// the safe area). Stops as on Android: clear at the top, 55% at 0.45,
+/// 92% at the bottom edge. AppBackground is a dynamic colour, so it
+/// follows the light/dark theme at once.
+private struct SystemBarFade: View {
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                LinearGradient(gradient: Gradient(stops: [
+                    .init(color: Color("AppBackground").opacity(0), location: 0),
+                    .init(color: Color("AppBackground").opacity(0.55), location: 0.45),
+                    .init(color: Color("AppBackground").opacity(0.92), location: 1)
+                ]), startPoint: .top, endPoint: .bottom)
+                .frame(height: geo.safeAreaInsets.bottom + 16)
+            }
+            .edgesIgnoringSafeArea(.bottom)
+        }
+        .allowsHitTesting(false)
+        .accessibility(hidden: true)
     }
 }
 
