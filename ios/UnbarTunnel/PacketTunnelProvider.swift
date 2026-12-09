@@ -106,6 +106,11 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         let keyB64: String
     }
     private let failover = CoreNewFailoverPolicy()
+    /// (1.0.5-beta53 iOS, Android ShareManager) Connection sharing over
+    /// the Personal Hotspot / Wi-Fi, on whatever core tunnel is live.
+    /// (1.0.5-beta53 iOS, Android SetScreenOn) Lock-state probe.
+    private let screenProbe = ScreenProbe()
+    private lazy var share = ShareController(currentTunnel: { [weak self] in self?.coreTunnel })
     private var sessionServer: FailoverServer?
     private var currentServerId: Int64 = 0
     private var failoverInProgress = false
@@ -227,6 +232,29 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // Also before start().
         tunnel.setUserCandidates(config.userCandidates)
 
+        // (1.0.5-beta53 iOS, Android 2026-12-04) The underlying
+        // network's own DNS servers as extra resolvers for THIS session
+        // only — before start(). Read here, before this session's
+        // network settings put the tunnel's DNS in the system resolver;
+        // when only the tunnel's is there (a restart), the list the last
+        // network test on this network saw. The ones a test found
+        // carrying the tunnel go first. The core keeps them out of the
+        // stored pool (Stats "networkResolvers").
+        let netKey = ResolverHealthStore.shared.currentNetworkKey()
+        var networkDns = NetworkDNS.systemServers()
+        if networkDns.isEmpty { networkDns = NetworkDnsStore.shared.get(networkKey: netKey) }
+        let networkDnsOk = Set(NetworkDnsStore.shared.getOk(networkKey: netKey))
+        tunnel.setNetworkResolvers(networkDns.joined(separator: ","),
+                                   preferredCsv: networkDns.filter { networkDnsOk.contains($0) }.joined(separator: ","))
+        if !networkDns.isEmpty {
+            SharedLog.append("Network DNS: \(networkDns.count) server(s) added for this session")
+        }
+        // (1.0.5-beta53 iOS, Android beta4/48) Diagnostic logs switch
+        // and the screen state (battery: the 30 s background probe goes
+        // to 2 min, UDP only, while the screen is locked).
+        tunnel.setDiagnosticLogging(SharedFlags.diagnosticLogsOn)
+        tunnel.setScreenOn(screenProbe.isScreenOn())
+
         // (1.0.5): settings the user saved for THIS network from a
         // network test override TCP mode and answer size for this
         // connect; other networks keep the global Settings.
@@ -326,6 +354,9 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             self.startTimers()
             self.startPathMonitor()
             SharedLog.append("Tunnel started (mode: \(config.mode))")
+            // (1.0.5-beta53 iOS) Sharing follows the live tunnel.
+            self.share.start()
+            WidgetState.tunnelDidChange(connected: true, serverName: self.sessionServer?.name)
             completionHandler(nil)
         }
     }
@@ -342,6 +373,19 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             completionHandler?(nil)
             return
         }
+        if message.hasPrefix(ScanFeedMessage.prefix) {
+            // (1.0.5-beta53 iOS, Android beta13) Live candidate feed,
+            // minus this session's network DNS (session-only).
+            let sessionOnly = Set(StatsSnapshot.fromStatsJSON(tunnel.stats())?.networkResolvers ?? [])
+            let addrs = message.dropFirst(ScanFeedMessage.prefix.count)
+                .split(separator: ",").map(String.init).filter { !sessionOnly.contains($0) }
+            if !addrs.isEmpty {
+                tunnel.addDiscoveryCandidates(addrs.joined(separator: ","))
+                SharedLog.append("Scan: \(addrs.count) verified resolver(s) handed to the live session")
+            }
+            completionHandler?(nil)
+            return
+        }
         if message.hasPrefix(NetTestMessage.start) {
             // The app sends the network's own DNS (remembered from a test
             // while disconnected): here the system resolver lists only
@@ -353,6 +397,9 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
             return
         }
         switch message {
+        case ShareMessage.apply:
+            share.applyNow()
+            completionHandler?(nil)
         case NetTestMessage.stop:
             tunnel.stopNetworkTest()
             completionHandler?(nil)
@@ -386,6 +433,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         pauseWorkItem?.cancel()
         pauseWorkItem = nil
         stopTimers()
+        share.stop()
         // Take the bridge out first so a concurrent pause cannot
         // stop the same instance twice.
         let oldBridge = bridge
@@ -397,6 +445,7 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         coreTunnel = nil
         writeStoppedStats()
+        WidgetState.tunnelDidChange(connected: false)
         completionHandler()
     }
 
@@ -725,12 +774,60 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // watchdog skipping its tick while paused.
         guard !networkPaused else { return }
         guard let tunnel = coreTunnel else { return }
-        guard let snapshot = StatsSnapshot.fromStatsJSON(tunnel.stats()) else { return }
+        let statsJSON = tunnel.stats()
+        guard let snapshot = StatsSnapshot.fromStatsJSON(statsJSON) else { return }
+        diagnosticsTick(tunnel: tunnel, statsJSON: statsJSON)
         if let data = snapshot.encode() {
             AppGroup.defaults?.set(data, forKey: SharedKey.stats)
             AppGroup.defaults?.set(snapshot.updatedAt, forKey: SharedKey.statsUpdatedAt)
         }
         syncVerifiedResolvers(snapshot)
+    }
+
+    // MARK: - Diagnostics (1.0.5-beta53 iOS, Android beta48 log diet)
+
+    private var diagTicks = 0
+    private var lastStatsLine: String?
+    private var lastDiagnosticLogs: Bool?
+    private var lastScreenOn: Bool?
+
+    /// Every second: follow the Diagnostic logs switch; every 15 s the
+    /// lock state (SetScreenOn); every 20 s, with Diagnostic logs on,
+    /// one "Stats" line (skipped when nothing moved) and the Soar stream
+    /// close records (DrainStreamLog) minus the plain peer resets with
+    /// nothing pending — exactly Android's UnbarVpnService lines. The
+    /// "bridge" field is "-": iOS has no hev bridge (Go tunstack).
+    private func diagnosticsTick(tunnel: CoreTunnel, statsJSON: String) {
+        diagTicks += 1
+        let diag = SharedFlags.diagnosticLogsOn
+        if diag != lastDiagnosticLogs {
+            lastDiagnosticLogs = diag
+            tunnel.setDiagnosticLogging(diag)
+        }
+        if diagTicks % 15 == 0 {
+            let on = screenProbe.isScreenOn()
+            if on != lastScreenOn {
+                lastScreenOn = on
+                tunnel.setScreenOn(on)
+            }
+        }
+        guard diag, diagTicks % 20 == 0 else { return }
+        if let data = statsJSON.data(using: .utf8),
+           let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            func n(_ k: String) -> Int64 { return (o[k] as? NSNumber)?.int64Value ?? 0 }
+            let streams = n("maxStreams") > 0 ? "\(n("activeStreams"))/\(n("maxStreams"))" : "\(n("activeStreams"))"
+            let line = "streams=\(streams) | bridge - | go up=\(n("up")) down=\(n("down")) wireUp=\(n("wireUp")) wireDown=\(n("wireDown")) | pipe up=\(n("socksUp")) down=\(n("socksDown")) udpDrop=\(n("udpDropped"))"
+            if line != lastStatsLine {
+                lastStatsLine = line
+                SharedLog.append("[Stats] " + line)
+            }
+        }
+        let raw = tunnel.drainStreamLog()
+        for rec in raw.split(separator: "\n") where !rec.isEmpty {
+            // Hide only a plain peer reset with nothing pending.
+            let routine = rec.contains("first=abort:soar: stream reset by peer@") && rec.contains("unacked=0")
+            if !routine { SharedLog.append("[SoarStream] " + rec) }
+        }
     }
 
     /// Remember the Soar-verified resolvers (1.0.53, item 40).
@@ -749,7 +846,10 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // Built-in's.
         guard let config = config else { return }
         let store = ResolverHealthStore.forPool(config.poolId)
-        let verified = snapshot.verifiedResolvers
+        // (1.0.5-beta53 iOS, Android 2026-12-04) The network's own DNS
+        // servers are session-only: they never enter the stored pool.
+        let sessionOnly = Set(snapshot.networkResolvers)
+        let verified = snapshot.verifiedResolvers.filter { !sessionOnly.contains($0.addr) }
         guard !verified.isEmpty else { return }
         let verifiedAddrs = Set(verified.map { $0.addr })
         let probeAddrs = Set(snapshot.probeResolvers)

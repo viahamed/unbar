@@ -18,7 +18,7 @@
 "core_unavailable" = "The tunnel core is not available.";
 "home.change" = "Change";
 "home.connect" = "Connect";
-"home.connecting" = "Connecting…";
+"home.connecting" = "Establishing DNS tunnel…";
 "home.connection_time" = "Connection time";
 "home.connection_quality" = "Connection quality";
 "home.data_today" = "Today";
@@ -101,7 +101,7 @@
 "settings.geo_bypass" = "Iran geo bypass (Iranian sites & IPs)";
 "settings.language" = "Language";
 "settings.language_system" = "System";
-"settings.logs" = "Logs";
+"settings.logs" = "View logs";
 "settings.mode" = "Mode";
 "settings.mode_socks" = "SOCKS";
 "settings.mode_vpn" = "VPN";
@@ -226,11 +226,11 @@
 "guide.title" = "Guide";
 "tutorial.settings.group_connection" = "Connection";
 "tutorial.settings.group_resolvers" = "Resolvers";
-"tutorial.settings.group_proxy_bandwidth" = "Proxy and speed limit";
+"tutorial.settings.group_proxy_bandwidth" = "Proxy, sharing and speed limit";
 "tutorial.settings.group_routing" = "What goes through the tunnel";
 "tutorial.settings.group_system" = "System and troubleshooting";
 "tutorial.servers.add.title" = "Add server";
-"tutorial.servers.add.body" = "Tap Add server and enter the server's name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.";
+"tutorial.servers.add.body" = "Tap + and enter the server's name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.";
 "tutorial.servers.import.title" = "Import a link or QR code";
 "tutorial.servers.import.body" = "Easier than typing: import an unbar:// link or scan its QR code. Unbar shows the server name, zone and key fingerprint first; check them and confirm. The server is added but not connected; pick it and tap Connect yourself.";
 "tutorial.servers.subscription.title" = "Subscription";
@@ -262,9 +262,9 @@
 "tutorial.settings.update.title" = "Check for update";
 "tutorial.settings.update.body" = "Checks for a newer version. If there is one, you see what is new; tap Open release page to get it in Safari. The release page also lists each file's SHA-256 fingerprint, so you can check the download before installing it.";
 "tutorial.settings.logs.title" = "Logs";
-"tutorial.settings.logs.body" = "If something goes wrong, the log helps the developer find out why. Settings > Logs (or the bug button at the top of Home) shows connections, errors and what you did; Show details adds the technical lines. Clear empties it after asking first. The log keeps the latest 300 lines.";
+"tutorial.settings.logs.body" = "If something goes wrong, the log helps the developer find out why. View logs shows connections, errors and what you did; Show details adds the technical lines. To report a problem: turn on Diagnostic logs, reproduce the problem, tap Copy and send the text. While Diagnostic logs are on, a logs button also appears at the top of Home. The log keeps the latest 500 lines. Turn Diagnostic logs off afterwards to save battery.";
 "tutorial.home.status.title" = "Status card and connection";
-"tutorial.home.status.body" = "The big card at the top shows the server you use. Tap Connect at the bottom of the card to start; while it works it says Connecting…. When the button reads Disconnect, you are connected; tap it to stop. If connecting fails, the card turns light orange and shows why. If you have no server yet, the card says so; add one on the Servers screen.";
+"tutorial.home.status.body" = "The big card at the top shows the server you use. Tap Connect at the bottom of the card to start; while it works it says Establishing DNS tunnel…. When the button reads Disconnect, you are connected; tap it to stop. If connecting fails, the card turns light orange. If you have no server yet, the card offers Add server instead.";
 "tutorial.home.server.title" = "Server and IP";
 "tutorial.home.server.body" = "While connected, the server's IP appears under its name, with a two-letter country code beside it (for example DE for Germany). This is where your traffic comes out on the internet; sites see this IP, not yours.";
 "tutorial.home.mode.title" = "VPN or Proxy";
@@ -272,7 +272,7 @@
 "tutorial.home.download.title" = "Download and upload";
 "tutorial.home.download.body" = "How fast data is moving through the tunnel right now. DNS tunnels are much slower than normal internet, so expect kilobytes per second rather than megabytes: fine for messaging and light browsing, slow for video.";
 "tutorial.home.latency.title" = "Latency";
-"tutorial.home.latency.body" = "How long a round trip to your server takes through the tunnel. Lower is better. A few seconds is normal on a heavily filtered network.";
+"tutorial.home.latency.body" = "How long a round trip to your server takes through the tunnel, measured again every 10 seconds. Lower is better. A few seconds is normal on a heavily filtered network.";
 "tutorial.home.quality.title" = "Connection quality";
 "tutorial.home.quality.body" = "Five bars show how well the connection is working: more lit bars, a better connection. Bars go out when answers get lost, when replies are slow, or when some of the resolvers in use stop working. Before you connect, and until a resolver is working, the card shows a dash (—).";
 "tutorial.home.active.title" = "Active resolvers";
@@ -374,7 +374,7 @@
 "tutorial.settings.group_protection" = "Protection";
 /* (1.0.5) Tutorial/guide: protection split into two topics; Home blocked / not protected */
 "tutorial.home.blocked.title" = "Traffic blocked until reconnected";
-"tutorial.home.blocked.body" = "You see this in orange when the Kill switch is on and the connection dropped without you disconnecting. Until Unbar reconnects, nothing leaves the phone outside the tunnel, so nothing leaks (your local network stays reachable). Unbar keeps trying by itself (and with Auto switch on, tries another server first). Tap Disconnect if you want normal internet back right away. With the Kill switch off, if the VPN stops after an error, the card says Traffic is not protected instead: your traffic goes outside the tunnel until you connect again.";
+"tutorial.home.blocked.body" = "You see this in orange when the Kill switch is on and the connection dropped without you disconnecting. Until Unbar reconnects, nothing leaves the phone outside the tunnel, so nothing leaks. Unbar keeps trying by itself (and with Auto switch on, tries another server first). Tap Disconnect if you want normal internet back right away.";
 "tutorial.settings.always_on.title" = "Always-on VPN";
 "tutorial.settings.always_on.body" = "Brings Unbar up by itself whenever a network is available, so you stay connected after a restart or a network change. It is on by default for new installs. Tapping Disconnect turns it off until you connect again.";
 "tutorial.settings.kill_switch.title" = "Kill switch";
@@ -455,10 +455,51 @@
 
 /* 1.0.5-beta53 iOS: guide rewritten in plain words (Android beta48/52) */
 "tutorial.home.start.title" = "Start here";
-"tutorial.home.start.body" = "Unbar gets you online when normal internet is cut and only DNS still works. It hides your traffic inside ordinary DNS lookups and sends them through DNS servers (called resolvers) to your own Unbar server, which then reaches the open internet.\nTo get going:\n1. Open Servers and add a server: tap Add server and type its details, or import a link or QR code someone gave you. The app comes with no server.\n2. Come back to Home and tap Connect. The first connect can take up to a minute while Unbar finds resolvers that work on your network.\n3. When the button reads Disconnect, you are online. Leave the rest on its defaults; the topics below explain each part when you need it.";
+"tutorial.home.start.body" = "Unbar gets you online when normal internet is cut and only DNS still works. It hides your traffic inside ordinary DNS lookups and sends them through DNS servers (called resolvers) to your own Unbar server, which then reaches the open internet.\nTo get going:\n1. Open Servers and add a server: tap + and type its details, or import a link or QR code someone gave you. The app comes with no server.\n2. Come back to Home and tap Connect. The first connect can take up to a minute while Unbar finds resolvers that work on your network.\n3. When the button reads Disconnect, you are online. Leave the rest on its defaults; the topics below explain each part when you need it.";
 "tutorial.settings.history.title" = "Connection history";
-"tutorial.settings.history.body" = "Your past sessions: which server, when, for how long and how much data. The line at the top shows this month's total.";
+"tutorial.settings.history.body" = "Your past sessions: which server, when, for how long and how much data. The top card shows this month's total.";
 "tutorial.settings.appearance.title" = "Appearance and language";
 "tutorial.settings.appearance.body" = "Choose the language (System, English or فارسی) and theme (System, Light or Dark). System follows your phone. Changes apply at once.";
 "tutorial.settings.privacy.title" = "Privacy";
 "tutorial.settings.privacy.body" = "While connected in VPN mode, Unbar's own update and subscription checks go through the tunnel, so those sites see your server's IP, not yours. Networks are remembered only by a code made on your phone, never by name.";
+
+/* (1.0.5-beta53 iOS) Connection sharing, Live Activity, diagnostics; Android texts */
+"app.name" = "Unbar";
+"common.close" = "Close";
+"share.section" = "Share connection";
+"share.enable" = "Share over hotspot or Wi‑Fi";
+"share.enable_sub" = "Devices on your hotspot or Wi‑Fi use Unbar.";
+"share.waiting_connect" = "Starts when Unbar is connected.";
+"share.no_lan" = "Turn on the phone's hotspot or join a Wi‑Fi network.";
+"share.running" = "Sharing · devices connected: %d";
+"share.error" = "Sharing could not start: %@";
+"share.port" = "Port";
+"share.username" = "Username";
+"share.password" = "Password";
+"share.username_invalid" = "1 to 64 characters: English letters, digits, dot, dash or underscore.";
+"share.password_invalid" = "At least %d characters, English letters, digits and symbols, no spaces.";
+"share.require_auth" = "Require username & password";
+"share.require_auth_sub" = "When off, any device on your hotspot or Wi‑Fi can use your connection without a password.";
+"share.no_auth_warning" = "No password: anyone on your hotspot or Wi‑Fi can use your connection. Only turn this off on a network you trust.";
+"share.show_qr" = "QR code";
+"share.qr_title" = "Connect a device";
+"share.qr_telegram" = "Telegram";
+"share.qr_socks" = "SOCKS5";
+"share.qr_manual" = "Manual";
+"share.manual_type" = "Proxy type";
+"share.manual_server" = "Server";
+"share.manual_note" = "Use the same values in a browser or a proxy app. With the password off, a phone's own Wi‑Fi proxy setting works directly; with it on, the Wi‑Fi proxy setting has no password field, so use a proxy app there.";
+"share.kind_hotspot" = "Hotspot";
+"share.kind_wifi" = "Wi‑Fi";
+"share.kind_usb" = "USB";
+"share.kind_bluetooth" = "Bluetooth";
+"share.kind_ethernet" = "Ethernet";
+"share.kind_other" = "Network";
+"settings.section_diagnostics" = "System & diagnostics";
+"settings.diagnostic_logs" = "Diagnostic logs";
+"settings.diagnostic_logs_note" = "Detailed logs for troubleshooting. Turn off to save battery and resources.";
+"tutorial.settings.share.title" = "Share connection";
+"settings.speeds_in_live_activity" = "Speeds in Live Activity";
+"tutorial.settings.share.body" = "Lets a laptop, TV or another phone on your hotspot or Wi-Fi use your Unbar connection. Turn it on and connect. On the other device, scan the QR code (Telegram tab in Telegram, SOCKS5 tab in apps like v2rayNG), or enter the address, port, username and password shown. Only devices on your hotspot or Wi-Fi can reach it. Keep the password on: without it, anyone there can use your connection.";
+"tutorial.settings.notification.title" = "Live Activity";
+"tutorial.settings.notification.body" = "While Unbar is connected, iPhone shows it as a Live Activity on the Lock Screen and in the Dynamic Island. It shows the name you gave the server (never its address) and live speeds; turn off Speeds in Live Activity to show only the status. iPhone updates the speeds while Unbar is open and pauses them while it is in the background. To hide it, turn off Live Activities for Unbar in iPhone Settings.";

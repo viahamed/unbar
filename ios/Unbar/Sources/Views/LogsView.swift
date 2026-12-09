@@ -1,7 +1,9 @@
 // LogsView.swift — capped debug log.
 //
 // Lines are written by the app and the extension into the shared App
-// Group (see SharedLog). The log is capped at 300 lines. It never
+// Group (see SharedLog). The log is capped at 500 lines (Android
+// LogStore). The title shows the count ("View logs (n/500)"), Copy
+// copies the whole buffer, details included, like Android's export. It never
 // contains the SOCKS password or the server key.
 
 import SwiftUI
@@ -11,6 +13,7 @@ public struct LogsView: View {
     @State private var lines: [String] = []
     @State private var showDetails = false
     @State private var showingClearConfirm = false
+    @State private var copied = false
 
     // Display-time filter only: the periodic 20s path/stream lines
     // (tags "[SoarPath]" / "[Streams]") are hidden by default, and
@@ -50,9 +53,31 @@ public struct LogsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .navigationBarTitle(loc.tr("logs.title"), displayMode: .inline)
-        .navigationBarItems(trailing: Button(loc.tr("logs.clear")) {
-            showingClearConfirm = true
+        .navigationBarTitle("\(loc.tr("settings.logs")) (\(lines.count)/\(SharedLog.maxLines))", displayMode: .inline)
+        // (1.0.5-beta53 iOS, Android LogsScreen) Copy and Clear icons,
+        // scale on press.
+        .navigationBarItems(trailing: HStack(spacing: 4) {
+            Button(action: {
+                UIPasteboard.general.string = lines.joined(separator: "\n")
+                copied = true
+            }) {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(Color("BrandBlue"))
+                    .frame(width: 44, height: 44, alignment: .center)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ScaleOnPressStyle(pressedScale: 0.85))
+            .accessibility(label: Text(loc.tr("common.copy")))
+            Button(action: { showingClearConfirm = true }) {
+                Image(systemName: "trash")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(Color("BrandBlue"))
+                    .frame(width: 44, height: 44, alignment: .center)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ScaleOnPressStyle(pressedScale: 0.85))
+            .accessibility(label: Text(loc.tr("logs.clear")))
         })
         .onAppear {
             lines = SharedLog.read()

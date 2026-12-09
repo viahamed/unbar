@@ -55,6 +55,15 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// the view has not subscribed yet.
     private func openURL(_ url: URL) {
         guard url.scheme == ConfigCodec.scheme else { return }
+        // (1.0.5-beta53 iOS) Home-screen widget links: unbar://open
+        // only opens the app (the widget body, like Android's), and
+        // unbar://toggle is the Connect / Disconnect button on iOS
+        // 14-16 (iOS 17+ runs it in place with an App Intent).
+        if url.host == "open" { return }
+        if url.host == "toggle" {
+            VPNManager.shared.toggleFromWidget {}
+            return
+        }
         guard let server = ConfigCodec.importServer(from: url.absoluteString) else { return }
         AppSettings.shared.pendingImport = server
     }

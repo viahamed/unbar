@@ -55,6 +55,22 @@ public enum SharedKey {
     public static let lastError = "lastError"
 }
 
+/// (1.0.5-beta53 iOS) App -> extension: a finished scan's verified
+/// resolvers for the live session ("scan.candidates:" + csv).
+public enum ScanFeedMessage {
+    public static let prefix = "scan.candidates:"
+}
+
+/// (1.0.5-beta53 iOS) App switches kept in the App Group as plain keys.
+public enum SharedFlags {
+    public static let speedsInLiveActivity = "speedsInLiveActivity"
+    public static let diagnosticLogs = "diagnosticLogsEnabled"
+
+    public static var diagnosticLogsOn: Bool {
+        return AppGroup.defaults?.bool(forKey: diagnosticLogs) ?? false
+    }
+}
+
 /// Resolver selection: the bundled list, or the user's own resolvers.
 /// Built-in uses the bundled Iranian resolvers through discovery; Custom
 /// uses only the resolvers typed in the settings field. (1.0.2) Import
@@ -366,6 +382,13 @@ public struct StatsSnapshot: Codable {
     public var upLimit: Int64
     public var downLimit: Int64
     public var updatedAt: TimeInterval
+    /// (1.0.5-beta53 iOS, Android 2026-12-04) The network's own DNS
+    /// servers added for this session only (core SetNetworkResolvers):
+    /// never stored in the saved-resolver pool.
+    public var networkResolvers: [String] = []
+    /// (1.0.5-beta53 iOS, Android beta48) Datagrams/DNS queries dropped
+    /// by the core's inflight caps (Stats "udpDropped").
+    public var udpDropped: Int64 = 0
 
     public init(up: Int64, down: Int64, rttMs: Int64, state: String,
                 serverIP: String, updatedAt: TimeInterval,
@@ -499,7 +522,7 @@ public struct StatsSnapshot: Codable {
                     healthy: item["healthy"] as? Bool))
             }
         }
-        return StatsSnapshot(
+        var snap = StatsSnapshot(
             up: wire("wireUp", "up"),
             down: wire("wireDown", "down"),
             rttMs: int64("rttMs"),
@@ -534,6 +557,9 @@ public struct StatsSnapshot: Codable {
             resolverListWarnings: (obj["resolverListWarnings"] as? [String]) ?? [],
             resolverListDropped: int("resolverListDropped")
         )
+        snap.networkResolvers = obj["networkResolvers"] as? [String] ?? []
+        snap.udpDropped = int64("udpDropped")
+        return snap
     }
 
     public func encode() -> Data? {
@@ -584,6 +610,8 @@ public struct StatsSnapshot: Codable {
         upLimit = try c.decodeIfPresent(Int64.self, forKey: .upLimit) ?? 0
         downLimit = try c.decodeIfPresent(Int64.self, forKey: .downLimit) ?? 0
         updatedAt = try c.decodeIfPresent(TimeInterval.self, forKey: .updatedAt) ?? 0
+        networkResolvers = try c.decodeIfPresent([String].self, forKey: .networkResolvers) ?? []
+        udpDropped = try c.decodeIfPresent(Int64.self, forKey: .udpDropped) ?? 0
     }
 }
 

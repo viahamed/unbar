@@ -1,7 +1,8 @@
 // SharedLog.swift — capped log shared by the app and the extension.
 //
 // Both processes append lines to the shared UserDefaults array
-// (SharedKey.logLines). The log is capped at 300 lines so it can never
+// (SharedKey.logLines). The log is capped at 500 lines (Android
+// LogStore.MAX_ENTRIES, 1.0.5-beta53 iOS; was 300) so it can never
 // grow without bound. Lines are timestamped in the extension/app local
 // time. The app's Logs screen reads them; the SOCKS password and the
 // server key are never logged.
@@ -9,7 +10,7 @@
 import Foundation
 
 public enum SharedLog {
-    public static let maxLines = 300
+    public static let maxLines = 500
 
     private static let queue = DispatchQueue(label: "org.breakthebarriers.unbar.sharedlog")
 

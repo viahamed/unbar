@@ -121,6 +121,36 @@ public final class NetworkDnsStore {
         save(map)
     }
 
+    // (1.0.5-beta53 iOS, Android NetworkSettingsStore.networkDnsOk) The
+    // network's own DNS servers a finished network test on that network
+    // found carrying the tunnel: the next connect there puts them first
+    // (core SetNetworkResolvers preferred). A later test replaces the set.
+    private static let okKey = "networkDnsOk"
+
+    public func getOk(networkKey: String?) -> [String] {
+        guard let k = networkKey else { return [] }
+        lock.lock(); defer { lock.unlock() }
+        guard let data = AppGroup.defaults?.data(forKey: Self.okKey),
+              let map = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [] }
+        return map[k]?.servers ?? []
+    }
+
+    public func putOk(networkKey: String?, servers: [String]) {
+        guard let k = networkKey else { return }
+        lock.lock(); defer { lock.unlock() }
+        var map: [String: Entry] = [:]
+        if let data = AppGroup.defaults?.data(forKey: Self.okKey),
+           let m = try? JSONDecoder().decode([String: Entry].self, from: data) { map = m }
+        map[k] = Entry(servers: servers, savedAtMs: Int64(Date().timeIntervalSince1970 * 1000))
+        while map.count > Self.maxNetworks,
+              let oldest = map.min(by: { $0.value.savedAtMs < $1.value.savedAtMs })?.key {
+            map.removeValue(forKey: oldest)
+        }
+        if let data = try? JSONEncoder().encode(map) {
+            AppGroup.defaults?.set(data, forKey: Self.okKey)
+        }
+    }
+
     public func remove(networkKey: String?) {
         guard let k = networkKey else { return }
         lock.lock(); defer { lock.unlock() }

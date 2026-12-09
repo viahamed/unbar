@@ -64,6 +64,8 @@ public var body: some View {
             connectionSection
             resolverSection
             proxySection
+            // (1.0.5-beta53 iOS, Android 1.0.5) Share over hotspot / Wi-Fi.
+            ShareSection()
             bandwidthSection
             routingSection
             protectionSection
@@ -147,6 +149,9 @@ private var settingsTutorialSections: [TutorialSection] {
         TutorialSection(groupTitleKey: "tutorial.settings.group_proxy_bandwidth", topics: [
             TutorialTopic(titleKey: "tutorial.settings.proxy.title",
                           bodyKey: "tutorial.settings.proxy.body"),
+            // (1.0.5-beta53 iOS, Android 1.0.5) Share connection.
+            TutorialTopic(titleKey: "tutorial.settings.share.title",
+                          bodyKey: "tutorial.settings.share.body"),
             TutorialTopic(titleKey: "tutorial.settings.bandwidth.title",
                           bodyKey: "tutorial.settings.bandwidth.body"),
         ]),
@@ -156,10 +161,14 @@ private var settingsTutorialSections: [TutorialSection] {
             TutorialTopic(titleKey: "tutorial.settings.bypass_list.title",
                           bodyKey: "tutorial.settings.bypass_list.body"),
         ]),
-        // (1.0.5-beta53 iOS, Android beta46/48) History, appearance and
-        // privacy topics, in Android's order (its notification and
-        // battery topics are Android-only).
+        // (1.0.5-beta53 iOS, Android beta46/48) Android's order. Its
+        // notification topic is the Live Activity here; its battery
+        // topic has no iOS counterpart (iOS has no battery-optimization
+        // setting for apps), and per-app routing (Routing group) needs
+        // MDM on iOS, so both stay out.
         TutorialSection(groupTitleKey: "tutorial.settings.group_system", topics: [
+            TutorialTopic(titleKey: "tutorial.settings.notification.title",
+                          bodyKey: "tutorial.settings.notification.body"),
             TutorialTopic(titleKey: "tutorial.settings.history.title",
                           bodyKey: "tutorial.settings.history.body"),
             TutorialTopic(titleKey: "tutorial.settings.appearance.title",
@@ -884,12 +893,23 @@ private var systemSection: some View {
 }
 
 private var supportSection: some View {
-    Section {
-        NavigationLink(destination: HistoryView().environmentObject(loc)) {
-            Text(loc.tr("settings.history"))
-        }
+    Section(header: Text(loc.tr("settings.section_diagnostics"))) {
+        // (1.0.5-beta53 iOS, Android "Speeds in notification") The Live
+        // Activity stands in for Android's notification.
+        TCPModeSwitchRow(label: loc.tr("settings.speeds_in_live_activity"),
+                         isOn: $settings.showSpeedsInLiveActivity)
+        // (1.0.5-beta53 iOS, Android beta48/51) Diagnostic logs: the
+        // detailed lines (Stats, stream closes); while on, a logs
+        // button also shows at the top of Home.
+        TCPModeSwitchRow(label: loc.tr("settings.diagnostic_logs"),
+                         subtitle: loc.tr("settings.diagnostic_logs_note"),
+                         isOn: $settings.diagnosticLogs)
+        // Android order: View logs, then History.
         NavigationLink(destination: LogsView().environmentObject(loc)) {
             Text(loc.tr("settings.logs"))
+        }
+        NavigationLink(destination: HistoryView().environmentObject(loc)) {
+            Text(loc.tr("settings.history"))
         }
         // (1.0.3): live per-path diagnostics (state, transport,
         // RTT, loss, window, answer limit, name length) + Copy.

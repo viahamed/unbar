@@ -157,8 +157,8 @@ root = objects[proj["rootObject"]]
 assert root["isa"] == "PBXProject", "root is not PBXProject"
 targets = [objects[t] for t in root["targets"]]
 target_names = sorted(t["name"] for t in targets)
-if target_names == ["Unbar", "UnbarTunnel"]:
-    ok("both targets present: Unbar + UnbarTunnel")
+if target_names == ["Unbar", "UnbarTunnel", "UnbarWidget"]:
+    ok("all three targets present: Unbar + UnbarTunnel + UnbarWidget")
 else:
     err("targets are %s" % target_names)
 
@@ -252,12 +252,27 @@ if ext_settings.get("PRODUCT_BUNDLE_IDENTIFIER") != "org.breakthebarriers.unbar.
     err("extension bundle id wrong")
 if ext_settings.get("APPLICATION_EXTENSION_API_ONLY") != "YES":
     err("extension APPLICATION_EXTENSION_API_ONLY not YES")
+# (1.0.5-beta53) The WidgetKit extension.
+widget_target = [t for t in targets if t["name"] == "UnbarWidget"][0]
+for cfg_uid in objects[widget_target["buildConfigurationList"]]["buildConfigurations"]:
+    ws = objects[cfg_uid]["buildSettings"]
+    if ws.get("IPHONEOS_DEPLOYMENT_TARGET") != "14.0":
+        err("widget deployment target is %s" % ws.get("IPHONEOS_DEPLOYMENT_TARGET"))
+    if ws.get("PRODUCT_BUNDLE_IDENTIFIER") != "org.breakthebarriers.unbar.UnbarWidget":
+        err("widget bundle id wrong")
+    if ws.get("APPLICATION_EXTENSION_API_ONLY") != "YES":
+        err("widget APPLICATION_EXTENSION_API_ONLY not YES")
+    if "UNBAR_WIDGET" not in ws.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", ""):
+        err("widget lacks UNBAR_WIDGET")
+    if ws.get("CURRENT_PROJECT_VERSION") != app_settings.get("CURRENT_PROJECT_VERSION") or \
+            ws.get("MARKETING_VERSION") != app_settings.get("MARKETING_VERSION"):
+        err("widget version differs from the app")
 ok("bundle ids, plists, entitlements paths correct")
 
 # Extension is embedded in the app.
 embed = [objects[u] for u in by_isa.get("PBXCopyFilesBuildPhase", [])]
-if embed and embed[0].get("dstSubfolderSpec") == "13":
-    ok("Embed App Extensions phase targets PlugIns")
+if embed and embed[0].get("dstSubfolderSpec") == "13" and len(embed[0].get("files", [])) == 2:
+    ok("Embed App Extensions phase targets PlugIns (tunnel + widget)")
 else:
     err("Embed App Extensions phase missing or wrong subfolder")
 
@@ -287,14 +302,15 @@ if scheme is not None:
         ids.add(ref.get("BlueprintIdentifier"))
     target_uids = set(root["targets"])
     if ids == target_uids:
-        ok("scheme references exactly the two targets")
+        ok("scheme references exactly the three targets")
     else:
         err("scheme target ids %s vs project %s" % (ids, target_uids))
 
 # ---------------------------------------------------------------- plists / json / xml
 
 for rel in ["Unbar/Info.plist", "Unbar/Unbar.entitlements",
-            "UnbarTunnel/Info.plist", "UnbarTunnel/UnbarTunnel.entitlements"]:
+            "UnbarTunnel/Info.plist", "UnbarTunnel/UnbarTunnel.entitlements",
+            "UnbarWidget/Info.plist", "UnbarWidget/UnbarWidget.entitlements"]:
     try:
         with open(os.path.join(IOS, rel), "rb") as f:
             plistlib.load(f)
@@ -302,7 +318,8 @@ for rel in ["Unbar/Info.plist", "Unbar/Unbar.entitlements",
     except Exception as e:
         err("%s invalid plist: %s" % (rel, e))
 
-for base, _d, files in os.walk(os.path.join(IOS, "Unbar", "Assets.xcassets")):
+for base, _d, files in list(os.walk(os.path.join(IOS, "Unbar", "Assets.xcassets"))) + \
+        list(os.walk(os.path.join(IOS, "UnbarWidget", "Assets.xcassets"))):
     for name in files:
         if name == "Contents.json":
             p = os.path.join(base, name)

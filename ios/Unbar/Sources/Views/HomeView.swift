@@ -98,12 +98,19 @@ public var body: some View {
 /// logs screen. The theme toggle stays at the far edge.
 private var topBarButtons: some View {
     HStack(spacing: 4) {
-        Button(action: { showLogs = true }) {
-            Image(systemName: "ladybug.fill")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundColor(Color("BrandBlue"))
+        // (1.0.5-beta53 iOS, Android beta51) Only while Diagnostic logs
+        // is on.
+        if settings.diagnosticLogs {
+            Button(action: { showLogs = true }) {
+                Image(systemName: "ladybug.fill")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(Color("BrandBlue"))
+                    .frame(width: 40, height: 40, alignment: .center)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ScaleOnPressStyle(pressedScale: 0.85))
+            .accessibility(label: Text(loc.tr("settings.logs")))
         }
-        .accessibility(label: Text(loc.tr("settings.logs")))
         themeToggleButton
     }
 }

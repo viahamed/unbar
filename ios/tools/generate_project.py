@@ -8,9 +8,11 @@ UUIDs are deterministic (md5 of a stable key), so re-running produces the
 same project. The script scans the source trees, so a file added to
 Unbar/Sources, Shared or UnbarTunnel is picked up automatically.
 
-The project has two targets:
+The project has three targets:
   Unbar         — the SwiftUI app (iOS 14, Swift 5)
   UnbarTunnel   — the NEPacketTunnelProvider Network Extension
+  UnbarWidget   — (1.0.5-beta53) the WidgetKit extension: home-screen
+                  widget (iOS 14+) and the Live Activity (iOS 16.1+)
 
 Both targets link UnbarCore.xcframework, which CI builds first
 (`gomobile bind -target ios -o ios/UnbarCore.xcframework ./core`).
@@ -26,6 +28,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # ios/
 APP_DIR = "Unbar"
 EXT_DIR = "UnbarTunnel"
 SHARED_DIR = "Shared"
+WIDGET_DIR = "UnbarWidget"
+# (1.0.5-beta53) Compiled into the app and the widget: the Live Activity
+# attributes and the widget's App Intent.
+SHARED_WIDGET_DIR = "SharedWidget"
+# The Shared files the widget needs (Foundation only).
+WIDGET_SHARED = ["Shared/SharedSettings.swift", "Shared/WidgetState.swift"]
 GROUP_ID = "group.org.breakthebarriers.unbar"
 
 
@@ -47,6 +55,8 @@ def swift_files(rel_dir):
 APP_SWIFT = swift_files(APP_DIR)          # AppDelegate, SceneDelegate, Sources/**
 EXT_SWIFT = swift_files(EXT_DIR)          # PacketTunnelProvider.swift
 SHARED_SWIFT = swift_files(SHARED_DIR)    # SharedSettings, SharedLog
+WIDGET_SWIFT = swift_files(WIDGET_DIR)
+SHARED_WIDGET_SWIFT = swift_files(SHARED_WIDGET_DIR)
 
 APP_RESOURCES = [
     (APP_DIR + "/Assets.xcassets", "folder.assetcatalog"),
@@ -109,7 +119,7 @@ def group(name, path, children, source_tree="<group>"):
 
 FILE_REFS = {}
 
-for path in APP_SWIFT + EXT_SWIFT + SHARED_SWIFT:
+for path in APP_SWIFT + EXT_SWIFT + SHARED_SWIFT + WIDGET_SWIFT + SHARED_WIDGET_SWIFT:
     FILE_REFS[path] = fileref(path, "sourcecode.swift")
 
 for path, ftype in [
@@ -117,6 +127,9 @@ for path, ftype in [
     (APP_DIR + "/Unbar.entitlements", "text.plist.xml"),
     (EXT_DIR + "/Info.plist", "text.plist.xml"),
     (EXT_DIR + "/UnbarTunnel.entitlements", "text.plist.xml"),
+    (WIDGET_DIR + "/Info.plist", "text.plist.xml"),
+    (WIDGET_DIR + "/UnbarWidget.entitlements", "text.plist.xml"),
+    (WIDGET_DIR + "/Assets.xcassets", "folder.assetcatalog"),
     (APP_DIR + "/Assets.xcassets", "folder.assetcatalog"),
     (APP_DIR + "/LaunchScreen.storyboard", "file.storyboard"),
 ]:
@@ -136,6 +149,18 @@ STRINGS_GROUP = add("PBXVariantGroup", "variant:Localizable.strings",
                     {"isa": "PBXVariantGroup", "children": [STR_EN, STR_FA],
                      "name": "Localizable.strings", "sourceTree": "<group>"},
                     "Localizable.strings")
+
+# (1.0.5-beta53) The widget's own strings (gallery description).
+WSTR_EN = add("PBXFileReference", "fileref:wstrings:en",
+              {"isa": "PBXFileReference", "lastKnownFileType": "text.plist.strings",
+               "name": "en", "path": "en.lproj/Localizable.strings", "sourceTree": "<group>"}, "en")
+WSTR_FA = add("PBXFileReference", "fileref:wstrings:fa",
+              {"isa": "PBXFileReference", "lastKnownFileType": "text.plist.strings",
+               "name": "fa", "path": "fa.lproj/Localizable.strings", "sourceTree": "<group>"}, "fa")
+WSTRINGS_GROUP = add("PBXVariantGroup", "variant:widget:Localizable.strings",
+                     {"isa": "PBXVariantGroup", "children": [WSTR_EN, WSTR_FA],
+                      "name": "Localizable.strings", "sourceTree": "<group>"},
+                     "Localizable.strings")
 
 # The gomobile core: built by CI before xcodebuild; absent on Linux.
 CORE_REF = add("PBXFileReference", "fileref:UnbarCore.xcframework",
@@ -167,6 +192,10 @@ EXT_PRODUCT = add("PBXFileReference", "fileref:product:UnbarTunnel.appex",
                   {"isa": "PBXFileReference", "explicitFileType": "wrapper.app-extension",
                    "includeInIndex": "0", "path": "UnbarTunnel.appex",
                    "sourceTree": "BUILT_PRODUCTS_DIR"}, "UnbarTunnel.appex")
+WIDGET_PRODUCT = add("PBXFileReference", "fileref:product:UnbarWidget.appex",
+                     {"isa": "PBXFileReference", "explicitFileType": "wrapper.app-extension",
+                      "includeInIndex": "0", "path": "UnbarWidget.appex",
+                      "sourceTree": "BUILT_PRODUCTS_DIR"}, "UnbarWidget.appex")
 
 # ---------------------------------------------------------------- groups
 
@@ -200,8 +229,7 @@ app_group_children = [
 ]
 APP_GROUP = group("Unbar", APP_DIR, app_group_children)
 
-EXT_GROUP = group("UnbarTunnel", EXT_DIR, [
-    FILE_REFS[EXT_DIR + "/PacketTunnelProvider.swift"],
+EXT_GROUP = group("UnbarTunnel", EXT_DIR, [FILE_REFS[p] for p in EXT_SWIFT] + [
     FILE_REFS[EXT_DIR + "/Info.plist"],
     FILE_REFS[EXT_DIR + "/UnbarTunnel.entitlements"],
 ])
@@ -209,10 +237,20 @@ EXT_GROUP = group("UnbarTunnel", EXT_DIR, [
 SHARED_GROUP = group("Shared", SHARED_DIR,
                      [FILE_REFS[p] for p in SHARED_SWIFT])
 
-PRODUCTS_GROUP = group("Products", "", [APP_PRODUCT, EXT_PRODUCT])
+WIDGET_GROUP = group("UnbarWidget", WIDGET_DIR, [FILE_REFS[p] for p in WIDGET_SWIFT] + [
+    FILE_REFS[WIDGET_DIR + "/Info.plist"],
+    FILE_REFS[WIDGET_DIR + "/UnbarWidget.entitlements"],
+    FILE_REFS[WIDGET_DIR + "/Assets.xcassets"],
+    WSTRINGS_GROUP,
+])
 
-ROOT_GROUP = group("Unbar", "", [APP_GROUP, EXT_GROUP, SHARED_GROUP,
-                                 CORE_REF, PRODUCTS_GROUP])
+SHARED_WIDGET_GROUP = group("SharedWidget", SHARED_WIDGET_DIR,
+                            [FILE_REFS[p] for p in SHARED_WIDGET_SWIFT])
+
+PRODUCTS_GROUP = group("Products", "", [APP_PRODUCT, EXT_PRODUCT, WIDGET_PRODUCT])
+
+ROOT_GROUP = group("Unbar", "", [APP_GROUP, EXT_GROUP, WIDGET_GROUP, SHARED_GROUP,
+                                 SHARED_WIDGET_GROUP, CORE_REF, PRODUCTS_GROUP])
 
 # ---------------------------------------------------------------- build phases
 
@@ -244,8 +282,10 @@ FILE_REFS["framework:resolv"] = RESOLV_REF
 FILE_REFS["resource:assets"] = FILE_REFS[APP_DIR + "/Assets.xcassets"]
 FILE_REFS["resource:launchscreen"] = FILE_REFS[APP_DIR + "/LaunchScreen.storyboard"]
 FILE_REFS["resource:strings"] = STRINGS_GROUP
+FILE_REFS["resource:widget-assets"] = FILE_REFS[WIDGET_DIR + "/Assets.xcassets"]
+FILE_REFS["resource:widget-strings"] = WSTRINGS_GROUP
 
-APP_SOURCES = sources_phase("app", APP_SWIFT + SHARED_SWIFT)
+APP_SOURCES = sources_phase("app", APP_SWIFT + SHARED_SWIFT + SHARED_WIDGET_SWIFT)
 APP_FRAMEWORKS = frameworks_phase("app", ["core", "networkextension", "resolv"])
 APP_RESOURCES = resources_phase("app", ["assets", "launchscreen", "strings"])
 
@@ -253,15 +293,23 @@ EXT_SOURCES = sources_phase("ext", EXT_SWIFT + SHARED_SWIFT)
 EXT_FRAMEWORKS = frameworks_phase("ext", ["core", "networkextension", "resolv"])
 EXT_RESOURCES = resources_phase("ext", [])
 
+WIDGET_SOURCES = sources_phase("widget", WIDGET_SWIFT + SHARED_WIDGET_SWIFT + WIDGET_SHARED)
+WIDGET_FRAMEWORKS = frameworks_phase("widget", [])
+WIDGET_RESOURCES = resources_phase("widget", ["widget-assets", "widget-strings"])
+
 # Embed the extension in the app bundle (PlugIns).
 FILE_REFS["product:UnbarTunnel.appex"] = EXT_PRODUCT
 EMBED_EXT_FILE = buildfile("app", "product:UnbarTunnel.appex",
                            settings={"ATTRIBUTES": ["CodeSignOnCopy",
                                                     "RemoveHeadersOnCopy"]})
+FILE_REFS["product:UnbarWidget.appex"] = WIDGET_PRODUCT
+EMBED_WIDGET_FILE = buildfile("app", "product:UnbarWidget.appex",
+                              settings={"ATTRIBUTES": ["CodeSignOnCopy",
+                                                       "RemoveHeadersOnCopy"]})
 EMBED_PHASE = add("PBXCopyFilesBuildPhase", "phase:embed:app",
                   {"isa": "PBXCopyFilesBuildPhase", "buildActionMask": "2147483647",
                    "dstPath": "", "dstSubfolderSpec": "13",
-                   "files": [EMBED_EXT_FILE],
+                   "files": [EMBED_EXT_FILE, EMBED_WIDGET_FILE],
                    "name": "Embed App Extensions",
                    "runOnlyForDeploymentPostprocessing": "0"},
                   "Embed App Extensions")
@@ -270,6 +318,7 @@ EMBED_PHASE = add("PBXCopyFilesBuildPhase", "phase:embed:app",
 
 EXT_TARGET = uuid("target:ext")
 APP_TARGET = uuid("target:app")
+WIDGET_TARGET = uuid("target:widget")
 
 PROJECT_UID = uuid("project")
 proxy = add("PBXContainerItemProxy", "proxy:ext",
@@ -279,16 +328,24 @@ proxy = add("PBXContainerItemProxy", "proxy:ext",
 dependency = add("PBXTargetDependency", "dependency:app->ext",
                  {"isa": "PBXTargetDependency", "target": EXT_TARGET,
                   "targetProxy": proxy}, "UnbarTunnel")
+wproxy = add("PBXContainerItemProxy", "proxy:widget",
+             {"isa": "PBXContainerItemProxy", "containerPortal": PROJECT_UID,
+              "proxyType": "1", "remoteGlobalIDString": WIDGET_TARGET,
+              "remoteInfo": "UnbarWidget"}, "PBXContainerItemProxy")
+wdependency = add("PBXTargetDependency", "dependency:app->widget",
+                  {"isa": "PBXTargetDependency", "target": WIDGET_TARGET,
+                   "targetProxy": wproxy}, "UnbarWidget")
 
 APP_CONFIGS = uuid("configlist:app")
 EXT_CONFIGS = uuid("configlist:ext")
+WIDGET_CONFIGS = uuid("configlist:widget")
 
 app_target = add("PBXNativeTarget", "target:app",
                  {"isa": "PBXNativeTarget",
                   "buildConfigurationList": APP_CONFIGS,
                   "buildPhases": [APP_SOURCES, APP_FRAMEWORKS, APP_RESOURCES, EMBED_PHASE],
                   "buildRules": [],
-                  "dependencies": [dependency],
+                  "dependencies": [dependency, wdependency],
                   "name": "Unbar",
                   "productName": "Unbar",
                   "productReference": APP_PRODUCT,
@@ -307,6 +364,18 @@ ext_target = add("PBXNativeTarget", "target:ext",
                   "productType": "com.apple.product-type.app-extension"},
                  "UnbarTunnel")
 assert ext_target == EXT_TARGET
+widget_target = add("PBXNativeTarget", "target:widget",
+                    {"isa": "PBXNativeTarget",
+                     "buildConfigurationList": WIDGET_CONFIGS,
+                     "buildPhases": [WIDGET_SOURCES, WIDGET_FRAMEWORKS, WIDGET_RESOURCES],
+                     "buildRules": [],
+                     "dependencies": [],
+                     "name": "UnbarWidget",
+                     "productName": "UnbarWidget",
+                     "productReference": WIDGET_PRODUCT,
+                     "productType": "com.apple.product-type.app-extension"},
+                    "UnbarWidget")
+assert widget_target == WIDGET_TARGET
 
 # ---------------------------------------------------------------- configs
 
@@ -364,6 +433,11 @@ APP_COMMON = {
     "IPHONEOS_DEPLOYMENT_TARGET": "14.0",
     "MARKETING_VERSION": MARKETING_VERSION,
     "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks"],
+    # (1.0.5-beta53) ActivityKit (iOS 16.1) and AppIntents (iOS 16) are
+    # newer than the iOS 14 deployment target: weak-linked, so iOS 14-16
+    # still launch (every use is behind #available).
+    "OTHER_LDFLAGS": ["$(inherited)", "-weak_framework", "ActivityKit",
+                      "-weak_framework", "AppIntents"],
     "PRODUCT_BUNDLE_IDENTIFIER": "org.breakthebarriers.unbar",
     "PRODUCT_NAME": "$(TARGET_NAME)",
     "SWIFT_INCLUDE_PATHS": CRESOLV_INCLUDE,
@@ -394,6 +468,32 @@ EXT_COMMON = {
 ext_debug = config("Debug", "config:ext:debug", dict(EXT_COMMON))
 ext_release = config("Release", "config:ext:release", dict(EXT_COMMON))
 
+# (1.0.5-beta53) The WidgetKit extension. UNBAR_WIDGET keeps the app-only
+# body of ToggleVPNIntent.perform() out of it (the intent runs in the app).
+WIDGET_COMMON = {
+    "APPLICATION_EXTENSION_API_ONLY": "YES",
+    "ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME": "WidgetBackground",
+    "CODE_SIGN_ENTITLEMENTS": "UnbarWidget/UnbarWidget.entitlements",
+    "CODE_SIGN_STYLE": "Automatic",
+    "CURRENT_PROJECT_VERSION": CURRENT_PROJECT_VERSION,
+    "INFOPLIST_FILE": "UnbarWidget/Info.plist",
+    "IPHONEOS_DEPLOYMENT_TARGET": "14.0",
+    "MARKETING_VERSION": MARKETING_VERSION,
+    "LD_RUNPATH_SEARCH_PATHS": ["$(inherited)", "@executable_path/Frameworks",
+                                "@executable_path/../../Frameworks"],
+    "OTHER_LDFLAGS": ["$(inherited)", "-weak_framework", "ActivityKit",
+                      "-weak_framework", "AppIntents"],
+    "PRODUCT_BUNDLE_IDENTIFIER": "org.breakthebarriers.unbar.UnbarWidget",
+    "PRODUCT_NAME": "$(TARGET_NAME)",
+    "SKIP_INSTALL": "YES",
+    "SWIFT_VERSION": "5.0",
+    "TARGETED_DEVICE_FAMILY": "1,2",
+}
+widget_debug = config("Debug", "config:widget:debug", dict(WIDGET_COMMON, **{
+    "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG UNBAR_WIDGET"}))
+widget_release = config("Release", "config:widget:release", dict(WIDGET_COMMON, **{
+    "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "UNBAR_WIDGET"}))
+
 def config_list(key, configs):
     return add("XCConfigurationList", key,
                {"isa": "XCConfigurationList",
@@ -406,6 +506,7 @@ PROJECT_CONFIGS = config_list("configlist:project",
                               [project_debug, project_release])
 assert config_list("configlist:app", [app_debug, app_release]) == APP_CONFIGS
 assert config_list("configlist:ext", [ext_debug, ext_release]) == EXT_CONFIGS
+assert config_list("configlist:widget", [widget_debug, widget_release]) == WIDGET_CONFIGS
 
 # ---------------------------------------------------------------- project
 
@@ -416,6 +517,7 @@ PROJECT = add("PBXProject", "project",
                    "TargetAttributes": {
                        APP_TARGET: {"CreatedOnToolsVersion": "16.0"},
                        EXT_TARGET: {"CreatedOnToolsVersion": "16.0"},
+                       WIDGET_TARGET: {"CreatedOnToolsVersion": "16.0"},
                    },
                },
                "buildConfigurationList": PROJECT_CONFIGS,
@@ -427,7 +529,7 @@ PROJECT = add("PBXProject", "project",
                "productRefGroup": PRODUCTS_GROUP,
                "projectDirPath": "",
                "projectRoot": "",
-               "targets": [APP_TARGET, EXT_TARGET]},
+               "targets": [APP_TARGET, EXT_TARGET, WIDGET_TARGET]},
               "Project object")
 
 # ---------------------------------------------------------------- serialize
@@ -541,6 +643,14 @@ def scheme():
             buildForAnalyzing = "YES">
             %s
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            %s
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -587,6 +697,7 @@ def scheme():
 </Scheme>
 """ % (ref(APP_TARGET, "Unbar", "Unbar.app"),
        ref(EXT_TARGET, "UnbarTunnel", "UnbarTunnel.appex"),
+       ref(WIDGET_TARGET, "UnbarWidget", "UnbarWidget.appex"),
        ref(APP_TARGET, "Unbar", "Unbar.app"),
        ref(APP_TARGET, "Unbar", "Unbar.app"))
 
@@ -601,11 +712,12 @@ def main():
         f.write(scheme())
     print("wrote Unbar.xcodeproj/project.pbxproj")
     print("wrote Unbar.xcodeproj/xcshareddata/xcschemes/Unbar.xcscheme")
-    print("app swift files: %d, ext: %d, shared: %d"
-          % (len(APP_SWIFT), len(EXT_SWIFT), len(SHARED_SWIFT)))
+    print("app swift files: %d, ext: %d, shared: %d, widget: %d, shared-widget: %d"
+          % (len(APP_SWIFT), len(EXT_SWIFT), len(SHARED_SWIFT), len(WIDGET_SWIFT),
+             len(SHARED_WIDGET_SWIFT)))
     # Sanity: every referenced on-disk file exists (except the CI-built xcframework).
     missing = []
-    for path in APP_SWIFT + EXT_SWIFT + SHARED_SWIFT:
+    for path in APP_SWIFT + EXT_SWIFT + SHARED_SWIFT + WIDGET_SWIFT + SHARED_WIDGET_SWIFT:
         if not os.path.exists(os.path.join(ROOT, path)):
             missing.append(path)
     for path in [APP_DIR + "/Info.plist", APP_DIR + "/Unbar.entitlements",
@@ -613,6 +725,9 @@ def main():
                  APP_DIR + "/en.lproj/Localizable.strings",
                  APP_DIR + "/fa.lproj/Localizable.strings",
                  EXT_DIR + "/Info.plist", EXT_DIR + "/UnbarTunnel.entitlements",
+                 WIDGET_DIR + "/Info.plist", WIDGET_DIR + "/UnbarWidget.entitlements",
+                 WIDGET_DIR + "/en.lproj/Localizable.strings",
+                 WIDGET_DIR + "/fa.lproj/Localizable.strings",
                  SHARED_DIR + "/CResolv/module.modulemap", SHARED_DIR + "/CResolv/CResolv.h"]:
         if not os.path.exists(os.path.join(ROOT, path)):
             missing.append(path)

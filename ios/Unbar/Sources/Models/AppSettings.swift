@@ -220,6 +220,24 @@ public final class AppSettings: ObservableObject {
     @Published public var appearance: AppearanceChoice = .system { didSet { save() } }
     @Published public var language: LanguageChoice = .system { didSet { save() } }
 
+    // (1.0.5-beta53 iOS, Android "Speeds in notification", default on)
+    // The Live Activity's line shows upload/download speeds; off = the
+    // status text only. In the App Group directly, so it needs no
+    // change to the settings snapshot.
+    @Published public var showSpeedsInLiveActivity: Bool =
+        AppGroup.defaults?.object(forKey: SharedFlags.speedsInLiveActivity) as? Bool ?? true {
+        didSet { AppGroup.defaults?.set(showSpeedsInLiveActivity, forKey: SharedFlags.speedsInLiveActivity) }
+    }
+
+    // (1.0.5-beta53 iOS, Android beta48/51 "Diagnostic logs", default
+    // off) Detailed logs (the Stats line, stream closes); while on, a
+    // logs button also shows at the top of Home. The extension reads
+    // it from the App Group.
+    @Published public var diagnosticLogs: Bool =
+        AppGroup.defaults?.bool(forKey: SharedFlags.diagnosticLogs) ?? false {
+        didSet { AppGroup.defaults?.set(diagnosticLogs, forKey: SharedFlags.diagnosticLogs) }
+    }
+
     private var loading = false
 
     public var activeServer: Server? {

@@ -313,6 +313,37 @@ public final class VPNManager: ObservableObject {
         }
     }
 
+    /// (1.0.5-beta53 iOS, Android ToggleWidgetAction) The widget's /
+    /// Live Activity's button, run in the app process (iOS 17
+    /// LiveActivityIntent) or from an unbar://toggle link (iOS 14-16).
+    /// Reads the LIVE state after reloading the saved configuration
+    /// (the app may just have been launched for it): connected,
+    /// connecting or disconnecting -> disconnect; otherwise connect.
+    public func toggleFromWidget(completion: @escaping () -> Void) {
+        refreshManager { [weak self] in
+            guard let self = self else { completion(); return }
+            self.refreshStatus()
+            switch self.state {
+            case .connected, .connecting, .disconnecting, .reasserting:
+                SharedLog.append("Widget: disconnect")
+                self.disconnect()
+                completion()
+            default:
+                guard AppSettings.shared.activeServer != nil else {
+                    completion()
+                    return
+                }
+                SharedLog.append("Widget: connect")
+                self.connect { error in
+                    if let error = error {
+                        SharedLog.append("Widget: connect failed (\(error))")
+                    }
+                    completion()
+                }
+            }
+        }
+    }
+
     /// Guards a running mode switch: a newer switch (or a user
     /// connect/disconnect in between) makes an older one stand down.
     private var modeSwitchGeneration = 0
@@ -708,6 +739,16 @@ public final class VPNManager: ObservableObject {
                         RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport)
                     })
                 }
+                // (1.0.5-beta53 iOS, Android beta13 live candidate
+                // feed) While connected, hand the scan's verified
+                // resolvers to the live session in the extension
+                // (core AddDiscoveryCandidates), so Discovery vets them
+                // now instead of on the next connect. The core dedups;
+                // the network's own DNS never goes this way.
+                if self.isConnected, let verified = final?.scanVerifiedResolvers, !verified.isEmpty {
+                    let csv = verified.map { $0.addr }.joined(separator: ",")
+                    self.sendNetTestMessage(ScanFeedMessage.prefix + csv) { _ in }
+                }
                 if timedOut {
                     SharedLog.append("Test resolvers timed out after 240s")
                 }
@@ -1013,6 +1054,8 @@ public final class NetworkTestModel: ObservableObject {
 
     private var localTunnel: CoreTunnel?
     private var inExtension = false
+    /// (1.0.5-beta53 iOS) The network key at test start.
+    private var testNetworkKey: String?
     private var generation = 0
     private let queue = DispatchQueue(label: "org.breakthebarriers.unbar.nettest", qos: .utility)
 
@@ -1031,6 +1074,7 @@ public final class NetworkTestModel: ObservableObject {
         guard !running else { completion(false); return }
         let csv = resolversCsv()
         let networkKey = ResolverHealthStore.shared.currentNetworkKey()
+        testNetworkKey = networkKey
         generation += 1
         let gen = generation
         if vpn.isConnected {
@@ -1102,6 +1146,21 @@ public final class NetworkTestModel: ObservableObject {
                     || Date().timeIntervalSince(startedAt) > 180
                 if done {
                     self.running = false
+                    // (1.0.5-beta53 iOS, Android 2026-12-04) Remember
+                    // which of this network's own DNS servers carried
+                    // the tunnel, so the next connect here puts them
+                    // first (SetNetworkResolvers). Only a finished,
+                    // uncancelled test with a server counts, and only
+                    // if the network did not change mid-test.
+                    if let r = r, !r.running, !r.canceled, !r.noServer, r.stage >= 4 {
+                        let key = ResolverHealthStore.shared.currentNetworkKey()
+                        if key == self.testNetworkKey {
+                            NetworkDnsStore.shared.putOk(networkKey: key,
+                                servers: r.rows.filter { $0.system && $0.verified }.map { $0.resolver })
+                        } else {
+                            SharedLog.append("Network test: network changed mid-test; not saving network DNS")
+                        }
+                    }
                 } else {
                     self.poll(vpn: vpn, gen: gen, startedAt: startedAt)
                 }
