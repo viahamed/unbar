@@ -867,7 +867,7 @@ private fun FloatingCapsuleMenu(
         shape = RoundedCornerShape(16.dp),
         // (1.0.5-beta51): slightly see-through, so the screen shows
         // behind the capsule.
-        color = UnbarCapsuleBlue.copy(alpha = 0.82f),
+        color = UnbarCapsuleBlue.copy(alpha = 0.92f),
         // (1.0.5-beta52): no shadow. Android draws an elevation shadow
         // only around the edges of a see-through shape, so the middle
         // showed as a lighter rectangle through the 82% fill.
