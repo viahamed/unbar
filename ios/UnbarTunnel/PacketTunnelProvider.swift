@@ -221,6 +221,11 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // setMaxAnswer below: Start() reads it when building the
         // client config. Custom mode has no pool: empty.
         tunnel.setDiscoveryCandidates(config.candidates)
+        // (1.0.5-beta53 iOS, Android beta51): Custom / Import start from
+        // their own saved pool like Built-in; the rest of the list is
+        // vetted as candidates. Empty in Built-in or with no pool yet.
+        // Also before start().
+        tunnel.setUserCandidates(config.userCandidates)
 
         // (1.0.5): settings the user saved for THIS network from a
         // network test override TCP mode and answer size for this
@@ -459,9 +464,11 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // core.
         if path.status == .satisfied {
             let name = activeInterfaceName(path)
-            let store = ResolverHealthStore.shared
+            ResolverHealthStore.shared.interfaceNameOverride = name
+            // (1.0.5-beta53 iOS) the session's own pool (Built-in or
+            // this Custom / Import list's).
+            let store = ResolverHealthStore.forPool(config?.poolId ?? "")
             let oldKey = lastNetworkKey
-            store.interfaceNameOverride = name
             let newKey = store.currentNetworkKey()
             if newKey != oldKey {
                 lastNetworkKey = newKey
@@ -737,7 +744,11 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
     /// as a set, so a mere RTT reordering does not rewrite the
     /// store on every tick.
     private func syncVerifiedResolvers(_ snapshot: StatsSnapshot) {
-        guard config?.resolverMode == "builtIn" else { return }
+        // (1.0.5-beta53 iOS, Android beta51): every mode keeps a pool
+        // now — Custom and Import write their own (per list), never
+        // Built-in's.
+        guard let config = config else { return }
+        let store = ResolverHealthStore.forPool(config.poolId)
         let verified = snapshot.verifiedResolvers
         guard !verified.isEmpty else { return }
         let verifiedAddrs = Set(verified.map { $0.addr })
@@ -754,14 +765,14 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // core predates the field (or never received a list):
         // evict nothing.
         let evicted: Set<String> = probeAddrs.isEmpty ? [] : lastHandedProbeAddrs.subtracting(probeAddrs)
-        ResolverHealthStore.shared.merge(verified.map {
+        store.merge(verified.map {
             RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport)
         }, evicting: evicted)
         // Hand the pool to the Go core when it changed, so its
         // 30s loop rotates over the fresh pool. (The old code
         // handed the list on every sync — that reset the loop's
         // miss counters and rotation cursor each time.)
-        let poolAddrs = ResolverHealthStore.shared.freshAddrs()
+        let poolAddrs = store.freshAddrs()
         if Set(poolAddrs) != lastHandedProbeAddrs {
             lastHandedProbeAddrs = Set(poolAddrs)
             coreTunnel?.setHealthyProbeResolvers(poolAddrs.joined(separator: ", "))

@@ -103,6 +103,14 @@ public struct TunnelConfig: Codable {
     /// (it rotates 16 per round), the user's own resolvers in
     /// Custom mode.
     public var probeResolvers: String
+    /// (1.0.5-beta53 iOS, Android beta51) Custom / Import with a saved
+    /// pool: the rest of the pool, then the user's whole list — the
+    /// core vets them with Soar Discovery (no bundled list) via
+    /// SetUserCandidates. Empty in Built-in or with no pool yet.
+    public var userCandidates: String
+    /// (1.0.5-beta53 iOS) Which saved-resolver pool this session reads
+    /// and writes: "" Built-in, else the Custom / Import list's pool id.
+    public var poolId: String
     public var country: String               // ISO alpha-2, e.g. "IR"
     public var tcpMode: String               // "auto" | "on"
     /// (1.0.3): resolver scan transport, "udp" (default) or
@@ -127,6 +135,7 @@ public struct TunnelConfig: Codable {
                 bandwidthUp: Int64, bandwidthDown: Int64,
                 geoBypass: Bool, bypassDomains: String,
                 candidates: String = "", probeResolvers: String = "",
+                userCandidates: String = "", poolId: String = "",
                 scanTransport: String = "udp") {
         self.zone = zone
         self.serverKeyB64 = serverKeyB64
@@ -135,6 +144,8 @@ public struct TunnelConfig: Codable {
         self.discoveryEnabled = discoveryEnabled
         self.candidates = candidates
         self.probeResolvers = probeResolvers
+        self.userCandidates = userCandidates
+        self.poolId = poolId
         self.country = country
         self.tcpMode = tcpMode
         self.scanTransport = scanTransport
@@ -160,6 +171,8 @@ public struct TunnelConfig: Codable {
             "discoveryEnabled": discoveryEnabled,
             "candidates": candidates,
             "probeResolvers": probeResolvers,
+            "userCandidates": userCandidates,
+            "poolId": poolId,
             "country": country,
             "tcpMode": tcpMode,
             "scanTransport": scanTransport,
@@ -201,6 +214,8 @@ public struct TunnelConfig: Codable {
             bypassDomains: dict["bypassDomains"] as? String ?? "",
             candidates: dict["candidates"] as? String ?? "",
             probeResolvers: dict["probeResolvers"] as? String ?? "",
+            userCandidates: dict["userCandidates"] as? String ?? "",
+            poolId: dict["poolId"] as? String ?? "",
             scanTransport: dict["scanTransport"] as? String ?? "udp"
         )
     }

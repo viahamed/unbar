@@ -602,6 +602,9 @@ public final class VPNManager: ObservableObject {
             self.scanTunnel = tunnel
             let discovery = settings.discoveryEnabled
             let probeCsv = discovery ? "" : settings.effectiveResolvers
+            // (1.0.5-beta53 iOS, Android beta51): the pool this scan
+            // saves into — Built-in's, or this Custom / Import list's.
+            let scanPoolId = settings.resolverPoolId
             // (1.0.35): hand the selected server's credentials to
             // the scan's stage-2 vetting, so it can Soar-vet its
             // responders even before the first connect in this app
@@ -698,9 +701,10 @@ public final class VPNManager: ObservableObject {
                 // until the 30s loop evicts it or it goes stale.
                 // An empty vetted list (nothing verified, or a
                 // scan before the first connect) stores nothing.
-                if settings.resolverMode == .builtIn,
-                   let verified = final?.scanVerifiedResolvers, !verified.isEmpty {
-                    ResolverHealthStore.shared.merge(verified.map {
+                // (1.0.5-beta53 iOS, Android beta51): every mode saves
+                // into its own pool (Custom / Import per list).
+                if let verified = final?.scanVerifiedResolvers, !verified.isEmpty {
+                    ResolverHealthStore.forPool(scanPoolId).merge(verified.map {
                         RememberedResolver(addr: $0.addr, rttMs: Int($0.rttMs), checkedAtMs: 0, transport: $0.transport)
                     })
                 }

@@ -11,6 +11,10 @@
 // live set is not forgotten — it stays until the 30s probe loop
 // evicts it (3 missed probes) or it goes stale (7 days).
 //
+// (1.0.5-beta53 iOS, Android beta51) Custom and Import keep their own
+// pool per list (namespace below), written the same way and shown in
+// the same saved-resolvers box after a scan.
+//
 // Fast reconnect: when starting a tunnel in Built-in mode the top
 // 16 (the seed) are handed to the core as the explicit resolvers
 // and the rest of the pool goes as Discovery candidates, so
@@ -176,16 +180,68 @@ public final class ResolverHealthStore {
     /// (the active interface name); nil -> NetworkIdentity guesses.
     public var interfaceNameOverride: String?
 
-    private let healthKey = "healthyResolvers"
-    private let networkIndexKey = "healthyResolversNetworkIndex"
-    private let lastTestKey = "healthyResolversLastTestMs"
-    private let lastBackgroundScanKey = "healthyResolversLastBackgroundScanMs"
+    /// (1.0.5-beta53 iOS, Android beta51) Which pool this store reads
+    /// and writes. "" is the Built-in pool (the original key names,
+    /// unchanged). Custom and Import each get their own pool, keyed by
+    /// the mode AND a hash of the list ("custom#<sig>|"), so editing
+    /// the list or importing a new file starts an empty pool: a
+    /// resolver kept for an old list never shows up, or gets used,
+    /// under a new one. Same per-network layout, same 7-day freshness.
+    public let namespace: String
 
-    public init() {}
+    private let healthKey: String
+    private let networkIndexKey: String
+    private let lastTestKey: String
+    private let lastBackgroundScanKey: String
 
-    /// (1.0.3): the current network's key (nil = global only).
+    public init(namespace: String = "") {
+        self.namespace = namespace
+        healthKey = namespace + "healthyResolvers"
+        networkIndexKey = namespace + "healthyResolversNetworkIndex"
+        lastTestKey = namespace + "healthyResolversLastTestMs"
+        lastBackgroundScanKey = namespace + "healthyResolversLastBackgroundScanMs"
+    }
+
+    /// (1.0.5-beta53 iOS) This store's pool id ("" = Built-in).
+    public var id: String { namespace }
+
+    /// (1.0.5-beta53 iOS) The store for a pool id: "" -> the shared
+    /// Built-in store; otherwise a Custom / Import list's own pool.
+    public static func forPool(_ poolId: String) -> ResolverHealthStore {
+        return poolId.isEmpty ? .shared : ResolverHealthStore(namespace: poolId)
+    }
+
+    /// (1.0.5-beta53 iOS, Android beta51 ResolverHealthStore.forMode)
+    /// The pool id of a Custom ("custom") or Import ("import") list:
+    /// the mode, then 16 hex chars of SHA-256 over the normalized,
+    /// sorted list. The app computes it (it owns the normalization)
+    /// and hands it to the extension in the tunnel config, so both
+    /// sides land on the same pool.
+    public static func poolId(mode: String, normalizedEntries: [String]) -> String {
+        let joined = normalizedEntries.sorted().joined(separator: ",")
+        let digest = SHA256.hash(data: Data(joined.utf8))
+        let hex = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return mode + "#" + hex + "|"
+    }
+
+    /// (1.0.3): the current network's key (nil = global only). A
+    /// Custom / Import store follows the shared store's interface
+    /// (the extension sets it from its path monitor).
     public func currentNetworkKey() -> String? {
-        return NetworkIdentity.currentKey(interfaceName: interfaceNameOverride)
+        let override = interfaceNameOverride ?? (namespace.isEmpty ? nil : ResolverHealthStore.shared.interfaceNameOverride)
+        return NetworkIdentity.currentKey(interfaceName: override)
+    }
+
+    /// (1.0.5-beta53 iOS, Android beta51) Drop every key of this mode
+    /// that belongs to an older list (another signature), so edited
+    /// lists don't pile up. Built-in has nothing to drop.
+    private func dropOtherLists(_ defaults: UserDefaults) {
+        guard let hash = namespace.firstIndex(of: "#") else { return }
+        let modePrefix = String(namespace[...hash])
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix(modePrefix) && !key.hasPrefix(namespace) {
+            defaults.removeObject(forKey: key)
+        }
     }
 
     private func poolKey(_ networkKey: String) -> String {
@@ -279,6 +335,9 @@ public final class ResolverHealthStore {
                     transport: transport)
             }
             return Array(byAddr.values)
+        }
+        if let defaults = AppGroup.defaults {
+            dropOtherLists(defaults)
         }
         // Global pool (unchanged behaviour).
         save(merged(loadGlobal()))

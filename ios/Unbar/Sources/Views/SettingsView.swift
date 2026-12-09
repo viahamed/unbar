@@ -295,6 +295,16 @@ private var resolverSection: some View {
         // scan results — they belong to the other mode.
         .onChange(of: settings.resolverMode) { _ in
             vpn.clearScanResults()
+            // (1.0.5-beta53 iOS) each mode shows its own saved pool.
+            refreshRemembered()
+        }
+        // (1.0.5-beta53 iOS, Android beta51) A new Custom list or a new
+        // import is a new (empty) pool.
+        .onReceive(settings.$customResolvers) { _ in
+            DispatchQueue.main.async { refreshRemembered() }
+        }
+        .onReceive(settings.$importedResolvers) { _ in
+            DispatchQueue.main.async { refreshRemembered() }
         }
         if settings.resolverMode == .builtIn {
             NoteText(loc.tr("settings.resolver_builtin_note"))
@@ -642,7 +652,10 @@ private func scanStageConnector(done: Bool) -> some View {
 
 private var rememberedSection: some View {
     Group {
-        if settings.resolverMode == .builtIn && !remembered.isEmpty {
+        // (1.0.5-beta53 iOS, Android beta51): every mode shows its own
+        // pool — Custom and Import keep the resolvers a scan verified
+        // from their list, in the same box as Built-in.
+        if !remembered.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Text(loc.tr("settings.remembered_resolvers_title"))
                     .font(.headline)
@@ -955,7 +968,7 @@ private var updateDialogMessage: String {
 }
 
 private func refreshRemembered() {
-    remembered = ResolverHealthStore.shared.load()
+    remembered = settings.poolStore.load()
 }
 
 private func copyAllRemembered() {
