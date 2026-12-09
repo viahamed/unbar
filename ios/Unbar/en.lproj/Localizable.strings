@@ -543,3 +543,6 @@
 
 /* Android path_diag_subtitle */
 "paths.subtitle" = "Live state of every resolver path while connected";
+
+/* Android about_line_3 */
+"about.line3" = "For people who refuse to be cut off.";
