@@ -350,8 +350,8 @@ project_release = config("Release", "config:project:release",
 
 # One version for both targets (an app extension must match its host
 # app): Info.plists read these build settings.
-MARKETING_VERSION = "1.0.4"
-CURRENT_PROJECT_VERSION = "5"
+MARKETING_VERSION = "1.0.5"
+CURRENT_PROJECT_VERSION = "57"
 
 APP_COMMON = {
     "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
