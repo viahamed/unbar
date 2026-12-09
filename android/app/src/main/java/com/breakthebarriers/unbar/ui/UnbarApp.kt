@@ -169,6 +169,7 @@ UnbarTheme(themeMode = themeMode) {
 
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
     val showChrome = currentRoute in topLevelRoutes
+    var capsuleExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
         // (1.0.5-beta51): no bottom inset — the top-level screens run
@@ -318,7 +319,10 @@ UnbarTheme(themeMode = themeMode) {
         // any more: the top-level screens scroll behind the
         // translucent bar (like Telegram) and start their content
         // LocalTopBarInset down instead.
-        CompositionLocalProvider(LocalTopBarInset provides innerPadding.calculateTopPadding()) {
+        CompositionLocalProvider(
+            LocalTopBarInset provides innerPadding.calculateTopPadding(),
+            LocalCapsuleExpanded provides capsuleExpanded
+        ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -645,6 +649,8 @@ UnbarTheme(themeMode = themeMode) {
             if (showChrome) {
                 FloatingCapsuleMenu(
                     currentRoute = currentRoute,
+                    expanded = capsuleExpanded,
+                    onExpandedChange = { capsuleExpanded = it },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         // (1.0.5-beta51): the app runs behind the
@@ -811,10 +817,11 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
 @Composable
 private fun FloatingCapsuleMenu(
     currentRoute: String,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onNavigate: (String) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
     // (1.0.2): 316dp (was 340dp) — 12sp labels and 5dp pill insets
     // let 4 items of 63dp (+8dp start inset = 260dp) hold the longest
     // label ("Settings" / "تنظیمات") without ellipsis. The 56dp close
@@ -842,7 +849,10 @@ private fun FloatingCapsuleMenu(
         // behind the capsule. A lighter shadow, since a full one
         // darkens through a translucent fill.
         color = UnbarCapsuleBlue.copy(alpha = 0.82f),
-        shadowElevation = 3.dp
+        // (1.0.5-beta52): no shadow. Android draws an elevation shadow
+        // only around the edges of a see-through shape, so the middle
+        // showed as a lighter rectangle through the 82% fill.
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -871,7 +881,7 @@ private fun FloatingCapsuleMenu(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clickable {
-                                    expanded = false
+                                    onExpandedChange(false)
                                     onNavigate(route)
                                 },
                             contentAlignment = Alignment.Center
@@ -885,7 +895,7 @@ private fun FloatingCapsuleMenu(
                 modifier = Modifier
                     .size(56.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { expanded = !expanded },
+                    .clickable { onExpandedChange(!expanded) },
                 contentAlignment = Alignment.Center
             ) {
                 CapsuleMenuIcon(expanded = expanded)

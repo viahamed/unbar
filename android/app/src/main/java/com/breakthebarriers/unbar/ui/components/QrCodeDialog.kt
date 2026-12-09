@@ -82,12 +82,12 @@ fun ExportConfigDialog(
                 ) {
                     if (subscriptionUrl != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
+                            UnbarFilterChip(
                                 selected = !showSubscription,
                                 onClick = { showSubscription = false },
                                 label = { Text(stringResource(R.string.qr_mode_config)) }
                             )
-                            FilterChip(
+                            UnbarFilterChip(
                                 selected = showSubscription,
                                 onClick = { showSubscription = true },
                                 label = { Text(stringResource(R.string.subscription_url_label)) }

@@ -11,3 +11,10 @@ import androidx.compose.ui.unit.dp
  * this far down. 0 on screens with no floating top bar.
  */
 val LocalTopBarInset = compositionLocalOf { 0.dp }
+
+/**
+ * (1.0.5-beta52) True while the floating capsule menu is open. The
+ * capsule is see-through, so a screen hides anything that would sit
+ * behind it (the Servers "+" button) while it is open.
+ */
+val LocalCapsuleExpanded = compositionLocalOf { false }

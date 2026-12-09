@@ -2,6 +2,10 @@ package com.breakthebarriers.unbar.ui.screens
 
 import androidx.annotation.StringRes
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
+import com.breakthebarriers.unbar.ui.LocalCapsuleExpanded
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -198,6 +202,13 @@ fun ServersScreen(
 
     Scaffold(
         floatingActionButton = {
+            // (1.0.5-beta52): hidden while the see-through capsule menu
+            // is open, since the capsule now covers it.
+            AnimatedVisibility(
+                visible = !LocalCapsuleExpanded.current,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
             FloatingActionButton(
                 onClick = {
                     addSheetPage = AddSheetPage.Cards
@@ -209,6 +220,7 @@ fun ServersScreen(
                 modifier = Modifier.pressScale(fabSource, 0.95f)
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.add_sheet_title))
+            }
             }
         }
     ) { _ ->
@@ -399,13 +411,14 @@ fun ServersScreen(
                                         )
                                         if (server.subscriptionId != null) {
                                             Surface(
-                                                color = UnbarOrange.copy(alpha = 0.14f),
+                                                // (1.0.5-beta52): solid orange, white text.
+                                                color = UnbarOrange,
                                                 shape = RoundedCornerShape(6.dp)
                                             ) {
                                                 Text(
                                                     text = stringResource(R.string.subscription_badge),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = UnbarOrange,
+                                                    color = Color.White,
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
