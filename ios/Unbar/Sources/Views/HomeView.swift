@@ -22,18 +22,25 @@ public init() {}
 public var body: some View {
     NavigationView {
         ScrollView {
-            VStack(spacing: 16) {
-                brandHeader
+            // (1.0.5-beta53 iOS, Android beta22 onward) Android's Home:
+            // Guide, the status card, the no-server card (only with no
+            // server), the stats grid. The logo lockup sits in the top
+            // bar (no "Home" title, no server row: the status card shows
+            // the server). 14pt between items, 16 x 14 page padding.
+            VStack(spacing: 14) {
                 tutorialSection
                 statusCard
+                if settings.servers.isEmpty {
+                    noServerCard
+                }
                 statsGrid
-                serverRow
                 if vpn.state == .connected && settings.connectionMode == .socks {
                     NoteText(loc.tr("home.socks_note"))
                 }
-                Spacer().frame(height: 60)
+                Spacer().frame(height: 68)
             }
-            .padding()
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
         }
         // Page background (1.0.2 Cloud: light #F2F6FB, dark #101722).
         .background(Color("AppBackground"))
@@ -42,8 +49,11 @@ public var body: some View {
         // NavigationView environment below, so the title stays left
         // and the moon toggle stays right.
         .environment(\.layoutDirection, loc.isRTL ? .rightToLeft : .leftToRight)
-        .navigationBarTitle(loc.tr("home.title"), displayMode: .large)
-        .navigationBarItems(trailing: topBarButtons)
+        // (1.0.5-beta53 iOS, Android UnbarApp top bar) The logo lockup
+        // is the bar's title on Home; logs (only with Diagnostic logs
+        // on) and the theme toggle on the end side, 8pt in from the edge.
+        .navigationBarTitle("", displayMode: .inline)
+        .navigationBarItems(leading: brandHeader, trailing: topBarButtons)
         // Hidden link driven by the debug shortcut button.
         .background(
             NavigationLink(destination: LogsView().environmentObject(loc), isActive: $showLogs) {
@@ -112,6 +122,8 @@ private var topBarButtons: some View {
             .accessibility(label: Text(loc.tr("settings.logs")))
         }
         themeToggleButton
+        // (Android beta51) the theme toggle sits a little in from the edge.
+        Spacer().frame(width: 8)
     }
 }
 
@@ -137,7 +149,11 @@ private var themeToggleButton: some View {
         Image(systemName: isDarkMode ? "sun.max.fill" : "moon.fill")
             .font(.system(size: 18, weight: .medium))
             .foregroundColor(Color("BrandBlue"))
+            .frame(width: 40, height: 40, alignment: .center)
+            .contentShape(Rectangle())
     }
+    .buttonStyle(ScaleOnPressStyle(pressedScale: 0.85))
+    .accessibility(label: Text(loc.tr(isDarkMode ? "home.cd_theme_to_light" : "home.cd_theme_to_dark")))
 }
 
 // MARK: - Brand header + status card
@@ -147,16 +163,15 @@ private var themeToggleButton: some View {
 /// (light/dark variants in the asset). Hamed chose this (option B,
 /// 2026-12-02) over the tagline beside a text title.
 private var brandHeader: some View {
-    HStack {
-        Image("Logo")
-            .resizable()
-            .scaledToFit()
-            .frame(height: 52)
-            .accessibilityLabel(Text("Unbar"))
-        Spacer()
-    }
-    // (1.0.31): the brand header (logo) stays LTR in every language.
-    .environment(\.layoutDirection, .leftToRight)
+    // (1.0.5-beta53 iOS) In the top bar like Android (UnbarLogo with
+    // the tagline): the lockup's height fits the 44pt inline bar.
+    Image("Logo")
+        .resizable()
+        .scaledToFit()
+        .frame(height: 38)
+        .accessibilityLabel(Text("Unbar"))
+        // (1.0.31): the brand header (logo) stays LTR in every language.
+        .environment(\.layoutDirection, .leftToRight)
 }
 
 // MARK: - Home tutorial (1.0.53, item 45)
@@ -563,8 +578,9 @@ private var scanResolversCard: some View {
                     .background(running ? Color("SurfaceVariant") : Color("BrandOrange"))
                     .cornerRadius(11)
             }
+            .buttonStyle(ScaleOnPressStyle(tinted: true))
             .disabled(running)
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
         }
         HStack(alignment: .center, spacing: 0) {
             scanStepNode(scanStage1State)
@@ -662,27 +678,35 @@ private func formatElapsed(_ seconds: TimeInterval) -> String {
 
 // MARK: - Server row
 
-private var serverRow: some View {
-    HStack(alignment: .center) {
-        Image(systemName: "server.rack")
-            .foregroundColor(Color("BrandBlue"))
-        if let server = settings.activeServer {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(server.name).font(.headline)
-                Text(server.zone).font(.caption).foregroundColor(.secondary)
-            }
-        } else {
-            Text(loc.tr("home.no_server")).font(.headline)
-        }
-        Spacer()
+/// (1.0.5-beta53 iOS, Android HomeScreen) Only with no server: a
+/// secondary-container card, the "No server configured" line and an
+/// outlined "+ Add server" button that opens Servers. 24pt outer
+/// radius, 14pt padding.
+private var noServerCard: some View {
+    HStack(alignment: .center, spacing: 8) {
+        Text(loc.tr("home.no_server_configured"))
+            .font(.footnote)
+            .foregroundColor(Color("Ink"))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
         Button(action: { router.selectedTab = 1 }) {
-            Text(loc.tr("home.change"))
-                .font(.subheadline)
-                .foregroundColor(Color("BrandBlue"))
+            HStack(spacing: 4) {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 16, height: 16, alignment: .center)
+                Text(loc.tr("home.add_server_cta"))
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .foregroundColor(Color("BrandBlue"))
+            .padding(.horizontal, 16)
+            .frame(height: 40)
+            .overlay(Capsule().stroke(Color("Outline"), lineWidth: 1))
+            .contentShape(Capsule())
         }
+        .buttonStyle(ScaleOnPressStyle(tinted: true))
     }
-    .padding(UnbarRadius.cardPadding)
-    .background(Color("Surface"))
+    .padding(14)
+    .background(Color("SecondaryContainer"))
     .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
 }
 

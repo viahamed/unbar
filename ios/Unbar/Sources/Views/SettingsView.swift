@@ -267,7 +267,7 @@ private func mtuChip(_ value: Int) -> some View {
                     .stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1)
             )
     }
-    .buttonStyle(PlainButtonStyle())
+    .buttonStyle(ScaleOnPressStyle())
 }
 
 // DNS answer-size cap (1.0.28; 1.0.3 class boundaries): 0 = Auto,
@@ -296,7 +296,7 @@ private func answerSizeChip(_ value: Int) -> some View {
                     .stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1)
             )
     }
-    .buttonStyle(PlainButtonStyle())
+    .buttonStyle(ScaleOnPressStyle())
 }
 
 private var resolverSection: some View {
@@ -415,7 +415,7 @@ private func scanOverChip(udpTcp: Bool) -> some View {
                     .stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1)
             )
     }
-    .buttonStyle(PlainButtonStyle())
+    .buttonStyle(ScaleOnPressStyle())
 }
 
 /// (1.0.3): the list the core will expand — Custom / Import only.
@@ -462,19 +462,23 @@ private var testResolversRow: some View {
                     Spacer()
                 }
             }
+            .buttonStyle(ScaleOnPressStyle(tinted: true))
             .disabled(isTestingResolvers || vpn.testScanRunning)
             if scanInProgress {
                 Button(action: { vpn.stopScan() }) {
                     Text(loc.tr("settings.stop_scan"))
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 if vpn.scanPaused {
                     Button(action: { vpn.resumeScan() }) {
                         Text(loc.tr("settings.resume_scan"))
                     }
+                    .buttonStyle(ScaleOnPressStyle(tinted: true))
                 } else {
                     Button(action: { vpn.pauseScan() }) {
                         Text(loc.tr("settings.pause_scan"))
                     }
+                    .buttonStyle(ScaleOnPressStyle(tinted: true))
                 }
             }
         }
@@ -698,6 +702,7 @@ private var rememberedSection: some View {
                     Text(loc.tr("settings.copy_all_resolvers", remembered.count))
                         .foregroundColor(Color("BrandBlue"))
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
             }
         }
     }
@@ -725,7 +730,7 @@ private func rememberedRow(_ entry: RememberedResolver) -> some View {
         // so the Persian RTL locale neither mirrors the row nor reverses the IP.
         .environment(\.layoutDirection, .leftToRight)
     }
-    .buttonStyle(PlainButtonStyle())
+    .buttonStyle(ScaleOnPressStyle())
 }
 
 /// (1.0.3): small transport tag on a remembered row — "UDP" on a
@@ -888,6 +893,7 @@ private var systemSection: some View {
                 }
             }
         }
+        .buttonStyle(ScaleOnPressStyle(tinted: true))
         .disabled(updateChecking)
     }
 }
@@ -1094,6 +1100,7 @@ struct PathDiagnosticsView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(Color("BrandBlue"))
                     }
+                    .buttonStyle(ScaleOnPressStyle(tinted: true))
                 }
                 ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
                     row(path)
@@ -1219,6 +1226,7 @@ private struct GeoFilesRow: View {
             Button(loc.tr("settings.geo_files_update")) {
                 vpn.updateGeoFiles { info = $0 ?? info }
             }
+            .buttonStyle(ScaleOnPressStyle(tinted: true))
             .disabled(info?.updating == true)
         }
         .onAppear { vpn.geoFilesInfo(reload: true) { info = $0 } }
@@ -1286,12 +1294,14 @@ struct NetworkTestView: View {
                     HStack(spacing: 12) {
                         if model.running {
                             Button(loc.tr("nettest.stop")) { model.stop(vpn: vpn) }
+                            .buttonStyle(ScaleOnPressStyle(tinted: true))
                                 .foregroundColor(Color("BrandBlue"))
                             ProgressView()
                         } else {
                             Button(loc.tr("nettest.start")) {
                                 model.start(vpn: vpn) { ok in notStarted = !ok }
                             }
+                            .buttonStyle(ScaleOnPressStyle(tinted: true))
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(Color("BrandBlue"))
                         }
@@ -1322,6 +1332,7 @@ struct NetworkTestView: View {
                             NetworkDnsStore.shared.remove(networkKey: key)
                             saved = nil
                         }
+                        .buttonStyle(ScaleOnPressStyle(tinted: true))
                         .foregroundColor(Color("BrandBlue"))
                     }
                 }
@@ -1406,6 +1417,7 @@ struct NetworkTestView: View {
                             noNetwork = true
                         }
                     }
+                    .buttonStyle(ScaleOnPressStyle(tinted: true))
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(Color("BrandBlue"))
                 }
@@ -1417,6 +1429,7 @@ struct NetworkTestView: View {
                 UIPasteboard.general.string = r.report
                 copied = true
             }
+            .buttonStyle(ScaleOnPressStyle(tinted: true))
             .foregroundColor(Color("BrandBlue"))
             NoteText(loc.tr("nettest.report_note"))
         }

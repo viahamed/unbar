@@ -192,13 +192,20 @@ public struct TCPModeSwitch: View {
 /// dimming. 0.95 by default; small controls use a smaller scale.
 public struct ScaleOnPressStyle: ButtonStyle {
     public var pressedScale: CGFloat = 0.95
+    /// (1.0.5-beta53 iOS) Keep the accent tint a default (or
+    /// borderless) button gives its label, for text buttons in Form
+    /// rows that now scale instead of flashing the row (Android's
+    /// no-ripple PlainClickable + pressScale).
+    public var tinted: Bool = false
 
-    public init(pressedScale: CGFloat = 0.95) {
+    public init(pressedScale: CGFloat = 0.95, tinted: Bool = false) {
         self.pressedScale = pressedScale
+        self.tinted = tinted
     }
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .foregroundColor(tinted ? Color("AccentColor") : nil)
             .scaleEffect(configuration.isPressed ? pressedScale : 1)
             .animation(.spring(response: 0.18, dampingFraction: 0.8), value: configuration.isPressed)
     }

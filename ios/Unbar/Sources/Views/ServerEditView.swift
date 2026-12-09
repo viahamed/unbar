@@ -89,6 +89,7 @@ public struct ServerEditView: View {
                             }
                         }
                     }
+                    .buttonStyle(ScaleOnPressStyle(tinted: true))
                     .disabled(!draft.isValid || testState == .testing)
                     switch testState {
                     case .ok(let ms):

@@ -503,3 +503,9 @@
 "tutorial.settings.share.body" = "Lets a laptop, TV or another phone on your hotspot or Wi-Fi use your Unbar connection. Turn it on and connect. On the other device, scan the QR code (Telegram tab in Telegram, SOCKS5 tab in apps like v2rayNG), or enter the address, port, username and password shown. Only devices on your hotspot or Wi-Fi can reach it. Keep the password on: without it, anyone there can use your connection.";
 "tutorial.settings.notification.title" = "Live Activity";
 "tutorial.settings.notification.body" = "While Unbar is connected, iPhone shows it as a Live Activity on the Lock Screen and in the Dynamic Island. It shows the name you gave the server (never its address) and live speeds; turn off Speeds in Live Activity to show only the status. iPhone updates the speeds while Unbar is open and pauses them while it is in the background. To hide it, turn off Live Activities for Unbar in iPhone Settings.";
+
+/* (1.0.5-beta53 iOS) Android Home: no-server card, theme toggle labels */
+"home.no_server_configured" = "No server configured. Add your own server first.";
+"home.add_server_cta" = "Add server";
+"home.cd_theme_to_light" = "Switch to light theme";
+"home.cd_theme_to_dark" = "Switch to dark theme";

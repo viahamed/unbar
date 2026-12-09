@@ -22,6 +22,7 @@ public struct ServersView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var vpn: VPNManager
     @EnvironmentObject private var loc: LocalizationManager
+    @EnvironmentObject private var router: TabRouter
     @ObservedObject private var subscriptions = SubscriptionStore.shared
 
     @State private var editingServer: Server?
@@ -62,18 +63,8 @@ public struct ServersView: View {
                         }
                     }
                     subscriptionSection
-                    Button(action: openAddSheet) {
-                        HStack(alignment: .center) {
-                            Image(systemName: "plus")
-                            Text(loc.tr("servers.add"))
-                            Spacer()
-                        }
-                        .padding(UnbarRadius.cardPadding)
-                        .background(Color("Surface"))
-                        .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
-                        .foregroundColor(Color("BrandBlue"))
-                    }
-                    .buttonStyle(PlainButtonStyle())
+                    // (1.0.5-beta53 iOS, Android) Adding is the floating
+                    // + button now (overlay below), not a row.
                     // (1.0.5) Two toggle chips, side by side, in the app's
                     // own chip style (like the MTU chips in Settings).
                     // "Fastest" picks the fastest server on every connect
@@ -106,7 +97,15 @@ public struct ServersView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                // Room for the floating + button over the last row.
+                .padding(.bottom, 72)
             }
+            // (1.0.5-beta53 iOS, Android ServersScreen FAB) The floating
+            // + button: orange, white plus, 56pt, 16pt corners, bottom
+            // end 16pt in, on the capsule's row; scales on press. Hidden
+            // while the capsule is open (the see-through capsule would
+            // show it behind, Android beta52).
+            .overlay(addFab, alignment: .bottomTrailing)
             // (1.0.2) Cloud theme: page background behind the cards.
             .background(Color("AppBackground").edgesIgnoringSafeArea(.all))
             .navigationBarTitle(loc.tr("servers.title"), displayMode: .large)
@@ -133,6 +132,28 @@ public struct ServersView: View {
                       dismissButton: .default(Text(loc.tr("common.ok"))))
             }
         }
+    }
+
+    private var addFab: some View {
+        Group {
+            if !router.capsuleExpanded {
+                Button(action: openAddSheet) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 56, height: 56, alignment: .center)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color("BrandOrange")))
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(ScaleOnPressStyle())
+                .accessibility(label: Text(loc.tr("servers.add_sheet_title")))
+                .padding(.trailing, 16)
+                .padding(.bottom, 16)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: router.capsuleExpanded)
     }
 
     // MARK: - Tutorial (1.0.30)
@@ -181,7 +202,7 @@ public struct ServersView: View {
             .clipShape(Capsule())
             .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1))
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ScaleOnPressStyle())
     }
 
     private func serverRow(_ server: Server) -> some View {
@@ -225,7 +246,7 @@ public struct ServersView: View {
                     }
                 }
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             Divider()
                 .padding(.top, 10)
             HStack(alignment: .center, spacing: 0) {
@@ -236,24 +257,28 @@ public struct ServersView: View {
                         Image(systemName: "gauge")
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(testingId != nil)
                 .frame(maxWidth: .infinity)
                 Button(action: { exportingServer = server }) {
                     Image(systemName: "qrcode")
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
                 Button(action: { editingServer = server }) {
                     Image(systemName: "pencil")
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
                 Button(action: { deleteServer(server) }) {
                     Image(systemName: "trash")
                         .foregroundColor(Color("AccentColor"))
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .frame(maxWidth: .infinity)
             }
             .foregroundColor(Color("BrandBlue"))
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             .padding(.top, 6)
         }
         .padding(UnbarRadius.cardPadding)
@@ -414,6 +439,7 @@ public struct ServersView: View {
                         Text(loc.tr("subscription.refresh"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(subscriptions.updatingIds.contains(sub.id))
                 Button(action: { editSubscription(sub) }) {
                     HStack(spacing: 4) {
@@ -421,17 +447,19 @@ public struct ServersView: View {
                         Text(loc.tr("common.edit"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 Button(action: { subscriptions.deleteSubscription(id: sub.id) }) {
                     HStack(spacing: 4) {
                         Image(systemName: "trash")
                         Text(loc.tr("common.delete"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .foregroundColor(Color("BrandOrange"))
             }
             .font(.subheadline)
             .foregroundColor(Color("BrandBlue"))
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
         }
     }
 
@@ -551,7 +579,7 @@ public struct ServersView: View {
             }
             .padding(.vertical, 6)
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ScaleOnPressStyle())
     }
 
     private var backButton: some View {
@@ -562,7 +590,7 @@ public struct ServersView: View {
             }
             .foregroundColor(Color("BrandBlue"))
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ScaleOnPressStyle())
     }
 
     // MARK: - Import page
@@ -586,15 +614,18 @@ public struct ServersView: View {
                         Text(loc.tr("servers.scan_qr"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 Button(action: pasteImport) {
                     HStack {
                         Image(systemName: "doc.on.clipboard")
                         Text(loc.tr("common.paste"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 Button(action: doImport) {
                     Text(loc.tr("servers.import_button"))
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
@@ -665,6 +696,7 @@ public struct ServersView: View {
                         Text(loc.tr("common.paste"))
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 Button(action: saveSubscription) {
                     HStack {
                         Text(loc.tr(editingSubscriptionId != nil ? "common.save" : "servers.add_action"))
@@ -674,6 +706,7 @@ public struct ServersView: View {
                         }
                     }
                 }
+                .buttonStyle(ScaleOnPressStyle(tinted: true))
                 .disabled(subURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                           || subAdding)
                 if let status = subStatusText {
@@ -850,6 +883,7 @@ private struct ExportView: View {
                     }) {
                         Text(copied ? loc.tr("common.copied") : loc.tr("servers.copy_link"))
                     }
+                    .buttonStyle(ScaleOnPressStyle(tinted: true))
                     .padding()
                     .background(Color("BrandBlue"))
                     .foregroundColor(.white)
@@ -984,7 +1018,7 @@ public struct TutorialAccordion: View {
                 }
                 .padding(.vertical, 6)
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             if expanded {
                 ForEach(sections.indices, id: \.self) { index in
                     let section = sections[index]
@@ -1024,7 +1058,7 @@ public struct TutorialAccordion: View {
                 }
                 .padding(.vertical, 8)
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             if isOpen {
                 Text(loc.tr(topic.bodyKey))
                     .font(.subheadline)

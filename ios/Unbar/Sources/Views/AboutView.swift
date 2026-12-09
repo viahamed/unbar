@@ -143,21 +143,21 @@ public struct AboutView: View {
                              title: loc.tr("about.link_website"),
                              detail: "unbar.cc")
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             Rectangle().fill(Color("Outline")).frame(height: 1).padding(.vertical, 10)
             Button(action: { openURL(telegramURL) }) {
                 AboutLinkRow(icon: Image(systemName: "paperplane.fill"),
                              title: loc.tr("about.link_telegram"),
                              detail: "@Unbarapp")
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             Rectangle().fill(Color("Outline")).frame(height: 1).padding(.vertical, 10)
             Button(action: { openURL(sourceURL) }) {
                 AboutLinkRow(icon: Image(systemName: "chevron.left.slash.chevron.right"),
                              title: loc.tr("about.source"),
                              detail: "github.com/viahamed/unbar")
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
         }
         .padding(UnbarRadius.cardPadding)
         .background(Color("Surface"))
@@ -185,7 +185,7 @@ public struct AboutView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(ScaleOnPressStyle())
             if donationExpanded {
                 Text(loc.tr("about.donate_text"))
                     .font(.system(size: 13))
@@ -228,7 +228,7 @@ public struct AboutView: View {
                         .background(Color("SurfaceVariant"))
                         .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
                 }
-                .buttonStyle(PlainButtonStyle())
+                .buttonStyle(ScaleOnPressStyle())
                 .accessibility(label: Text(loc.tr("common.copy")))
             }
             .environment(\.layoutDirection, .leftToRight)
