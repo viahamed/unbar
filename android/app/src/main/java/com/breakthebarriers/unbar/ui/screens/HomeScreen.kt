@@ -1085,9 +1085,10 @@ private fun ModeSegment(
             maxLines = 1,
             color = if (active) {
                 if (activeColor == UnbarBlueLight) UnbarNavyOnBlueLight else Color.White
-            } else if (isConnected) {
-                Color.White.copy(alpha = 0.7f)
             } else {
+                // (1.0.5-beta53): the inactive label is dark in every
+                // state; white-70% on the light track was unreadable
+                // while connected.
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
         )
