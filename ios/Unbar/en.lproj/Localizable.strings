@@ -169,7 +169,7 @@
 
 "settings.custom_resolvers_count" = "%d resolvers";
 "settings.custom_resolvers_format_note" = "Type resolvers in any format, the app standardizes them (adds :53, removes extra spaces and symbols) and saves automatically. CIDR ranges are supported too — 0.0.0.0/24 scans the whole range.";
-"settings.custom_resolvers_ignored" = "Ignored (IPv4 resolvers only): %@";
+"settings.custom_resolvers_ignored" = "Ignored (not an IPv4/IPv6 address or range): %1$@";
 "settings.custom_resolvers_range_too_large" = "Range too large to scan (max /20, 4096 addresses): %@";
 "settings.custom_resolvers_label" = "Custom resolvers";
 "settings.copy_all_resolvers" = "Copy all %d";

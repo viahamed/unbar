@@ -169,7 +169,7 @@
 
 "settings.custom_resolvers_count" = "%d ریزالور";
 "settings.custom_resolvers_format_note" = "ریزالورها را با هر فرمتی تایپ کنید، اپلیکیشن خودش آن‌ها را استاندارد می‌کند (:53 اضافه می‌کند، فاصله‌ها و نمادهای اضافی را حذف می‌کند) و به‌صورت خودکار ذخیره می‌کند. بازه‌های CIDR هم پشتیبانی می‌شوند — 0.0.0.0/24 کل بازه را اسکن می‌کند.";
-"settings.custom_resolvers_ignored" = "نادیده گرفته شد (فقط ریزالور IPv4): %@";
+"settings.custom_resolvers_ignored" = "نادیده گرفته شد (آدرس یا بازهٔ IPv4/IPv6 معتبر نیست): %1$@";
 "settings.custom_resolvers_range_too_large" = "بازه خیلی بزرگ است و اسکن نمی‌شود (حداکثر /20، ۴۰۹۶ آدرس): %@";
 "settings.custom_resolvers_label" = "ریزالورهای سفارشی";
 "settings.copy_all_resolvers" = "کپی همه‌ی %d";
