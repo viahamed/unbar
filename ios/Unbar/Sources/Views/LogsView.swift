@@ -37,28 +37,30 @@ public struct LogsView: View {
     public init() {}
 
     public var body: some View {
-        List {
-            // (Android LogsScreen) The Show details row only while
-            // there is something to show.
-            if !lines.isEmpty {
-                Section {
-                    // (1.0.5-beta53 iOS) The app's own switch, like
-                    // Android's UnbarSwitch — never the system Toggle.
+        // (Android LogsScreen) The Show details row, then one card per
+        // entry (outer radius, surface), newest first; lazy so 500
+        // entries stay cheap.
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                if !lines.isEmpty {
+                    // The app's own switch, like Android's UnbarSwitch —
+                    // never the system Toggle.
                     TCPModeSwitchRow(label: loc.tr("logs.show_details"), isOn: $showDetails)
+                        .padding(.vertical, 4)
+                } else {
+                    Text(loc.tr("logs.empty"))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .padding(12)
+                }
+                ForEach(Array(displayedLines.reversed().enumerated()), id: \.offset) { _, line in
+                    logRow(SharedLog.parse(line))
                 }
             }
-            if lines.isEmpty {
-                Text(loc.tr("logs.empty"))
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-            }
-            // Newest first, like Android: time, LEVEL (orange for
-            // errors and warnings, blue for info) and tag in monospace
-            // on the first line, the message under it.
-            ForEach(Array(displayedLines.reversed().enumerated()), id: \.offset) { _, line in
-                logRow(SharedLog.parse(line))
-            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
+        .background(Color("AppBackground").edgesIgnoringSafeArea(.all))
         .navigationBarTitle("\(loc.tr("settings.logs")) (\(lines.count)/\(SharedLog.maxLines))", displayMode: .inline)
         // (1.0.5-beta53 iOS, Android LogsScreen) Copy and Clear icons,
         // scale on press.
@@ -116,9 +118,12 @@ public struct LogsView: View {
                 .font(.system(size: 12, design: .monospaced))
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color("Surface"))
+        .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
         // Log text is English, numbers and addresses: left-to-right
         // even in the Persian locale.
         .environment(\.layoutDirection, .leftToRight)
-        .padding(.vertical, 2)
     }
 }
