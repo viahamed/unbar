@@ -139,10 +139,7 @@
 "common.edit" = "ویرایش";
 "common.paste" = "چسباندن";
 
-"history.duration_minutes" = "%d دقیقه";
-"history.duration_seconds" = "%d ثانیه";
 "history.empty" = "هنوز نشستی ثبت نشده است. یک بار وصل شوید تا نشست اینجا نمایش داده شود.";
-"history.month_total" = "این ماه: %@";
 "history.title" = "سابقهٔ اتصال";
 
 "home.healthy_resolvers" = "ریزالورهای فعال";
@@ -537,3 +534,9 @@
 /* Android export_security_note / export_config */
 "servers.export_security_note" = "رمز پراکسی SOCKS محلی هرگز در خروجی تنظیمات یا کد QR قرار نمی‌گیرد.";
 "servers.export_config_title" = "خروجی تنظیمات: %@";
+
+/* Android usage_monthly */
+"history.month_label" = "مصرف این ماه";
+
+/* Android network_test_share */
+"nettest.share_report" = "اشتراک‌گذاری گزارش";

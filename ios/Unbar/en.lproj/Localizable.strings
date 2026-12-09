@@ -139,10 +139,7 @@
 "common.edit" = "Edit";
 "common.paste" = "Paste";
 
-"history.duration_minutes" = "%d min";
-"history.duration_seconds" = "%d s";
 "history.empty" = "No sessions yet. Connect once and the session will appear here.";
-"history.month_total" = "This month: %@";
 "history.title" = "Connection history";
 
 "home.healthy_resolvers" = "Active resolvers";
@@ -537,3 +534,9 @@
 /* Android export_security_note / export_config */
 "servers.export_security_note" = "Local SOCKS credentials are never included in exported configs or QR codes.";
 "servers.export_config_title" = "Export config: %@";
+
+/* Android usage_monthly */
+"history.month_label" = "This month";
+
+/* Android network_test_share */
+"nettest.share_report" = "Share report";

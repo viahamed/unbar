@@ -245,3 +245,70 @@ public struct TCPModeSwitchRow: View {
         }
     }
 }
+
+// MARK: - Android Button / OutlinedButton (1.0.5-beta53 iOS)
+
+/// Android's filled Button: brand-blue capsule, white text, 40pt high,
+/// text centred. Wrap in a Button with ScaleOnPressStyle.
+public struct FilledPillLabel: View {
+    public var title: String
+    public init(_ title: String) { self.title = title }
+    public var body: some View {
+        Text(title)
+            .font(.system(size: 15, weight: .semibold))
+            .lineLimit(1)
+            .foregroundColor(.white)
+            .padding(.horizontal, 20)
+            .frame(height: 40, alignment: .center)
+            .background(Capsule().fill(Color("BrandBlue")))
+    }
+}
+
+/// Android's OutlinedButton: brand-blue outline and text, 40pt high.
+public struct OutlinedPillLabel: View {
+    public var title: String
+    public var systemImage: String?
+    public init(_ title: String, systemImage: String? = nil) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+    public var body: some View {
+        HStack(spacing: 6) {
+            if let name = systemImage {
+                Image(systemName: name)
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundColor(Color("BrandBlue"))
+        .padding(.horizontal, 18)
+        .frame(height: 40, alignment: .center)
+        .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: 1))
+        .contentShape(Capsule())
+    }
+}
+
+// MARK: - Share sheet (Android Intent.ACTION_SEND chooser)
+
+/// Opens the iOS share sheet for plain text from the top-most screen,
+/// like Android's createChooser(ACTION_SEND). Presented from UIKit so it
+/// also works from inside a sheet; on iPad it pops over the screen centre.
+public enum ShareSheet {
+    public static func share(text: String) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let window = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow })
+                ?? scenes.first?.windows.first,
+              var top = window.rootViewController else { return }
+        while let presented = top.presentedViewController { top = presented }
+        let activity = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        if let popover = activity.popoverPresentationController {
+            popover.sourceView = top.view
+            popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        top.present(activity, animated: true)
+    }
+}

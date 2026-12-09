@@ -1425,19 +1425,22 @@ struct NetworkTestView: View {
                     Text(loc.tr("nettest.intro"))
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 12) {
+                    // (Android) Start is a filled button; while the
+                    // test runs, an outlined Stop and a small spinner.
+                    HStack(spacing: 8) {
                         if model.running {
-                            Button(loc.tr("nettest.stop")) { model.stop(vpn: vpn) }
-                            .buttonStyle(ScaleOnPressStyle(tinted: true))
-                                .foregroundColor(Color("BrandBlue"))
-                            ProgressView()
-                        } else {
-                            Button(loc.tr("nettest.start")) {
-                                model.start(vpn: vpn) { ok in notStarted = !ok }
+                            Button(action: { model.stop(vpn: vpn) }) {
+                                OutlinedPillLabel(loc.tr("nettest.stop"))
                             }
-                            .buttonStyle(ScaleOnPressStyle(tinted: true))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(Color("BrandBlue"))
+                            .buttonStyle(ScaleOnPressStyle())
+                            ActivityIndicator(color: UIColor(named: "BrandBlue"))
+                        } else {
+                            Button(action: {
+                                model.start(vpn: vpn) { ok in notStarted = !ok }
+                            }) {
+                                FilledPillLabel(loc.tr("nettest.start"))
+                            }
+                            .buttonStyle(ScaleOnPressStyle())
                         }
                         Spacer()
                     }
@@ -1460,14 +1463,18 @@ struct NetworkTestView: View {
                         Text(loc.tr("nettest.saved", tcpLabel(e.tcpOn), sizeLabel(e.maxAnswer)))
                             .font(.subheadline)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button(loc.tr("nettest.forget")) {
+                        Button(action: {
                             let key = ResolverHealthStore.shared.currentNetworkKey()
                             NetworkSettingsStore.shared.remove(networkKey: key)
                             NetworkDnsStore.shared.remove(networkKey: key)
                             saved = nil
+                        }) {
+                            Text(loc.tr("nettest.forget"))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(Color("BrandBlue"))
+                                .frame(minHeight: 40)
                         }
-                        .buttonStyle(ScaleOnPressStyle(tinted: true))
-                        .foregroundColor(Color("BrandBlue"))
+                        .buttonStyle(ScaleOnPressStyle())
                     }
                 }
                 if model.networkDnsSkipped && (model.running || model.result != nil) {
@@ -1542,7 +1549,7 @@ struct NetworkTestView: View {
                 Text(loc.tr("nettest.suggest", tcpLabel(tcpOn), sizeLabel(s.recMaxAnswer)))
                     .font(.subheadline)
                 if saved?.tcpOn != tcpOn || saved?.maxAnswer != s.recMaxAnswer {
-                    Button(loc.tr("nettest.use")) {
+                    Button(action: {
                         if let key = ResolverHealthStore.shared.currentNetworkKey() {
                             NetworkSettingsStore.shared.put(networkKey: key, tcpOn: tcpOn, maxAnswer: s.recMaxAnswer)
                             saved = NetworkSettingsStore.shared.get(networkKey: key)
@@ -1550,21 +1557,31 @@ struct NetworkTestView: View {
                         } else {
                             noNetwork = true
                         }
+                    }) {
+                        FilledPillLabel(loc.tr("nettest.use"))
                     }
-                    .buttonStyle(ScaleOnPressStyle(tinted: true))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundColor(Color("BrandBlue"))
+                    .buttonStyle(ScaleOnPressStyle())
                 }
                 if noNetwork {
                     Text(loc.tr("nettest.no_network")).font(.footnote).foregroundColor(Color("BrandOrange"))
                 }
             }
-            Button(copied ? loc.tr("common.copied") : loc.tr("nettest.copy_report")) {
-                UIPasteboard.general.string = r.report
-                copied = true
+            // (Android network_test_share) Share report opens the share
+            // sheet; Copy report stays beside it (iOS addition).
+            HStack(spacing: 8) {
+                Button(action: { ShareSheet.share(text: r.report) }) {
+                    OutlinedPillLabel(loc.tr("nettest.share_report"), systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(ScaleOnPressStyle())
+                Button(action: {
+                    UIPasteboard.general.string = r.report
+                    copied = true
+                }) {
+                    OutlinedPillLabel(copied ? loc.tr("common.copied") : loc.tr("nettest.copy_report"),
+                                      systemImage: "doc.on.doc")
+                }
+                .buttonStyle(ScaleOnPressStyle())
             }
-            .buttonStyle(ScaleOnPressStyle(tinted: true))
-            .foregroundColor(Color("BrandBlue"))
             NoteText(loc.tr("nettest.report_note"))
         }
     }
