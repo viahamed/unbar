@@ -154,7 +154,7 @@ private var brandHeader: some View {
 
 // MARK: - Home tutorial (1.0.53, item 45)
 //
-// The 13 Home topics, in one ungrouped section like the Servers
+// The 14 Home topics, in one ungrouped section like the Servers
 // tutorial. Text via loc.tr — keys tutorial.home.<topic>.title/body.
 
 private var tutorialSection: some View {
@@ -163,6 +163,9 @@ private var tutorialSection: some View {
 
 private var homeTutorialTopics: [TutorialTopic] {
     [
+        // (1.0.5-beta53 iOS, Android beta48) First-time overview.
+        TutorialTopic(titleKey: "tutorial.home.start.title",
+                      bodyKey: "tutorial.home.start.body"),
         TutorialTopic(titleKey: "tutorial.home.status.title",
                       bodyKey: "tutorial.home.status.body"),
         // (1.0.5) Kill switch notice: blocked / not protected.

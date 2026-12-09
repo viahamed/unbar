@@ -156,13 +156,22 @@ private var settingsTutorialSections: [TutorialSection] {
             TutorialTopic(titleKey: "tutorial.settings.bypass_list.title",
                           bodyKey: "tutorial.settings.bypass_list.body"),
         ]),
+        // (1.0.5-beta53 iOS, Android beta46/48) History, appearance and
+        // privacy topics, in Android's order (its notification and
+        // battery topics are Android-only).
         TutorialSection(groupTitleKey: "tutorial.settings.group_system", topics: [
+            TutorialTopic(titleKey: "tutorial.settings.history.title",
+                          bodyKey: "tutorial.settings.history.body"),
+            TutorialTopic(titleKey: "tutorial.settings.appearance.title",
+                          bodyKey: "tutorial.settings.appearance.body"),
             TutorialTopic(titleKey: "tutorial.settings.update.title",
                           bodyKey: "tutorial.settings.update.body"),
             TutorialTopic(titleKey: "tutorial.settings.logs.title",
                           bodyKey: "tutorial.settings.logs.body"),
             TutorialTopic(titleKey: "tutorial.settings.paths.title",
                           bodyKey: "tutorial.settings.paths.body"),
+            TutorialTopic(titleKey: "tutorial.settings.privacy.title",
+                          bodyKey: "tutorial.settings.privacy.body"),
         ]),
     ]
 }
