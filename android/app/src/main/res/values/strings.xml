@@ -224,7 +224,7 @@
     <string name="tutorial_servers_import_title">Import a link or QR code</string>
     <string name="tutorial_servers_import_body">Easier than typing: import an unbar:// link or scan its QR code. Unbar shows the server name, zone and key fingerprint first; check them and confirm. The server is added but not connected; pick it and tap Connect yourself.</string>
     <string name="tutorial_servers_subscription_title">Subscription</string>
-    <string name="tutorial_servers_subscription_body">Add a subscription link and Unbar keeps its servers up to date from that link; those servers carry a Subscription label. Scanning a QR code of a subscription link opens Add subscription with the link already filled in. Servers you added yourself are never touched.</string>
+    <string name="tutorial_servers_subscription_body">Add a subscription link and Unbar keeps its servers up to date from that link; those servers carry a Subscription label. Scanning a QR code of a subscription link opens the Subscription page with the link already filled in. Servers you added yourself are never touched.</string>
     <string name="tutorial_servers_latency_title">Latency test and Fastest</string>
     <string name="tutorial_servers_latency_body">The latency test shows how fast each server answers. With Fastest on (it is off by default), every connect first tests your servers and uses the quickest one; connecting takes a little longer. Turning it on while disconnected also picks the fastest server once, right away.</string>
     <string name="tutorial_servers_edit_title">Edit, delete and share</string>
