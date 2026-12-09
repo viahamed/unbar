@@ -102,6 +102,7 @@ import com.breakthebarriers.unbar.ui.components.formatElapsed
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
+import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarNavyOnBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
@@ -262,20 +263,28 @@ Column(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                     if (activeServer != null) {
-                        // (1.0.5, F1) Variant 2 pill: coloured
-                        // background, no dot, in the SAME row as the
-                        // server name, on the end side. The name takes
-                        // the remaining width (ellipsised) so a long
-                        // name can never push the pill off the card;
-                        // the pill itself is ~23px tall (12sp, 3x9
-                        // padding), the same height as the name line,
-                        // so the card size does not change. The country
-                        // pill below stays as it is.
+                        // (1.0.5, F1 v4) The tag sits on the PHYSICAL
+                        // right in both languages, in the SAME row as
+                        // the server name: after the name in LTR,
+                        // before the name in RTL. A Row lays its
+                        // children out in layout-direction order, so
+                        // the tag is placed before the name for RTL
+                        // and after it otherwise. The name takes the
+                        // remaining width (ellipsised) so a long name
+                        // can never push the tag off the card; the tag
+                        // itself is ~23px tall (12sp, 3x9 padding),
+                        // the same height as the name line, so the
+                        // card size does not change. The country pill
+                        // below stays as it is.
+                        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (isRtl) {
+                                StatusPill(displayStatus)
+                            }
                             Text(
                                 text = activeServer.name,
                                 style = MaterialTheme.typography.titleSmall,
@@ -284,7 +293,9 @@ Column(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            StatusPill(displayStatus)
+                            if (!isRtl) {
+                                StatusPill(displayStatus)
+                            }
                         }
                         if (isConnected && snapshot.connectedServerIp.isNotBlank()) {
                             val country = snapshot.stats.serverCountry
@@ -1128,33 +1139,30 @@ private fun ModeSegment(
     }
 }
 
-// (1.0.5, F1) Variant 2 status pill: coloured background, NO dot,
-// ~23px tall (12sp, 3x9 padding), same row as the server name.
-// Colours are theme tokens, so both themes match the spec's light
-// values exactly and the dark theme uses the matching dark tokens:
-//   Protected  light bg #E2ECF9 (= primaryContainer) / text #1A5BAA
-//              (= UnbarBlue); dark bg #1E3352 / text #6E9FDB.
+// (1.0.5, F1) Status tag, v4 (2026-12-09, Hamed): shaped like the
+// mode-switch key below — a rounded rect (8dp corners), NOT a fully
+// round pill — and solid brand colours with white text, the same in
+// both themes (like the Proxy segment), so the tag never changes
+// shape or colour when the state changes, only its label:
+//   Protected  bg UnbarBlue #1A5BAA / text white.
+//   Attention  bg UnbarOrange #F7853A / text white.
 //   Grey       light bg #E9F0F8 (= surfaceContainerHigh) / text #5B6B82
 //              (= onSurfaceVariant); dark bg #202B3A / text #8FA0B6.
-//   Attention  light bg #FFEEDF (= secondaryContainer) / text #F7853A
-//              (= UnbarOrange); dark bg #3B2716 / text #F7954A.
+// ~23px tall (12sp, 3x9 padding), same row as the server name.
 // Only brand blue/orange + greys, never red/green.
 @Composable
 private fun StatusPill(displayStatus: DisplayStatus) {
     val (bgColor, textColor) = when (displayStatus.tone) {
-        // primary = UnbarBlue #1A5BAA (light) / UnbarBlueLight #6E9FDB
-        // (dark); secondary = UnbarOrange #F7853A / UnbarOrangeDark
-        // #F7954A — the theme's own tokens, so the app's forced
-        // light/dark choice (not just the system setting) is honoured.
-        DisplayStatusTone.BLUE -> MaterialTheme.colorScheme.primaryContainer to
-            MaterialTheme.colorScheme.primary
-        DisplayStatusTone.ORANGE -> MaterialTheme.colorScheme.secondaryContainer to
-            MaterialTheme.colorScheme.secondary
+        // Fixed brand colours (not theme tokens): the tag is the
+        // app's own blue/orange in both themes, with white text —
+        // the same treatment as the mode-switch segments.
+        DisplayStatusTone.BLUE -> UnbarBlue to Color.White
+        DisplayStatusTone.ORANGE -> UnbarOrange to Color.White
         DisplayStatusTone.GREY -> MaterialTheme.colorScheme.surfaceContainerHigh to
             MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = RoundedCornerShape(8.dp),
         color = bgColor
     ) {
         Text(

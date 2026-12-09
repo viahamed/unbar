@@ -251,9 +251,11 @@ private var unprotectedAfterError: Bool {
     vpn.state == .disconnected && vpn.lastError != nil && !settings.killSwitch
 }
 
-/// (1.0.5, F1) Variant 2 status pill: coloured background, no dot,
-/// ~23pt tall (12pt, 3x9 padding). Reads the single display-state
-/// source (StatsStore.displayStatus) — never derived here.
+/// (1.0.5, F1) Status tag, v4: shaped like the VPN mode key below —
+/// a rounded rect (8pt corners), NOT a capsule — with solid brand
+/// colours and white text (see DisplayStatus.pillColors). ~23pt tall
+/// (12pt, 3x9 padding). Reads the single display-state source
+/// (StatsStore.displayStatus) — never derived here.
 private var statusPill: some View {
     let colors = stats.displayStatus.pillColors(isDark: isDarkMode)
     return Text(loc.tr(stats.displayStatus.labelKey))
@@ -262,7 +264,7 @@ private var statusPill: some View {
         .lineLimit(1)
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
-        .background(Capsule().fill(colors.bg))
+        .background(RoundedRectangle(cornerRadius: 8).fill(colors.bg))
 }
 
 /// (1.0.5-beta53 iOS, ports Android beta22/48/52/53) The status card
@@ -287,19 +289,30 @@ private var statusCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
                 if let server = settings.activeServer {
-                    // (1.0.5, F1) Variant 2 pill: coloured background,
-                    // no dot, in the SAME row as the server name, on
-                    // the end side. The name truncates so a long name
-                    // can never push the pill off the card; the pill
-                    // is ~23pt tall (12pt, 3x9 padding), the same
-                    // height as the name line, so the card size does
-                    // not change. The country pill below stays as is.
+                    // (1.0.5, F1 v4) The tag sits on the PHYSICAL
+                    // right in both languages, in the SAME row as the
+                    // server name: after the name in LTR, before the
+                    // name in RTL. An HStack lays its children out in
+                    // layout-direction order, so the tag is placed
+                    // before the name when the app is RTL (loc.isRTL
+                    // is what the root layout direction is set from)
+                    // and after it otherwise. The name truncates so a
+                    // long name can never push the tag off the card;
+                    // the tag is ~23pt tall (12pt, 3x9 padding), the
+                    // same height as the name line, so the card size
+                    // does not change. The country pill below stays
+                    // as is.
                     HStack(alignment: .center, spacing: 8) {
+                        if loc.isRTL {
+                            statusPill
+                        }
                         Text(server.name)
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(Color("Ink"))
                             .lineLimit(1)
-                        statusPill
+                        if !loc.isRTL {
+                            statusPill
+                        }
                     }
                     // (1.0.5, item 2) Display-only: the live IP wins;
                     // while Go has not resolved it yet, show this

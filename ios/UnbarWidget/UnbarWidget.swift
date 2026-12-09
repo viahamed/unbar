@@ -104,7 +104,7 @@ struct UnbarProvider: TimelineProvider {
     }
 }
 
-/// (1.0.5, F1) Status pill, same label and tone as the home card.
+/// (1.0.5, F1) Status tag, v4: same label and tone as the home card.
 /// 11pt in the widget (the bar is slimmer than the card), 2x8 padding.
 private struct StatusPill: View {
     let entry: UnbarEntry
@@ -118,28 +118,22 @@ private struct StatusPill: View {
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 2)
-            .background(Capsule().fill(colors.bg))
+            .background(RoundedRectangle(cornerRadius: 8).fill(colors.bg))
     }
 }
 
-/// Pill colours, same values as the home card (light/dark).
-/// Protected: light bg #E2ECF9 / text #1A5BAA; dark bg #1E3352 / text #6E9FDB.
+/// Tag colours, same values as the home card (v4): solid brand colours
+/// with white text for protected/attention, the same in both themes;
+/// grey keeps its light/dark tokens.
+/// Protected: bg #1A5BAA (UnbarBlue) / text white.
 /// Grey: light bg #E9F0F8 / text #5B6B82; dark bg #202B3A / text #8FA0B6.
-/// Attention: light bg #FFEEDF / text #F7853A; dark bg #3B2716 / text #F7954A.
+/// Attention: bg #F7853A (UnbarOrange) / text white.
 private func pillColors(for displayStatus: String, isDark: Bool) -> (bg: Color, text: Color) {
     switch displayStatus {
     case "protected":
-        return isDark
-            ? (Color(red: 0x1E / 255, green: 0x33 / 255, blue: 0x52 / 255),
-               Color(red: 0x6E / 255, green: 0x9F / 255, blue: 0xDB / 255))
-            : (Color(red: 0xE2 / 255, green: 0xEC / 255, blue: 0xF9 / 255),
-               Color(red: 0x1A / 255, green: 0x5B / 255, blue: 0xAA / 255))
+        return (unbarBlue, .white)
     case "notAnswering", "reconnecting", "blocked", "proxyReady":
-        return isDark
-            ? (Color(red: 0x3B / 255, green: 0x27 / 255, blue: 0x16 / 255),
-               Color(red: 0xF7 / 255, green: 0x95 / 255, blue: 0x4A / 255))
-            : (Color(red: 0xFF / 255, green: 0xEE / 255, blue: 0xDF / 255),
-               Color(red: 0xF7 / 255, green: 0x85 / 255, blue: 0x3A / 255))
+        return (unbarOrange, .white)
     default:
         return isDark
             ? (Color(red: 0x20 / 255, green: 0x2B / 255, blue: 0x3A / 255),
@@ -218,7 +212,7 @@ struct UnbarWidgetView: View {
             } else {
                 Spacer(minLength: 0)
             }
-            // (1.0.5, F1) Status pill, same label and tone as the home
+            // (1.0.5, F1) Status tag, same label and tone as the home
             // card, between the server name and the action button.
             StatusPill(entry: entry)
                 .padding(.trailing, 8)
@@ -243,7 +237,7 @@ struct UnbarWidgetView: View {
                     .foregroundColor(Color("WidgetBody"))
                     .lineLimit(2)
             }
-            // (1.0.5, F1) Status pill, same label and tone as the home card.
+            // (1.0.5, F1) Status tag, same label and tone as the home card.
             StatusPill(entry: entry)
             Spacer(minLength: 0)
             ActionButton(entry: entry)

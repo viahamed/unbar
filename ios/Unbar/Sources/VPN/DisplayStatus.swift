@@ -75,25 +75,20 @@ public enum DisplayStatus: String {
         self == .notAnswering || self == .blocked || self == .reconnecting
     }
 
-    /// Pill colours. Light values are the spec's exact hex; dark values
-    /// mirror Android's dark theme tokens.
-    ///   Protected  light bg #E2ECF9 / text #1A5BAA; dark bg #1E3352 / text #6E9FDB.
+    /// Tag colours, v4 (2026-12-09, Hamed): shaped like the VPN mode
+    /// key below — a rounded rect (8pt corners), NOT a capsule — and
+    /// solid brand colours with white text, the same in both themes
+    /// (like the Proxy segment), so the tag never changes shape or
+    /// colour when the state changes, only its label.
+    ///   Protected  bg #1A5BAA (UnbarBlue) / text white.
+    ///   Attention  bg #F7853A (UnbarOrange) / text white.
     ///   Grey       light bg #E9F0F8 / text #5B6B82; dark bg #202B3A / text #8FA0B6.
-    ///   Attention  light bg #FFEEDF / text #F7853A; dark bg #3B2716 / text #F7954A.
     public func pillColors(isDark: Bool) -> (bg: Color, text: Color) {
         switch tone {
         case .blue:
-            return isDark
-                ? (Color(red: 0x1E / 255, green: 0x33 / 255, blue: 0x52 / 255),
-                   Color(red: 0x6E / 255, green: 0x9F / 255, blue: 0xDB / 255))
-                : (Color(red: 0xE2 / 255, green: 0xEC / 255, blue: 0xF9 / 255),
-                   Color(red: 0x1A / 255, green: 0x5B / 255, blue: 0xAA / 255))
+            return (Color(red: 0x1A / 255, green: 0x5B / 255, blue: 0xAA / 255), .white)
         case .orange:
-            return isDark
-                ? (Color(red: 0x3B / 255, green: 0x27 / 255, blue: 0x16 / 255),
-                   Color(red: 0xF7 / 255, green: 0x95 / 255, blue: 0x4A / 255))
-                : (Color(red: 0xFF / 255, green: 0xEE / 255, blue: 0xDF / 255),
-                   Color(red: 0xF7 / 255, green: 0x85 / 255, blue: 0x3A / 255))
+            return (Color(red: 0xF7 / 255, green: 0x85 / 255, blue: 0x3A / 255), .white)
         case .grey:
             return isDark
                 ? (Color(red: 0x20 / 255, green: 0x2B / 255, blue: 0x3A / 255),

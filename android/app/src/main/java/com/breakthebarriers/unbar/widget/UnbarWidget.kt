@@ -46,9 +46,7 @@ import com.breakthebarriers.unbar.model.stringRes
 import com.breakthebarriers.unbar.model.tone
 import com.breakthebarriers.unbar.ui.components.renderWordmarkBitmap
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
-import com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
-import com.breakthebarriers.unbar.ui.theme.UnbarOrangeDark
 import kotlin.math.roundToInt
 
 // Widget state keys (Glance Preferences state). Written by UnbarWidgetUpdater whenever the tunnel state or active server changes; read by provideGlance to draw the Model A 4x1 slim bar.
@@ -81,12 +79,12 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
         val displayStatus = runCatching {
             DisplayStatus.valueOf(prefs[WIDGET_DISPLAY_STATUS_KEY] ?: "DISCONNECTED")
         }.getOrDefault(DisplayStatus.DISCONNECTED)
-        // Pill tones, same values as the home card (light/dark).
+        // Tag tones, same values as the home card (v4): solid brand
+        // colours with white text for blue/orange, the same in both
+        // themes; grey keeps its light/dark tokens.
         val (pillBg, pillText) = when (displayStatus.tone) {
-            DisplayStatusTone.BLUE -> Color(if (isDark) 0xFF1E3352 else 0xFFE2ECF9) to
-                if (isDark) UnbarBlueLight else UnbarBlue
-            DisplayStatusTone.ORANGE -> Color(if (isDark) 0xFF3B2716 else 0xFFFFEEDF) to
-                if (isDark) UnbarOrangeDark else UnbarOrange
+            DisplayStatusTone.BLUE -> UnbarBlue to Color.White
+            DisplayStatusTone.ORANGE -> UnbarOrange to Color.White
             DisplayStatusTone.GREY -> Color(if (isDark) 0xFF202B3A else 0xFFE9F0F8) to
                 Color(if (isDark) 0xFF8FA0B6 else 0xFF5B6B82)
         }
@@ -130,12 +128,12 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                 Spacer(modifier = GlanceModifier.defaultWeight())
             }
 
-            // (1.0.5, F1) Status pill, same label and tone as the home
+            // (1.0.5, F1) Status tag, same label and tone as the home
             // card. Sits between the server name and the action button.
             Box(
                 modifier = GlanceModifier
                     .background(ColorProvider(pillBg))
-                    .cornerRadius(16.dp)
+                    .cornerRadius(8.dp)
                     .padding(horizontal = 9.dp, vertical = 3.dp)
                     .padding(end = 8.dp),
                 contentAlignment = Alignment.Center
