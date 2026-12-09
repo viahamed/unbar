@@ -59,6 +59,10 @@
 				fileRef = 09803E60BF42CD6BD5A424F4;
 				isa = PBXBuildFile;
 			};
+		3414D721F386B9FBC1299FF1 /* ShareSection.swift */ = {
+				fileRef = 6E74E7B73D543F6DFBC3920E;
+				isa = PBXBuildFile;
+			};
 		34D76FB3B83980A1EE4CE43C /* HistoryView.swift */ = {
 				fileRef = 50AF1685D94A7EAF9BE33CD3;
 				isa = PBXBuildFile;
@@ -543,6 +547,12 @@
 				path = Info.plist;
 				sourceTree = "<group>";
 			};
+		6E74E7B73D543F6DFBC3920E /* ShareSection.swift */ = {
+				isa = PBXFileReference;
+				lastKnownFileType = sourcecode.swift;
+				path = ShareSection.swift;
+				sourceTree = "<group>";
+			};
 		6FF7AC9EEED06CB908FCC5A2 /* ConfigCodec.swift */ = {
 				isa = PBXFileReference;
 				lastKnownFileType = sourcecode.swift;
@@ -795,6 +805,7 @@
 					716CB4606951F058439C05A9,
 					20DB6E9FF5A9CB85799F201C,
 					2FD340ED9BEC82C889B6F473,
+					6E74E7B73D543F6DFBC3920E,
 					68AF4F8816B1B668FA20F230,
 				);
 				isa = PBXGroup;
@@ -1080,6 +1091,7 @@
 					371D0BBE6590F29AD738E7DA,
 					5D19DEDD8EF285DCE5D1CC9D,
 					E42660E63022F0BA4BAC38E9,
+					3414D721F386B9FBC1299FF1,
 					6E11AB8C12B34B51C300AF4B,
 					BBA941490151ADB7D53CA320,
 					B3921B10204E71B8EDD2646C,
