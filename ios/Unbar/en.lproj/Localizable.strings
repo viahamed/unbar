@@ -1,13 +1,9 @@
 /* Unbar — English strings (formal) */
 
 "about.license" = "Licensed under GNU GPL v3.0";
-"about.line1" = "A DNS-tunnel VPN client based on Soar,\nby Break The Barriers.";
 "about.line2" = "Built for total blackouts,\nwhen DNS is the only way out.";
-"about.soar_version" = "Soar tunnel protocol version: v0.2.6";
 "about.source" = "Source code";
-"about.soar" = "Soar";
 "about.title" = "About Unbar";
-"about.version" = "Version %@";
 
 "common.cancel" = "Cancel";
 "common.copied" = "Copied";
@@ -16,7 +12,6 @@
 "common.save" = "Save";
 
 "core_unavailable" = "The tunnel core is not available.";
-"home.change" = "Change";
 "home.connect" = "Connect";
 "home.connecting" = "Establishing DNS tunnel…";
 "home.connection_time" = "Connection time";
@@ -27,30 +22,16 @@
 "home.download" = "Download";
 "home.latency" = "Latency";
 "home.no_server" = "No server added yet";
-"home.not_protected" = "You are not protected";
-"home.not_protected_hint" = "Your traffic is not going through the tunnel yet.";
 "home.protected" = "You are protected.";
-"home.quality_excellent" = "Excellent";
-"home.quality_fair" = "Fair";
-"home.quality_good" = "Good";
-"home.quality_poor" = "Poor";
-"home.quality_score_of" = "%d / 100";
-"home.server_ip" = "Server: %@";
 "home.socks_note" = "SOCKS mode is on: device traffic is not captured. Configure your apps to use the SOCKS proxy on 127.0.0.1.";
 "home.test_button" = "Scan";
-"home.test_not_tested" = "Not scanned yet";
-"home.test_testing" = "Scanning… %d of %d";
-"home.test_verified" = "Verified: %d";
-"home.title" = "Unbar";
 "home.upload" = "Upload";
-"home.working" = "Please wait…";
 
 "logs.clear" = "Clear";
 "logs.clear_message" = "All log entries will be deleted. Export the log first if you still need it.";
 "logs.clear_title" = "Clear the log?";
 "logs.empty" = "No log entries recorded.";
 "logs.show_details" = "Show details";
-"logs.title" = "Logs";
 
 "no_server" = "Add a server first.";
 "save_failed" = "The VPN configuration could not be saved.";
@@ -66,7 +47,6 @@
 "server_edit.zone" = "Zone (e.g. t.example.com)";
 
 "servers.add" = "Add server";
-"servers.auto_select" = "Auto-select fastest";
 "servers.auto_select_done" = "Fastest server selected: %@";
 "servers.auto_select_none" = "No server could be reached.";
 "servers.import" = "Import config";
@@ -76,8 +56,6 @@
 "servers.import_placeholder" = "unbar://... or JSON";
 "servers.import_title" = "Import server";
 "servers.import_confirm_title" = "Add this server?";
-"servers.latency" = "Latency: %d ms";
-"servers.section" = "Servers";
 "servers.title" = "Servers";
 
 "session_unavailable" = "The VPN session is not available.";
@@ -86,7 +64,6 @@
 "settings.appearance_dark" = "Dark";
 "settings.appearance_light" = "Light";
 "settings.appearance_system" = "System";
-"settings.auto_select" = "Auto-select fastest server";
 "settings.bandwidth" = "Bandwidth limit";
 "settings.bandwidth_down" = "Download limit (KB/s, 0 = unlimited)";
 "settings.bandwidth_up" = "Upload limit (KB/s, 0 = unlimited)";
@@ -94,7 +71,6 @@
 "settings.connection" = "Connection";
 "settings.connection_footer" = "Connection changes apply on the next connect.";
 "settings.geo_bypass" = "Iran geo bypass (Iranian sites & IPs)";
-"settings.language" = "Language";
 "settings.language_system" = "System";
 "settings.logs" = "View logs";
 "settings.mode" = "Mode";
@@ -109,7 +85,6 @@
 "settings.resolvers" = "Resolvers";
 "settings.routing" = "Routing";
 "settings.socks_note" = "SOCKS mode only offers a local proxy on 127.0.0.1. iOS limits what other apps can do with it, so VPN is recommended.";
-"settings.system" = "System";
 "settings.system_footer" = "Per-app VPN needs enterprise management.";
 "settings.title" = "Settings";
 "start_failed" = "The tunnel could not be started.";
@@ -131,7 +106,6 @@
 "about.donate_title" = "Support Unbar";
 "about.donate_ton" = "TON";
 "about.donate_usdt" = "USDT · BEP20";
-"about.telegram" = "Telegram channel @Unbarapp";
 
 "common.back" = "Back";
 "common.copy" = "Copy";
@@ -143,10 +117,7 @@
 "history.title" = "Connection history";
 
 "home.healthy_resolvers" = "Active resolvers";
-"home.server_ip_country" = "Server: %@ (%@)";
-"home.session_total" = "Session total: %@";
 "home.streams" = "Streams";
-"home.tagline" = "by Break The Barriers";
 
 "servers.add_action" = "Add";
 "servers.add_card_import_subtitle" = "Paste an unbar:// link or JSON, or scan a QR code.";
@@ -189,7 +160,6 @@
 "settings.stop_scan" = "Stop";
 "settings.pause_scan" = "Pause";
 "settings.resume_scan" = "Resume";
-"settings.testing_resolvers" = "Scanning…";
 
 "subscription.auto_update" = "Auto-update when the app opens";
 "subscription.badge" = "Subscription";
@@ -319,16 +289,11 @@
 "tutorial.settings.paths.body" = "For troubleshooting. While connected, it lists every resolver in use and how each is doing: working, weak, resting or not yet checked, with its speed and lost answers. Copy puts it on the clipboard for a bug report.";
 
 /* (1.0.3) DNS answer size applies on next connect */
-"settings.dns_answer_size_next_connect" = "The DNS answer size applies on the next connect.";
 
 /* (1.0.3) Resolver list trimmed by the core (ranges > /20 skipped, 5000 cap) */
 "settings.resolver_list_trimmed_warning" = "Some ranges were too large (wider than /20) and were skipped, or the list was truncated to 5000 resolvers — %d addresses were not scanned.";
 
 /* (1.0.3) About redesign */
-"about.by_btb" = "by Break The Barriers";
-"about.chip_app" = "App v%@";
-"about.chip_core" = "Soar core v0.2.6";
-"about.chip_license" = "GPL-3.0";
 "about.stat_app" = "App";
 "about.stat_core" = "Soar core";
 "about.stat_license" = "Open source";
@@ -342,8 +307,6 @@
 "settings.resolver_list_check_dropped" = "%d addresses will be left out (ranges wider than /20 are skipped; the list is capped at 5000).";
 
 /* (1.0.5) Automatic server failover */
-"servers.auto_failover" = "Switch server automatically";
-"servers.auto_failover_explanation" = "If the connected server stops answering, Unbar moves to another saved server. Needs two or more servers. Your chosen server is used again on the next connect.";
 "tutorial.servers.failover.title" = "Auto switch";
 "tutorial.servers.failover.body" = "On by default, and useful once you have two or more servers. If your server stops answering for about 45 seconds while the internet is still there, Unbar first tries reconnecting, then moves to another working server, and lets the failed one rest for a while before trying it again. Your chosen server is always tried first.";
 
@@ -359,7 +322,6 @@
 "home.traffic_blocked" = "Traffic blocked until reconnected";
 "home.traffic_blocked_hint" = "The kill switch is holding your traffic while Unbar reconnects. Nothing goes outside the tunnel.";
 "home.traffic_unprotected" = "Traffic is not protected";
-"home.traffic_unprotected_hint" = "The VPN stopped after an error and the kill switch is off, so your traffic is going outside the tunnel.";
 "tutorial.settings.group_protection" = "Protection";
 /* (1.0.5) Tutorial/guide: protection split into two topics; Home blocked / not protected */
 "tutorial.home.blocked.title" = "Traffic blocked until reconnected";
