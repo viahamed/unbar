@@ -1160,7 +1160,7 @@
 					ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 					CODE_SIGN_ENTITLEMENTS = Unbar/Unbar.entitlements;
 					CODE_SIGN_STYLE = Automatic;
-					CURRENT_PROJECT_VERSION = 58;
+					CURRENT_PROJECT_VERSION = 59;
 					FRAMEWORK_SEARCH_PATHS = (
 						"$(inherited)",
 						"$(PROJECT_DIR)",
@@ -1196,7 +1196,7 @@
 					APPLICATION_EXTENSION_API_ONLY = YES;
 					CODE_SIGN_ENTITLEMENTS = UnbarTunnel/UnbarTunnel.entitlements;
 					CODE_SIGN_STYLE = Automatic;
-					CURRENT_PROJECT_VERSION = 58;
+					CURRENT_PROJECT_VERSION = 59;
 					FRAMEWORK_SEARCH_PATHS = (
 						"$(inherited)",
 						"$(PROJECT_DIR)",
@@ -1228,7 +1228,7 @@
 					ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 					CODE_SIGN_ENTITLEMENTS = Unbar/Unbar.entitlements;
 					CODE_SIGN_STYLE = Automatic;
-					CURRENT_PROJECT_VERSION = 58;
+					CURRENT_PROJECT_VERSION = 59;
 					FRAMEWORK_SEARCH_PATHS = (
 						"$(inherited)",
 						"$(PROJECT_DIR)",
@@ -1286,7 +1286,7 @@
 					APPLICATION_EXTENSION_API_ONLY = YES;
 					CODE_SIGN_ENTITLEMENTS = UnbarTunnel/UnbarTunnel.entitlements;
 					CODE_SIGN_STYLE = Automatic;
-					CURRENT_PROJECT_VERSION = 58;
+					CURRENT_PROJECT_VERSION = 59;
 					FRAMEWORK_SEARCH_PATHS = (
 						"$(inherited)",
 						"$(PROJECT_DIR)",
@@ -1318,7 +1318,7 @@
 					ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 					CODE_SIGN_ENTITLEMENTS = UnbarWidget/UnbarWidget.entitlements;
 					CODE_SIGN_STYLE = Automatic;
-					CURRENT_PROJECT_VERSION = 58;
+					CURRENT_PROJECT_VERSION = 59;
 					INFOPLIST_FILE = UnbarWidget/Info.plist;
 					IPHONEOS_DEPLOYMENT_TARGET = 14.0;
 					LD_RUNPATH_SEARCH_PATHS = (
@@ -1366,7 +1366,7 @@
 					ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 					CODE_SIGN_ENTITLEMENTS = UnbarWidget/UnbarWidget.entitlements;
 					CODE_SIGN_STYLE = Automatic;
-					CURRENT_PROJECT_VERSION = 58;
+					CURRENT_PROJECT_VERSION = 59;
 					INFOPLIST_FILE = UnbarWidget/Info.plist;
 					IPHONEOS_DEPLOYMENT_TARGET = 14.0;
 					LD_RUNPATH_SEARCH_PATHS = (
