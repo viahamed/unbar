@@ -1036,11 +1036,10 @@ private var supportSection: some View {
         NavigationLink(destination: HistoryView().environmentObject(loc)) {
             Text(loc.tr("settings.history"))
         }
-        // (1.0.3): live per-path diagnostics (state, transport,
-        // RTT, loss, window, answer limit, name length) + Copy.
-        NavigationLink(destination: PathDiagnosticsView().environmentObject(loc)) {
-            Text(loc.tr("paths.title"))
-        }
+        // (1.0.3, Android PathDiagnosticsPanel): live per-path
+        // diagnostics inline, collapsed by default: title + subtitle and
+        // a chevron; open, the summary with Copy and one panel per path.
+        PathDiagnosticsPanel().environmentObject(loc)
         // Check for update (Android: last row of System & diagnostics):
         // one tap checks GitHub Releases for a newer build. While a
         // check runs the row is disabled and shows a spinner.
@@ -1210,45 +1209,60 @@ struct LiveAnswerSizeNote: View {
 /// Re-read every 3 s while the page is open. Nested radius: 24
 /// outer card / 16 padding / 8 inner panels. Numbers and IPs are
 /// forced LTR so the Persian layout never mirrors them.
-struct PathDiagnosticsView: View {
+struct PathDiagnosticsPanel: View {
     @EnvironmentObject private var loc: LocalizationManager
+    @State private var expanded = false
     @State private var paths: [SoarPathStat] = []
     @State private var copied = false
     private let timer = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: {
+                withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                copied = false
+                if expanded { reload() }
+            }) {
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(loc.tr("paths.title"))
+                            .foregroundColor(.primary)
+                        Text(loc.tr("paths.subtitle"))
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 24, height: 24, alignment: .center)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ScaleOnPressStyle(pressedScale: 0.98))
+            if expanded {
                 HStack(alignment: .center, spacing: 12) {
                     Text(paths.isEmpty
                          ? loc.tr("paths.empty")
                          : loc.tr("paths.summary", paths.count, paths.filter { isHealthy($0) }.count))
-                        .font(.subheadline)
+                        .font(.footnote)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button(action: copyReport) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.on.doc")
-                            Text(copied ? loc.tr("common.copied") : loc.tr("common.copy"))
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(Color("BrandBlue"))
+                        OutlinedPillLabel(copied ? loc.tr("common.copied") : loc.tr("common.copy"),
+                                          systemImage: "doc.on.doc")
                     }
-                    .buttonStyle(ScaleOnPressStyle(tinted: true))
+                    .buttonStyle(ScaleOnPressStyle())
                 }
                 ForEach(Array(paths.enumerated()), id: \.offset) { _, path in
                     row(path)
                 }
             }
-            .padding(UnbarRadius.cardPadding)
-            .background(Color("Surface"))
-            .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.outer, style: .continuous))
-            .padding()
         }
-        .background(Color("AppBackground"))
-        .navigationBarTitle(loc.tr("paths.title"), displayMode: .inline)
-        .onAppear(perform: reload)
-        .onReceive(timer) { _ in reload() }
+        .padding(.vertical, 4)
+        .onReceive(timer) { _ in if expanded { reload() } }
     }
 
     private func reload() {
@@ -1301,7 +1315,7 @@ struct PathDiagnosticsView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color("SurfaceVariant"))
+        .background(Color("SurfaceVariant").opacity(0.5))
         .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.inner, style: .continuous))
     }
 
@@ -1320,6 +1334,11 @@ struct PathDiagnosticsView: View {
 
     private func copyReport() {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        guard !paths.isEmpty else {
+            UIPasteboard.general.string = "Unbar \(version) path diagnostics: no paths"
+            copied = true
+            return
+        }
         var lines = ["Unbar \(version) path diagnostics: \(paths.count) paths, \(paths.filter { isHealthy($0) }.count) healthy"]
         for p in paths {
             let state: String

@@ -540,3 +540,6 @@
 
 /* Android network_test_share */
 "nettest.share_report" = "اشتراک‌گذاری گزارش";
+
+/* Android path_diag_subtitle */
+"paths.subtitle" = "وضعیت زندهٔ هر مسیر ریزالور هنگام اتصال";
