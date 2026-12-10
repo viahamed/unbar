@@ -6,6 +6,7 @@
   <img src="assets/break-the-barriers-logo.png" alt="Break The Barriers" width="110">
 </p>
 
+
 <div dir="rtl" lang="fa">
 
 # آنبار (Unbar)
@@ -28,22 +29,32 @@
   <a href="https://f-droid.org/packages/com.breakthebarriers.unbar/"><img src="assets/badges/get-it-on-fdroid.png" alt="Get it on F-Droid" height="80"></a>
 </p>
 
-- وب‌سایت: [unbar.cc](https://unbar.cc)
-- کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp)
-- نسخهٔ فعلی: **1.0.5** (بیلد 6) — اندروید و iOS
+- وب‌سایت: [unbar.cc](https://unbar.cc).
+- کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp).
+- نسخهٔ فعلی: **1.0.5** (بیلد 62) — اندروید و iOS.
 
 ### تازه‌های 1.0.5
 
 - **تست شبکه:** در تنظیمات > اتصال، قدم‌به‌قدم بررسی می‌کند روی شبکهٔ فعلی DNS معمولی، رسیدن DNS به سرور شما و دست‌دهی واقعی تونل کار می‌کند یا نه، و حالت TCP و دقیقاً همان اندازهٔ جوابی را پیشنهاد می‌دهد که تونل به آن رسید (مثلاً ۱۰۸۸ بایت؛ ۱۲۳۲ یعنی «خودکار»). «استفاده برای این شبکه» آن‌ها را فقط برای همان شبکه ذخیره می‌کند (حداکثر ۱۶ شبکه، با «فراموش کن»). در iOS هم DNS خود شبکه تست می‌شود.
 - **«انتخاب سریع‌ترین» و «تعویض خودکار»:** دو دکمهٔ کنار هم در صفحهٔ سرورها. «انتخاب سریع‌ترین» (پیش‌فرض خاموش) در هر اتصال سرورها را تست می‌کند و سریع‌ترین را به کار می‌برد. «تعویض خودکار» (پیش‌فرض روشن) اگر سرور متصل حدود ۴۵ ثانیه پاسخ امضاشده ندهد، دوباره وصل می‌شود یا به سرور سالم دیگری می‌رود.
 - **محافظت: Kill switch و VPN همیشه روشن:** بخش تازهٔ «محافظت» در تنظیمات. Kill switch (پیش‌فرض روشن، حالت VPN) اگر اتصال بدون قطع شما از کار بیفتد، ترافیک را تا اتصال دوباره مسدود می‌کند و صفحهٔ خانه آن را با رنگ نارنجی نشان می‌دهد. در اندروید یک دکمه تنظیمات VPN سیستم را باز می‌کند؛ در iOS «VPN همیشه روشن» کلیدی در خود برنامه است و ترافیک IPv6 هم داخل تونل می‌ماند.
+- **برچسب وضعیت صادقانه:** کنار نام سرور در صفحهٔ خانه، وضعیت واقعی اتصال دیده می‌شود: «محافظت‌شده»، «در حال اتصال» یا «ترافیک مسدود است». برنامه دیگر وقتی تونل هنوز احراز هویت نشده، «محافظت‌شده» نشان نمی‌دهد.
 - **اشتراک اتصال (فقط اندروید):** لپ‌تاپ، تلویزیون یا گوشی دیگری روی هات‌اسپات یا وای‌فای شما بدون روت از آنبار استفاده می‌کند: SOCKS5 و HTTP روی یک پورت (پیش‌فرض 8090)، رمز همیشه لازم، و کد QR برای تلگرام، لینک socks5 یا تنظیم دستی.
 - **عبور مستقیم ایران کامل‌تر:** رنج IPهای تازه و فهرست بزرگی از سایت‌های ایرانیِ بدون ‎.ir‎ از [FDeghy/Iran-v2ray-rules](https://github.com/FDeghy/Iran-v2ray-rules) ‏(GPL-3.0). فهرست‌ها همراه برنامه نیستند تا حجم آن کم بماند: بعد از اولین اتصال از داخل تونل دانلود می‌شوند و بعد فقط با دکمهٔ «به‌روزرسانی فایل‌های جغرافیایی». نسخه و تاریخ آخرین به‌روزرسانی در همان بخش دیده می‌شود و خطای دانلود با پیامی کوتاه و روشن نمایش داده می‌شود. این گزینه همچنان پیش‌فرض خاموش است.
 - **اعلان تازه (اندروید):** عنوان اعلان نام سروری است که خودتان داده‌اید (هرگز IP) و زیر آن سرعت زندهٔ آپلود و دانلود.
-- **حریم خصوصی:** وقتی وصل هستید، بررسی به‌روزرسانی، تازه‌سازی اشتراک و دانلود فهرست‌ها از داخل تونل انجام می‌شوند؛ شبکه‌ها فقط با هش کلیددار شناخته می‌شوند؛ و داده‌های آنبار در پشتیبان‌گیری اندروید یا انتقال به گوشی جدید نمی‌روند.
+- **حریم خصوصی:** وقتی وصل هستید، بررسی به‌روزرسانی، تازه‌سازی اشتراک و دانلود فهرست‌ها از داخل تونل انجام می‌شوند؛ شبکه‌ها فقط با هش کلیددار شناخته می‌شوند؛ و داده‌های آنبار در پشتیبان‌گیری اندروید یا انتقال به گوشی جدید نمی‌روند. وقتی تونل هنوز در حال وصل شدن است، ترافیک خود برنامه مستقیم بیرون نمی‌رود.
 - **اندازهٔ جواب DNS:** وقتی «خودکار» انتخاب شده و وصل هستید، زیر گزینه‌ها نوشته می‌شود خودکار همین الآن چند بایت استفاده می‌کند. عددهای گزینه‌های MTU و اندازهٔ جواب در فارسی با رقم فارسی نمایش داده می‌شوند.
-- **هستهٔ Soar ‏v0.2.6:** به‌روزرسانی تونل با اصلاحاتی برای ریزالورهای کند.
-- **ظاهر:** لوگوی تازه در صفحهٔ خانه، صفحهٔ «درباره»ٔ بازطراحی‌شده، توضیح یک‌خطی برای حالت TCP، ‏MTU و اندازهٔ جواب، و آموزش‌های به‌روز در اندروید و iOS، به فارسی و انگلیسی.
+- **آپلودها دیگر گیر نمی‌کنند:** ارسال فایل، مثلاً در تلگرام، و آپلودهای بزرگ حالا کامل می‌شوند و در میانهٔ راه نمی‌ایستند.
+- **هستهٔ Soar ‏v0.2.6 و پل تونل hev-socks5-tunnel ‏2.21.0:** تونل و پل آن به آخرین نسخه‌ها به‌روز شدند.
+- **ظاهر:** لوگوی تازه در صفحهٔ خانه، صفحهٔ «درباره»ٔ بازطراحی‌شده، توضیح یک‌خطی برای حالت TCP، ‏MTU و اندازهٔ جواب، و آموزش‌های به‌روز در اندروید و iOS، به فارسی و انگلیسی. برنامه زیر نوار وضعیت و ناوبری تمام‌صفحه می‌شود، نوار بالا شفاف است، منوی شناور کپسولی دارد، و نام کاربری و رمز SOCKS پشت یک کلید پنهان شده‌اند تا صفحه خلوت‌تر باشد. راهنمای داخل برنامه هم با زبان ساده بازنویسی شد.
+- **iOS هم‌تراز با اندروید:** ویجت، Live Activity، آموزش‌ها و کارت وضعیت iOS با اندروید یکی شدند.
+
+### بهینه‌سازی‌ها
+
+- آپلودها سریع‌تر و پایدارتر شدند و دیگر در میانهٔ راه گیر نمی‌کنند.
+- پل تونل hev-socks5-tunnel به آخرین نسخهٔ آن، 2.21.0، به‌روز شد.
+- کارت‌های آمار صفحهٔ خانه حالا جدا از هم به‌روز می‌شوند و برنامه روان‌تر حس می‌شود.
+- لاگ‌های عیب‌یابی خلوت‌تر شدند و فضای ذخیره‌سازی و باتری کمتری می‌گیرند.
 
 ## اسکرین‌شات‌ها
 
@@ -61,6 +72,9 @@
   <a href="fastlane/metadata/android/fa/images/phoneScreenshots/11.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/11.png" width="180"></a>
   <a href="fastlane/metadata/android/fa/images/phoneScreenshots/12.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/12.png" width="180"></a>
   <a href="fastlane/metadata/android/fa/images/phoneScreenshots/13.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/13.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/14.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/14.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/15.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/15.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/16.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/16.png" width="180"></a>
 </p>
 
 ## آنبار چیست
@@ -76,7 +90,8 @@
 ## ویژگی‌ها
 
 - **حالت VPN:** همهٔ ترافیک گوشی از تونل عبور می‌کند.
-- **حالت SOCKS (پراکسی):** فقط برنامه‌هایی که پراکسی را تنظیم کرده‌اند از تونل استفاده می‌کنند. پراکسی SOCKS محلی روی `127.0.0.1:1080` (قابل تغییر) اجرا می‌شود و رمز اختیاری دارد.
+- **حالت SOCKS (پراکسی):** فقط برنامه‌هایی که پراکسی را تنظیم کرده‌اند از تونل استفاده می‌کنند. پراکسی SOCKS محلی روی `127.0.0.1:1080` (قابل تغییر) اجرا می‌شود و نام کاربری و رمز اختیاری دارد که پشت یک کلید در تنظیمات پنهان شده‌اند.
+- **برچسب وضعیت:** کنار نام سرور در صفحهٔ خانه، وضعیت واقعی اتصال دیده می‌شود: «محافظت‌شده» وقتی تونل احراز هویت شده، «در حال اتصال» وقتی هنوز وصل نشده، و «ترافیک مسدود است» وقتی Kill switch ترافیک را مسدود کرده است.
 - **اسکن ریزالورها:** ریزالورهای DNS را در سه مرحله بررسی می‌کند — غربال DNS و RTT، هندشیک Soar روی جواب‌دهنده‌ها، و رتبه‌بندی و ذخیرهٔ موارد تأییدشده در یک استخر. فقط ریزالورهایی که هندشیک Soar را با موفقیت پشت سر بگذارند «سالم» محسوب می‌شوند؛ ریزالورهای ازکارافتاده به‌صورت خودکار جایگزین می‌شوند. اسکن روی UDP (پیش‌فرض) یا UDP + TCP (ریزالورهای فقط-TCP را هم نگه می‌دارد)؛ کنار هر ریزالور ذخیره‌شده برچسب UDP، ‏TCP یا UDP·TCP دیده می‌شود. مکث، ادامه و توقف در هر لحظه.
 - **تست شبکه:** در تنظیمات > اتصال، قدم‌به‌قدم بررسی می‌کند روی شبکهٔ فعلی چه چیزی رد می‌شود (DNS معمولی، رسیدن DNS به سرور از UDP و TCP، و دست‌دهی واقعی تونل) و چیزی را تغییر نمی‌دهد. اگر تنظیماتی پیدا کند که کار می‌کند، اندازهٔ پاسخ پیشنهادی دقیقاً همان پله‌ای است که تونل به آن رسید (پله‌های ۴۸ بایتی از ۵۱۲ تا ۱۲۳۲، مثلاً ۱۰۸۸؛ ۱۲۳۲ یعنی «خودکار»). با «استفاده برای این شبکه» حالت TCP و اندازهٔ پاسخ فقط برای همان شبکه ذخیره می‌شود (حداکثر ۱۶ شبکه، با «فراموش کن»)؛ شبکه‌های دیگر همان تنظیمات عمومی را دارند. گزارش بدون آدرس و کلید سرور هم‌رسانی (اندروید) یا کپی (iOS) می‌شود. DNSهای خود شبکه اول تست می‌شوند و با برچسب «DNS شبکه» مشخص‌اند؛ در iOS در حالت وصل، همان DNSهایی تست می‌شوند که آخرین بار در حالت قطع روی همین شبکه دیده شدند (فقط آدرس‌ها، برای حداکثر ۱۶ شبکه)، و اگر هنوز نباشند برنامه می‌گوید یک بار قطع کنید و دوباره تست کنید.
 - **حافظهٔ ریزالور برای هر شبکه:** ریزالورهای سالم برای هر اپراتور موبایل و هر وای‌فای جدا به خاطر سپرده می‌شوند و استخر کلی پشتیبان است. دسترسی موقعیت مکانی لازم نیست و نام وای‌فای هرگز ذخیره نمی‌شود.
@@ -135,9 +150,9 @@
 
 **۱. دستی** — در صفحهٔ سرورها روی `+` بزنید و وارد کنید:
 
-- **نام سرور:** یک نام دلخواه
-- **Zone:** دامنهٔ اختصاصی سرور، مثلاً `t.example.com` — zone را کوتاه بگیرید: هر کوئری DNS نام zone را با خودش می‌برد، پس نام کوتاه‌تر یعنی جای بیشتر برای داده در هر کوئری
-- **کلید عمومی سرور:** کلید عمومی Ed25519 سرور به‌صورت Base64
+- **نام سرور:** یک نام دلخواه.
+- **Zone:** دامنهٔ اختصاصی سرور، مثلاً `t.example.com` — zone را کوتاه بگیرید: هر کوئری DNS نام zone را با خودش می‌برد، پس نام کوتاه‌تر یعنی جای بیشتر برای داده در هر کوئری.
+- **کلید عمومی سرور:** کلید عمومی Ed25519 سرور به‌صورت Base64.
 
 **۲. ایمپورت کانفیگ** — لینک `unbar://` یا JSON کانفیگ را بچسبانید، یا کد QR کانفیگ را اسکن کنید. وارد کردن لینک یک پنجرهٔ تأیید با نام سرور، zone و اثر انگشت کلید نشان می‌دهد و سرور واردشده هرگز خودکار فعال نمی‌شود.
 
@@ -165,10 +180,10 @@
 
 برای راه‌اندازی سرور به این‌ها نیاز دارید:
 
-- یک سرور (VPS) با IP عمومی
-- یک دامنه که یک زیردامنهٔ آن را به سرور واگذار کنید (رکوردهای NS زیردامنه به IP سرور اشاره کنند) — این زیردامنه همان zone است
-- پورت 53 (UDP و TCP) باز و در دسترس از اینترنت
-- یک جفت‌کلید Ed25519؛ کلید خصوصی روی سرور می‌ماند و فقط کلید عمومی در کانفیگ آنبار وارد می‌شود
+- یک سرور (VPS) با IP عمومی.
+- یک دامنه که یک زیردامنهٔ آن را به سرور واگذار کنید (رکوردهای NS زیردامنه به IP سرور اشاره کنند) — این زیردامنه همان zone است.
+- پورت 53 (UDP و TCP) باز و در دسترس از اینترنت.
+- یک جفت‌کلید Ed25519؛ کلید خصوصی روی سرور می‌ماند و فقط کلید عمومی در کانفیگ آنبار وارد می‌شود.
 
 اسکریپت رسمی راه‌اندازی سرور، با آموزش گام‌به‌گام، در ریپوی [unbar-server](https://github.com/viahamed/unbar-server) است:
 
@@ -180,16 +195,16 @@ curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/latest/instal
 
 ## تنظیمات
 
-- **اتصال:** حالت VPN یا SOCKS، حالت TCP، ‏MTU‏، اندازهٔ جواب DNS، تست شبکه؛ در iOS حالت فقط از تنظیمات عوض می‌شود
-- **محافظت:** در اندروید ردیف «VPN همیشه روشن» (دکمهٔ باز کردن تنظیمات VPN سیستم) و کلید Kill switch؛ در iOS کلید «VPN همیشه روشن» و کلید Kill switch
-- **ریزالورها:** حالت داخلی، سفارشی یا وارد کردن (فایل ‎.txt‎)، لیست ریزالورهای سفارشی، اسکن روی UDP یا UDP + TCP، اسکن ریزالورها، ریزالورهای سالم ذخیره‌شده (برای هر شبکه، با برچسب انتقال)
-- **پراکسی SOCKS محلی:** پورت، نام کاربری و رمز (اختیاری)
-- **اشتراک اتصال (فقط اندروید):** روشن/خاموش، پورت، نام کاربری، رمز و کد QR
-- **محدودیت پهنای باند:** سقف آپلود و دانلود
-- **مسیریابی:** عبور مستقیم ایران، لیست عبور سفارشی، مسیریابی به‌ازای هر برنامه
-- **ظاهر و زبان:** فارسی / انگلیسی / سیستم؛ روشن / تیره / سیستم
-- **سیستم و عیب‌یابی:** سرعت در اعلان، دسترسی اعلان‌ها، معافیت از بهینه‌سازی باتری، لاگ‌های عیب‌یابی (اختیاری)، مشاهدهٔ لاگ‌ها، سابقهٔ اتصال، عیب‌یابی مسیرها
-- **به‌روزرسانی:** بررسی نسخهٔ جدید از صفحهٔ تنظیمات (در iOS صفحهٔ ریلیز در سافاری باز می‌شود)
+- **اتصال:** حالت VPN یا SOCKS، حالت TCP، ‏MTU‏، اندازهٔ جواب DNS، تست شبکه؛ در iOS حالت فقط از تنظیمات عوض می‌شود.
+- **محافظت:** در اندروید ردیف «VPN همیشه روشن» (دکمهٔ باز کردن تنظیمات VPN سیستم) و کلید Kill switch؛ در iOS کلید «VPN همیشه روشن» و کلید Kill switch.
+- **ریزالورها:** حالت داخلی، سفارشی یا وارد کردن (فایل ‎.txt‎)، لیست ریزالورهای سفارشی، اسکن روی UDP یا UDP + TCP، اسکن ریزالورها، ریزالورهای سالم ذخیره‌شده (برای هر شبکه، با برچسب انتقال).
+- **پراکسی SOCKS محلی:** پورت، نام کاربری و رمز (اختیاری).
+- **اشتراک اتصال (فقط اندروید):** روشن/خاموش، پورت، نام کاربری، رمز و کد QR.
+- **محدودیت پهنای باند:** سقف آپلود و دانلود.
+- **مسیریابی:** عبور مستقیم ایران، لیست عبور سفارشی، مسیریابی به‌ازای هر برنامه.
+- **ظاهر و زبان:** فارسی / انگلیسی / سیستم؛ روشن / تیره / سیستم.
+- **سیستم و عیب‌یابی:** سرعت در اعلان، دسترسی اعلان‌ها، معافیت از بهینه‌سازی باتری، لاگ‌های عیب‌یابی (اختیاری)، مشاهدهٔ لاگ‌ها، سابقهٔ اتصال، عیب‌یابی مسیرها.
+- **به‌روزرسانی:** بررسی نسخهٔ جدید از صفحهٔ تنظیمات (در iOS صفحهٔ ریلیز در سافاری باز می‌شود).
 
 تغییرات اتصال با اتصال بعدی اعمال می‌شوند.
 
@@ -218,10 +233,10 @@ curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/latest/instal
 
 نیازمندی‌ها:
 
-- JDK 17 و Android SDK (API 35)
-- Go 1.26 یا جدیدتر
-- Android NDK 27.2.12479018
-- gomobile
+- JDK 17 و Android SDK (API 35).
+- Go 1.26 یا جدیدتر.
+- Android NDK 27.2.12479018.
+- gomobile.
 
 هستهٔ مشترک Go از ماژول Soar استفاده می‌کند که در `third_party/soar` وندور شده است؛ پل hev-socks5-tunnel هم در `android/app/src/main/cpp/hev-socks5-tunnel-src` قرار دارد.
 
@@ -307,22 +322,32 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
   <a href="https://f-droid.org/packages/com.breakthebarriers.unbar/"><img src="assets/badges/get-it-on-fdroid.png" alt="Get it on F-Droid" height="80"></a>
 </p>
 
-- Website: [unbar.cc](https://unbar.cc)
-- Telegram channel: [@Unbarapp](https://t.me/Unbarapp)
-- Current version: **1.0.5** (build 6) — Android and iOS
+- Website: [unbar.cc](https://unbar.cc).
+- Telegram channel: [@Unbarapp](https://t.me/Unbarapp).
+- Current version: **1.0.5** (build 62) — Android and iOS.
 
 ### What's new in 1.0.5
 
 - **Network test:** in Settings > Connection, checks step by step whether plain DNS, DNS reaching your server, and a real tunnel handshake work on the current network, and suggests a TCP mode and the exact answer size the tunnel reached (for example 1088 bytes; 1232 means Auto). Use for this network saves them for that network only (up to 16 networks, with Forget). On iOS the network's own DNS is tested too.
 - **"Fastest" and "Auto switch":** two chips side by side on the Servers screen. Fastest (off by default) tests your servers on every connect and uses the fastest one. Auto switch (on by default) reconnects or moves to another healthy server when the connected one sends no signed answer for about 45 seconds.
 - **Protection: Kill switch and Always-on VPN:** a new Protection section in Settings. The Kill switch (on by default, VPN mode) blocks traffic until Unbar reconnects if the connection fails without you disconnecting, and Home shows this in orange. On Android a button opens the system VPN settings; on iOS Always-on VPN is an in-app toggle, and IPv6 traffic also stays inside the tunnel.
+- **Honest status tag:** next to the server name on Home, the real state of the connection is shown: Protected, Connecting, or Traffic blocked. The app no longer shows Protected while the tunnel has not authenticated yet.
 - **Connection sharing (Android only):** a laptop, TV or another phone on your hotspot or Wi-Fi uses Unbar without root: SOCKS5 and HTTP on one port (default 8090), a password always required, and a QR code for Telegram, a socks5 link, or manual setup.
 - **Broader Iran geo bypass:** new IP ranges and a large list of Iranian sites outside `.ir`, from [FDeghy/Iran-v2ray-rules](https://github.com/FDeghy/Iran-v2ray-rules) (GPL-3.0). The lists are not bundled, to keep the app small: they download through the tunnel after the first connect, then only when you tap Update geo files. The section shows their version and last update, and download errors are shown as short, clear messages. The option is still off by default.
 - **New notification (Android):** the title is the name you gave the server (never its IP), with live upload and download speeds below it.
-- **Privacy:** while connected, the update check, subscription refreshes and geo list downloads go through the tunnel; networks are identified only by a keyed hash; and none of Unbar's data is included in Android backups or a transfer to a new phone.
+- **Privacy:** while connected, the update check, subscription refreshes and geo list downloads go through the tunnel; networks are identified only by a keyed hash; and none of Unbar's data is included in Android backups or a transfer to a new phone. While the tunnel is still connecting, the app's own traffic does not go out directly.
 - **DNS answer size:** with Auto selected and connected, a line under the chips shows how many bytes Auto is using now. In Persian, the numbers on the MTU and answer-size chips use Persian digits.
-- **Soar core v0.2.6:** a tunnel update with fixes for slow resolvers.
-- **Look and feel:** the logo on Home, a redesigned About screen, one-line explanations for TCP mode, MTU and answer size, and updated tutorials on Android and iOS, in English and Persian.
+- **Uploads no longer stall:** sending a file, for example in Telegram, and large uploads now finish instead of stopping halfway.
+- **Soar core v0.2.6 and hev-socks5-tunnel bridge 2.21.0:** the tunnel and its bridge are updated to their latest versions.
+- **Look and feel:** the logo on Home, a redesigned About screen, one-line explanations for TCP mode, MTU and answer size, and updated tutorials on Android and iOS, in English and Persian. The app now runs edge to edge under the status and navigation bars, has a translucent top bar and a capsule menu, and the SOCKS username and password sit behind a toggle so the screen stays tidy. The in-app guide was rewritten in plain words too.
+- **iOS on par with Android:** the iOS widget, Live Activity, tutorials and status card now match Android.
+
+### Optimizations
+
+- Uploads are faster and more stable, and no longer stall halfway.
+- The tunnel bridge, hev-socks5-tunnel, is updated to its latest version, 2.21.0.
+- The Home stats cards now update on their own, so the app feels smoother.
+- Diagnostic logs are quieter, and use less storage and battery.
 
 ## Screenshots
 
@@ -340,6 +365,9 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
   <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/11.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/11.png" width="180"></a>
   <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/12.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/12.png" width="180"></a>
   <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/13.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/13.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/14.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/14.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/15.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/15.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/16.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/16.png" width="180"></a>
 </p>
 
 ## What Unbar is
@@ -355,7 +383,8 @@ Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About
 ## Features
 
 - **VPN mode:** all of the phone's traffic goes through the tunnel.
-- **SOCKS (proxy) mode:** only apps configured to use the proxy use the tunnel. A local SOCKS proxy runs on `127.0.0.1:1080` (changeable) with optional credentials.
+- **SOCKS (proxy) mode:** only apps configured to use the proxy use the tunnel. A local SOCKS proxy runs on `127.0.0.1:1080` (changeable) with optional username and password, hidden behind a toggle in Settings.
+- **Status tag:** next to the server name on Home, the real state of the connection is shown: Protected when the tunnel has authenticated, Connecting while it has not, and Traffic blocked when the Kill switch is holding traffic.
 - **Resolver scan:** checks DNS resolvers in three stages — DNS and RTT screening, a Soar handshake with every responder, then ranking and saving the verified ones into one pool. Only resolvers that pass the Soar handshake count as healthy; dead ones are replaced automatically. Scan over UDP (default) or UDP + TCP (also keeps TCP-only resolvers); each remembered resolver is tagged UDP, TCP or UDP·TCP. Pause, Resume and Stop at any time.
 - **Network test:** in Settings > Connection, checks step by step what gets through on the current network (plain DNS, DNS reaching your server over UDP and TCP, and a real tunnel handshake) and changes nothing. The suggested answer size is the exact step the tunnel reached (48-byte steps from 512 to 1232, for example 1088; 1232 means Auto). When it finds settings that work, Use for this network saves that TCP mode and answer size for that network only (up to 16 networks, with Forget); other networks keep your global Settings. The report can be shared (Android) or copied (iOS) without your server's address or key. The network's own DNS servers are tested first and marked "network DNS"; on iOS while connected, the ones seen by the last test on the same network while disconnected are used (addresses only, up to 16 networks), and if there are none yet the app asks you to disconnect and test once.
 - **Per-network resolver memory:** healthy resolvers are remembered separately for each mobile carrier and each Wi-Fi network, with the global pool as fallback. No location permission is needed and the Wi-Fi name is never stored.
@@ -414,9 +443,9 @@ There are three ways to add a server:
 
 **1. Manually** — on the Servers page, tap `+` and enter:
 
-- **Server name:** any name you like
-- **Zone:** the server's dedicated domain, e.g. `t.example.com` — keep it short: every DNS query carries the zone name, so a shorter name leaves more room for data in each query
-- **Server public key:** the server's Ed25519 public key, in Base64
+- **Server name:** any name you like.
+- **Zone:** the server's dedicated domain, e.g. `t.example.com` — keep it short: every DNS query carries the zone name, so a shorter name leaves more room for data in each query.
+- **Server public key:** the server's Ed25519 public key, in Base64.
 
 **2. Import a config** — paste an `unbar://` link or config JSON, or scan a config QR code. Importing shows a confirmation with the server's name, zone, and key fingerprint, and the imported server is never activated automatically.
 
@@ -444,10 +473,10 @@ Config format (JSON):
 
 To run a server you need:
 
-- A server (VPS) with a public IP
-- A domain with a subdomain delegated to the server (the subdomain's NS records point at the server) — that subdomain is the zone
-- Port 53 (UDP and TCP) open and reachable from the internet
-- An Ed25519 key pair; the private key stays on the server, and only the public key goes into Unbar's config
+- A server (VPS) with a public IP.
+- A domain with a subdomain delegated to the server (the subdomain's NS records point at the server) — that subdomain is the zone.
+- Port 53 (UDP and TCP) open and reachable from the internet.
+- An Ed25519 key pair; the private key stays on the server, and only the public key goes into Unbar's config.
 
 The official server setup script, with a step-by-step tutorial, lives in the [unbar-server](https://github.com/viahamed/unbar-server) repo:
 
@@ -459,16 +488,16 @@ This link never changes and always installs the latest release, and the script u
 
 ## Settings
 
-- **Connection:** VPN or SOCKS mode, TCP mode, MTU, DNS answer size, Network test; on iOS the mode is switched from Settings only
-- **Protection:** on Android an Always-on VPN row (a button that opens the system VPN settings) and a Kill switch toggle; on iOS an Always-on VPN toggle and a Kill switch toggle
-- **Resolvers:** Built-in, Custom or Import (.txt file) mode, custom resolver list, scan over UDP or UDP + TCP, resolver scan, remembered healthy resolvers (per network, with transport tags)
-- **Local SOCKS proxy:** port, username and password (optional)
-- **Share connection (Android only):** on/off, port, username, password and QR code
-- **Bandwidth limit:** upload and download caps
-- **Routing:** Iran geo bypass, custom bypass list, per-app routing
-- **Appearance & language:** English / Persian / System; Light / Dark / System
-- **System & diagnostics:** speeds in notification, notification permission, battery optimization exemption, diagnostic logs (optional), view logs, connection history, path diagnostics
-- **Update:** check for a new version from the Settings page (on iOS the release page opens in Safari)
+- **Connection:** VPN or SOCKS mode, TCP mode, MTU, DNS answer size, Network test; on iOS the mode is switched from Settings only.
+- **Protection:** on Android an Always-on VPN row (a button that opens the system VPN settings) and a Kill switch toggle; on iOS an Always-on VPN toggle and a Kill switch toggle.
+- **Resolvers:** Built-in, Custom or Import (.txt file) mode, custom resolver list, scan over UDP or UDP + TCP, resolver scan, remembered healthy resolvers (per network, with transport tags).
+- **Local SOCKS proxy:** port, username and password (optional).
+- **Share connection (Android only):** on/off, port, username, password and QR code.
+- **Bandwidth limit:** upload and download caps.
+- **Routing:** Iran geo bypass, custom bypass list, per-app routing.
+- **Appearance & language:** English / Persian / System; Light / Dark / System.
+- **System & diagnostics:** speeds in notification, notification permission, battery optimization exemption, diagnostic logs (optional), view logs, connection history, path diagnostics.
+- **Update:** check for a new version from the Settings page (on iOS the release page opens in Safari).
 
 Connection changes apply on the next connect.
 
@@ -497,10 +526,10 @@ Your traffic only passes through a server you chose; get a server from a source 
 
 Requirements:
 
-- JDK 17 and the Android SDK (API 35)
-- Go 1.26 or newer
-- Android NDK 27.2.12479018
-- gomobile
+- JDK 17 and the Android SDK (API 35).
+- Go 1.26 or newer.
+- Android NDK 27.2.12479018.
+- gomobile.
 
 The shared Go core uses the Soar module, vendored under `third_party/soar`; the hev-socks5-tunnel bridge lives in `android/app/src/main/cpp/hev-socks5-tunnel-src`.
 
