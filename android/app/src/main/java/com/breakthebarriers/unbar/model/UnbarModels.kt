@@ -97,7 +97,20 @@ data class TunnelStats(
     // progress while a connection is open). Missing on an older core.
     val socksUpSession: Long = 0L,
     val socksDownSession: Long = 0L,
+    // (1.0.5-beta48) UDP datagrams the core dropped at its per-session
+    // inflight cap of 32. Missing on an older core -> 0.
+    val udpDropped: Long = 0L,
     val pipeStallUp: Boolean = false,
+    // (1.0.5) Server liveness for automatic server failover (Go
+    // Stats() "serverSilentMs", "resolverErrAgoMs", "serverEverAuth").
+    // serverSilentMs: how long the server has left the client's
+    // queries without an authenticated answer (0 while idle);
+    // resolverErrAgoMs: how long ago a resolver last returned an
+    // error answer (-1: none). An older core leaves 0 / -1 / false,
+    // which never triggers a failover.
+    val serverSilentMs: Long = 0L,
+    val resolverErrAgoMs: Long = -1L,
+    val serverEverAuth: Boolean = false,
     val pipeStallDown: Boolean = false,
     // DIAGNOSTIC (1.0.12): reason the last country lookup failed
     // (both geoip services tried), "" when it succeeded or never
@@ -106,7 +119,8 @@ data class TunnelStats(
     // (1.0.16, items 4/5): two-stage resolver scan. respondingResolvers
     // is the stage-1 plain-DNS count (a weak signal — it never enters
     // the remembered list); verifiedResolvers / verifiedCount are the
-    // Soar-verified paths (sorted by rttMs, uncapped since 1.0.53),
+    // Soar-verified paths (sorted by effective RTT — RTT/(1-loss) —
+    // uncapped since 1.0.53),
     // the only ones that enter the remembered list; scanRunning is
     // true while a stage-1 full scan is in progress. Missing on an
     // older core — defaults are 0 / empty / false. healthyResolvers
@@ -135,6 +149,14 @@ data class TunnelStats(
     // pool minus evicted resolvers. The sync drops evicted entries
     // from the stored pool. Empty on an older core.
     val probeResolvers: List<String> = emptyList(),
+    // (2026-12-04): this session's network DNS servers (Stats()
+    // "networkResolvers") — session-only, never stored in the pool.
+    val networkResolvers: List<String> = emptyList(),
+    // (2026-12-04): IPv6 through the tunnel — "ok" | "no" | "unknown"
+    // (Stats() "ipv6"), and whether the phone has an IPv6 route
+    // ("deviceIpv6"). For the log; no UI. "" / false on an older core.
+    val ipv6State: String = "",
+    val deviceIpv6: Boolean = false,
     // (1.0.3): what the core left out of the custom/imported resolver
     // list on the last Start / SetProbeResolvers — Stats()
     // "resolverListWarnings" (English reasons, for the log) and
@@ -166,7 +188,17 @@ data class VerifiedResolver(
     // (1.0.3): which transports carried this resolver — "udp",
     // "tcp" or "udp+tcp" (Go Stats "transport"); "" = unknown
     // (older core), shown with no tag.
-    val transport: String = ""
+    val transport: String = "",
+    // (1.0.5-beta13): share of the resolver's queries lost over
+    // the recent window (Go Stats "loss"); null = UNKNOWN — the
+    // path had too few outcomes to measure (Go omits it, review
+    // fix B2) or an older core sends no loss at all. A measured
+    // clean path sends "loss": 0 (non-null). Used for quality
+    // ranking, not display. A null loss keeps the stored loss in
+    // the pool (see mergeVerified); it never resets a measured
+    // loss to 0 — and a measured 0 DOES reset a stored lossy
+    // score.
+    val loss: Double? = null
 )
 
 // One failed SOCKS dial from the Go core (DIAGNOSTIC 1.0.7).
@@ -223,6 +255,36 @@ data class AppSettings(
     // notification itself has no toggle — its permission is a
     // navigation row; only showing live speeds in it is a switch.
     val showSpeedsInNotification: Boolean = true,
+    // (1.0.5) Switch to another saved server when the current one
+    // stops answering. On by default; needs two or more servers.
+    val autoFailover: Boolean = true,
+    // (1.0.5) On each manual connect (app, tile, widget, Always-On),
+    // test the saved servers first and connect to the fastest. Off by
+    // default: it makes connecting slower by one probe per server.
+    val autoSelectOnConnect: Boolean = false,
+    // (1.0.5) Kill switch: when the tunnel fails while the user has
+    // not asked to disconnect, the service keeps a VPN interface that
+    // goes nowhere (all traffic blocked) and keeps retrying, instead
+    // of stopping and letting apps go direct. VPN mode only. On by
+    // default. Android's own "Always-on VPN" + "Block connections
+    // without VPN" (system settings) also covers the app being
+    // killed or the phone restarting.
+    val killSwitch: Boolean = true,
+    // (1.0.5) Connection sharing over a hotspot / Wi-Fi (ShareManager).
+    // Off by default; a password is required by default. The password is a plain
+    // per-install value shown in the app and its QR code (it guards a
+    // LAN-only port, and app data is excluded from every backup).
+    // (1.0.5-beta9) The user may turn the password off, for a hotspot or
+    // Wi-Fi they trust: Android's and iOS's own Wi-Fi proxy settings
+    // have no password field, so a protected share can never work
+    // through the system proxy. The Settings screen warns while it is off.
+    val shareEnabled: Boolean = false,
+    val sharePort: Int = 8090,
+    val shareRequireAuth: Boolean = true,
+    // The user may set their own username and password (autosaved like
+    // every other field); the defaults are "unbar" and a generated one.
+    val shareUsername: String = "unbar",
+    val sharePassword: String = "",
     val diagnosticLogsEnabled: Boolean = false,
     val socksPort: Int = 1080,
     val socksUsername: String = "",
@@ -246,6 +308,14 @@ data class TunnelUiSnapshot(
     val errorMessage: String? = null,
     val stats: TunnelStats = TunnelStats(),
     val connectedSinceMs: Long? = null
+)
+
+// (1.0.5) Android's own Always-on VPN state for this app, read inside
+// the running VpnService (API 29+: isAlwaysOn / isLockdownEnabled).
+// Null in TunnelManager when unknown (not connected, or API < 29).
+data class SystemVpnProtection(
+    val alwaysOn: Boolean,
+    val lockdown: Boolean
 )
 
 data class InstalledAppInfo(

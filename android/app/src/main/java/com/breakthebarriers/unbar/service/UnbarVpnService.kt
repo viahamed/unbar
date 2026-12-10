@@ -4,7 +4,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
@@ -13,27 +16,41 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
 import com.breakthebarriers.unbar.data.datastore.NetworkIdentity
+import com.breakthebarriers.unbar.data.datastore.ResolverHealthStore
 import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.ConnectionMode
+import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
+import com.breakthebarriers.unbar.model.SystemVpnProtection
+import com.breakthebarriers.unbar.model.isProblem
+import com.breakthebarriers.unbar.model.stringRes
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
+import com.breakthebarriers.unbar.tunnel.HevStallCounter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -49,6 +66,11 @@ class UnbarVpnService : VpnService() {
         private const val NOTIFICATION_ID = 1001
         private const val TAG = "UnbarVpnService"
 
+        // (1.0.5) Kill switch retry backoff while traffic is held:
+        // 5s, 10s, 20s, then every 30s until the tunnel is back or
+        // the user disconnects.
+        private val KILL_SWITCH_BACKOFF_MS = longArrayOf(5_000L, 10_000L, 20_000L, 30_000L)
+
         // Internal SOCKS bridge credentials (1.0.4, H6): the bridge
         // is only reachable on loopback, but any local app can reach
         // loopback — so each session gets a fresh random 128-bit
@@ -63,6 +85,18 @@ class UnbarVpnService : VpnService() {
     private var connectJob: Job? = null
     private var watchdogJob: Job? = null
     private var notificationJob: Job? = null
+    // (1.0.5) The connected server's display name, shown as the
+    // notification title (speeds go on the line under it). Only the name
+    // the user gave the server, never its IP or zone. Null = app name.
+    @Volatile private var notifServerName: String? = null
+    // (1.0.5, F1) The text the foreground notification is actually
+    // showing: every updateNotification write records it, so the
+    // notification collector only notifies on a real change — including
+    // after a direct write from the failover / kill-switch paths.
+    @Volatile private var lastNotificationText: String? = null
+    // (1.0.5, F1) When the failover notice ("Switched to …") was last
+    // shown; the collector leaves it alone for 10s.
+    @Volatile private var lastFailoverNoticeAtMs = 0L
 
     // Dedicated thread for stopping the bridge (FIX 1.0.12): nativeStop() is
     // a JNI call that can block indefinitely when the bridge's threads are
@@ -102,6 +136,38 @@ class UnbarVpnService : VpnService() {
     private val startGuard = Any()
     private var userRequestedStop = false
 
+    // (1.0.5) Kill switch. When the tunnel fails and the user has
+    // NOT asked to disconnect, a "blackhole" VPN interface (routes
+    // 0.0.0.0/0 and ::/0, never read) is established so apps cannot
+    // go direct, and the connect is retried with backoff. Android
+    // lets establish() be called again: the newest interface replaces
+    // the old one, so the blackhole is always established BEFORE the
+    // old pipeline is torn down, and the next real TUN replaces it.
+    // The blackhole fd is guarded by tunLock like tunInterface.
+    private var blackholeInterface: ParcelFileDescriptor? = null
+    // True while traffic is held and the service is retrying.
+    @Volatile
+    private var killSwitchHolding = false
+    // True only while the hold is sleeping its backoff, so a network
+    // that comes back can retry at once without cancelling a connect
+    // attempt that is still running.
+    @Volatile
+    private var killSwitchWaiting = false
+    @Volatile
+    private var killSwitchRetries = 0
+    // (1.0.5) The kill switch only holds traffic once this session
+    // has connected successfully at least once (user decision
+    // 2026-12-02): a first connect that fails (wrong config, dead
+    // server) ends with the error as before instead of blocking
+    // the internet. Reset on every user connect.
+    @Volatile
+    private var sessionEverConnected = false
+    // The effective settings (MTU resolved) of the last connect, used
+    // to build the blackhole outside startTunnel (network reconnect,
+    // offline pause): same per-app routing as the real TUN.
+    @Volatile
+    private var lastSessionSettings: AppSettings? = null
+
     // (1.0.15, C2): auto-reconnect on network change. A DNS tunnel
     // is more fragile across Wi-Fi <-> mobile handoffs than a normal
     // VPN, so the service watches the underlying network and
@@ -124,15 +190,56 @@ class UnbarVpnService : VpnService() {
     // serialized through startTunnel() / startGuard.
     @Volatile
     private var networkPaused = false
+
+    // (1.0.5) Automatic server failover. The policy (core/failover.go,
+    // shared with iOS and unit-tested in Go) judges the server from
+    // the Go core's liveness signals and picks the next server; this
+    // service only feeds it events and acts on its verdicts.
+    // sessionServerId is the server this session runs on after a
+    // switch: reconnects (watchdog, network change) stay on it, and
+    // the user's own choice (activeServerId) is never overwritten, so
+    // the next manual connect starts from the user's server again.
+    private val failover = core.Core.newFailoverPolicy()
+    @Volatile
+    private var sessionServerId: Long? = null
     private var isTunnelUp = false
 
     private val container by lazy { (application as UnbarApplication).container }
+
+    // (1.0.5-beta4, battery) Screen on/off. Registered for the
+    // service's lifetime (dynamic: these broadcasts cannot be declared
+    // in the manifest) and initialised from PowerManager.isInteractive.
+    // TunnelManager slows the stats loop, latency ping and notification
+    // with the screen off and forwards the state to the Go core.
+    private var screenReceiver: BroadcastReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
         connectivityManager = getSystemService(ConnectivityManager::class.java)
         registerNetworkCallback()
+        registerScreenReceiver()
+    }
+
+    private fun registerScreenReceiver() {
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        container.tunnelManager.setScreenOn(pm?.isInteractive ?: true)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_ON -> container.tunnelManager.setScreenOn(true)
+                    Intent.ACTION_SCREEN_OFF -> container.tunnelManager.setScreenOn(false)
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            screenReceiver = receiver
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -145,11 +252,19 @@ class UnbarVpnService : VpnService() {
             ACTION_CONNECT, null, SERVICE_INTERFACE -> {
                 // SERVICE_INTERFACE is sent by Android Always-On VPN
                 userRequestedStop = false
+                // (1.0.5) A manual connect is the user's choice: drop
+                // any failover state and start from their server.
+                sessionServerId = null
+                failover.reset(-1L)
+                // (1.0.5) A fresh connect starts the kill-switch
+                // backoff from its first step again.
+                killSwitchRetries = 0
+                sessionEverConnected = false
                 // A user-initiated connect supersedes any offline
                 // pause (e.g. Connect tapped while paused).
                 networkPaused = false
                 startForegroundWithNotification(getString(R.string.status_connecting))
-                startTunnel()
+                startTunnel(pickFastest = true)
                 return START_STICKY
             }
         }
@@ -174,6 +289,11 @@ class UnbarVpnService : VpnService() {
             networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
         }
         networkCallback = null
+        // (1.0.5-beta4): the screen receiver goes with the service; with
+        // no service nothing slows down, so the state goes back to on.
+        runCatching { screenReceiver?.let { unregisterReceiver(it) } }
+        screenReceiver = null
+        container.tunnelManager.setScreenOn(true)
         // Stop the bridge FIRST (it owns the TUN fd in VPN mode), then the Go
         // core, then close the platform TUN fd — never the reverse.
         // (1.0.12/1.0.13) Fire-and-forget: onDestroy runs on the main
@@ -194,6 +314,11 @@ class UnbarVpnService : VpnService() {
         Thread({
             closeTunInterfaceWhenStopped(5_000L)
         }, "tun-close-wait").apply { isDaemon = true }.start()
+        // (1.0.5) Kill switch: the service is going away, so the
+        // blackhole goes with it (no bridge ever uses its fd).
+        killSwitchHolding = false
+        killSwitchWaiting = false
+        closeBlackhole()
         container.tunnelManager.markDisconnected()
         serviceScope.cancel()
         hevStopExecutor.shutdown()
@@ -215,7 +340,7 @@ class UnbarVpnService : VpnService() {
     // while a reconnect was pending still wins: the new job
     // returns at once when userRequestedStop is set (the trigger
     // sites check it too — this is the backstop).
-    private fun startTunnel(attempt: Int = 0) {
+    private fun startTunnel(attempt: Int = 0, switchToServerId: Long? = null, pickFastest: Boolean = false) {
         val prevConnect: Job?
         val prevReconnect: Job?
         val prevPause: Job?
@@ -253,18 +378,68 @@ class UnbarVpnService : VpnService() {
                 container.logStore.info(TAG, "MTU Auto resolved to $effectiveMtu")
             }
             val settings = loadedSettings.copy(mtu = effectiveMtu)
+            lastSessionSettings = settings
             val servers = container.dao.getAllServers()
-            val server = selectServer(settings.activeServerId, servers)
+            // (1.0.5) A failover switch names its server; reconnects
+            // stay on the session's server; otherwise the user's own.
+            // (1.0.5-beta5, H6) A switch ends the old server's history
+            // row here — before the new tunnel starts — so the new
+            // server's bytes are never attributed to the old one. A
+            // same-server reconnect (switchToServerId == null) keeps
+            // the row open; a failed connect that never opened one is
+            // a no-op. markKillSwitchHolding already closed the row
+            // in the hold path, so this is idempotent there.
+            if (switchToServerId != null) {
+                sessionServerId = switchToServerId
+                container.tunnelManager.closeCurrentSession()
+            }
+            val sessionServer = sessionServerId?.let { id -> servers.firstOrNull { it.id == id } }
+            if (sessionServerId != null && sessionServer == null) sessionServerId = null // deleted meanwhile
+            // (1.0.5) "Fastest" on the Servers screen: a manual connect
+            // first tests the saved servers and makes the fastest the
+            // user's server. Never on reconnects or failover switches.
+            // (1.0.5-beta8): when the stored setting is OFF, still
+            // auto-test ONLY when the stored results say it is worth
+            // it — shouldAutoSelectFastest below. The setting itself
+            // is never persisted (no setAutoSelectOnConnect call):
+            // this is a one-connect decision from stored RTTs.
+            var activeId = settings.activeServerId
+            val autoSelectWorthIt = !settings.autoSelectOnConnect &&
+                servers.size > 1 && shouldAutoSelectFastest(servers, activeId)
+            if (pickFastest && sessionServer == null && (settings.autoSelectOnConnect || autoSelectWorthIt) && servers.size > 1) {
+                if (autoSelectWorthIt) {
+                    container.logStore.info(TAG, "Connect: auto-testing servers (setting off: wide stored RTT spread or active server unhealthy)")
+                }
+                selectServer(activeId, servers)?.let {
+                    container.tunnelManager.markConnecting(settings.connectionMode, it)
+                }
+                val fastest = pickFastestServer(servers)
+                if (userRequestedStop) return@launch
+                if (fastest != null) {
+                    activeId = fastest.id
+                    container.logStore.info(TAG, "Connect: fastest server is ${fastest.name}")
+                }
+            }
+            val server = sessionServer ?: selectServer(activeId, servers)
 
             if (server == null) {
                 val msg = getString(R.string.no_server_configured)
                 container.logStore.error(TAG, msg)
                 container.tunnelManager.markError(msg)
+                // (1.0.5) A config error is never held by the kill
+                // switch: nothing to retry. Drop any blackhole.
+                killSwitchHolding = false
+                closeBlackhole()
                 stopSelf()
                 return@launch
             }
 
-            container.settingsRepository.setActiveServerId(server.id)
+            if (sessionServer == null) {
+                // The user's own server: record it (it may have been
+                // the fallback first server) and tell the policy.
+                container.settingsRepository.setActiveServerId(server.id)
+                failover.setPreferred(server.id)
+            }
             container.tunnelManager.markConnecting(settings.connectionMode, server)
             container.logStore.info(
                 TAG,
@@ -277,13 +452,27 @@ class UnbarVpnService : VpnService() {
                 // network's own pool (else the global pool) before
                 // the lists below are built from it.
                 refreshNetworkResolverPool(currentNetwork)
+                // (1.0.5): settings the user saved for THIS network from a
+                // network test override TCP mode and answer size for this
+                // connect only; other networks use the global Settings.
+                val saved = container.tunnelManager.networkSettings.get(
+                    com.breakthebarriers.unbar.data.datastore.ResolverHealthStore.currentNetworkKey.value
+                )
+                val effTcpMode = saved?.tcpOn ?: settings.tcpMode
+                val effMaxAnswer = saved?.maxAnswer ?: settings.maxAnswer
+                if (saved != null) {
+                    container.logStore.info(
+                        TAG,
+                        "Using settings saved for this network: TCP ${if (effTcpMode) "on" else "auto"}, answer ${if (effMaxAnswer == 0) "auto" else effMaxAnswer}"
+                    )
+                }
                 val resolvers = container.tunnelManager.resolveListForSettings(settings)
                 val discoveryEnabled = container.tunnelManager.isDiscoveryEnabled(settings)
 
                 // DNS answer-size cap (1.0.28): must be stored on the
                 // Go tunnel BEFORE start() — Start() reads it when
                 // building the client config. Applies on next connect.
-                bridge.setMaxAnswer(settings.maxAnswer)
+                bridge.setMaxAnswer(effMaxAnswer)
                 // (1.0.3): the background pool probe uses the scan
                 // transport too (a TCP-only resolver kept by a
                 // UDP + TCP scan must not be evicted by UDP probes).
@@ -293,6 +482,29 @@ class UnbarVpnService : VpnService() {
                 // candidates — also before start(), for the same
                 // reason. Custom mode has no pool: empty.
                 bridge.setDiscoveryCandidates(container.tunnelManager.candidateListForSettings(settings))
+                // (1.0.5-beta51): Custom / Import start from their own
+                // verified pool like Built-in; the rest of the list is
+                // vetted as candidates. Empty in Built-in or with no pool.
+                bridge.setUserCandidates(container.tunnelManager.userCandidatesForSettings(settings))
+
+                // (2026-12-04): the underlying network's own DNS servers
+                // (IPv4 and IPv6) as extra resolvers for THIS session —
+                // also before start(). The ones a network test on this
+                // network found carrying the tunnel go first. The core
+                // keeps them out of the stored pool (session-only) and
+                // drops IPv6 ones when the phone has no IPv6 route. A
+                // network change reconnects, so this follows the network.
+                val networkDns = container.tunnelManager.networkDnsServers(currentNetwork)
+                val networkDnsOk = container.tunnelManager.networkSettings.networkDnsOk(
+                    com.breakthebarriers.unbar.data.datastore.ResolverHealthStore.currentNetworkKey.value
+                )
+                bridge.setNetworkResolvers(networkDns, networkDns.filter { it in networkDnsOk })
+                if (networkDns.isNotEmpty()) {
+                    container.logStore.info(
+                        TAG,
+                        "Network DNS added for this session: ${networkDns.size} (${networkDns.count { it.startsWith("[") }} IPv6, ${networkDns.count { it in networkDnsOk }} tested OK)"
+                    )
+                }
 
                 // (1.0.4, H7): the Go core follows the Diagnostic
                 // logs setting — off means no dial destinations in
@@ -305,7 +517,7 @@ class UnbarVpnService : VpnService() {
                     resolvers = resolvers,
                     discoveryEnabled = discoveryEnabled,
                     country = settings.discoveryCountry,
-                    tcpMode = settings.tcpMode
+                    tcpMode = effTcpMode
                 )
                 // Hand the whole pool to the Go core so its
                 // background 30s loop rotates over it from the first
@@ -324,6 +536,8 @@ class UnbarVpnService : VpnService() {
                     val pfd = establishTun(settings)
                         ?: throw IllegalStateException("VpnService.Builder.establish() returned null — check VPN permission")
                     synchronized(tunLock) { tunInterface = pfd }
+                    // (1.0.5) Settings shows the size Auto picked.
+                    container.tunnelManager.setAutoMtu(if (loadedSettings.mtu == 0) settings.mtu else 0)
                     // VPN mode: the tunnel bridge (lwIP) owns the TUN fd
                     // and forwards traffic to the Go SOCKS5 proxy on
                     // loopback. The Go tunstack is NOT used here — it
@@ -365,7 +579,15 @@ class UnbarVpnService : VpnService() {
                         // Bridge C-log file (1.0.14): the bridge writes its own
                         // diagnostic logs here; the tailer feeds them
                         // into LogStore. Fresh file per session.
-                        logFilePath = java.io.File(filesDir, "hev.log").absolutePath
+                        // (1.0.5-beta4, battery) Only with diagnostic logs on:
+                        // the tailer's lines are WARN, which LogStore drops
+                        // when they are off, so the file and the 1.5s tailer
+                        // were wasted work. Toggling applies on the next connect.
+                        logFilePath = if (settings.diagnosticLogsEnabled) {
+                            java.io.File(filesDir, "hev.log").absolutePath
+                        } else {
+                            null
+                        }
                     )
                     if (hevResult.isFailure) {
                         runCatching { bridge.stopSocks() }
@@ -397,11 +619,23 @@ class UnbarVpnService : VpnService() {
 
                 container.tunnelManager.markConnected(settings.connectionMode, server, serverIp)
                 isTunnelUp = true
-                // Notification shows only the protected status, never
-                // the server IP (privacy). The IP stays on the Home
+                sessionEverConnected = true
+                // (1.0.5) Kill switch: the real tunnel is up (in VPN
+                // mode its TUN already replaced any blackhole), so
+                // the hold ends and the blackhole fd is released.
+                killSwitchHolding = false
+                killSwitchRetries = 0
+                closeBlackhole()
+                publishSystemVpnProtection()
+                failover.onConnected(server.id, System.currentTimeMillis())
+                // (1.0.5, F1) Notification shows the display-state
+                // label (here: "Authenticating…" — the tunnel is up
+                // but the server has not answered yet), never the
+                // server IP (privacy). The IP stays on the Home
                 // status card via markConnected.
-                updateNotification(getString(R.string.status_protected))
-                container.logStore.info(TAG, "Connected to ${server.zone} ($serverIp)")
+                notifServerName = server.name.ifBlank { null }
+                updateNotification(getString(container.tunnelManager.displayStatus.value.stringRes()))
+                container.logStore.info(TAG, if (serverIp.isBlank()) "Connected to ${server.zone}" else "Connected to ${server.zone} ($serverIp)")
 
                 startNotificationUpdates(settings)
                 startWatchdog(settings, server)
@@ -411,11 +645,15 @@ class UnbarVpnService : VpnService() {
                 // the superseding/disconnect path does it.
                 if (!isActive) return@launch
                 container.logStore.error(TAG, "Connection failed: ${e.message ?: e.javaClass.simpleName}")
+                // (1.0.5) Kill switch: hold all traffic in a blackhole
+                // interface BEFORE the teardown below closes the real
+                // TUN, so apps never go direct while Unbar retries.
+                // Off (or SOCKS mode, or the blackhole cannot be
+                // built): the old behaviour — full teardown, and the
+                // error card if no retry/failover is left.
+                val holdTraffic = !userRequestedStop && engageKillSwitch(settings)
                 // Stop the bridge first: it owns the TUN fd. (A no-op if the bridge
-                // never started.) The tunnel is then torn down
-                // fully — there is no kill switch anymore (removed
-                // 1.0.15: not effective for a DNS-tunnel app), so a
-                // failed connect never leaves a TUN behind.
+                // never started.)
                 stopHevTunnel()
                 stopGoBridge()
                 closeTunInterfaceWhenStopped()
@@ -434,12 +672,69 @@ class UnbarVpnService : VpnService() {
                     }
                     return@launch
                 }
+                // (1.0.5) The retry failed too: with failover on, try
+                // the next saved server before giving up. Each server
+                // is tried at most once per chain, so this ends.
+                if (!userRequestedStop && container.settingsRepository.current().autoFailover && servers.size > 1) {
+                    failover.onConnectFailed(server.id, System.currentTimeMillis())
+                    val next = pickFailoverServer(servers)
+                    if (next != null) {
+                        container.logStore.warn(TAG, "Connect to ${server.name} failed; switching to ${next.name}")
+                        startTunnel(attempt = 0, switchToServerId = next.id)
+                        return@launch
+                    }
+                    container.logStore.warn(TAG, "Connect to ${server.name} failed; no other server left to try")
+                }
+                // (1.0.5) Kill switch: keep the blackhole and the
+                // foreground service, and retry with backoff.
+                if (holdTraffic && !userRequestedStop) {
+                    holdTrafficAndRetry(e.message ?: e.javaClass.simpleName)
+                    return@launch
+                }
                 container.tunnelManager.markError(e.message ?: "Connection failed")
+                killSwitchHolding = false
+                closeBlackhole()
                 stopForegroundCompat()
                 stopSelf()
             }
             }
         }
+    }
+
+    // (1.0.5) The policy's pick among the saved servers (null: none left).
+    private fun pickFailoverServer(servers: List<ServerEntity>): ServerEntity? {
+        val candidates = buildJsonArray {
+            servers.forEach { s ->
+                add(buildJsonObject {
+                    put("id", JsonPrimitive(s.id))
+                    put("healthy", s.lastHealthy?.let { JsonPrimitive(it) } ?: JsonNull)
+                    put("latencyMs", s.lastLatencyMs?.let { JsonPrimitive(it) } ?: JsonNull)
+                    put("testedAtMs", JsonPrimitive(s.lastTestedAtMs ?: 0L))
+                })
+            }
+        }.toString()
+        val id = runCatching { failover.next(candidates, System.currentTimeMillis()) }.getOrDefault(-1L)
+        return servers.firstOrNull { it.id == id }
+    }
+
+    // (1.0.5) Tear the tunnel down and start it on another server.
+    // Same stop/start order as the watchdog's reconnect.
+    // (1.0.5) suspend: it reads the kill switch setting before the
+    // teardown (called only from the watchdog coroutine).
+    private suspend fun switchServer(from: ServerEntity, to: ServerEntity, silentMs: Long) {
+        container.logStore.warn(
+            TAG,
+            "Server ${from.name} silent for ${silentMs / 1000}s; switching to ${to.name}"
+        )
+        notifServerName = to.name.ifBlank { null }
+        lastFailoverNoticeAtMs = System.currentTimeMillis()
+        updateNotification(getString(R.string.failover_switched, to.name))
+        // Kill switch: blackhole first, so the switch never leaks.
+        engageKillSwitch(lastSessionSettings)
+        stopHevTunnel()
+        stopGoBridge()
+        closeTunInterfaceWhenStopped()
+        startTunnel(switchToServerId = to.id)
     }
 
     /**
@@ -449,6 +744,16 @@ class UnbarVpnService : VpnService() {
      * 3. Tunnel
      */
     private fun establishTun(settings: AppSettings): ParcelFileDescriptor? {
+        return newTunBuilder(settings).establish()
+    }
+
+    // The TUN configuration shared by the real interface and the kill
+    // switch blackhole (1.0.5): same addresses, routes (0.0.0.0/0 and
+    // ::/0), DNS and per-app routing, so the blackhole blocks exactly
+    // the apps the tunnel would carry — and never Unbar itself, whose
+    // own DNS queries must reach the network to reconnect. Throws for
+    // "Only selected apps" with no app selected (see below).
+    private fun newTunBuilder(settings: AppSettings): Builder {
         val builder = Builder()
             .setSession(getString(R.string.app_name))
             .setMtu(settings.mtu)
@@ -514,34 +819,175 @@ class UnbarVpnService : VpnService() {
             }
         }
 
-        return builder.establish()
+        return builder
     }
 
-    // Keeps the foreground notification's text live with up/down speed
-    // (when the "Speeds in notification" switch is on), refreshed by the
-    // TunnelManager stats loop. The notification itself is mandatory
+    // (1.0.5) Kill switch: establish the blackhole interface. Same
+    // routes as the real TUN (newTunBuilder), but nothing ever reads
+    // it: packets apps send into it are dropped by the kernel, so
+    // nothing leaves the device outside the tunnel. A new blackhole
+    // replaces the previous one (the old fd is closed after the new
+    // interface is up). Returns false when it could not be built.
+    private fun establishBlackhole(settings: AppSettings): Boolean {
+        val pfd: ParcelFileDescriptor? = try {
+            val mtu = if (settings.mtu > 0) settings.mtu else MTU_AUTO_FALLBACK
+            newTunBuilder(settings.copy(mtu = mtu)).establish()
+        } catch (e: Exception) {
+            container.logStore.warn(TAG, "Kill switch: could not block traffic: ${e.message ?: e.javaClass.simpleName}")
+            null
+        }
+        if (pfd == null) {
+            container.logStore.warn(TAG, "Kill switch: blackhole interface not established")
+            return false
+        }
+        val old = synchronized(tunLock) {
+            val previous = blackholeInterface
+            blackholeInterface = pfd
+            previous
+        }
+        runCatching { old?.close() }
+        return true
+    }
+
+    private fun closeBlackhole() {
+        val old = synchronized(tunLock) {
+            val previous = blackholeInterface
+            blackholeInterface = null
+            previous
+        }
+        runCatching { old?.close() }
+    }
+
+    // (1.0.5) Kill switch: if it is on (read live, so the switch
+    // applies without a reconnect) and the session is in VPN mode,
+    // establish the blackhole and return true. Called BEFORE any
+    // teardown that would leave the device without a VPN interface.
+    // `settings` is the session's effective settings when known.
+    private suspend fun engageKillSwitch(settings: AppSettings?): Boolean {
+        if (userRequestedStop) return false
+        if (!sessionEverConnected) return false
+        val live = runCatching { container.settingsRepository.current() }.getOrNull() ?: return false
+        if (!live.killSwitch) return false
+        val session = settings ?: lastSessionSettings ?: live
+        if (session.connectionMode != ConnectionMode.VPN) return false
+        if (userRequestedStop) return false
+        return establishBlackhole(session)
+    }
+
+    // (1.0.5) Kill switch hold, called from the failed connect job
+    // with the blackhole already up: show "traffic blocked" (Home
+    // and notification), wait the backoff step, then start a fresh
+    // chain — the user's own server first and every saved server
+    // again via failover. A user disconnect cancels the wait.
+    private suspend fun holdTrafficAndRetry(reason: String) {
+        val step = killSwitchRetries
+        killSwitchRetries = step + 1
+        val waitMs = KILL_SWITCH_BACKOFF_MS[step.coerceAtMost(KILL_SWITCH_BACKOFF_MS.size - 1)]
+        killSwitchHolding = true
+        // The network callbacks must not schedule reconnects of a
+        // tunnel that is not up; the hold retries on its own.
+        isTunnelUp = false
+        container.tunnelManager.markKillSwitchHolding(reason)
+        publishSystemVpnProtection()
+        updateNotification(getString(R.string.kill_switch_notif_blocked))
+        container.logStore.warn(TAG, "Kill switch: traffic blocked; retrying in ${waitMs / 1000}s")
+        killSwitchWaiting = true
+        try {
+            delay(waitMs)
+        } finally {
+            killSwitchWaiting = false
+        }
+        if (userRequestedStop) return
+        sessionServerId = null
+        failover.reset(-1L)
+        startTunnel(attempt = 1)
+    }
+
+    // (1.0.5) A network came back while the hold sleeps its backoff:
+    // retry now instead of waiting. Never interrupts a running
+    // connect attempt (only while killSwitchWaiting).
+    private fun retryKillSwitchHoldNow() {
+        if (!killSwitchHolding || !killSwitchWaiting || userRequestedStop || networkPaused) return
+        container.logStore.info(TAG, "Network available; retrying the blocked tunnel now")
+        killSwitchRetries = 0
+        sessionServerId = null
+        failover.reset(-1L)
+        startTunnel(attempt = 1)
+    }
+
+    // (1.0.5) Publish Android's Always-on VPN / lockdown state for
+    // this app (only readable inside the running VpnService, API 29+).
+    // Below API 29 nothing is published (null): Settings shows no
+    // status rather than a wrong one.
+    private fun publishSystemVpnProtection() {
+        val value = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { SystemVpnProtection(alwaysOn = isAlwaysOn, lockdown = isLockdownEnabled) }.getOrNull()
+        } else {
+            null
+        }
+        container.tunnelManager.setSystemVpnProtection(value)
+    }
+
+    // (1.0.5, F1) Keeps the foreground notification's text live from
+    // the ONE display-state source (TunnelManager.displayStatus),
+    // refreshed by the stats loop. The notification itself is mandatory
     // while the VPN runs, so there is no toggle to hide it.
+    //
+    // Text, in order:
+    //   - kill-switch hold: the existing "Reconnecting… traffic blocked
+    //     until reconnected" line (unchanged — the pill on the card
+    //     already says "Reconnecting…").
+    //   - a problem state (server not responding / traffic blocked):
+    //     the pill label — speeds would lie while the server is not
+    //     answering, so they are not shown then.
+    //   - healthy + speeds switch on: the live speeds (unchanged).
+    //   - healthy + speeds switch off: the pill label ("Protected" /
+    //     "Proxy ready" / "Authenticating…") instead of the old fixed
+    //     "You are protected." — that claim was the F1 lie.
+    // The 10s failover guard keeps the "Server not answering. Switched
+    // to …" line visible after a switch, like iOS's 10s notice window.
     private fun startNotificationUpdates(settings: AppSettings) {
         notificationJob?.cancel()
-        if (!settings.showSpeedsInNotification) return
         notificationJob = serviceScope.launch {
-            // (1.0.38, e-iii): only notify when the formatted text
-            // actually changes — the snapshot ticks every 1.5s and
-            // every notify() rebuilds the notification, even when
-            // the displayed speeds are identical.
-            var lastText: String? = null
-            container.tunnelManager.snapshot.collect { snap ->
+            // (1.0.38, e-iii): only notify when the shown text actually
+            // changes — the snapshot ticks every 1.5s and every notify()
+            // rebuilds the notification, even when the displayed speeds
+            // are identical. Compared against lastNotificationText (the
+            // text actually shown, including direct writes from the
+            // failover / kill-switch paths), not a local copy, so a
+            // transient message is never mistaken for the current text.
+            // (1.0.5-beta4, battery) No updates while the screen is off
+            // (nobody sees them); when it turns back on the combine
+            // re-emits and the notification is refreshed once at once.
+            combine(
+                container.tunnelManager.displayStatus,
+                container.tunnelManager.snapshot,
+                container.tunnelManager.screenOn
+            ) { display, snap, on -> Triple(display, snap, on) }.collect { (display, snap, on) ->
                 if (!isActive || userRequestedStop) return@collect
-                val up = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedUpBps)
-                val down = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedDownBps)
-                // No server IP here: the notification must never show
-                // it (privacy). The IP stays on the Home status card.
-                val text = buildString {
-                    append(getString(R.string.status_protected))
-                    append("  ↓ $down  ↑ $up")
+                if (!on) {
+                    lastNotificationText = null
+                    return@collect
                 }
-                if (text != lastText) {
-                    lastText = text
+                // Failover notice (10s): let "Switched to …" stand.
+                if (System.currentTimeMillis() - lastFailoverNoticeAtMs < 10_000L) return@collect
+                val text = when {
+                    display == DisplayStatus.RECONNECTING ->
+                        getString(R.string.kill_switch_notif_blocked)
+                    display.isProblem ->
+                        getString(display.stringRes())
+                    settings.showSpeedsInNotification -> {
+                        val up = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedUpBps)
+                        val down = com.breakthebarriers.unbar.ui.components.formatSpeedBps(snap.stats.speedDownBps)
+                        // No server IP here: the notification must never show
+                        // it (privacy). The IP stays on the Home status card.
+                        // (1.0.5) Server name is the title; this line under it
+                        // carries only the speeds, upload first (like v2rayNG).
+                        "↑ $up   ↓ $down"
+                    }
+                    else -> getString(display.stringRes())
+                }
+                if (text != lastNotificationText) {
                     updateNotification(text)
                 }
             }
@@ -582,9 +1028,17 @@ class UnbarVpnService : VpnService() {
             // "pathStats unavailable" note, so a missing/empty
             // pathStats does not spam the log every 20s.
             var soarPathUnavailableLogged = false
+            var lastStatsLine = ""
+            var lastPathSummary = ""
+            var lastPathListMs = 0L
+            var unhealthyResolvers: Set<String> = emptySet()
             // (1.0.38, c): consecutive failed health checks —
             // teardown needs two in a row (see below).
             var consecutiveFailures = 0
+            // (1.0.5-beta4, battery) When test() last ran (elapsed
+            // realtime): with the screen off it runs every 60s, not on
+            // every 20s tick. 0 = not yet, so the first tick tests.
+            var lastHealthTestMs = 0L
 
             while (isActive && !userRequestedStop) {
                 delay(20_000L)
@@ -630,39 +1084,39 @@ class UnbarVpnService : VpnService() {
                 // (TUN/app side), not in the bridge. getStats() is null
                 // when the bridge is not running (e.g. SOCKS mode), so this
                 // is a no-op there.
-                if (settings.connectionMode == ConnectionMode.VPN) {
-                    HevSocks5Tunnel.getStats()?.let { hs ->
-                        container.logStore.info(
-                            "HevStats",
-                            "bridge tx=${hs.txBytes}B (${hs.txPackets}pkts) rx=${hs.rxBytes}B (${hs.rxPackets}pkts)"
-                        )
-                    }
-                    // DIAGNOSTIC (1.0.11): log the Go session totals
-                    // alongside the bridge stats every 20s, so all four
-                    // counters (bridge tx/rx + Go up/down) are visible
-                    // together in View logs. In 1.0.10 only the bridge stats
-                    // + Streams were logged, so a stall between the
-                    // Go core and the bridge could not be pinpointed.
-                    // DIAGNOSTIC (1.0.12): also log the pipe totals
-                    // (bytes that actually crossed the SOCKS bridge)
-                    // and a one-time stall warning per direction, so
-                    // the next test shows bridge tx/rx, Go up/down AND
-                    // pipe up/down at the same moment.
+                // (1.0.5-beta4, battery) The HevStats / GoStats /
+                // PipeStats / SoarPath dumps are built only with
+                // diagnostic logs on: LogStore drops INFO/WARN when they
+                // are off, but the strings (a ~2.4 KB per-path line among
+                // them) were still built every 20s.
+                // (1.0.5-beta48) Log diet: the buffer holds 500 lines, and the
+                // 20s dumps (4 stats lines, a ~2.4 KB path line, per-resolver
+                // lines, peer-reset streams, hev EAGAIN spam) pushed the
+                // connect / error lines out within minutes. Now:
+                //  - one "Stats" line per tick (bridge + Go + pipe + streams
+                //    + hev stall count), skipped when nothing moved;
+                //  - SoarPath summary per tick only when it changed; the
+                //    full path list every 2 min; a per-resolver detail line
+                //    only when a resolver turns unhealthy (and one line when
+                //    it recovers);
+                //  - SoarStream only for streams that ended with data still
+                //    unacked or via a watchdog / app abort — plain peer
+                //    resets with nothing pending are dropped.
+                // Every counter the old lines had is still in the log.
+                if (settings.connectionMode == ConnectionMode.VPN && container.logStore.enabled) {
                     runCatching {
                         val s = snap.stats
-                        container.logStore.info(
-                            "GoStats",
-                            // (1.0.51) wireUp/wireDown are the true wire
-                            // payload bytes (acked upstream + data-answer
-                            // downstream); Go up/down are countingConn
-                            // bytes handed to the Soar streams — the
-                            // gap between them is the backlog.
-                            "Go up=${s.bytesUpSession}B down=${s.bytesDownSession}B wireUp=${s.wireUpSession}B wireDown=${s.wireDownSession}B"
-                        )
-                        container.logStore.info(
-                            "PipeStats",
-                            "pipe up=${s.socksUpSession}B down=${s.socksDownSession}B"
-                        )
+                        val hs = HevSocks5Tunnel.getStats()
+                        val bridge = if (hs != null) {
+                            "bridge tx=${hs.txBytes} rx=${hs.rxBytes} pkts=${hs.txPackets}/${hs.rxPackets} udpRej=${hs.udpRejectBytes}B/${hs.udpRejectPackets} tcp dup=${hs.dupSeg} oow=${hs.oowSeg} drop=${hs.dropNoPcb}/${hs.dropErrMem}/${hs.dropOther}"
+                        } else "bridge -"
+                        val streams = if (s.maxStreams > 0) "${s.activeStreams}/${s.maxStreams}" else "${s.activeStreams}"
+                        val core = "streams=$streams | $bridge | go up=${s.bytesUpSession} down=${s.bytesDownSession} wireUp=${s.wireUpSession} wireDown=${s.wireDownSession} | pipe up=${s.socksUpSession} down=${s.socksDownSession} udpDrop=${s.udpDropped}"
+                        val stall = HevStallCounter.drain()
+                        if (core != lastStatsLine || stall != null) {
+                            lastStatsLine = core
+                            container.logStore.info("Stats", if (stall != null) "$core | eagain=$stall" else core)
+                        }
                         if (s.pipeStallUp && !pipeStallUpLogged) {
                             container.logStore.warn(TAG, "PipeStall up: no pipe progress for >10s while a connection is open")
                             pipeStallUpLogged = true
@@ -672,19 +1126,16 @@ class UnbarVpnService : VpnService() {
                             pipeStallDownLogged = true
                         }
                     }
-                    // DIAGNOSTIC (1.0.14, D1; trimmed 1.0.15): log
-                    // the tunnel resolver-path health next to the bridge stats /
-                    // GoStats / PipeStats every 20s. (1.0.45) The summary line
-                    // now also carries the session counters (dataAns/emptyAns/
-                    // downBytes, same on every path), and ONE compact line
-                    // lists every path — the 1.0.44 field tests were blind
-                    // because per-path lines only print for unhealthy paths
-                    // and the healthy sessions showed no counters at all.
-                    // The detailed per-path lines below still print only for
-                    // UNHEALTHY paths (suspended, loss > 0.5, window <= 1.0,
-                    // or not verified). Missing or empty pathStats
-                    // (older core) logs a single "unavailable" note,
-                    // never a crash.
+                    runCatching {
+                        container.tunnelManager.bridge.drainStreamLog().forEach { rec ->
+                            // (1.0.5-beta48) Hide only a plain peer reset: the stream's
+                            // first end must be the peer reset itself. A watchdog end
+                            // that later also saw a reset (unacked=0) stays visible.
+                            val routine = rec.contains("first=abort:soar: stream reset by peer@") &&
+                                rec.contains("unacked=0")
+                            if (!routine) container.logStore.info("SoarStream", rec)
+                        }
+                    }
                     runCatching {
                         val paths = snap.paths
                         if (paths.isEmpty()) {
@@ -697,25 +1148,32 @@ class UnbarVpnService : VpnService() {
                             val suspended = paths.count { it.suspended }
                             val best = paths.maxByOrNull { it.window }
                             val first = paths.first()
-                            container.logStore.info(
-                                "SoarPath",
-                                "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes}"
-                            )
-                            // (1.0.48) name_len rides on the compact line for EVERY
-                            // path, not just the unhealthy ones below: the field
-                            // test was blind to it (healthy paths never printed
-                            // it), so a stuck name_len could only be inferred
-                            // from Go up/down instead of read off the log.
-                            val compact = paths.joinToString(" | ") { p ->
-                                "${p.resolver} w${p.window} l${p.loss} s${p.succ}/l${p.late}/n${p.never}/e${p.expired} name_len=${p.nameLen}"
+                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight}"
+                            if (summary != lastPathSummary) {
+                                lastPathSummary = summary
+                                container.logStore.info("SoarPath", summary)
                             }
-                            container.logStore.info("SoarPath", "paths: $compact")
-                            paths.filter { it.suspended || it.loss > 0.5 || it.window <= 1.0 || !it.verified }.forEach { p ->
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastPathListMs >= 120_000L) {
+                                lastPathListMs = nowMs
+                                val compact = paths.joinToString(" | ") { p ->
+                                    "${p.resolver} w${p.window} l${"%.2f".format(java.util.Locale.US, p.loss)} s${p.succ}/l${p.late}/n${p.never}/e${p.expired} nl=${p.nameLen}"
+                                }
+                                container.logStore.info("SoarPath", "paths: $compact")
+                            }
+                            val unhealthyNow = paths.filter { it.suspended || it.loss > 0.5 || it.window <= 1.0 || !it.verified }
+                            val nowSet = unhealthyNow.map { it.resolver }.toSet()
+                            unhealthyNow.filter { it.resolver !in unhealthyResolvers }.forEach { p ->
                                 container.logStore.info(
                                     "SoarPath",
-                                    "resolver=${p.resolver} transport=${p.transport} verified=${p.verified} suspended=${p.suspended} rtt=${p.rttMs}ms loss=${p.loss} inflight=${p.inflight} window=${p.window} name_len=${p.nameLen} answer_limit=${p.answerLimit} successes=${p.successes} last_success=${p.lastSuccess} succ=${p.succ} late=${p.late} exp=${p.expired} never=${p.never} held=${p.heldMeanMs}/${p.heldMaxMs}ms dataAns=${p.dataAns} emptyAns=${p.emptyAns} downBytes=${p.downBytes} upBytes=${p.upBytes}"
+                                    "unhealthy resolver=${p.resolver} transport=${p.transport} verified=${p.verified} suspended=${p.suspended} rtt=${p.rttMs}ms loss=${"%.2f".format(java.util.Locale.US, p.loss)} window=${p.window} name_len=${p.nameLen} answer_limit=${p.answerLimit} succ=${p.succ} late=${p.late} exp=${p.expired} never=${p.never} held=${p.heldMeanMs}/${p.heldMaxMs}ms"
                                 )
                             }
+                            val recovered = unhealthyResolvers.filter { it !in nowSet && paths.any { p -> p.resolver == it } }
+                            if (recovered.isNotEmpty()) {
+                                container.logStore.info("SoarPath", "recovered: ${recovered.joinToString(", ")}")
+                            }
+                            unhealthyResolvers = nowSet
                         }
                     }
                 }
@@ -732,6 +1190,47 @@ class UnbarVpnService : VpnService() {
                     }
                 }
 
+                // (1.0.5) Server failover: the policy judges the
+                // server's liveness (authenticated answers, not the
+                // local dial test() below, which succeeds on a dead
+                // server once a session exists). Read the setting
+                // live so the switch applies without a reconnect.
+                if (!userRequestedStop && container.settingsRepository.current().autoFailover) {
+                    val s = snap.stats
+                    val verdict = runCatching {
+                        failover.evaluate(
+                            System.currentTimeMillis(),
+                            s.serverSilentMs,
+                            s.resolverErrAgoMs,
+                            hasActiveNetwork() && !networkPaused
+                        )
+                    }.getOrDefault(core.Core.FailoverOK)
+                    if (verdict != core.Core.FailoverOK) {
+                        val servers = container.dao.getAllServers()
+                        val next = if (verdict == core.Core.FailoverSwitch && servers.size > 1) {
+                            pickFailoverServer(servers)
+                        } else {
+                            null
+                        }
+                        if (next != null) {
+                            switchServer(server, next, s.serverSilentMs)
+                        } else {
+                            container.logStore.warn(
+                                TAG,
+                                "Server ${server.name} silent for ${s.serverSilentMs / 1000}s; reconnecting it" + (
+                                    if (verdict == core.Core.FailoverSwitch) " (no other server available)" else "")
+                            )
+                            // Kill switch: blackhole first (1.0.5).
+                            engageKillSwitch(settings)
+                            stopHevTunnel()
+                            stopGoBridge()
+                            closeTunInterfaceWhenStopped()
+                            startTunnel()
+                        }
+                        break
+                    }
+                }
+
                 // (1.0.38, c): two consecutive failures before a
                 // teardown. test() returns -1 on a failed dial and
                 // never throws for one — the old code ignored the
@@ -742,6 +1241,16 @@ class UnbarVpnService : VpnService() {
                 // The "no download bytes" diagnostic above stays
                 // the fast stall signal — it only logs, it never
                 // disconnects.
+                // (1.0.5-beta4, battery) Screen off: test() at most every
+                // 60s (each is a tunnel dial and a short busy-poll burst).
+                // Failover above keeps its own 20s liveness check.
+                val testNowMs = SystemClock.elapsedRealtime()
+                if (!container.tunnelManager.isScreenOn && lastHealthTestMs != 0L &&
+                    testNowMs - lastHealthTestMs < 60_000L
+                ) {
+                    continue
+                }
+                lastHealthTestMs = testNowMs
                 val rtt = runCatching { container.tunnelManager.bridge.test() }.getOrDefault(-1L)
                 if (rtt < 0L && !userRequestedStop) {
                     consecutiveFailures++
@@ -757,6 +1266,8 @@ class UnbarVpnService : VpnService() {
                     }
                     if (consecutiveFailures >= 2 && !userRequestedStop) {
                         container.logStore.warn(TAG, "Tunnel health check failed twice; attempting auto-reconnect")
+                        // Kill switch: blackhole first (1.0.5).
+                        engageKillSwitch(settings)
                         stopHevTunnel()
                         stopGoBridge()
                         closeTunInterfaceWhenStopped()
@@ -782,6 +1293,10 @@ class UnbarVpnService : VpnService() {
         // health-check tick).
         networkPaused = false
         isTunnelUp = false
+        // (1.0.5) The user asked to stop: the kill switch lets go.
+        // The blackhole fd is closed with the TUN in the finally.
+        killSwitchHolding = false
+        killSwitchWaiting = false
         container.tunnelManager.markDisconnecting()
         // (1.0.44, P1-6a): un-gate the UI from the Go stop. The
         // stops below run on dedicated threads and the service
@@ -819,6 +1334,7 @@ class UnbarVpnService : VpnService() {
                 container.logStore.info(TAG, "Disconnected")
             } finally {
                 closeTunInterfaceWhenStopped()
+                closeBlackhole()
                 container.tunnelManager.markDisconnected()
                 stopForegroundCompat()
                 stopSelf()
@@ -881,6 +1397,7 @@ class UnbarVpnService : VpnService() {
             // (1.0.3): resolver memory follows the network in use.
             serviceScope.launch { refreshNetworkResolverPool(network) }
             networkPaused = false
+            failover.onNetworkChanged(System.currentTimeMillis())
             if (userRequestedStop) return
             container.logStore.info(TAG, "Network available; resuming paused tunnel")
             startTunnel()
@@ -892,6 +1409,8 @@ class UnbarVpnService : VpnService() {
             currentNetwork = network
             // (1.0.3): resolver memory follows the network in use.
             serviceScope.launch { refreshNetworkResolverPool(network) }
+            // (1.0.5) Kill switch hold: a network is back, retry now.
+            retryKillSwitchHoldNow()
             return
         }
         if (network == currentNetwork) return
@@ -899,6 +1418,9 @@ class UnbarVpnService : VpnService() {
         // tunnel is bound to the old one, so re-establish it.
         currentNetwork = network
         serviceScope.launch { refreshNetworkResolverPool(network) }
+        failover.onNetworkChanged(System.currentTimeMillis())
+        // (1.0.5) Kill switch hold: a new network, retry now.
+        retryKillSwitchHoldNow()
         if (!isTunnelUp || userRequestedStop) return
         container.logStore.info(TAG, "Network changed; reconnecting tunnel")
         scheduleNetworkReconnect()
@@ -907,6 +1429,7 @@ class UnbarVpnService : VpnService() {
     private fun onNetworkLost(network: Network) {
         if (network != currentNetwork) return
         currentNetwork = null
+        failover.onNetworkChanged(System.currentTimeMillis())
         if (!isTunnelUp || userRequestedStop) return
         if (hasActiveNetwork()) {
             container.logStore.info(TAG, "Network lost; reconnecting tunnel")
@@ -933,6 +1456,9 @@ class UnbarVpnService : VpnService() {
             delay(2000L)
             if (!isTunnelUp || userRequestedStop) return@launch
             if (!hasActiveNetwork()) return@launch
+            // (1.0.5) Kill switch: blackhole first, so the handoff
+            // never leaks; the new TUN replaces it.
+            engageKillSwitch(lastSessionSettings)
             // Same stop/start order as the watchdog's reconnect.
             stopHevTunnel()
             stopGoBridge()
@@ -964,6 +1490,11 @@ class UnbarVpnService : VpnService() {
         networkPauseJob?.cancel()
         networkPauseJob = serviceScope.launch {
             if (!networkPaused || userRequestedStop) return@launch
+            // (1.0.5) Kill switch: hold traffic while paused, so
+            // apps cannot go direct the moment a network returns
+            // (before the resume has rebuilt the tunnel).
+            val holdTraffic = engageKillSwitch(lastSessionSettings)
+            if (!networkPaused || userRequestedStop) return@launch
             stopHevTunnel()
             if (!networkPaused || userRequestedStop) return@launch
             stopGoBridge()
@@ -971,7 +1502,15 @@ class UnbarVpnService : VpnService() {
             closeTunInterfaceWhenStopped()
             if (!networkPaused || userRequestedStop) return@launch
             isTunnelUp = false
-            container.tunnelManager.markDisconnected()
+            if (holdTraffic) {
+                // Resume (onNetworkAvailable -> startTunnel) ends
+                // the hold; no backoff loop while offline.
+                killSwitchHolding = true
+                container.tunnelManager.markKillSwitchHolding(null)
+                updateNotification(getString(R.string.kill_switch_notif_blocked))
+            } else {
+                container.tunnelManager.markDisconnected()
+            }
             container.logStore.info(TAG, "Tunnel paused: no network; will resume when one returns")
         }
     }
@@ -984,6 +1523,58 @@ class UnbarVpnService : VpnService() {
             @Suppress("DEPRECATION")
             cm.activeNetworkInfo?.isConnected == true
         }
+    }
+
+    // (1.0.5-beta8): narrow trigger for auto-testing servers on a
+    // manual connect when the stored auto-select setting is OFF.
+    // True only when (a) at least two servers have fresh (<= 7
+    // days, STALE_AFTER_MS) stored RTTs with a wide spread — the
+    // best under half the worst, or a spread over 500 ms — so
+    // picking the fastest actually matters; or (b) the active
+    // server's last test failed (lastHealthy == false), so staying
+    // on it is a bad default. Stored RTTs only — no probe runs
+    // here; the probe round itself (pickFastestServer, one
+    // testServer per server) is what this gates, so the cost stays
+    // bounded to connects where the stored data says it pays.
+    private fun shouldAutoSelectFastest(servers: List<ServerEntity>, activeId: Long?): Boolean {
+        val nowMs = System.currentTimeMillis()
+        val freshRtts = servers.mapNotNull { server ->
+            val rtt = server.lastLatencyMs
+            val testedAt = server.lastTestedAtMs
+            if (rtt != null && rtt > 0L && testedAt != null &&
+                nowMs - testedAt < ResolverHealthStore.STALE_AFTER_MS
+            ) {
+                rtt
+            } else {
+                null
+            }
+        }
+        if (freshRtts.size >= 2) {
+            val best = freshRtts.min()
+            val worst = freshRtts.max()
+            if (best * 2L < worst || worst - best > 500L) return true
+        }
+        val active = activeId?.let { id -> servers.firstOrNull { it.id == id } }
+        if (active?.lastHealthy == false) return true
+        return false
+    }
+
+    // (1.0.5) Tests each server in turn (parallel probes fight over the
+    // resolvers) and returns the one with the lowest round trip, or
+    // null when none answered.
+    private suspend fun pickFastestServer(servers: List<ServerEntity>): ServerEntity? {
+        var best: ServerEntity? = null
+        var bestRtt = Long.MAX_VALUE
+        for (candidate in servers) {
+            if (userRequestedStop) return null
+            container.tunnelManager.testServer(candidate).onSuccess { (rtt, _) ->
+                if (rtt < bestRtt) {
+                    bestRtt = rtt
+                    best = candidate
+                }
+            }
+        }
+        return best
     }
 
     private fun selectServer(activeId: Long?, servers: List<ServerEntity>): ServerEntity? {
@@ -1191,7 +1782,7 @@ class UnbarVpnService : VpnService() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_ub)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(notifServerName ?: getString(R.string.app_name))
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -1215,11 +1806,13 @@ class UnbarVpnService : VpnService() {
     }
 
     private fun updateNotification(statusText: String) {
+        lastNotificationText = statusText
         val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
         nm?.notify(NOTIFICATION_ID, buildNotification(statusText))
     }
 
     private fun stopForegroundCompat() {
+        notifServerName = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {

@@ -1,8 +1,11 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.plainClickable
+import com.breakthebarriers.unbar.ui.components.pressScale
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +57,7 @@ fun PerAppRoutingScreen(
 
     var query by remember { mutableStateOf("") }
     var showSystemApps by remember { mutableStateOf(false) }
+    val backSource = remember { MutableInteractionSource() }
 
     val filtered = remember(apps, query, showSystemApps) {
         apps.filter { app ->
@@ -69,8 +73,12 @@ fun PerAppRoutingScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.per_app_routing)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backSource,
+                        modifier = Modifier.pressScale(backSource, 0.85f)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back)) // (1.0.5-beta48)
                     }
                 }
             )
@@ -87,24 +95,24 @@ fun PerAppRoutingScreen(
                 UnbarFilterChip(
                     selected = mode == PerAppRoutingMode.ALLOW_ALL_EXCEPT,
                     onClick = { onUpdate(PerAppRoutingMode.ALLOW_ALL_EXCEPT, selectedPackages) },
-                    label = { Text("Bypass selected") }
+                    label = { Text(stringResource(R.string.per_app_bypass_selected)) } // (1.0.5-beta48)
                 )
                 UnbarFilterChip(
                     selected = mode == PerAppRoutingMode.ONLY_SELECTED,
                     onClick = { onUpdate(PerAppRoutingMode.ONLY_SELECTED, selectedPackages) },
-                    label = { Text("Only selected") }
+                    label = { Text(stringResource(R.string.per_app_only_selected)) } // (1.0.5-beta48)
                 )
                 UnbarFilterChip(
                     selected = showSystemApps,
                     onClick = { showSystemApps = !showSystemApps },
-                    label = { Text("System") }
+                    label = { Text(stringResource(R.string.per_app_system_apps)) } // (1.0.5-beta48)
                 )
             }
 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text("Search apps") },
+                label = { Text(stringResource(R.string.per_app_search)) }, // (1.0.5-beta48)
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -121,7 +129,7 @@ fun PerAppRoutingScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateItemPlacement(tween(250))
-                                .clickable {
+                                .plainClickable {
                                     val next = if (checked) {
                                         selectedPackages - app.packageName
                                     } else {

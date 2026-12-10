@@ -10,7 +10,11 @@ public struct ContentView: View {
     @EnvironmentObject private var router: TabRouter
 
 @State private var pendingServer: Server?
+@State private var pendingResolvers: [String] = []
 @State private var showImportConfirm = false
+/// (Android import_error_title dialog) An import rejected at confirm
+/// time, e.g. the server is already there.
+@State private var importError: String?
 @State private var showSplash = true
 @State private var didAutoUpdate = false
 
@@ -37,7 +41,29 @@ public var body: some View {
             .navigationViewStyle(StackNavigationViewStyle())
             .accentColor(Color("AccentColor"))
 
-            FloatingCapsuleMenu(selectedTab: $router.selectedTab, loc: loc)
+            // (1.0.5-beta53 iOS, Android beta52): while the capsule is
+            // open, a touch anywhere outside it closes it and is not
+            // passed to the screen.
+            if router.capsuleExpanded {
+                Color.black.opacity(0.001)
+                    .edgesIgnoringSafeArea(.all)
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                        closeCapsule()
+                    })
+            }
+
+            // (1.0.5-beta53 iOS, Android beta51) A soft fade behind
+            // the home indicator, from the app background (bottom,
+            // 92%) to clear (top), ending under the capsule. Draw
+            // only: it takes no touches. The top edge needs no extra
+            // fade: the translucent navigation bar already starts
+            // behind the status bar (surface 95%), so a second layer
+            // there would darken it twice.
+            SystemBarFade()
+
+            FloatingCapsuleMenu(selectedTab: $router.selectedTab,
+                                isExpanded: $router.capsuleExpanded,
+                                loc: loc)
                 .padding(.bottom, 16)
         }
         .environment(\.layoutDirection,
@@ -48,6 +74,10 @@ public var body: some View {
                 showSplash = false
             }
         }
+    }
+    // (1.0.5-beta53 iOS, Android beta52): any screen change closes the capsule.
+    .onChange(of: router.selectedTab) { _ in
+        closeCapsule()
     }
     .onAppear {
         if !didAutoUpdate {
@@ -65,22 +95,36 @@ public var body: some View {
         // confirmation dialog is shown (1.0.4, H1).
         if let server = server {
             pendingServer = server
+            pendingResolvers = settings.pendingImportResolvers
+            importError = nil
             showImportConfirm = true
         }
     }
     .alert(isPresented: $showImportConfirm) {
-        // Confirm BEFORE adding: name, zone, short SHA-256 key
-        // fingerprint, and the resolver effect. Imports never touch
-        // resolvers on iOS (the link's list is discarded), and the
-        // server is never auto-activated — the user connects by hand.
+        // (Android 1.0.4 H1 dialog) Confirm BEFORE adding: server,
+        // zone, SHA-256 key fingerprint, the resolver effect, and that
+        // it is not activated. Or, after a rejected confirm, the reason
+        // (Couldn't add server).
+        if let error = importError {
+            return Alert(title: Text(loc.tr("servers.import_error_title")),
+                         message: Text(error),
+                         dismissButton: .default(Text(loc.tr("common.close"))) {
+                             importError = nil
+                         })
+        }
         let server = pendingServer
+        let lines = [
+            loc.tr("servers.import_confirm_server", server?.name ?? ""),
+            loc.tr("servers.import_confirm_zone", server?.zone ?? ""),
+            loc.tr("servers.import_confirm_key_fingerprint", server?.keyFingerprint ?? ""),
+            loc.tr(pendingResolvers.isEmpty ? "servers.import_confirm_resolvers_unchanged"
+                                            : "servers.import_confirm_resolvers_change"),
+            loc.tr("servers.import_confirm_not_activated"),
+        ]
         return Alert(
             title: Text(loc.tr("servers.import_confirm_title")),
-            message: Text(loc.tr("servers.import_confirm_message",
-                                 server?.name ?? "",
-                                 server?.zone ?? "",
-                                 server?.keyFingerprint ?? "")),
-            primaryButton: .default(Text(loc.tr("servers.add_action"))) {
+            message: Text(lines.joined(separator: "\n\n")),
+            primaryButton: .default(Text(loc.tr("servers.import_confirm_add"))) {
                 confirmImport()
             },
             secondaryButton: .cancel(Text(loc.tr("common.cancel"))) {
@@ -89,55 +133,95 @@ public var body: some View {
     }
     }
 
+    private func closeCapsule() {
+        guard router.capsuleExpanded else { return }
+        withAnimation(.easeInOut(duration: 0.22)) {
+            router.capsuleExpanded = false
+        }
+    }
+
     /// Adds the pending link import, without activating it — unless
     /// the same server (zone + key) is already there, in which case
     /// nothing is added and the active server is left alone.
     private func confirmImport() {
         guard let server = pendingServer else { return }
+        let resolvers = pendingResolvers
         pendingServer = nil
+        pendingResolvers = []
         settings.pendingImport = nil
-        let alreadyAdded = settings.servers.contains {
-            $0.zone.trimmingCharacters(in: .whitespaces).lowercased()
-                == server.zone.trimmingCharacters(in: .whitespaces).lowercased()
-                && $0.serverKeyB64.trimmingCharacters(in: .whitespaces)
-                == server.serverKeyB64.trimmingCharacters(in: .whitespaces)
+        settings.pendingImportResolvers = []
+        // (Android confirmPendingImport) The duplicate check runs again
+        // here — the list may have changed since the dialog opened.
+        if let error = ServerValidation.validateEntry(servers: settings.servers, excludeId: nil,
+                                                      zone: server.zone, publicKeyB64: server.serverKeyB64) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                importError = error
+                showImportConfirm = true
+            }
+            return
         }
-        guard !alreadyAdded else { return }
+        // Never auto-activated: the user connects to it themselves.
         settings.addServer(server, activate: false)
-        SharedLog.append("Imported server \"\(server.name)\" from a link")
+        // The link's resolvers become the Custom list ONLY when it
+        // carries some; otherwise the resolver settings stay as they are.
+        if !resolvers.isEmpty {
+            settings.customResolvers = resolvers.joined(separator: ", ")
+            settings.resolverMode = .custom
+        }
+        SharedLog.append("Imported server \(server.zone)", level: .info, tag: "Import")
     }
 
     /// Drops the pending link import without adding anything.
     private func discardImport() {
         pendingServer = nil
+        pendingResolvers = []
         settings.pendingImport = nil
+        settings.pendingImportResolvers = []
+    }
+}
+
+/// (1.0.5-beta53 iOS, Android beta51 MainActivity) The fade behind the
+/// bottom system area: height = the bottom safe area (home indicator)
+/// + 16pt, so it ends exactly under the capsule (which sits 16pt above
+/// the safe area). Stops as on Android: clear at the top, 55% at 0.45,
+/// 92% at the bottom edge. AppBackground is a dynamic colour, so it
+/// follows the light/dark theme at once.
+private struct SystemBarFade: View {
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                LinearGradient(gradient: Gradient(stops: [
+                    .init(color: Color("AppBackground").opacity(0), location: 0),
+                    .init(color: Color("AppBackground").opacity(0.55), location: 0.45),
+                    .init(color: Color("AppBackground").opacity(0.92), location: 1)
+                ]), startPoint: .top, endPoint: .bottom)
+                .frame(height: geo.safeAreaInsets.bottom + 16)
+            }
+            .edgesIgnoringSafeArea(.bottom)
+        }
+        .allowsHitTesting(false)
+        .accessibility(hidden: true)
     }
 }
 
 // Capsule menu icon: white hamburger (3 lines; middle line shorter +
-// shifted left), turning into an X when expanded — the approved Model C icon.
+// shifted left) — the approved Model C icon. (1.0.5-beta53 iOS, Android
+// beta52) The open capsule has no X any more: it closes on a tap
+// outside it, when an item is picked, or when the screen changes.
 private struct CapsuleMenuIcon: View {
-    var isExpanded: Bool
     var body: some View {
-        ZStack {
-            if !isExpanded {
-                VStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.white)
-                        .frame(width: 22, height: 2.5)
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.white)
-                        .frame(width: 15, height: 2.5)
-                        .offset(x: -3.5)
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(Color.white)
-                        .frame(width: 22, height: 2.5)
-                }
-            } else {
-                Image(systemName: "xmark")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(.white)
-            }
+        VStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.white)
+                .frame(width: 22, height: 2.5)
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.white)
+                .frame(width: 15, height: 2.5)
+                .offset(x: -3.5)
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Color.white)
+                .frame(width: 22, height: 2.5)
         }
         .frame(width: 28, height: 28)
     }
@@ -145,8 +229,8 @@ private struct CapsuleMenuIcon: View {
 
 private struct FloatingCapsuleMenu: View {
     @Binding var selectedTab: Int
+    @Binding var isExpanded: Bool
     @ObservedObject var loc: LocalizationManager
-    @State private var isExpanded = false
 
     private let items: [(tag: Int, titleKey: String, icon: String)] = [
         (0, "tab.home", "house.fill"),
@@ -160,24 +244,25 @@ private struct FloatingCapsuleMenu: View {
     // UnbarCapsuleBlue.
     private let capsuleBlue = Color("CapsuleBlue")
 
-    // (1.0.2) Geometry, matching Android UnbarApp.kt: 316pt open
-    // (was 340pt), 56pt tall, 16pt corners. 4 items of 63pt after an
-    // 8pt start inset = 260pt, plus the 56x56 menu button = 316pt.
-    private let openWidth: CGFloat = 316
+    // (1.0.5-beta53 iOS, Android beta52/53) Geometry: open, the capsule
+    // holds only the four items — 4 x 63pt + an 8pt inset on each side
+    // = 268pt (no close button); closed it is the 56 x 56 menu button.
+    // 56pt tall, 16pt corners.
+    private let openWidth: CGFloat = 268
     private let height: CGFloat = 56
     private let itemWidth: CGFloat = 63
-    private let itemsStartInset: CGFloat = 8
+    private let itemsInset: CGFloat = 8
 
     var body: some View {
-        HStack(spacing: 0) {
+        ZStack {
             if isExpanded {
                 HStack(spacing: 0) {
                     ForEach(items, id: \.tag) { item in
                         Button(action: {
-                            selectedTab = item.tag
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            withAnimation(.easeInOut(duration: 0.22)) {
                                 isExpanded = false
                             }
+                            selectedTab = item.tag
                         }) {
                             CapsuleMenuItem(icon: item.icon,
                                             title: loc.tr(item.titleKey),
@@ -188,28 +273,31 @@ private struct FloatingCapsuleMenu: View {
                         .buttonStyle(PlainButtonStyle())
                     }
                 }
-                .padding(.leading, itemsStartInset)
-                .frame(width: openWidth - height, height: height, alignment: .leading)
+                .padding(.horizontal, itemsInset)
+                .frame(width: openWidth, height: height)
+                .transition(.opacity)
+            } else {
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        isExpanded = true
+                    }
+                }) {
+                    // 28pt icon centred in the 56x56 button: 14pt above
+                    // and below.
+                    CapsuleMenuIcon()
+                        .frame(width: height, height: height, alignment: .center)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainButtonStyle())
                 .transition(.opacity)
             }
-
-            Button(action: {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                    isExpanded.toggle()
-                }
-            }) {
-                // 28pt icon centred in the 56x56 button: 14pt above
-                // and below.
-                CapsuleMenuIcon(isExpanded: isExpanded)
-                    .frame(width: height, height: height, alignment: .center)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainButtonStyle())
         }
         .frame(width: isExpanded ? openWidth : height, height: height)
-        .background(capsuleBlue)
+        // (1.0.5-beta53 iOS, Android beta51/53): slightly see-through
+        // (92% opaque), so the screen shows behind it; no shadow (a
+        // shadow darkens through a see-through fill).
+        .background(capsuleBlue.opacity(0.92))
         .clipShape(RoundedRectangle(cornerRadius: UnbarRadius.capsule, style: .continuous))
-        .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
     }
 }
 

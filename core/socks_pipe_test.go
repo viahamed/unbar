@@ -3,6 +3,7 @@ package core
 import (
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -331,20 +332,16 @@ func TestPipeRateReaperKeepsUploadingPipe(t *testing.T) {
 		close(done)
 	}()
 	time.Sleep(10 * time.Millisecond)
-	// Drain both sides so neither direction blocks on a full buffer:
-	// downstream trickle into a2, upstream flood out of b2.
+	// Drain the local side so the downstream trickle never blocks on a
+	// full buffer. The remote side (b2) is drained only AFTER the
+	// handshake below: a b2 drain running concurrently with the
+	// ReadFull would race it for the 2 handshake bytes, and when the
+	// drain wins the ReadFull blocks, the flood never starts, and the
+	// reaper fires on a 0-byte window (flaky EOF at line 357).
 	go func() {
 		buf := make([]byte, 4096)
 		for {
 			if _, err := a2.Read(buf); err != nil {
-				return
-			}
-		}
-	}()
-	go func() {
-		buf := make([]byte, 8192)
-		for {
-			if _, err := b2.Read(buf); err != nil {
 				return
 			}
 		}
@@ -356,6 +353,16 @@ func TestPipeRateReaperKeepsUploadingPipe(t *testing.T) {
 	if _, err := io.ReadFull(b2, buf); err != nil {
 		t.Fatalf("reading up bytes: %v", err)
 	}
+	// Drain the remote side so the upstream flood never blocks on a
+	// full buffer (started only now that the handshake is done).
+	go func() {
+		buf := make([]byte, 8192)
+		for {
+			if _, err := b2.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
 	stop := make(chan struct{})
 	defer close(stop)
 	// Upstream flood: 5 KB every 200 ms (~25 KB/s, ~50 KB per window,
@@ -404,6 +411,59 @@ func TestPipeRateReaperKeepsUploadingPipe(t *testing.T) {
 	}
 }
 
+// TestAdaptPipeGraceTimeout (1.0.5-beta8): the grace scales with
+// RTT and loss and clamps to [5s, 30s].
+func TestAdaptPipeGraceTimeout(t *testing.T) {
+	cases := []struct {
+		name  string
+		base  time.Duration
+		rttMs int64
+		loss  float64
+		want  time.Duration
+	}{
+		{"clean fast link stays at base", 10 * time.Second, 0, 0, 10 * time.Second},
+		{"100ms RTT adds 200ms", 10 * time.Second, 100, 0, 10*time.Second + 200*time.Millisecond},
+		{"1s RTT + 50% loss", 10 * time.Second, 1000, 0.5, 22 * time.Second},
+		{"slow lossy link clamps at 30s", 10 * time.Second, 5000, 0.9, 30 * time.Second},
+		{"tiny base clamps at 5s floor", 200 * time.Millisecond, 0, 0, 5 * time.Second},
+		{"full loss reaches 30s", 10 * time.Second, 0, 1, 30 * time.Second},
+		{"negative RTT and over-1 loss are clamped", 10 * time.Second, -50, 2, 30 * time.Second},
+	}
+	for _, c := range cases {
+		if got := adaptPipeGraceTimeout(c.base, c.rttMs, c.loss); got != c.want {
+			t.Errorf("%s: adaptPipeGraceTimeout(%v, %d, %v) = %v, want %v", c.name, c.base, c.rttMs, c.loss, got, c.want)
+		}
+	}
+}
+
+// TestEffectivePipeGraceTimeoutNoTunnel (1.0.5-beta8): with no
+// tunnel the effective grace is the var unchanged, so the
+// var-mutation tests keep working.
+func TestEffectivePipeGraceTimeoutNoTunnel(t *testing.T) {
+	oldGrace := pipeGraceTimeout
+	pipeGraceTimeout = 200 * time.Millisecond
+	defer func() { pipeGraceTimeout = oldGrace }()
+	s := &socksServer{}
+	if got := s.effectivePipeGraceTimeout(); got != 200*time.Millisecond {
+		t.Fatalf("effectivePipeGraceTimeout with no tunnel = %v, want 200ms", got)
+	}
+}
+
+// TestEffectivePipeGraceTimeoutUsesTunnelRtt (1.0.5-beta8): with a
+// tunnel but no client yet, the grace adapts from the connect-time
+// probe RTT (Tunnel.rttMs): 2s RTT stretches the 10s base to 14s.
+func TestEffectivePipeGraceTimeoutUsesTunnelRtt(t *testing.T) {
+	oldGrace := pipeGraceTimeout
+	pipeGraceTimeout = 10 * time.Second
+	defer func() { pipeGraceTimeout = oldGrace }()
+	tun := NewTunnel()
+	tun.rttMs.Store(2000)
+	s := &socksServer{tunnel: tun}
+	if got := s.effectivePipeGraceTimeout(); got != 14*time.Second {
+		t.Fatalf("effectivePipeGraceTimeout with rttMs=2000 = %v, want 14s", got)
+	}
+}
+
 // tcpPair returns a connected pair of TCP loopback connections.
 func tcpPair(t *testing.T) (net.Conn, net.Conn) {
 	t.Helper()
@@ -439,3 +499,52 @@ type stuckConn struct {
 }
 
 func (c stuckConn) CloseWrite() error { return nil }
+
+// ackConn is a tcp conn that also reports AckedBytes, like soar.Conn.
+type ackConn struct {
+	net.Conn
+	acked *atomic.Uint64
+}
+
+func (c *ackConn) AckedBytes() uint64 { return c.acked.Load() }
+
+// TestPipeAckProgressKeepsUpload (1.0.5-beta35): an upload whose remote
+// keeps acknowledging bytes is not a downstream stall, even with no
+// downstream at all and no Write returning.
+func TestPipeAckProgressKeepsUpload(t *testing.T) {
+	oldGrace := pipeGraceTimeout
+	pipeGraceTimeout = 200 * time.Millisecond
+	defer func() { pipeGraceTimeout = oldGrace }()
+	s := &socksServer{}
+	a1, a2 := tcpPair(t)
+	b1, b2 := tcpPair(t)
+	var acked atomic.Uint64
+	done := make(chan struct{})
+	go func() { s.pipe(a1, &ackConn{Conn: b1, acked: &acked}); close(done) }()
+	time.Sleep(10 * time.Millisecond)
+	a2.Write([]byte("hi"))
+	buf := make([]byte, 2)
+	io.ReadFull(b2, buf)
+	stop := time.After(1500 * time.Millisecond)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+loop:
+	for {
+		select {
+		case <-done:
+			t.Fatal("pipe closed while acks were still progressing")
+		case <-tick.C:
+			acked.Add(100)
+		case <-stop:
+			break loop
+		}
+	}
+	// Acks stop: now the stall watchdog must fire.
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pipe did not close after acks stopped")
+	}
+	a2.Close()
+	b2.Close()
+}

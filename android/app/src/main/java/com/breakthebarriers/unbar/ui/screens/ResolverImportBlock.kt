@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_IMPORT_MAX_BYTES
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_SCAN_CAP
@@ -105,6 +107,10 @@ internal fun ResolverImportBlock(
     var report by remember { mutableStateOf<ResolverImportResult?>(null) }
     var errorRes by remember { mutableStateOf<Int?>(null) }
     var showList by remember { mutableStateOf(false) }
+    val chooseSource = remember { MutableInteractionSource() }
+    val replaceSource = remember { MutableInteractionSource() }
+    val listSource = remember { MutableInteractionSource() }
+    val clearSource = remember { MutableInteractionSource() }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -144,7 +150,12 @@ internal fun ResolverImportBlock(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Button(onClick = pick, enabled = !reading) {
+        Button(
+            onClick = pick,
+            enabled = !reading,
+            interactionSource = chooseSource,
+            modifier = Modifier.pressScale(chooseSource, 0.95f)
+        ) {
             Text(stringResource(R.string.import_choose_file))
         }
     } else {
@@ -183,17 +194,30 @@ internal fun ResolverImportBlock(
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = pick, enabled = !reading) {
+            OutlinedButton(
+                onClick = pick,
+                enabled = !reading,
+                interactionSource = replaceSource,
+                modifier = Modifier.pressScale(replaceSource, 0.95f)
+            ) {
                 Text(stringResource(R.string.import_replace_file))
             }
-            OutlinedButton(onClick = { showList = !showList }) {
+            OutlinedButton(
+                onClick = { showList = !showList },
+                interactionSource = listSource,
+                modifier = Modifier.pressScale(listSource, 0.95f)
+            ) {
                 Text(stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list))
             }
-            OutlinedButton(onClick = {
-                report = null
-                showList = false
-                onClear()
-            }) {
+            OutlinedButton(
+                onClick = {
+                    report = null
+                    showList = false
+                    onClear()
+                },
+                interactionSource = clearSource,
+                modifier = Modifier.pressScale(clearSource, 0.95f)
+            ) {
                 Text(stringResource(R.string.import_clear), color = MaterialTheme.colorScheme.error)
             }
         }

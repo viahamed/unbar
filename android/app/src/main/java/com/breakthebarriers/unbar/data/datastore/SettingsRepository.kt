@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.data.datastore
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 private val Context.unbarDataStore: DataStore<Preferences> by preferencesDataStore(name = "unbar_settings")
@@ -96,6 +99,20 @@ class SettingsRepository(
         val MTU = intPreferencesKey("mtu")
         val MAX_ANSWER = intPreferencesKey("max_answer")
         val SHOW_SPEEDS_IN_NOTIFICATION = booleanPreferencesKey("show_speeds_in_notification")
+        val AUTO_FAILOVER = booleanPreferencesKey("auto_failover")
+        val AUTO_SELECT_ON_CONNECT = booleanPreferencesKey("auto_select_on_connect")
+        val KILL_SWITCH = booleanPreferencesKey("kill_switch")
+        val SHARE_ENABLED = booleanPreferencesKey("share_enabled")
+        val SHARE_PORT = intPreferencesKey("share_port")
+        val SHARE_REQUIRE_AUTH = booleanPreferencesKey("share_require_auth")
+        // (1.0.5-beta48) Legacy plaintext share password. Read only to
+        // migrate it into SocksPasswordStore's share slot, then deleted.
+        val SHARE_PASSWORD = stringPreferencesKey("share_password")
+        // (1.0.5-beta48) Bumped whenever the encrypted share password
+        // changes, so settingsFlow re-emits (the secret itself lives
+        // outside DataStore, like the SOCKS password).
+        val SHARE_PASSWORD_REV = longPreferencesKey("share_password_rev")
+        val SHARE_USERNAME = stringPreferencesKey("share_username")
         val DIAGNOSTIC_LOGS_ENABLED = booleanPreferencesKey("diagnostic_logs_enabled")
         val SOCKS_PORT = intPreferencesKey("socks_port")
         val SOCKS_USERNAME = stringPreferencesKey("socks_username")
@@ -151,6 +168,17 @@ class SettingsRepository(
             mtu = validMtu(prefs[Keys.MTU] ?: 0),
             maxAnswer = validMaxAnswer(prefs[Keys.MAX_ANSWER] ?: 0),
             showSpeedsInNotification = prefs[Keys.SHOW_SPEEDS_IN_NOTIFICATION] ?: true,
+            autoFailover = prefs[Keys.AUTO_FAILOVER] ?: true,
+            autoSelectOnConnect = prefs[Keys.AUTO_SELECT_ON_CONNECT] ?: false,
+            killSwitch = prefs[Keys.KILL_SWITCH] ?: true,
+            shareEnabled = prefs[Keys.SHARE_ENABLED] ?: false,
+            sharePort = (prefs[Keys.SHARE_PORT] ?: 8090).coerceIn(1024, 65535),
+            shareRequireAuth = prefs[Keys.SHARE_REQUIRE_AUTH] ?: true,
+            shareUsername = prefs[Keys.SHARE_USERNAME]?.takeIf { ShareCredentials.validUsername(it) }
+                ?: ShareCredentials.DEFAULT_USERNAME,
+            // (1.0.5-beta48) encrypted store; the legacy plaintext value
+            // is only a fallback until the one-time migration has run.
+            sharePassword = readSharePassword().ifEmpty { prefs[Keys.SHARE_PASSWORD].orEmpty() },
             diagnosticLogsEnabled = prefs[Keys.DIAGNOSTIC_LOGS_ENABLED] ?: false,
             socksPort = (prefs[Keys.SOCKS_PORT] ?: 1080).coerceIn(1024, 65535),
             socksUsername = prefs[Keys.SOCKS_USERNAME] ?: "",
@@ -220,6 +248,147 @@ class SettingsRepository(
             it.remove(Keys.IMPORT_FILE_NAME)
             it.remove(Keys.IMPORTED_AT_MS)
         }
+    }
+
+    // (1.0.5-beta48) The share password is kept encrypted in
+    // SocksPasswordStore (same mechanism as the SOCKS password), not in
+    // plaintext DataStore. One lock serialises the migration, the
+    // first-start password and user edits; the decrypted value is cached
+    // in memory so settingsFlow does not hit the Keystore on every emit.
+    private val sharePasswordLock = Mutex()
+    @Volatile private var sharePasswordCache: String? = null
+
+    private fun readSharePassword(): String {
+        sharePasswordCache?.let { return it }
+        val value = passwordStore.getSharePassword()
+        if (value.isNotEmpty()) sharePasswordCache = value
+        return value
+    }
+
+    private fun storeSharePassword(password: String) {
+        passwordStore.saveSharePassword(password)
+        sharePasswordCache = password
+    }
+
+    private fun bumpShareRev(prefs: MutablePreferences) {
+        prefs[Keys.SHARE_PASSWORD_REV] = (prefs[Keys.SHARE_PASSWORD_REV] ?: 0L) + 1L
+    }
+
+    /**
+     * (1.0.5-beta48) One-time migration: an install from before beta48
+     * has the share password in plaintext DataStore. Save it encrypted,
+     * check it reads back, then delete the plaintext key. If encryption
+     * fails the plaintext stays (and keeps working) and the next start
+     * tries again. Call with [sharePasswordLock] held.
+     */
+    private suspend fun migrateSharePasswordLocked() {
+        val legacy = context.unbarDataStore.data.first()[Keys.SHARE_PASSWORD] ?: return
+        if (legacy.isNotEmpty() && readSharePassword().isEmpty()) {
+            val saved = runCatching { storeSharePassword(legacy) }.isSuccess &&
+                passwordStore.getSharePassword() == legacy
+            if (!saved) {
+                sharePasswordCache = null
+                runCatching { passwordStore.clearSharePassword() }
+                return
+            }
+        }
+        context.unbarDataStore.edit {
+            it.remove(Keys.SHARE_PASSWORD)
+            bumpShareRev(it)
+        }
+    }
+
+    // True when neither the encrypted store nor a not-yet-migrated
+    // plaintext value holds a password. Call with the lock held.
+    private suspend fun noSharePasswordLocked(): Boolean =
+        readSharePassword().isEmpty() &&
+            context.unbarDataStore.data.first()[Keys.SHARE_PASSWORD].isNullOrEmpty()
+
+    // (1.0.5) Connection sharing. Turning it on makes a password if
+    // there is none yet, so the QR code always carries one.
+    suspend fun setShareEnabled(enabled: Boolean) {
+        sharePasswordLock.withLock {
+            runCatching { migrateSharePasswordLocked() }
+            val made = enabled && noSharePasswordLocked() &&
+                runCatching { storeSharePassword(newSharePassword()) }.isSuccess
+            context.unbarDataStore.edit {
+                it[Keys.SHARE_ENABLED] = enabled
+                if (made) bumpShareRev(it)
+            }
+        }
+    }
+
+    suspend fun setSharePort(port: Int) {
+        context.unbarDataStore.edit { it[Keys.SHARE_PORT] = port.coerceIn(1024, 65535) }
+    }
+
+    // (1.0.5-beta9) Whether sharing requires the username and password.
+    // Default true (the 1.0.5 behaviour). When false, sharing runs with
+    // no password at all — for a hotspot or Wi-Fi the user trusts — and
+    // the Settings screen warns while it is off. The stored credentials
+    // stay saved, so turning it back on needs no retyping.
+    suspend fun setShareRequireAuth(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.SHARE_REQUIRE_AUTH] = enabled }
+    }
+
+    /**
+     * The user's own username and password. Saved only when both are
+     * valid (ShareCredentials); an invalid value is never stored, so the
+     * proxy keeps running with the last good pair.
+     * (1.0.5-beta48) The password goes to the encrypted store; any
+     * leftover plaintext copy is deleted in the same edit.
+     */
+    suspend fun setShareCredentials(username: String, password: String): Boolean {
+        if (!ShareCredentials.validUsername(username) || !ShareCredentials.validPassword(password)) return false
+        return sharePasswordLock.withLock {
+            if (runCatching { storeSharePassword(password) }.isFailure) {
+                sharePasswordCache = null
+                return@withLock false
+            }
+            context.unbarDataStore.edit {
+                it[Keys.SHARE_USERNAME] = username
+                it.remove(Keys.SHARE_PASSWORD)
+                bumpShareRev(it)
+            }
+            true
+        }
+    }
+
+    /**
+     * Each install gets its own random password the first time the app
+     * starts (ShareManager calls this). After that it only changes when
+     * the user types a new one; there is no "random new password" button.
+     * (1.0.5-beta48) Also runs the one-time plaintext -> encrypted
+     * migration, since ShareManager calls this on every app start.
+     */
+    suspend fun ensureSharePassword() {
+        sharePasswordLock.withLock {
+            runCatching { migrateSharePasswordLocked() }
+            if (noSharePasswordLocked()) {
+                storeSharePassword(newSharePassword())
+                context.unbarDataStore.edit { bumpShareRev(it) }
+            }
+        }
+    }
+
+    // 12 characters from an alphabet without look-alikes (no 0/o, 1/l/i),
+    // easy to type on a TV remote: ~60 bits.
+    private fun newSharePassword(): String {
+        val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+        val rnd = java.security.SecureRandom()
+        return (1..12).map { alphabet[rnd.nextInt(alphabet.length)] }.joinToString("")
+    }
+
+    suspend fun setAutoFailover(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.AUTO_FAILOVER] = enabled }
+    }
+
+    suspend fun setAutoSelectOnConnect(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.AUTO_SELECT_ON_CONNECT] = enabled }
+    }
+
+    suspend fun setKillSwitch(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.KILL_SWITCH] = enabled }
     }
 
     suspend fun setShowSpeedsInNotification(enabled: Boolean) {
@@ -375,6 +544,8 @@ fun normalizeResolvers(raw: String): List<String> {
 // The Custom field's count used to count TOKENS (a /24 showed
 // "1 resolvers"), which read as "one IP" — now it shows the
 // real expanded count.
+// (2026-12-04, IPv6): an IPv6 range counts 2^(128-prefix), with the
+// same /20-sized (4096-address) cap as IPv4 — i.e. /116 or narrower.
 fun expandedResolverCount(raw: String): Int {
     var total = 0
     for (token in normalizeResolvers(raw)) {
@@ -382,7 +553,7 @@ fun expandedResolverCount(raw: String): Int {
             total += 1
         } else {
             val prefix = token.substringAfter('/').toIntOrNull() ?: continue
-            val hostBits = 32 - prefix
+            val hostBits = resolverRangeBits(token) - prefix
             if (hostBits > 12) continue // skipped by the core
             total += 1 shl hostBits
         }
@@ -390,6 +561,11 @@ fun expandedResolverCount(raw: String): Int {
     }
     return total
 }
+
+// (2026-12-04): address size in bits of a normalized range token:
+// 128 for an IPv6 range ("2001:db8::/120"), 32 for IPv4.
+private fun resolverRangeBits(token: String): Int =
+    if (token.substringBefore('/').contains(':')) 128 else 32
 
 // oversizeResolverRanges (1.0.33): the CIDR ranges in the raw
 // input that are too large to scan (>4096 addresses, prefix
@@ -401,7 +577,7 @@ fun oversizeResolverRanges(raw: String): List<String> {
         if (!token.contains('/')) return@mapNotNull null
         val cleaned = cleanResolverToken(token) ?: return@mapNotNull null
         val prefix = cleaned.substringAfter('/').toIntOrNull() ?: return@mapNotNull null
-        if (32 - prefix > 12) cleaned else null
+        if (resolverRangeBits(cleaned) - prefix > 12) cleaned else null
     }.distinct()
 }
 
@@ -512,8 +688,18 @@ internal fun rangeToCidrs(start: Long, end: Long): List<String> {
 // (IPv4 + prefix 0-32, no leading zeros, no port) and returned
 // as-is — the Go core expands it to every address in the range
 // (each with :53) when scanning/connecting.
+//
+// (2026-12-04, IPv6): a token that looks like IPv6 (starts with "[" or
+// has two or more ":") is cleaned by cleanIpv6ResolverToken instead:
+// "2001:db8::1", "[2001:db8::1]" and "[2001:db8::1]:53" become
+// "[2001:db8::1]:53" (canonical RFC 5952 form, bracketed, the form the
+// Go core and the Soar client accept), and "2001:db8::/120" a range
+// with its host bits cleared. IPv4 handling is unchanged.
 private fun cleanResolverToken(token: String): String? {
     val trimmed = token.trim()
+    if (trimmed.startsWith('[') || trimmed.count { it == ':' } >= 2) {
+        return cleanIpv6ResolverToken(trimmed)
+    }
     if (trimmed.contains('/')) {
         val cidrParts = trimmed.split('/')
         if (cidrParts.size != 2) return null
@@ -537,6 +723,144 @@ private fun cleanResolverToken(token: String): String? {
     return "$ip:$portNum"
 }
 
+// (2026-12-04) IPv6 resolver token -> "[addr]:port" or "addr/prefix",
+// or null. No zone (a user-typed resolver never needs one).
+private fun cleanIpv6ResolverToken(t: String): String? {
+    if (t.contains('/')) {
+        val parts = t.split('/')
+        if (parts.size != 2) return null
+        val groups = parseIpv6Groups(parts[0].trim().removePrefix("[").removeSuffix("]")) ?: return null
+        val p = parts[1].trim()
+        if (p.isEmpty() || p.length > 3 || !p.all { it in '0'..'9' }) return null
+        val prefix = p.toInt()
+        if (prefix !in 0..128) return null
+        return "${formatIpv6(cidrNetworkIpv6(groups, prefix))}/$prefix"
+    }
+    var host = t
+    var port = 53
+    if (t.startsWith('[')) {
+        val close = t.indexOf(']')
+        if (close < 0) return null
+        host = t.substring(1, close)
+        val rest = t.substring(close + 1)
+        if (rest.isNotEmpty()) {
+            if (!rest.startsWith(':')) return null
+            val ps = rest.substring(1)
+            if (ps.isEmpty() || ps.length > 5 || !ps.all { it in '0'..'9' }) return null
+            port = ps.toInt()
+            if (port !in 1..65535) return null
+        }
+    }
+    val canon = canonicalIpv6(host) ?: return null
+    return "[$canon]:$port"
+}
+
+// (2026-12-04) An IPv6 address in canonical RFC 5952 form
+// ("2001:db8::1"), or null. Accepts "::" compression and an IPv4 tail
+// ("::ffff:1.2.3.4"); no brackets, no zone. Parsed by hand on purpose:
+// InetAddress.getByName would fall back to a DNS lookup for text that
+// is not a literal.
+internal fun canonicalIpv6(ip: String): String? {
+    val groups = parseIpv6Groups(ip) ?: return null
+    return formatIpv6(groups)
+}
+
+// The eight 16-bit groups of an IPv6 address, or null.
+internal fun parseIpv6Groups(raw: String): IntArray? {
+    var text = raw.trim().lowercase()
+    if (!text.contains(':')) return null
+    for (ch in text) {
+        if (!(ch in '0'..'9' || ch in 'a'..'f' || ch == ':' || ch == '.')) return null
+    }
+    // An IPv4 tail ("::ffff:1.2.3.4") becomes two hex groups.
+    val lastColon = text.lastIndexOf(':')
+    val after = text.substring(lastColon + 1)
+    if (after.contains('.')) {
+        val v4 = canonicalIpv4(after) ?: return null
+        val n = ipv4ToLong(v4)
+        text = text.substring(0, lastColon + 1) +
+            java.lang.Long.toHexString((n shr 16) and 0xFFFF) + ":" +
+            java.lang.Long.toHexString(n and 0xFFFF)
+    }
+    val dbl = text.indexOf("::")
+    if (dbl >= 0 && dbl != text.lastIndexOf("::")) return null
+    val groups = ArrayList<Int>(8)
+    if (dbl >= 0) {
+        val head = ipv6GroupList(text.substring(0, dbl)) ?: return null
+        val tail = ipv6GroupList(text.substring(dbl + 2)) ?: return null
+        val missing = 8 - head.size - tail.size
+        if (missing < 1) return null
+        groups.addAll(head)
+        repeat(missing) { groups.add(0) }
+        groups.addAll(tail)
+    } else {
+        val all = ipv6GroupList(text) ?: return null
+        if (all.size != 8) return null
+        groups.addAll(all)
+    }
+    return groups.toIntArray()
+}
+
+// "1:db8:0" -> [1, 0xdb8, 0]; "" -> []; null for an empty or >4-digit group.
+private fun ipv6GroupList(part: String): List<Int>? {
+    if (part.isEmpty()) return emptyList()
+    val out = ArrayList<Int>()
+    for (g in part.split(':')) {
+        if (g.isEmpty() || g.length > 4) return null
+        out.add(g.toIntOrNull(16) ?: return null)
+    }
+    return out
+}
+
+// RFC 5952: lower-case hex, no leading zeros, the longest run of two or
+// more zero groups (the first one on a tie) written as "::".
+internal fun formatIpv6(g: IntArray): String {
+    var bestStart = -1
+    var bestLen = 0
+    var i = 0
+    while (i < 8) {
+        if (g[i] == 0) {
+            var j = i
+            while (j < 8 && g[j] == 0) j++
+            if (j - i >= 2 && j - i > bestLen) {
+                bestStart = i
+                bestLen = j - i
+            }
+            i = j
+        } else {
+            i++
+        }
+    }
+    val sb = StringBuilder()
+    i = 0
+    while (i < 8) {
+        if (i == bestStart) {
+            sb.append("::")
+            i += bestLen
+            continue
+        }
+        if (sb.isNotEmpty() && sb[sb.length - 1] != ':') sb.append(':')
+        sb.append(Integer.toHexString(g[i]))
+        i++
+    }
+    return sb.toString()
+}
+
+// The network address of an IPv6 range: host bits past prefix cleared.
+internal fun cidrNetworkIpv6(groups: IntArray, prefix: Int): IntArray {
+    val out = IntArray(8)
+    for (k in 0 until 8) {
+        val bitsLeft = prefix - k * 16
+        val mask = when {
+            bitsLeft >= 16 -> 0xFFFF
+            bitsLeft <= 0 -> 0
+            else -> (0xFFFF shl (16 - bitsLeft)) and 0xFFFF
+        }
+        out[k] = groups[k] and mask
+    }
+    return out
+}
+
 internal fun cidrNetwork(ip: String, prefix: Int): String {
     val mask = if (prefix == 0) 0L else (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
     return longToIpv4(ipv4ToLong(ip) and mask)
@@ -544,8 +868,9 @@ internal fun cidrNetwork(ip: String, prefix: Int): String {
 
 /**
  * The resolver entries the user typed that normalization DROPS
- * (B5, 1.0.15): IPv6 addresses and hostnames are not valid
- * resolvers for this app (IPv4 only), so they are ignored. Returns
+ * (B5, 1.0.15): hostnames and malformed addresses are not valid
+ * resolvers, so they are ignored. (2026-12-04: IPv6 addresses and
+ * ranges are accepted now, see cleanResolverToken.) Returns
  * the ORIGINAL tokens (what the user typed), so the Settings screen
  * can show them as a warning instead of dropping them silently.
  */
@@ -568,4 +893,21 @@ fun normalizeMaxAnswer(value: Int): Int = when {
     value >= 1232 -> 0
     value >= 512 && (value - 512) % 48 == 0 -> value
     else -> 0
+}
+
+// (1.0.5) Rules for the shared proxy's own username and password.
+// ASCII only, so every client (Telegram links, socks5:// URIs, HTTP Basic,
+// TV and router proxy fields) accepts them unchanged; no colon in the
+// username (HTTP Basic splits on it); RFC 1929 allows at most 255 bytes,
+// 64 is plenty to type.
+object ShareCredentials {
+    const val DEFAULT_USERNAME = "unbar"
+    const val MIN_PASSWORD = 8
+    const val MAX_LEN = 64
+
+    private val USER_RE = Regex("^[A-Za-z0-9._-]{1,64}$")
+    private val PASS_RE = Regex("^[\\x21-\\x7E]{8,64}$") // printable ASCII, no spaces
+
+    fun validUsername(s: String) = USER_RE.matches(s)
+    fun validPassword(s: String) = PASS_RE.matches(s)
 }

@@ -39,7 +39,11 @@ import androidx.glance.unit.ColorProvider
 import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
+import com.breakthebarriers.unbar.model.DisplayStatus
+import com.breakthebarriers.unbar.model.DisplayStatusTone
 import com.breakthebarriers.unbar.model.TunnelStatus
+import com.breakthebarriers.unbar.model.stringRes
+import com.breakthebarriers.unbar.model.tone
 import com.breakthebarriers.unbar.ui.components.renderWordmarkBitmap
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
@@ -50,6 +54,10 @@ val WIDGET_STATUS_KEY = stringPreferencesKey("status")
 val WIDGET_SERVER_NAME_KEY = stringPreferencesKey("server_name")
 val WIDGET_SERVER_IP_KEY = stringPreferencesKey("server_ip")
 val WIDGET_COUNTRY_KEY = stringPreferencesKey("country")
+// (1.0.5, F1) The display state (DisplayStatus.name), so the widget
+// shows the same status pill as the home card — not just
+// connected/connecting. Written together with the status above.
+val WIDGET_DISPLAY_STATUS_KEY = stringPreferencesKey("display_status")
 
 class UnbarWidget : GlanceAppWidget() {
 
@@ -65,6 +73,21 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
         val serverName = prefs[WIDGET_SERVER_NAME_KEY] ?: ""
         val isConnected = status == "connected"
         val isBusy = status == "connecting" || status == "disconnecting"
+        // (1.0.5, F1) The status pill — the same display state as the
+        // home card, from WIDGET_DISPLAY_STATUS_KEY. Unknown / missing
+        // (an older stored state) reads as Disconnected.
+        val displayStatus = runCatching {
+            DisplayStatus.valueOf(prefs[WIDGET_DISPLAY_STATUS_KEY] ?: "DISCONNECTED")
+        }.getOrDefault(DisplayStatus.DISCONNECTED)
+        // Tag tones, same values as the home card (v4): solid brand
+        // colours with white text for blue/orange, the same in both
+        // themes; grey keeps its light/dark tokens.
+        val (pillBg, pillText) = when (displayStatus.tone) {
+            DisplayStatusTone.BLUE -> UnbarBlue to Color.White
+            DisplayStatusTone.ORANGE -> UnbarOrange to Color.White
+            DisplayStatusTone.GREY -> Color(if (isDark) 0xFF202B3A else 0xFFE9F0F8) to
+                Color(if (isDark) 0xFF8FA0B6 else 0xFF5B6B82)
+        }
 
         val bgColor = ColorProvider(R.color.widget_bg)
         val bodyColor = ColorProvider(R.color.widget_body)
@@ -75,7 +98,7 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                 .fillMaxSize()
                 .background(bgColor)
                 .cornerRadius(16.dp)
-                .clickable(actionStartActivity<MainActivity>())
+                .clickable(actionStartActivity<MainActivity>(), rippleOverride = R.drawable.no_ripple)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -105,11 +128,32 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                 Spacer(modifier = GlanceModifier.defaultWeight())
             }
 
+            // (1.0.5, F1) Status tag, same label and tone as the home
+            // card. Sits between the server name and the action button.
+            Box(
+                modifier = GlanceModifier
+                    .background(ColorProvider(pillBg))
+                    .cornerRadius(8.dp)
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                    .padding(end = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = context.getString(displayStatus.stringRes()),
+                    style = TextStyle(
+                        color = ColorProvider(pillText),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1
+                )
+            }
+
             Box(
                 modifier = GlanceModifier
                     .background(actionBgColor)
                     .cornerRadius(16.dp)
-                    .clickable(actionRunCallback<ToggleWidgetAction>())
+                    .clickable(actionRunCallback<ToggleWidgetAction>(), rippleOverride = R.drawable.no_ripple)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -158,6 +202,13 @@ class ToggleWidgetAction : ActionCallback {
             context.startActivity(intent)
             return
         }
-        container.tunnelManager.requestConnect()
+        if (!container.tunnelManager.requestConnect()) {
+            // (1.0.5-beta48) Android 12+ blocked a background start: open the
+            // app so the user can tap Connect there.
+            val intent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
+        }
     }
 }

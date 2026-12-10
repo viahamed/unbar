@@ -1,0 +1,9 @@
+// (1.0.5) libresolv for Swift (NetworkDNS.swift: res_9_ninit,
+// res_9_getservers, res_9_ndestroy). Found through SWIFT_INCLUDE_PATHS
+// ($(PROJECT_DIR)/Shared/CResolv) in both targets; libresolv.tbd is
+// also linked in both Frameworks phases.
+module CResolv [system] {
+    header "CResolv.h"
+    link "resolv"
+    export *
+}

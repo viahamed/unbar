@@ -40,3 +40,54 @@ public final class ThemeManager: ObservableObject {
         }
     }
 }
+
+// MARK: - Translucent top bar (1.0.5-beta53 iOS, ports Android beta51)
+
+/// The navigation bar is translucent like Android's (and Telegram's):
+/// the screens scroll behind it. It is filled with the surface colour
+/// at 95% at the top edge fading to 80% at the bar's bottom, then a
+/// 16pt fade from 80% to clear below the bar (drawn as the bar's
+/// shadow image, so it adds nothing to its height). No blur, no
+/// hairline. Both images are dynamic (light and dark variants in one
+/// image asset), so a light/dark switch repaints the bar at once.
+public enum UnbarTopBar {
+    public static func apply() {
+        let appearance = UINavigationBarAppearance()
+        appearance.configureWithTransparentBackground()
+        appearance.backgroundEffect = nil
+        appearance.backgroundColor = .clear
+        appearance.shadowColor = .clear
+        appearance.backgroundImage = dynamicGradient(from: 0.95, to: 0.80, height: 96)
+        appearance.backgroundImageContentMode = .scaleToFill
+        appearance.shadowImage = dynamicGradient(from: 0.80, to: 0, height: 16)
+        let bar = UINavigationBar.appearance()
+        bar.standardAppearance = appearance
+        bar.compactAppearance = appearance
+        bar.scrollEdgeAppearance = appearance
+    }
+
+    /// A 1pt-wide vertical gradient of the Surface colour, `from` alpha
+    /// at the top to `to` alpha at the bottom, with a light and a dark
+    /// variant registered in one UIImageAsset.
+    private static func dynamicGradient(from top: CGFloat, to bottom: CGFloat, height: CGFloat) -> UIImage {
+        let asset = UIImageAsset()
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            let base = (UIColor(named: "Surface") ?? .systemBackground).resolvedColor(with: traits)
+            let image = gradientImage(color: base, top: top, bottom: bottom, height: height)
+            asset.register(image, with: UITraitCollection(traitsFrom: [traits, UITraitCollection(displayScale: image.scale)]))
+        }
+        return asset.image(with: UITraitCollection.current).withRenderingMode(.alwaysOriginal)
+    }
+
+    private static func gradientImage(color: UIColor, top: CGFloat, bottom: CGFloat, height: CGFloat) -> UIImage {
+        let size = CGSize(width: 1, height: height)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { context in
+            let colors = [color.withAlphaComponent(top).cgColor, color.withAlphaComponent(bottom).cgColor] as CFArray
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
+                                            locations: [0, 1]) else { return }
+            context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: height), options: [])
+        }
+    }
+}

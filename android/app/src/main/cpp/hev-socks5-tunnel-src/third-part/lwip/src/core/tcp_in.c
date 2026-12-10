@@ -87,6 +87,31 @@ static struct pbuf *recv_data;
 
 struct tcp_pcb *tcp_input_pcb;
 
+/* Local Unbar addition (1.0.5-beta34-diag): diagnostic counters for the
+ * upload flood investigation. Incremented in tcp_receive() below; read
+ * by hev_socks5_tunnel_diag_stats() in hev-socks5-tunnel.c and reset in
+ * hev_socks5_tunnel_fini(). Logging-only: no behaviour change.
+ * unbar_diag_dup_seg counts fully-duplicate segments (the phone re-sent
+ * data lwIP already has); unbar_diag_oow_seg counts data segments
+ * arriving outside the advertised window (closed window). */
+/* Local Unbar addition (1.0.5-beta34): dropSeg counters — where the
+ * flood's bytes went. The diag build proved the flood's packets are
+ * invisible to dupSeg/oowSeg (both stayed 0 while a 16x burst
+ * happened), so the drop must take another path; these three buckets
+ * say which one. All count data segments only (payload bytes > 0).
+ * unbar_diag_drop_no_pcb: data segment arrived for a connection with
+ * no matching PCB, answered with RST (tcp_input's no-PCB branch) —
+ * the watchdog-closed-connection hypothesis. unbar_diag_drop_err_mem:
+ * data segment dropped because the ooseq queue copy could not be
+ * allocated (tcp_seg_copy returned NULL). unbar_diag_drop_other: data
+ * segments dropped on other input paths (refused-data drop, length
+ * overflow). */
+u32_t unbar_diag_dup_seg;
+u32_t unbar_diag_oow_seg;
+u32_t unbar_diag_drop_no_pcb;
+u32_t unbar_diag_drop_err_mem;
+u32_t unbar_diag_drop_other;
+
 /* Forward declarations. */
 static err_t tcp_process(struct tcp_pcb *pcb);
 static void tcp_receive(struct tcp_pcb *pcb);
@@ -437,6 +462,11 @@ tcp_input(struct pbuf *p, struct netif *inp)
         }
         TCP_STATS_INC(tcp.drop);
         MIB2_STATS_INC(mib2.tcpinerrs);
+        /* Local Unbar addition (1.0.5-beta34): count data segments
+         * dropped here (refused data still pending) as "other". */
+        if (tcplen > 0) {
+          unbar_diag_drop_other++;
+        }
         goto aborted;
       }
     }
@@ -580,6 +610,12 @@ aborted:
        sender. */
     LWIP_DEBUGF(TCP_RST_DEBUG, ("tcp_input: no PCB match found, resetting.\n"));
     if (!(TCPH_FLAGS(tcphdr) & TCP_RST)) {
+      /* Local Unbar addition (1.0.5-beta34): count data segments
+       * arriving for a connection with no PCB (answered with RST) —
+       * the watchdog-closed-connection hypothesis for the flood. */
+      if (p->tot_len > 0) {
+        unbar_diag_drop_no_pcb++;
+      }
       TCP_STATS_INC(tcp.proterr);
       TCP_STATS_INC(tcp.drop);
       tcp_rst_netif(ip_data.current_input_netif, ackno, seqno + tcplen, ip_current_dest_addr(),
@@ -594,6 +630,10 @@ aborted:
 dropped:
   TCP_STATS_INC(tcp.drop);
   MIB2_STATS_INC(mib2.tcpinerrs);
+  /* Local Unbar addition (1.0.5-beta34): length-overflow drop. */
+  if (p->tot_len > 0) {
+    unbar_diag_drop_other++;
+  }
   pbuf_free(p);
 }
 
@@ -1459,6 +1499,9 @@ tcp_receive(struct tcp_pcb *pcb)
         /* must be a duplicate of a packet that has already been correctly handled */
 
         LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_receive: duplicate seqno %"U32_F"\n", seqno));
+        /* Local Unbar addition (1.0.5-beta34-diag): count fully-duplicate
+         * segments (phone re-sent data lwIP already has). */
+        unbar_diag_dup_seg++;
         tcp_ack_now(pcb);
       }
     }
@@ -1634,7 +1677,29 @@ tcp_receive(struct tcp_pcb *pcb)
 
 
         /* Acknowledge the segment(s). */
-        tcp_ack(pcb);
+        /* Local Unbar change (1.0.5-beta33): ACK received data
+         * immediately (tcp_ack_now) instead of lwIP's delayed ACK
+         * (tcp_ack defers the ACK up to TCP_TMR_INTERVAL = 250 ms,
+         * tcp_priv.h). The peer here is the phone's own kernel TCP
+         * over the loopback TUN (RTT ~1 ms): its loss detection
+         * (RTO floor 200 ms, TLP/RACK at ~ms scale) fires long before
+         * a delayed ACK arrives, so it spuriously retransmits data
+         * lwIP already has; the retransmissions arrive as duplicates,
+         * lwIP answers with dup ACKs, and the kernel's fast
+         * retransmit feeds a self-sustaining flood (~2 MB/s of bridge
+         * tx for ~90 KB/s actually sent — beta30/beta32 upload tests)
+         * while the slow DNS drain rarely produces a "good" ACK to
+         * break the loop. Cutting TCP_WND (beta32, 128 KiB -> 32 KiB)
+         * barely moved the flood, because the flood is driven by ACK
+         * timing, not window size. With an immediate ACK the sender's
+         * timers stay quiet and it only sends new data as the window
+         * reopens at the drain rate. tcp_input() calls tcp_output()
+         * right after tcp_process(), so the ACK goes out in the same
+         * tunnel-task iteration. This only affects ACKs lwIP sends for
+         * received (upload) data — the download path is untouched —
+         * and costs ~2x ACK packets on the TUN, negligible on
+         * loopback. */
+        tcp_ack_now(pcb);
 
 #if LWIP_TCP_SACK_OUT
         if (LWIP_TCP_SACK_VALID(pcb, 0)) {
@@ -1660,6 +1725,11 @@ tcp_receive(struct tcp_pcb *pcb)
         /* We queue the segment on the ->ooseq queue. */
         if (pcb->ooseq == NULL) {
           pcb->ooseq = tcp_seg_copy(&inseg);
+          /* Local Unbar addition (1.0.5-beta34): the copy failed (no
+           * memory) so the segment is dropped, not queued. */
+          if (pcb->ooseq == NULL) {
+            unbar_diag_drop_err_mem++;
+          }
 #if LWIP_TCP_SACK_OUT
           if (pcb->flags & TF_SACK) {
             /* All the SACKs should be invalid, so we can simply store the most recent one: */
@@ -1714,6 +1784,9 @@ tcp_receive(struct tcp_pcb *pcb)
                     pcb->ooseq = cseg;
                   }
                   tcp_oos_insert_segment(cseg, next);
+                } else {
+                  /* Local Unbar addition (1.0.5-beta34): copy failed. */
+                  unbar_diag_drop_err_mem++;
                 }
                 break;
               } else {
@@ -1733,6 +1806,9 @@ tcp_receive(struct tcp_pcb *pcb)
                   if (cseg != NULL) {
                     pcb->ooseq = cseg;
                     tcp_oos_insert_segment(cseg, next);
+                  } else {
+                    /* Local Unbar addition (1.0.5-beta34): copy failed. */
+                    unbar_diag_drop_err_mem++;
                   }
                   break;
                 }
@@ -1754,6 +1830,9 @@ tcp_receive(struct tcp_pcb *pcb)
                     }
                     prev->next = cseg;
                     tcp_oos_insert_segment(cseg, next);
+                  } else {
+                    /* Local Unbar addition (1.0.5-beta34): copy failed. */
+                    unbar_diag_drop_err_mem++;
                   }
                   break;
                 }
@@ -1895,6 +1974,9 @@ tcp_receive(struct tcp_pcb *pcb)
       }
     } else {
       /* The incoming segment is not within the window. */
+      /* Local Unbar addition (1.0.5-beta34-diag): count data segments
+       * arriving outside the advertised window (closed window). */
+      unbar_diag_oow_seg++;
       tcp_send_empty_ack(pcb);
     }
   } else {

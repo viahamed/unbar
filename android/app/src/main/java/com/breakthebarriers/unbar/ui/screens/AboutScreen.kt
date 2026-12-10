@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.plainClickable
+import com.breakthebarriers.unbar.ui.components.pressScale
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -7,16 +9,22 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.DrawableRes
+import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.breakthebarriers.unbar.BuildConfig
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.UnbarLogo
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
@@ -83,11 +92,11 @@ import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.delay
 
 // (1.0.3) About redesign — the user-approved final mockup ("F"):
-//  1. Blue hero card (radius 30, like the Home status card): app-icon
+//  1. Hero card (radius 30) — 1.0.5: "C2" layout, see AboutHeroCard. Was: app-icon
 //     tile | thin divider | Break The Barriers tile, the "Unbar"
-//     wordmark (white "Un", orange "bar" #FF9A55 for contrast on the blue hero), "by Break The Barriers",
+//     wordmark (all white, logo letterforms), "by Break The Barriers",
 //     the tagline, and two chips: "App v<versionName>" (read at
-//     runtime) and "Soar core v0.2.5".
+//     runtime) and "Soar core v0.2.6".
 //  2. Links card: Website, Telegram channel, Source code — icon tile +
 //     title + subtitle + chevron, with dividers.
 //  3. Donation card, collapsed by default (TutorialAccordion style):
@@ -105,8 +114,6 @@ private const val SOURCE_URL = "https://github.com/viahamed/unbar"
 private const val USDT_BEP20_ADDRESS = "0x46f872b46BFa471607ad0F0042bdFFCB2B9c702b"
 private const val TON_ADDRESS = "UQBdKaKX61k56IaJMbjTTMvXd7fskpbJnzGUPlQAyZT6RJn5"
 
-private val HeroTileRadius = 20.dp
-private val HeroTileSize = 72.dp
 
 @Composable
 fun AboutScreen(themeMode: AppThemeMode) {
@@ -121,6 +128,8 @@ fun AboutScreen(themeMode: AppThemeMode) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            // (1.0.5-beta51): starts below the translucent top bar.
+            .padding(top = LocalTopBarInset.current)
             .padding(horizontal = 16.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -129,6 +138,8 @@ fun AboutScreen(themeMode: AppThemeMode) {
         AboutLinksCard(context = context)
         AboutDonationCard()
         Spacer(modifier = Modifier.height(96.dp))
+        // (1.0.5-beta51): plus the navigation bar, which the screen now runs behind.
+        Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
 }
 
@@ -157,130 +168,117 @@ private fun appVersionName(context: Context): String {
     }.getOrNull()?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
 }
 
+// (1.0.5) Hero "C2" (approved 2026-12-02): the approved logo lockup
+// (wordmark + "by Break The Barriers") on the card surface with the BTB
+// mark at the end, the tagline in a blue band, then a three-column facts
+// strip (app version / Soar core / license). Replaces the two logo
+// tiles, the separate white wordmark, the "by" line and the chips.
 @Composable
 private fun AboutHeroCard(context: Context, isDark: Boolean) {
     val versionName = remember(context) { appVersionName(context) }
-    Box(
+    val divider = MaterialTheme.colorScheme.outlineVariant
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(HeroCardRadius))
-            .background(UnbarHeroBlue)
+            .background(MaterialTheme.colorScheme.surface)
     ) {
-        // Soft decorative circle, bottom-end (mockup: 200dp, white 6%).
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .offset(x = 40.dp, y = 70.dp)
-                .size(200.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.06f))
-        )
+        // Logo row keeps LTR order in RTL too (Unbar first, then BTB).
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // (1.0.5-beta48) "Divider" layout: smaller lockup, a thin
+                // vertical rule, then a larger BTB mark (76dp light, 66dp
+                // on its white tile in dark) — both ~76dp tall overall.
+                UnbarLogo(isDark = isDark, showTagline = true, iconSize = 54.dp)
+                Spacer(modifier = Modifier.weight(1f))
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp)
+                        .width(1.dp)
+                        .height(76.dp)
+                        .background(divider)
+                )
+                val btb = @Composable {
+                    Image(
+                        painter = themedVectorPainter(context, false, R.drawable.btb_logo),
+                        contentDescription = stringResource(R.string.cd_btb_logo), // (1.0.5-beta48)
+                        modifier = Modifier
+                            .height(if (isDark) 66.dp else 76.dp)
+                            .aspectRatio(538f / 734f),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+                if (isDark) {
+                    // The blue BTB mark is faint on the dark surface: white 8dp tile.
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(InnerPanelRadius))
+                            .background(Color.White)
+                            .padding(horizontal = 7.dp, vertical = 5.dp)
+                    ) { btb() }
+                } else {
+                    btb()
+                }
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .background(UnbarHeroBlue)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
-            // Logos keep their order in RTL too (app first, then BTB).
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HeroTile(background = if (isDark) UnbarDarkBg else Color.White) {
-                        Image(
-                            painter = themedVectorPainter(context, isDark, R.drawable.about_app_icon),
-                            contentDescription = stringResource(R.string.app_name),
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(44.dp)
-                            .background(Color.White.copy(alpha = 0.25f))
-                    )
-                    Spacer(modifier = Modifier.width(14.dp))
-                    HeroTile(background = if (isDark) UnbarDarkBg else Color.White) {
-                        Image(
-                            painter = themedVectorPainter(context, isDark, R.drawable.btb_logo),
-                            contentDescription = "Break The Barriers",
-                            modifier = Modifier
-                                .height(58.dp)
-                                .aspectRatio(538f / 734f),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Image(
-                painter = painterResource(R.drawable.unbar_wordmark_hero),
-                contentDescription = stringResource(R.string.app_name),
-                modifier = Modifier
-                    .height(30.dp)
-                    .aspectRatio(853f / 232f),
-                contentScale = ContentScale.Fit
-            )
-            Text(
-                text = stringResource(R.string.about_by_btb),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.85f),
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = stringResource(R.string.about_line_2),
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 24.sp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 24.sp),
                 fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.95f),
-                textAlign = TextAlign.Center
+                color = Color.White,
+                textAlign = TextAlign.Start
             )
-            Spacer(modifier = Modifier.height(14.dp))
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HeroChip(stringResource(R.string.about_chip_app, versionName))
-                    HeroChip(stringResource(R.string.about_chip_core))
-                    HeroChip(stringResource(R.string.about_chip_license))
-                }
-            }
+            // Model 1: the tagline sits under the hero lines, smaller and lighter.
+            Text(
+                text = stringResource(R.string.about_line_3),
+                modifier = Modifier.padding(top = 12.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 20.sp),
+                fontWeight = FontWeight.Normal,
+                color = Color(0xFFCFE0F0),
+                textAlign = TextAlign.Start
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            HeroStat(versionName, stringResource(R.string.about_stat_app), Modifier.weight(1f))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(divider))
+            HeroStat("v0.2.6", stringResource(R.string.about_stat_core), Modifier.weight(1f))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(divider))
+            HeroStat("GPL-3.0", stringResource(R.string.about_stat_license), Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun HeroTile(background: Color, content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(HeroTileSize)
-            .shadow(elevation = 8.dp, shape = RoundedCornerShape(HeroTileRadius))
-            .clip(RoundedCornerShape(HeroTileRadius))
-            .background(background),
-        contentAlignment = Alignment.Center
+private fun HeroStat(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        content()
-    }
-}
-
-// Capsule pill: radius 11 (user rule), centred text.
-@Composable
-private fun HeroChip(text: String) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(11.dp))
-            .background(Color.White.copy(alpha = 0.14f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
-        contentAlignment = Alignment.Center
-    ) {
+        // Version strings stay Latin/LTR in both languages.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+        }
         Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-            fontWeight = FontWeight.Medium,
-            color = Color.White,
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
     }
@@ -347,11 +345,13 @@ private fun AboutLinkRow(
     subtitle: String,
     onClick: () -> Unit
 ) {
+    val linkSource = remember { MutableInteractionSource() }
+    val linkPress = remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(InnerPanelRadius))
-            .clickable(onClick = onClick),
+            .plainClickable(onClick = onClick, interactionSource = linkSource, pressState = linkPress),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -389,7 +389,7 @@ private fun AboutLinkRow(
             Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(18.dp).pressScale(linkPress, 0.85f)
         )
     }
 }
@@ -397,11 +397,18 @@ private fun AboutLinkRow(
 @Composable
 private fun AboutDonationCard() {
     var expanded by rememberSaveable { mutableStateOf(false) }
+    val headerSource = remember { MutableInteractionSource() }
+    val headerPress = remember { mutableStateOf(false) }
     AboutCard(modifier = Modifier.animateContentSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded },
+                .plainClickable(
+                    // (1.0.5) No grey press box on expand headers;
+                    // the chevron turning is the feedback.
+                    interactionSource = headerSource,
+                    pressState = headerPress
+                ) { expanded = !expanded },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -422,7 +429,7 @@ private fun AboutDonationCard() {
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(24.dp).pressScale(headerPress, 0.85f)
             )
         }
         if (expanded) {
@@ -443,6 +450,8 @@ private fun DonationAddress(label: String, address: String) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val copySource = remember { MutableInteractionSource() }
+    val copyPress = remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
             delay(1_500L)
@@ -489,7 +498,7 @@ private fun DonationAddress(label: String, address: String) {
                     .size(44.dp)
                     .clip(RoundedCornerShape(InnerPanelRadius))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable {
+                    .plainClickable(interactionSource = copySource, pressState = copyPress) {
                         clipboard.setText(AnnotatedString(address))
                         copied = true
                         // Android 13+ shows its own clipboard
@@ -504,7 +513,7 @@ private fun DonationAddress(label: String, address: String) {
                     if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = stringResource(R.string.copy),
                     tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(16.dp).pressScale(copyPress, 0.85f)
                 )
             }
         }

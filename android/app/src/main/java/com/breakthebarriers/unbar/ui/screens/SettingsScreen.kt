@@ -1,5 +1,15 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
+import com.breakthebarriers.unbar.ui.components.plainClickable
+import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -9,9 +19,13 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
@@ -57,14 +72,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +89,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -112,10 +125,16 @@ import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.DiscoveryMode
+import com.breakthebarriers.unbar.model.SystemVpnProtection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import com.breakthebarriers.unbar.data.tunnel.ShareManager
+import com.breakthebarriers.unbar.data.datastore.ShareCredentials
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import com.breakthebarriers.unbar.ui.components.ShareProxyDialog
 import kotlinx.coroutines.launch
 
 @Composable
@@ -125,6 +144,10 @@ fun SettingsScreen(
     resolverScanStatusFlow: StateFlow<ResolverScanStatus>,
     notificationsAllowedFlow: StateFlow<Boolean>,
     isIgnoringBatteryFlow: StateFlow<Boolean>,
+    // (1.0.5) Protection: Android's Always-on VPN state (null = unknown,
+    // shown as nothing) and the Kill switch toggle.
+    systemVpnProtectionFlow: StateFlow<SystemVpnProtection?>,
+    onSetKillSwitch: (Boolean) -> Unit,
     onTestResolvers: () -> Unit,
     onStopScan: () -> Unit,
     onPauseScan: () -> Unit,
@@ -142,29 +165,43 @@ fun SettingsScreen(
     onSetSocksConfig: (Int, String, String?) -> Unit,
     onSetBandwidthLimit: (Long, Long) -> Unit,
     onSetIranGeoBypass: (Boolean) -> Unit,
+    // (1.0.5) Downloaded geo lists: state and the Update button.
+    geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo? = { null },
+    onUpdateGeoFiles: () -> Boolean = { false },
     onSetCustomBypassList: (List<String>) -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetShowSpeedsInNotification: (Boolean) -> Unit,
+    shareStateFlow: StateFlow<ShareManager.State>,
+    onSetShareEnabled: (Boolean) -> Unit,
+    onSetSharePort: (Int) -> Unit,
+    onSetShareCredentials: (String, String) -> Unit,
+    onSetShareRequireAuth: (Boolean) -> Unit,
     onSetDiagnosticLogsEnabled: (Boolean) -> Unit,
     onOpenPerAppRouting: () -> Unit,
+    // (1.0.5) Network test screen.
+    onOpenNetworkTest: () -> Unit = {},
     onOpenLogs: () -> Unit,
     onOpenHistory: () -> Unit,
     // (1.0.3): live per-path stats for the Path diagnostics panel.
     // Called off the main thread (it is a Go Stats() call).
-    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() }
+    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
+    // (1.0.5) The MTU Auto is using in the running VPN session (0: none).
+    autoMtuFlow: StateFlow<Int> = MutableStateFlow(0)
 ) {
     val context = LocalContext.current
+    val autoMtuInUse by autoMtuFlow.collectAsStateWithLifecycle()
     val initialSocksPassword by socksPasswordFlow.collectAsStateWithLifecycle()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        // (1.0.5-beta51): starts below the translucent top bar.
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp + LocalTopBarInset.current, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 0. Tutorial — two-level accordion at the top of Settings.
         // Only the "Tutorial" header shows first; tapping it reveals
-        // the 13 Settings topics grouped under their 5 headings, and
+        // the 19 Settings topics grouped under their 6 headings, and
         // tapping a topic shows its short paragraph.
         item(key = "tutorial") {
             TutorialAccordion(
@@ -175,7 +212,15 @@ fun SettingsScreen(
                             TutorialTopic(R.string.tutorial_settings_mode_title, R.string.tutorial_settings_mode_body),
                             TutorialTopic(R.string.tutorial_settings_tcp_title, R.string.tutorial_settings_tcp_body),
                             TutorialTopic(R.string.tutorial_settings_mtu_title, R.string.tutorial_settings_mtu_body),
-                            TutorialTopic(R.string.tutorial_settings_answer_title, R.string.tutorial_settings_answer_body)
+                            TutorialTopic(R.string.tutorial_settings_answer_title, R.string.tutorial_settings_answer_body),
+                            TutorialTopic(R.string.tutorial_settings_nettest_title, R.string.tutorial_settings_nettest_body)
+                        )
+                    ),
+                    TutorialGroup(
+                        R.string.tutorial_settings_group_protection,
+                        listOf(
+                            TutorialTopic(R.string.tutorial_settings_always_on_title, R.string.tutorial_settings_always_on_body),
+                            TutorialTopic(R.string.tutorial_settings_kill_switch_title, R.string.tutorial_settings_kill_switch_body)
                         )
                     ),
                     TutorialGroup(
@@ -189,6 +234,7 @@ fun SettingsScreen(
                         R.string.tutorial_settings_group_proxy,
                         listOf(
                             TutorialTopic(R.string.tutorial_settings_proxy_title, R.string.tutorial_settings_proxy_body),
+                            TutorialTopic(R.string.tutorial_settings_share_title, R.string.tutorial_settings_share_body),
                             TutorialTopic(R.string.tutorial_settings_bandwidth_title, R.string.tutorial_settings_bandwidth_body)
                         )
                     ),
@@ -203,9 +249,17 @@ fun SettingsScreen(
                     TutorialGroup(
                         R.string.tutorial_settings_group_system,
                         listOf(
+                            // (1.0.5) notification: server name + speeds
+                            TutorialTopic(R.string.tutorial_settings_notification_title, R.string.tutorial_settings_notification_body),
+                            // (1.0.5) battery optimization + notification permission, history, appearance
+                            TutorialTopic(R.string.tutorial_settings_battery_title, R.string.tutorial_settings_battery_body),
+                            TutorialTopic(R.string.tutorial_settings_history_title, R.string.tutorial_settings_history_body),
+                            TutorialTopic(R.string.tutorial_settings_appearance_title, R.string.tutorial_settings_appearance_body),
                             TutorialTopic(R.string.tutorial_settings_update_title, R.string.tutorial_settings_update_body),
                             TutorialTopic(R.string.tutorial_settings_logs_title, R.string.tutorial_settings_logs_body),
-                            TutorialTopic(R.string.tutorial_settings_paths_title, R.string.tutorial_settings_paths_body)
+                            TutorialTopic(R.string.tutorial_settings_paths_title, R.string.tutorial_settings_paths_body),
+                            // (1.0.5) privacy: fetches via tunnel, hashed networks, no backups
+                            TutorialTopic(R.string.tutorial_settings_privacy_title, R.string.tutorial_settings_privacy_body)
                         )
                     )
                 )
@@ -222,7 +276,20 @@ fun SettingsScreen(
                 onSetConnectionMode = onSetConnectionMode,
                 onSetTcpMode = onSetTcpMode,
                 onSetMtu = onSetMtu,
-                onSetMaxAnswer = onSetMaxAnswer
+                onSetMaxAnswer = onSetMaxAnswer,
+                onOpenNetworkTest = onOpenNetworkTest,
+                pathStatsProvider = pathStatsProvider,
+                autoMtuInUse = autoMtuInUse
+            )
+        }
+
+        // 1b. (1.0.5) Protection: Android's Always-on VPN (a system
+        // setting — apps cannot turn it on) and Unbar's Kill switch.
+        item(key = "protection") {
+            ProtectionSection(
+                killSwitch = settings.killSwitch,
+                systemVpnProtectionFlow = systemVpnProtectionFlow,
+                onSetKillSwitch = onSetKillSwitch
             )
         }
 
@@ -260,6 +327,17 @@ fun SettingsScreen(
             )
         }
 
+        // 3b. (1.0.5) Share the connection over a hotspot / Wi-Fi.
+        item(key = "share") {
+            ShareSection(
+                stateFlow = shareStateFlow,
+                onSetEnabled = onSetShareEnabled,
+                onSetPort = onSetSharePort,
+                onSetCredentials = onSetShareCredentials,
+                onSetRequireAuth = onSetShareRequireAuth
+            )
+        }
+
         // 4. Bandwidth Limits (KB/s in the UI, bytes/sec stored, 0 = unlimited)
         item(key = "bandwidth") {
             BandwidthSection(
@@ -277,6 +355,8 @@ fun SettingsScreen(
                 connectionMode = settings.connectionMode,
                 perAppPackagesCount = settings.perAppPackages.size,
                 onSetIranGeoBypass = onSetIranGeoBypass,
+                geoFilesInfo = geoFilesInfo,
+                onUpdateGeoFiles = onUpdateGeoFiles,
                 onSetCustomBypassList = onSetCustomBypassList,
                 onOpenPerAppRouting = onOpenPerAppRouting
             )
@@ -311,6 +391,8 @@ fun SettingsScreen(
 
     item(key = "bottom_spacer") {
         Spacer(modifier = Modifier.height(68.dp))
+        // (1.0.5-beta51): plus the navigation bar, which the screen now runs behind.
+        Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
     }
     }
 }
@@ -331,19 +413,28 @@ private fun ConnectionSection(
     onSetConnectionMode: (ConnectionMode) -> Unit,
     onSetTcpMode: (Boolean) -> Unit,
     onSetMtu: (Int) -> Unit,
-    onSetMaxAnswer: (Int) -> Unit
+    onSetMaxAnswer: (Int) -> Unit,
+    onOpenNetworkTest: () -> Unit,
+    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
+    autoMtuInUse: Int = 0
 ) {
+    val vpnSource = remember { MutableInteractionSource() }
+    val socksSource = remember { MutableInteractionSource() }
     SettingsCard(title = stringResource(R.string.section_connection)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = connectionMode == ConnectionMode.VPN,
                 onClick = { onSetConnectionMode(ConnectionMode.VPN) },
-                label = { Text(stringResource(R.string.mode_vpn)) }
+                label = { Text(stringResource(R.string.mode_vpn)) },
+                interactionSource = vpnSource,
+                modifier = Modifier.pressScale(vpnSource, 0.95f)
             )
             UnbarFilterChip(
                 selected = connectionMode == ConnectionMode.SOCKS,
                 onClick = { onSetConnectionMode(ConnectionMode.SOCKS) },
-                label = { Text(stringResource(R.string.mode_socks)) }
+                label = { Text(stringResource(R.string.mode_socks)) },
+                interactionSource = socksSource,
+                modifier = Modifier.pressScale(socksSource, 0.95f)
             )
         }
         SwitchRow(
@@ -373,25 +464,25 @@ private fun ConnectionSection(
                 UnbarFilterChip(
                     selected = mtu == value,
                     onClick = { onSetMtu(value) },
-                    label = { Text(value.toString()) }
+                    label = { Text(localizedNumber(value)) }
                 )
             }
+        }
+        // (1.0.5) Live MTU under Auto, like the DNS answer size: the size
+        // Auto picked for the running VPN session.
+        if (mtu == 0 && autoMtuInUse > 0) {
+            Text(
+                text = stringResource(R.string.mtu_live, autoMtuInUse),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
         }
         Text(
             text = stringResource(R.string.mtu_explanation),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        // (1.0.38): MTU is not a live setting — it only takes
-        // effect on the next connect (it is deliberately absent
-        // from TunnelManager.applyLiveSettings). Say so with the
-        // existing "applies on reconnect" string, the same
-        // wording as the DNS answer-size section below.
-        Text(
-            text = stringResource(R.string.applies_on_reconnect),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // (1.0.5): one "applies on next connect" line at the end of the section covers mode, TCP, MTU and DNS answer size.
         // DNS answer size (1.0.28): the cap on how much downstream
         // data one DNS answer may carry. Auto lets the client probe
         // up to 1232 bytes; a manual value caps it. Smaller answers
@@ -419,24 +510,25 @@ private fun ConnectionSection(
             )
             // (1.0.3): Soar class boundaries (512+48k); 768/1024 were
             // floored by Soar to 752/992 anyway, and 1232 equals Auto.
-            MANUAL_MAX_ANSWER_OPTIONS.forEach { value ->
+            // (1.0.5) A size the network test saved that is not one of
+            // the chips (any class 512+48k, e.g. 1136) gets its own
+            // selected chip, so the choice stays visible.
+            val answerOptions = if (maxAnswer != 0 && maxAnswer !in MANUAL_MAX_ANSWER_OPTIONS)
+                (MANUAL_MAX_ANSWER_OPTIONS + maxAnswer).sorted() else MANUAL_MAX_ANSWER_OPTIONS
+            answerOptions.forEach { value ->
                 UnbarFilterChip(
                     selected = maxAnswer == value,
                     onClick = { onSetMaxAnswer(value) },
-                    label = { Text(value.toString()) }
+                    label = { Text(localizedNumber(value)) }
                 )
             }
         }
+        // (1.0.5) Live size under Auto: what Soar has proven so far.
+        if (maxAnswer == 0) {
+            LiveAnswerSizeNote(pathStatsProvider)
+        }
         Text(
             text = stringResource(R.string.dns_answer_size_explanation),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        // (1.0.3): the answer size is NOT live — Soar fixes each
-        // path's answer class when the path is created — so say so
-        // right under the chips.
-        Text(
-            text = stringResource(R.string.dns_answer_size_next_connect),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -445,6 +537,12 @@ private fun ConnectionSection(
             text = stringResource(R.string.applies_on_reconnect),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        // (1.0.5) What gets through on this network (read-only test).
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        NavigationRow(
+            label = stringResource(R.string.network_test),
+            onClick = onOpenNetworkTest
         )
     }
 }
@@ -579,8 +677,8 @@ private fun ResolversSection(
                     .fillMaxWidth()
                     .onFocusChanged { customFocused = it.isFocused }
             )
-            // (B5, 1.0.15): warn about dropped entries (IPv6 /
-            // hostnames) instead of silently ignoring them.
+            // (B5, 1.0.15): warn about dropped entries (hostnames,
+            // malformed addresses) instead of silently ignoring them.
             val dropped = droppedResolverTokens(customText)
             if (dropped.isNotEmpty()) {
                 Text(
@@ -663,6 +761,8 @@ private fun ResolversSection(
     }
 }
 
+private const val SOCKS_AUTH_ANIM_MS = 250
+
 @Composable
 private fun ProxySection(
     socksPort: Int,
@@ -674,6 +774,10 @@ private fun ProxySection(
     var socksUserText by remember(socksUsername) { mutableStateOf(socksUsername) }
     var socksPassText by remember(initialSocksPassword) { mutableStateOf(initialSocksPassword) }
     var socksFocused by remember { mutableStateOf(false) }
+    // (1.0.5-beta51) Auth switch starts on when credentials are saved.
+    var socksAuthOn by remember(socksUsername, initialSocksPassword) {
+        mutableStateOf(socksUsername.isNotBlank() || initialSocksPassword.isNotBlank())
+    }
 
     // Local SOCKS5 proxy: NO Save button — each field saves
     // automatically 5s after the user stops typing, exactly like the
@@ -690,6 +794,8 @@ private fun ProxySection(
         // protected. The warning below tells the user how to fix
         // it (add a username, or clear the password).
         if (socksPassText.isNotBlank() && socksUserText.isBlank()) return@LaunchedEffect
+        // (1.0.5-beta52) Switched off: the switch's own effect saves.
+        if (!socksAuthOn && (socksUserText.isNotEmpty() || socksPassText.isNotEmpty())) return@LaunchedEffect
         if (port != socksPort ||
             socksUserText != socksUsername ||
             socksPassText != initialSocksPassword
@@ -709,40 +815,75 @@ private fun ProxySection(
         OutlinedTextField(
             value = socksPortText,
             onValueChange = { socksPortText = it.filter(Char::isDigit) },
-            label = { Text("Port (default 1080)") },
+            label = { Text(stringResource(R.string.socks_port_label)) }, // (1.0.5-beta48)
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { socksFocused = it.isFocused }
         )
-        OutlinedTextField(
-            value = socksUserText,
-            onValueChange = { socksUserText = it },
-            label = { Text("Username (optional)") },
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { socksFocused = it.isFocused }
+        // (1.0.5-beta51) Authentication is opt-in behind a switch. Off =
+        // no username/password (fields hidden, credentials cleared and
+        // saved at once). On = the two fields slide in below.
+        SwitchRow(
+            label = stringResource(R.string.socks_auth_label),
+            subtitle = stringResource(R.string.socks_auth_subtitle),
+            checked = socksAuthOn,
+            onCheckedChange = { on -> socksAuthOn = on }
         )
-        OutlinedTextField(
-            value = socksPassText,
-            onValueChange = { socksPassText = it },
-            label = { Text("Password (optional, stored in Android Keystore)") },
-            visualTransformation = PasswordVisualTransformation(),
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { socksFocused = it.isFocused }
-        )
-        // (1.0.4, M1): a password without a username is ignored —
-        // the proxy would run unauthenticated.
-        if (socksPassText.isNotBlank() && socksUserText.isBlank()) {
-            Text(
-                text = stringResource(R.string.socks_password_needs_username),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
-            )
+        // (1.0.5-beta52): clearing and saving the credentials waits
+        // until the fields have finished folding away. Doing it in the
+        // same frame emptied the fields mid-animation and recomposed
+        // the whole Settings screen through the saved-settings flow,
+        // which made the page jerk instead of sliding up.
+        LaunchedEffect(socksAuthOn) {
+            if (!socksAuthOn && (socksUserText.isNotEmpty() || socksPassText.isNotEmpty())) {
+                delay(SOCKS_AUTH_ANIM_MS.toLong() + 50)
+                socksUserText = ""
+                socksPassText = ""
+                if (socksUsername.isNotEmpty() || initialSocksPassword.isNotEmpty()) {
+                    val port = socksPortText.toIntOrNull()?.coerceIn(1024, 65535) ?: 1080
+                    onSetSocksConfig(port, "", "")
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = socksAuthOn,
+            enter = expandVertically(tween(SOCKS_AUTH_ANIM_MS, easing = FastOutSlowInEasing)) +
+                fadeIn(tween(SOCKS_AUTH_ANIM_MS)),
+            exit = shrinkVertically(tween(SOCKS_AUTH_ANIM_MS, easing = FastOutSlowInEasing)) +
+                fadeOut(tween(SOCKS_AUTH_ANIM_MS / 2))
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = socksUserText,
+                    onValueChange = { socksUserText = it },
+                    label = { Text(stringResource(R.string.socks_username_label)) }, // (1.0.5-beta48)
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { socksFocused = it.isFocused }
+                )
+                OutlinedTextField(
+                    value = socksPassText,
+                    onValueChange = { socksPassText = it },
+                    label = { Text(stringResource(R.string.socks_password_label)) }, // (1.0.5-beta48)
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { socksFocused = it.isFocused }
+                )
+                // (1.0.4, M1): a password without a username is ignored —
+                // the proxy would run unauthenticated.
+                if (socksPassText.isNotBlank() && socksUserText.isBlank()) {
+                    Text(
+                        text = stringResource(R.string.socks_password_needs_username),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
         }
     }
 }
@@ -799,6 +940,8 @@ private fun RoutingSection(
     connectionMode: ConnectionMode,
     perAppPackagesCount: Int,
     onSetIranGeoBypass: (Boolean) -> Unit,
+    geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo?,
+    onUpdateGeoFiles: () -> Boolean,
     onSetCustomBypassList: (List<String>) -> Unit,
     onOpenPerAppRouting: () -> Unit
 ) {
@@ -839,10 +982,12 @@ private fun RoutingSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        GeoFilesRow(geoFilesInfo = geoFilesInfo, onUpdateGeoFiles = onUpdateGeoFiles)
+
         OutlinedTextField(
             value = customBypassText,
             onValueChange = { customBypassText = it },
-            label = { Text("${stringResource(R.string.custom_bypass_list)} (one domain/IP per line)") },
+            label = { Text(stringResource(R.string.custom_bypass_list_label, stringResource(R.string.custom_bypass_list))) }, // (1.0.5-beta48)
             minLines = 2,
             maxLines = 4,
             modifier = Modifier
@@ -850,10 +995,8 @@ private fun RoutingSection(
                 .onFocusChanged { customBypassFocused = it.isFocused }
         )
 
-        // VPN-mode-only controls: Per-app routing. (Kill Switch
-        // and Always-on VPN were removed in 1.0.15 — they are
-        // not effective for a DNS-tunnel app. Always-on is
-        // delegated to Android's own system setting.)
+        // VPN-mode-only controls: Per-app routing. (Kill switch
+        // and Always-on VPN live in the Protection section, 1.0.5.)
         if (connectionMode == ConnectionMode.VPN) {
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
             NavigationRow(
@@ -861,6 +1004,89 @@ private fun RoutingSection(
                 onClick = onOpenPerAppRouting
             )
         }
+    }
+}
+
+// (1.0.5) Protection. Always-on VPN is Android's own setting: an app
+// cannot turn it on, so the row explains it and opens the system VPN
+// settings. Its current state is shown only when the running service
+// could read it (API 29+, connected); otherwise nothing is shown.
+// The Kill switch is Unbar's own (VPN mode): see UnbarVpnService.
+@Composable
+private fun ProtectionSection(
+    killSwitch: Boolean,
+    systemVpnProtectionFlow: StateFlow<SystemVpnProtection?>,
+    onSetKillSwitch: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val systemVpn by systemVpnProtectionFlow.collectAsStateWithLifecycle()
+    val vpnSettingsSource = remember { MutableInteractionSource() }
+
+    SettingsCard(title = stringResource(R.string.section_protection)) {
+        // Title + subtitle stacked with no gap, exactly like SwitchRow's
+        // text column (the card's 10dp spacing is between rows only).
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.always_on_label),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Text(
+                text = stringResource(R.string.always_on_explanation),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        val status = systemVpn
+        if (status != null) {
+            ProtectionStatusLine(
+                label = stringResource(R.string.always_on_status_always_on),
+                on = status.alwaysOn
+            )
+            ProtectionStatusLine(
+                label = stringResource(R.string.always_on_status_lockdown),
+                on = status.lockdown
+            )
+        }
+        OutlinedButton(
+            onClick = { openVpnSettings(context) },
+            interactionSource = vpnSettingsSource,
+            modifier = Modifier.pressScale(vpnSettingsSource, 0.95f)
+        ) {
+            Text(stringResource(R.string.always_on_open_settings))
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+        SwitchRow(
+            label = stringResource(R.string.kill_switch_label),
+            subtitle = stringResource(R.string.kill_switch_explanation),
+            checked = killSwitch,
+            onCheckedChange = onSetKillSwitch
+        )
+    }
+}
+
+// One "label: On/Off" line of the Always-on status — blue when on,
+// grey when off (never red/green).
+@Composable
+private fun ProtectionStatusLine(label: String, on: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = stringResource(if (on) R.string.protection_state_on else R.string.protection_state_off),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -877,7 +1103,7 @@ private fun AppearanceSection(
             UnbarFilterChip(
                 selected = language == AppLanguage.SYSTEM,
                 onClick = { onSetLanguage(AppLanguage.SYSTEM) },
-                label = { Text("System") }
+                label = { Text(stringResource(R.string.option_system)) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = language == AppLanguage.ENGLISH,
@@ -891,22 +1117,22 @@ private fun AppearanceSection(
             )
         }
 
-        Text("Theme", style = MaterialTheme.typography.labelMedium)
+        Text(stringResource(R.string.theme_label), style = MaterialTheme.typography.labelMedium) // (1.0.5-beta48)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.SYSTEM,
                 onClick = { onSetThemeMode(AppThemeMode.SYSTEM) },
-                label = { Text("System") }
+                label = { Text(stringResource(R.string.option_system)) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.LIGHT,
                 onClick = { onSetThemeMode(AppThemeMode.LIGHT) },
-                label = { Text("Light") }
+                label = { Text(stringResource(R.string.theme_light)) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.DARK,
                 onClick = { onSetThemeMode(AppThemeMode.DARK) },
-                label = { Text("Dark") }
+                label = { Text(stringResource(R.string.theme_dark)) } // (1.0.5-beta48)
             )
         }
     }
@@ -926,14 +1152,28 @@ private fun ResolversHealthSection(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val healthStore = remember(context.applicationContext) {
-        ResolverHealthStore(context.applicationContext)
+    // (1.0.5-beta51): each mode shows its own pool — Custom and
+    // Import keep the resolvers a scan verified from their list, in
+    // the same box as Built-in. A new list is a new (empty) pool.
+    val healthStore = remember(context.applicationContext, discoveryMode, resolverListCsv) {
+        ResolverHealthStore.forMode(
+            context.applicationContext,
+            discoveryMode,
+            if (discoveryMode == DiscoveryMode.BUILTIN) emptyList() else resolverListCsv.split(",")
+        )
     }
     val scanStatus by resolverScanStatusFlow.collectAsStateWithLifecycle()
     val remembered by healthStore.entriesFlow.collectAsState(initial = emptyList())
-    val sortedRemembered = remember(remembered) { remembered.sortedBy { it.rttMs } }
+    val sortedRemembered = remember(remembered) { remembered.sortedBy { ResolverHealthStore.qualityScoreMs(it.rttMs, it.loss ?: 0.0) } }
 
     var isTesting by remember { mutableStateOf(false) }
+    val udpSource = remember { MutableInteractionSource() }
+    val udpTcpSource = remember { MutableInteractionSource() }
+    val testSource = remember { MutableInteractionSource() }
+    val stopSource = remember { MutableInteractionSource() }
+    val resumeSource = remember { MutableInteractionSource() }
+    val pauseSource = remember { MutableInteractionSource() }
+    val copyAllSource = remember { MutableInteractionSource() }
     LaunchedEffect(scanStatus.scanRunning) {
         if (!scanStatus.scanRunning) isTesting = false
     }
@@ -965,12 +1205,16 @@ private fun ResolversHealthSection(
         UnbarFilterChip(
             selected = !scanUdpTcp,
             onClick = { if (!testing) onSetScanUdpTcp(false) },
-            label = { Text(stringResource(R.string.scan_over_udp)) }
+            label = { Text(stringResource(R.string.scan_over_udp)) },
+            interactionSource = udpSource,
+            modifier = Modifier.pressScale(udpSource, 0.95f)
         )
         UnbarFilterChip(
             selected = scanUdpTcp,
             onClick = { if (!testing) onSetScanUdpTcp(true) },
-            label = { Text(stringResource(R.string.scan_over_udp_tcp)) }
+            label = { Text(stringResource(R.string.scan_over_udp_tcp)) },
+            interactionSource = udpTcpSource,
+            modifier = Modifier.pressScale(udpTcpSource, 0.95f)
         )
     }
     Text(
@@ -993,25 +1237,33 @@ private fun ResolversHealthSection(
                 isTesting = true
                 onTestResolvers()
             },
-            enabled = !testing
+            enabled = !testing,
+            interactionSource = testSource,
+            modifier = Modifier.pressScale(testSource, 0.95f, enabled = !testing)
         ) {
             Text(stringResource(R.string.test_resolvers))
         }
         if (testing) {
             OutlinedButton(
-                onClick = onStopScan
+                onClick = onStopScan,
+                interactionSource = stopSource,
+                modifier = Modifier.pressScale(stopSource, 0.95f)
             ) {
                 Text(stringResource(R.string.stop_scan))
             }
             if (scanStatus.scanPaused) {
                 OutlinedButton(
-                    onClick = onResumeScan
+                    onClick = onResumeScan,
+                    interactionSource = resumeSource,
+                    modifier = Modifier.pressScale(resumeSource, 0.95f)
                 ) {
                     Text(stringResource(R.string.resume_scan))
                 }
             } else {
                 OutlinedButton(
-                    onClick = onPauseScan
+                    onClick = onPauseScan,
+                    interactionSource = pauseSource,
+                    modifier = Modifier.pressScale(pauseSource, 0.95f)
                 ) {
                     Text(stringResource(R.string.pause_scan))
                 }
@@ -1093,7 +1345,7 @@ private fun ResolversHealthSection(
         )
     }
 
-if (discoveryMode == DiscoveryMode.BUILTIN && sortedRemembered.isNotEmpty()) {
+if (sortedRemembered.isNotEmpty()) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1109,7 +1361,9 @@ if (discoveryMode == DiscoveryMode.BUILTIN && sortedRemembered.isNotEmpty()) {
                 clipboard.setText(
                     AnnotatedString(sortedRemembered.joinToString(", ") { it.addr })
                 )
-            }
+            },
+            interactionSource = copyAllSource,
+            modifier = Modifier.pressScale(copyAllSource, 0.95f)
         ) {
             Text(stringResource(R.string.copy_all_resolvers, sortedRemembered.size))
         }
@@ -1126,25 +1380,28 @@ if (discoveryMode == DiscoveryMode.BUILTIN && sortedRemembered.isNotEmpty()) {
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         )
     ) {
-        // (1.0.53): shows the 16 fastest remembered resolvers —
-        // the pool can hold ~600 entries, so the full list is never
-        // composed eagerly here; the rest is counted below and the
-        // whole pool is still copied by "Copy all".
+        // (1.0.53): shows the SEED_COUNT best remembered resolvers
+        // (by quality score) — the pool can hold ~600 entries, so
+        // the full list is never composed eagerly here; the rest is
+        // counted below and the whole pool is still copied by
+        // "Copy all".
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp)
+                // (1.0.5): 5 visible rows (row pitch ~32dp + 6dp
+                // padding top and bottom), like iOS; the rest scrolls.
+                .height(173.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            sortedRemembered.take(16).forEach { entry ->
+            sortedRemembered.take(ResolverHealthStore.SEED_COUNT).forEach { entry ->
                 RememberedResolverRow(addr = entry.addr, rttMs = entry.rttMs, transport = entry.transport)
             }
         }
     }
-    if (sortedRemembered.size > 16) {
+    if (sortedRemembered.size > ResolverHealthStore.SEED_COUNT) {
         Text(
-            text = stringResource(R.string.remembered_resolvers_more, sortedRemembered.size - 16),
+            text = stringResource(R.string.remembered_resolvers_more, sortedRemembered.size - ResolverHealthStore.SEED_COUNT),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1269,7 +1526,7 @@ private fun ScanStageRow(
                     ScanStageState.PENDING -> Box(
                         modifier = Modifier
                             .size(9.dp)
-                            .border(1.dp, UnbarBlue.copy(alpha = 0.5f), CircleShape)
+                            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), CircleShape)
                     )
                 }
             }
@@ -1278,7 +1535,7 @@ private fun ScanStageRow(
                     modifier = Modifier
                         .width(1.dp)
                         .height(24.dp)
-                        .background(UnbarBlue.copy(alpha = 0.25f))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
                 )
             }
         }
@@ -1333,6 +1590,10 @@ private fun SystemDiagnosticsSection(
     // version), never a stale file that happens to share the name.
     var updateChecking by remember { mutableStateOf(false) }
     var updateDialog by remember { mutableStateOf<ReleaseInfo?>(null) }
+    val updateRowSource = remember { MutableInteractionSource() }
+    val updatePress = remember { mutableStateOf(false) }
+    val updateDownloadSource = remember { MutableInteractionSource() }
+    val updateLaterSource = remember { MutableInteractionSource() }
     var pendingUpdateDownload by remember { mutableStateOf<ReleaseInfo?>(null) }
     var pendingDownloadId by remember { mutableStateOf(-1L) }
     var pendingRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -1516,7 +1777,7 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !updateChecking) { startUpdateCheck() }
+            .plainClickable(enabled = !updateChecking, interactionSource = updateRowSource, pressState = updatePress) { startUpdateCheck() }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1531,7 +1792,11 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
                 strokeWidth = 2.dp
             )
         } else {
-            Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.pressScale(updatePress, 0.85f)
+            )
         }
     }
     }
@@ -1566,15 +1831,21 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
                 confirmButton = {
                     Button(
                         onClick = {
-                            dismiss()
-                            startUpdateDownload(release)
-                        }
+                            // (1.0.5-beta48) once per open.
+                            confirm { startUpdateDownload(release) }
+                        },
+                        interactionSource = updateDownloadSource,
+                        modifier = Modifier.pressScale(updateDownloadSource, 0.95f)
                     ) {
                         Text(stringResource(R.string.update_download))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = dismiss) {
+                    TextButton(
+                        onClick = dismiss,
+                        interactionSource = updateLaterSource,
+                        modifier = Modifier.pressScale(updateLaterSource, 0.95f)
+                    ) {
                         Text(stringResource(R.string.update_later))
                     }
                 }
@@ -1616,6 +1887,43 @@ private fun pathDiagnosticsReport(paths: List<CoreTunnelBridge.SoarPathStat>): S
     return (listOf(header) + lines).joinToString("\n")
 }
 
+// (1.0.5) A number in the app language's digits (Persian digits in
+// fa), for chip labels that are not built from a string resource.
+@Composable
+internal fun localizedNumber(value: Int): String =
+    String.format(LocalConfiguration.current.locales[0], "%d", value)
+
+// (1.0.5) The answer size Auto is using right now: the largest
+// answer limit Soar has proven on a healthy path (verified, not
+// suspended). Soar sizes each path on its own, starting at 512 and
+// trying larger classes up to 1232, so this can rise while connected.
+// Re-read every 3 s off the main thread; hidden when not connected.
+internal fun liveAnswerLimit(paths: List<CoreTunnelBridge.SoarPathStat>): Int =
+    paths.filter { it.verified && !it.suspended && it.answerLimit > 0 }
+        .maxOfOrNull { it.answerLimit } ?: 0
+
+@Composable
+private fun LiveAnswerSizeNote(
+    pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat>
+) {
+    var limit by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            limit = withContext(Dispatchers.IO) {
+                runCatching { liveAnswerLimit(pathStatsProvider()) }.getOrDefault(0)
+            }
+            delay(10_000L)
+        }
+    }
+    if (limit > 0) {
+        Text(
+            text = stringResource(R.string.dns_answer_size_live, limit),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
 @Composable
 private fun PathDiagnosticsPanel(
     pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat>
@@ -1624,6 +1932,9 @@ private fun PathDiagnosticsPanel(
     val clipboard = LocalClipboardManager.current
     var expanded by remember { mutableStateOf(false) }
     var paths by remember { mutableStateOf<List<CoreTunnelBridge.SoarPathStat>>(emptyList()) }
+    val headerSource = remember { MutableInteractionSource() }
+    val headerPress = remember { mutableStateOf(false) }
+    val copySource = remember { MutableInteractionSource() }
     LaunchedEffect(expanded) {
         while (expanded) {
             paths = withContext(Dispatchers.IO) {
@@ -1636,7 +1947,12 @@ private fun PathDiagnosticsPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded }
+                .plainClickable(
+                    // (1.0.5) No grey press box on expand headers;
+                    // the chevron turning is the feedback.
+                    interactionSource = headerSource,
+                    pressState = headerPress
+                ) { expanded = !expanded }
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1654,7 +1970,8 @@ private fun PathDiagnosticsPanel(
             Icon(
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.pressScale(headerPress, 0.85f)
             )
         }
         if (expanded) {
@@ -1677,7 +1994,9 @@ private fun PathDiagnosticsPanel(
                     onClick = {
                         clipboard.setText(AnnotatedString(pathDiagnosticsReport(paths)))
                         Toast.makeText(context, context.getString(R.string.path_diag_copied), Toast.LENGTH_SHORT).show()
-                    }
+                    },
+                    interactionSource = copySource,
+                    modifier = Modifier.pressScale(copySource, 0.95f)
                 ) {
                     Icon(
                         Icons.Rounded.ContentCopy,
@@ -1808,6 +2127,7 @@ private fun SettingsCard(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val switchSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1826,21 +2146,16 @@ private fun SettingsCard(
                 )
             }
         }
-        // The OFF state must still read as an interactive switch, not a
-        // greyed-out disabled control: a light-blue track and a white
-        // thumb with a blue border. The ON state is the brand blue.
-        val blue = MaterialTheme.colorScheme.primary
-        Switch(
+        // (1.0.5-beta13) Switch model 2 blue (see UnbarSwitch):
+        // ON = brand-blue track + white thumb; OFF = neutral grey
+        // track with a grey border and a white thumb, by design.
+        // Fixed 21dp thumb in both states — the M3 Switch shrinks
+        // its thumb when off, which read as a bug.
+        UnbarSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = blue,
-                checkedThumbColor = Color.White,
-                checkedBorderColor = blue,
-                uncheckedTrackColor = blue.copy(alpha = 0.22f),
-                uncheckedThumbColor = Color.White,
-                uncheckedBorderColor = blue
-            )
+            modifier = Modifier.pressScale(switchSource, 0.95f),
+            interactionSource = switchSource
         )
     }
 }
@@ -1850,16 +2165,22 @@ private fun NavigationRow(
     label: String,
     onClick: () -> Unit
 ) {
+    val navSource = remember { MutableInteractionSource() }
+    val rowPress = remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .plainClickable(onClick = onClick, interactionSource = navSource, pressState = rowPress)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium)
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            modifier = Modifier.pressScale(rowPress, 0.85f)
+        )
     }
 }
 
@@ -1869,6 +2190,7 @@ private fun NavigationRow(
 @Composable private fun RememberedResolverRow(addr: String, rttMs: Int, transport: String = "") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val copySource = remember { MutableInteractionSource() }
     val ip = addr.substringBeforeLast(':')
     val port = addr.substringAfterLast(':', "")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -1904,12 +2226,13 @@ private fun NavigationRow(
                 tint = if (copied) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
-                    .clickable {
+                    .plainClickable(interactionSource = copySource) {
                         clipboard.setText(AnnotatedString(addr))
                         copied = true
                     }
                     .padding(6.dp)
                     .size(20.dp)
+                    .pressScale(copySource, 0.85f)
             )
         }
     }
@@ -1959,6 +2282,22 @@ private fun openBatteryOptimizationSettings(context: Context) {
     }
 }
 
+// (1.0.5) Android's VPN settings, where the user turns on Always-on
+// VPN and "Block connections without VPN" for Unbar (gear icon).
+// ACTION_VPN_SETTINGS is API 24+; older releases use the legacy
+// action. Falls back to the main Settings screen.
+private fun openVpnSettings(context: Context) {
+    val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        Settings.ACTION_VPN_SETTINGS
+    } else {
+        "android.net.vpn.SETTINGS"
+    }
+    val opened = runCatching { context.startActivity(Intent(action)) }.isSuccess
+    if (!opened) {
+        runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    }
+}
+
 private fun openNotificationSettings(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -1977,4 +2316,294 @@ private fun openAppDetailsSettings(context: Context) {
         data = Uri.parse("package:${context.packageName}")
     }
     context.startActivity(intent)
+}
+
+// (1.0.5) Share the connection with other devices on the phone's hotspot
+// or Wi-Fi. Lives in Settings only (not Home). The proxy itself runs in
+// ShareManager while Unbar is connected.
+@Composable
+private fun ShareSection(
+    stateFlow: StateFlow<ShareManager.State>,
+    onSetEnabled: (Boolean) -> Unit,
+    onSetPort: (Int) -> Unit,
+    onSetCredentials: (String, String) -> Unit,
+    onSetRequireAuth: (Boolean) -> Unit
+) {
+    val state by stateFlow.collectAsStateWithLifecycle()
+    // Username and password: typed by the user, autosaved 5 s after
+    // typing stops (same as every other field). The install's random
+    // password arrives through the remember keys on first start.
+    var userText by remember(state.username) { mutableStateOf(state.username) }
+    var passText by remember(state.password) { mutableStateOf(state.password) }
+    val userOk = ShareCredentials.validUsername(userText)
+    val passOk = ShareCredentials.validPassword(passText)
+    LaunchedEffect(userText, passText) {
+        delay(5000)
+        if (userOk && passOk && (userText != state.username || passText != state.password)) {
+            onSetCredentials(userText, passText)
+        }
+    }
+    val clipboard = LocalClipboardManager.current
+    var passCopied by remember(passText) { mutableStateOf(false) }
+    var portText by remember(state.port) { mutableStateOf(state.port.toString()) }
+    var portFocused by remember { mutableStateOf(false) }
+    var qrFor by remember { mutableStateOf<ShareManager.Address?>(null) }
+
+    // Same autosave as the proxy port: 5 s after typing stops.
+    LaunchedEffect(portText) {
+        delay(5000)
+        val port = portText.toIntOrNull()?.coerceIn(1024, 65535) ?: return@LaunchedEffect
+        if (port != state.port) onSetPort(port)
+    }
+    LaunchedEffect(portFocused) {
+        if (!portFocused) {
+            val port = portText.toIntOrNull()?.coerceIn(1024, 65535) ?: state.port
+            if (port.toString() != portText) portText = port.toString()
+        }
+    }
+
+    SettingsCard(title = stringResource(R.string.share_section)) {
+        SwitchRow(
+            label = stringResource(R.string.share_enable),
+            subtitle = stringResource(R.string.share_enable_sub),
+            checked = state.enabled,
+            onCheckedChange = onSetEnabled
+        )
+        if (state.enabled) {
+            val error = state.error
+            val status = when {
+                error != null -> stringResource(R.string.share_error, error)
+                !state.running -> stringResource(R.string.share_waiting_connect)
+                state.addresses.isEmpty() -> stringResource(R.string.share_no_lan)
+                else -> stringResource(R.string.share_running, state.clients)
+            }
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (state.running) {
+                state.addresses.forEach { a ->
+                    val qrSource = remember(a) { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(shareKindLabel(a.kind)),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${a.ip}:${state.port}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { qrFor = a },
+                            interactionSource = qrSource,
+                            modifier = Modifier.pressScale(qrSource, 0.95f)
+                        ) {
+                            Text(stringResource(R.string.share_show_qr))
+                        }
+                    }
+                }
+            }
+            // (1.0.5-beta9) The password may be turned off, for a hotspot
+            // or Wi-Fi the user trusts: Android's and iOS's own Wi-Fi
+            // proxy settings have no password field, so a protected share
+            // can never work through the system proxy. The warning below
+            // shows whenever it is off, on hotspot and Wi-Fi alike.
+            SwitchRow(
+                label = stringResource(R.string.share_require_auth),
+                subtitle = stringResource(R.string.share_require_auth_sub),
+                checked = state.requireAuth,
+                onCheckedChange = onSetRequireAuth
+            )
+            if (!state.requireAuth) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(InnerPanelRadius),
+                    colors = CardDefaults.cardColors(
+                        containerColor = UnbarOrange.copy(alpha = 0.12f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = UnbarOrange,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.share_no_auth_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+            if (state.requireAuth) {
+                OutlinedTextField(
+                    value = userText,
+                    onValueChange = { userText = it.trim().take(ShareCredentials.MAX_LEN) },
+                    label = { Text(stringResource(R.string.share_username)) },
+                    isError = !userOk,
+                    supportingText = if (!userOk) {
+                        { Text(stringResource(R.string.share_username_invalid)) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false
+                    ),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                // Shown in clear on purpose: it is typed into other devices
+                // and already appears in the QR code.
+                OutlinedTextField(
+                    value = passText,
+                    onValueChange = { passText = it.filterNot(Char::isWhitespace).take(ShareCredentials.MAX_LEN) },
+                    label = { Text(stringResource(R.string.share_password)) },
+                    isError = !passOk,
+                    supportingText = if (!passOk) {
+                        { Text(stringResource(R.string.share_password_invalid, ShareCredentials.MIN_PASSWORD)) }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false
+                    ),
+                    // Same copy affordance as the 1.0.4 remembered-resolver
+                    // rows: ContentCopy icon, blue once copied.
+                    trailingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.copy),
+                            tint = if (passCopied) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .plainClickable {
+                                    clipboard.setText(AnnotatedString(passText))
+                                    passCopied = true
+                                }
+                                .padding(6.dp)
+                                .size(20.dp)
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            OutlinedTextField(
+                value = portText,
+                onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                label = { Text(stringResource(R.string.share_port)) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { portFocused = it.isFocused }
+            )
+        }
+    }
+
+    qrFor?.let { a -> ShareProxyDialog(state = state, address = a, onDismiss = { qrFor = null }) }
+}
+
+private fun shareKindLabel(kind: ShareManager.Kind): Int = when (kind) {
+    ShareManager.Kind.HOTSPOT -> R.string.share_kind_hotspot
+    ShareManager.Kind.WIFI -> R.string.share_kind_wifi
+    ShareManager.Kind.USB -> R.string.share_kind_usb
+    ShareManager.Kind.BLUETOOTH -> R.string.share_kind_bluetooth
+    ShareManager.Kind.ETHERNET -> R.string.share_kind_ethernet
+    ShareManager.Kind.OTHER -> R.string.share_kind_other
+}
+
+// (1.0.5) Short localized reason for a geo download failure, from the
+// core's error code; the raw text is only in the log.
+private fun geoErrorRes(code: String): Int = when (code) {
+    "timeout" -> R.string.geo_error_timeout
+    "no_network" -> R.string.geo_error_no_network
+    "blocked" -> R.string.geo_error_blocked
+    "bad_file" -> R.string.geo_error_bad_file
+    "storage" -> R.string.geo_error_storage
+    else -> R.string.geo_error_unknown
+}
+
+// (1.0.5) Geo lists are downloaded, not bundled: the app starts with
+// only the .ir rule, fetches the lists once after the first connect,
+// then only when the user taps Update. Polls the core every second
+// while an update runs, every 5 s otherwise.
+@Composable
+private fun GeoFilesRow(
+    geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo?,
+    onUpdateGeoFiles: () -> Boolean
+) {
+    var info by remember { mutableStateOf(geoFilesInfo()) }
+    var kick by remember { mutableStateOf(0) }
+    LaunchedEffect(kick) {
+        while (true) {
+            info = geoFilesInfo()
+            delay(if (info?.updating == true) 1000L else 5000L)
+        }
+    }
+    val i = info
+    val geoUpdateSource = remember { MutableInteractionSource() }
+    // One block: version and date of the lists on their own lines, then
+    // the button. Before the first download, one line says why it's empty.
+    val lines: List<String> = when {
+        i == null -> emptyList()
+        i.updating -> listOf(stringResource(R.string.geo_files_updating))
+        i.loaded -> listOf(
+            stringResource(R.string.geo_files_version, i.version.ifEmpty { "-" }),
+            stringResource(
+                R.string.geo_files_updated,
+                java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                    .format(java.util.Date(i.updatedAtMs))
+            )
+        )
+        else -> listOf(stringResource(R.string.geo_files_none))
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            lines.forEach { line ->
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (i != null && !i.updating && i.error.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.geo_files_failed, stringResource(geoErrorRes(i.errorCode))),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+        OutlinedButton(
+            enabled = i?.updating != true,
+            onClick = {
+                onUpdateGeoFiles()
+                kick++
+            },
+            interactionSource = geoUpdateSource,
+            modifier = Modifier.pressScale(geoUpdateSource, 0.95f)
+        ) {
+            Text(stringResource(R.string.geo_files_update))
+        }
+    }
 }

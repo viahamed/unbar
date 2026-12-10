@@ -63,10 +63,111 @@ class CoreTunnelBridge {
     private var tunnel: Tunnel? = null
     private val json = Json { ignoreUnknownKeys = true }
 
+    // (1.0.5, privacy) HTTPS GET through the tunnel (see TunnelHttp).
+    // Throws with the core's prefixed message ("status:404", ...).
+    fun fetchHttps(url: String, accept: String, maxBytes: Long): String {
+        val t = tunnel ?: throw java.io.IOException("network:tunnel not started")
+        return t.fetchHTTPS(url, accept, maxBytes)
+    }
+
+    // (1.0.5) App-private folder for the downloaded geo lists. Applied
+    // to every tunnel object this bridge creates, so a new tunnel loads
+    // the lists from disk and, on its first connect with none there,
+    // downloads them once.
+    @Volatile
+    private var geoDir: String? = null
+
+    // (1.0.5-beta4, battery) Whether the screen is on, applied to
+    // every tunnel object this bridge creates (like geoDir), so a
+    // reconnect keeps the screen-off probe cadence.
+    @Volatile
+    private var screenOn: Boolean = true
+
     @Synchronized
     fun ensureCreated(): Tunnel {
-        return tunnel ?: Core.newTunnel().also { tunnel = it }
+        return tunnel ?: Core.newTunnel().also { t ->
+            geoDir?.let { runCatching { t.setGeoDir(it) } }
+            tunnel = t
+            // After the publish: pairs with setScreenOn (both fields
+            // volatile), so a change racing this create is never lost.
+            runCatching { t.setScreenOn(screenOn) }
+        }
     }
+
+    // (1.0.5-beta4, battery): Tunnel.SetScreenOn — with the screen off
+    // the core's background resolver probe runs every 2 min, UDP only.
+    // Not @Synchronized: it is called from the screen receiver on the
+    // main thread and must never wait behind a blocking start(); the Go
+    // setter is a lock-free atomic store. runCatching: a no-op against
+    // an older .aar without the symbol.
+    fun setScreenOn(on: Boolean) {
+        screenOn = on
+        tunnel?.let { runCatching { it.setScreenOn(on) } }
+    }
+
+    @Synchronized
+    fun setGeoDir(dir: String) {
+        geoDir = dir
+        tunnel?.let { runCatching { it.setGeoDir(dir) } }
+    }
+
+    // (1.0.5) Network test (core/nettest.go). Read-only: never changes
+    // the running tunnel or any setting.
+    fun startNetworkTest(systemCsv: String, resolversCsv: String): Boolean {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return false
+        return runCatching { t.startNetworkTest(systemCsv, resolversCsv) }.getOrDefault(false)
+    }
+
+    fun stopNetworkTest() {
+        runCatching { tunnel?.stopNetworkTest() }
+    }
+
+    fun networkTestResult(): com.breakthebarriers.unbar.model.NetTestResult? {
+        val t = tunnel ?: return null
+        return runCatching {
+            json.decodeFromString(com.breakthebarriers.unbar.model.NetTestResult.serializer(), t.networkTestResult())
+        }.getOrNull()
+    }
+
+    /** (1.0.5) "Update geo files": false when one is already running. */
+    fun updateGeoFiles(): Boolean {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return false
+        return runCatching { t.updateGeoFiles() }.getOrDefault(false)
+    }
+
+    /** (1.0.5) State of the geo lists; null if the core call fails. */
+    fun geoFilesInfo(): GeoFilesInfo? {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return null
+        return runCatching {
+            val o = json.parseToJsonElement(t.geoFilesInfo()).jsonObject
+            GeoFilesInfo(
+                loaded = o["loaded"]?.jsonPrimitive?.content == "true",
+                version = o["version"]?.jsonPrimitive?.content.orEmpty(),
+                updatedAtMs = o["updatedAt"]?.jsonPrimitive?.longOrNull ?: 0L,
+                ranges = o["ranges"]?.jsonPrimitive?.intOrNull ?: 0,
+                domains = o["domains"]?.jsonPrimitive?.intOrNull ?: 0,
+                updating = o["updating"]?.jsonPrimitive?.content == "true",
+                error = o["error"]?.jsonPrimitive?.content.orEmpty(),
+                errorCode = o["errorCode"]?.jsonPrimitive?.content.orEmpty(),
+                errorAtMs = o["errorAt"]?.jsonPrimitive?.longOrNull ?: 0L
+            )
+        }.getOrNull()
+    }
+
+    data class GeoFilesInfo(
+        val loaded: Boolean,
+        val version: String,
+        val updatedAtMs: Long,
+        val ranges: Int,
+        val domains: Int,
+        val updating: Boolean,
+        /** Raw reason of the last failure: for the log only, never shown. */
+        val error: String,
+        /** That reason classified by the core (timeout, no_network, blocked,
+         *  bad_file, storage, unknown); "" after success or from an old core. */
+        val errorCode: String = "",
+        val errorAtMs: Long = 0L
+    )
 
     @Synchronized
     fun start(
@@ -95,6 +196,26 @@ class CoreTunnelBridge {
     fun stopSocks() {
         tunnel?.stopSocks()
     }
+
+    // (1.0.5) Connection sharing over a hotspot / Wi-Fi (core/share.go).
+    // Throws with the core's message, e.g. "port 8090 is already in use".
+    @Synchronized
+    fun startShare(port: Int, user: String, pass: String, allowedLocalCsv: String) {
+        val t = tunnel ?: throw IllegalStateException("tunnel not started")
+        t.startShare(port.toLong(), user, pass, allowedLocalCsv)
+    }
+
+    fun setShareAllowedLocal(allowedLocalCsv: String) {
+        tunnel?.setShareAllowedLocal(allowedLocalCsv)
+    }
+
+    @Synchronized
+    fun stopShare() {
+        runCatching { tunnel?.stopShare() }
+    }
+
+    /** Devices with a connection open now; -1 when sharing is off. */
+    fun shareClients(): Int = tunnel?.shareClients()?.toInt() ?: -1
 
     @Synchronized
     fun setBandwidthLimit(upBps: Long, downBps: Long) {
@@ -193,13 +314,31 @@ class CoreTunnelBridge {
         val downBytes: Long = 0,
         // (1.0.51) Upstream payload bytes the server acknowledged,
         // session-wide (same on every path).
-        val upBytes: Long = 0
+        val upBytes: Long = 0,
+        // (1.0.5-beta9) Session-wide poll telemetry from the Go core's
+        // PathStat (liveQueries/wantQueries/backlog/maxInflight): whether
+        // the download is pinned at MaxInflight (live == want == max) or
+        // starved for answers (live < want). Same on every path; missing
+        // on an older core defaults to 0.
+        val liveQueries: Int = 0,
+        val wantQueries: Int = 0,
+        val backlog: Int = 0,
+        val maxInflight: Int = 0
     )
 
     // DIAGNOSTIC (1.0.14, D1): parse the "pathStats" array out of
     // the Go Stats() JSON. Missing/empty/malformed (e.g. an older
     // core build) yields an empty list, never a crash — the
     // watchdog logs a single "unavailable" note in that case.
+    // (1.0.5-beta38, diagnostics) Soar stream close records since the last
+    // call, one per line (see core Tunnel.DrainStreamLog). Empty when not
+    // connected, nothing ended, or the core predates it.
+    fun drainStreamLog(): List<String> {
+        val t = tunnel ?: return emptyList()
+        val raw = runCatching { t.drainStreamLog() }.getOrNull() ?: return emptyList()
+        return raw.lines().filter { it.isNotBlank() }
+    }
+
     fun pathStats(): List<SoarPathStat> {
         val t = tunnel
         val raw = runCatching { t?.stats() }.getOrNull() ?: return emptyList()
@@ -252,7 +391,14 @@ class CoreTunnelBridge {
                         dataAns = int("dataAns"),
                         emptyAns = int("emptyAns"),
                         downBytes = long("downBytes"),
-                        upBytes = long("upBytes")
+                        upBytes = long("upBytes"),
+                        // (1.0.5-beta9) Poll telemetry — keys match the
+                        // Go PathStat json tags exactly; missing on an
+                        // older core defaults to 0.
+                        liveQueries = int("liveQueries"),
+                        wantQueries = int("wantQueries"),
+                        backlog = int("backlog"),
+                        maxInflight = int("maxInflight")
                     )
                 }.getOrNull()
             }
@@ -367,7 +513,7 @@ class CoreTunnelBridge {
         runCatching { t.setProbeResolvers(resolversCsv, discoveryEnabled) }
     }
 
-    // Background healthy probe (top 16): hand the Go core the
+    // Background healthy probe (top 24): hand the Go core the
     // remembered healthy resolvers so its 30s loop re-probes only
     // them — never the full 2,307. The Kotlin side calls this
     // after a Test scan lands (with the fresh verified list) and
@@ -391,6 +537,41 @@ class CoreTunnelBridge {
     fun setDiscoveryCandidates(addrs: List<String>) {
         val t = runCatching { ensureCreated() }.getOrNull() ?: return
         runCatching { t.setDiscoveryCandidates(addrs.joinToString(",")) }
+    }
+
+    // (1.0.5-beta51) Custom / Import user candidates: the rest of the
+    // list's verified pool plus the user's whole list (ranges allowed).
+    // Before start(), like setDiscoveryCandidates; empty clears it.
+    // The core then vets them with Soar Discovery (no bundled list).
+    @Synchronized
+    fun setUserCandidates(entries: List<String>) {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return
+        runCatching { t.setUserCandidates(entries.joinToString(",")) }
+    }
+
+    // (1.0.5-beta13) Live candidate feed (scan #1): hand newly
+    // scan-verified resolvers to the RUNNING client, so Discovery
+    // vets them (while healthy < Want, at pace) instead of waiting
+    // for the next connect. Safe while disconnected — the Go side
+    // stages them for the next Start (review fix S6).
+    // Requires the Go core's AddDiscoveryCandidates().
+    @Synchronized
+    fun addDiscoveryCandidates(addrs: List<String>) {
+        if (addrs.isEmpty()) return
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return
+        runCatching { t.addDiscoveryCandidates(addrs.joinToString(",")) }
+    }
+
+    // (2026-12-04) The underlying network's own DNS servers ("ip:53",
+    // "[v6]:53"), for THIS session only; [preferred] is the subset a
+    // network test on this network found carrying the tunnel. Must be
+    // called BEFORE start(), like setDiscoveryCandidates. The core adds
+    // them to the Soar lists (Built-in mode) and its 30s probe, and
+    // never to anything persisted (see Tunnel.SetNetworkResolvers).
+    @Synchronized
+    fun setNetworkResolvers(all: List<String>, preferred: List<String>) {
+        val t = runCatching { ensureCreated() }.getOrNull() ?: return
+        runCatching { t.setNetworkResolvers(all.joinToString(","), preferred.joinToString(",")) }
     }
 
     // (1.0.38, g): fail-fast probe for the loopback SOCKS5
@@ -500,10 +681,10 @@ class CoreTunnelBridge {
 
             // (1.0.16, items 4/5): the Soar-verified resolver paths
             // from the Go Stats() "verifiedResolvers" array
-            // ([{"addr": "IP:53", "rttMs": n}], sorted by rttMs,
-            // uncapped since 1.0.53). Missing/empty/malformed (e.g.
-            // an older core build) yields an empty list, never a
-            // crash.
+            // ([{"addr": "IP:53", "rttMs": n}], sorted by effective
+            // RTT — RTT/(1-loss) — uncapped since 1.0.53).
+            // Missing/empty/malformed (e.g. an older core build)
+            // yields an empty list, never a crash.
             // (1.0.33): the same shape carries "scanVerified" —
             // the last scan's own vetted list — so the parser
             // takes the key.
@@ -517,7 +698,13 @@ class CoreTunnelBridge {
                         // (1.0.3): "transport" — missing on an older
                         // core, then "" (no tag shown).
                         val transport = o["transport"]?.jsonPrimitive?.content?.trim().orEmpty()
-                        VerifiedResolver(addr = addr, rttMs = rttMs, transport = transport)
+                        // (1.0.5-beta13, review fix B2): "loss" —
+                        // null when ABSENT: unknown (too few outcomes
+                        // on the Go side) or an older core. A measured
+                        // clean path sends "loss": 0. Do NOT default
+                        // to 0.0 here: that would erase a stored loss.
+                        val loss = o["loss"]?.jsonPrimitive?.doubleOrNull
+                        VerifiedResolver(addr = addr, rttMs = rttMs, transport = transport, loss = loss)
                     }.getOrNull()
                 }
             }
@@ -568,7 +755,13 @@ class CoreTunnelBridge {
                 // core — defaults are 0 / false / "".
                 socksUpSession = longOf("socksUp", "socks_up"),
                 socksDownSession = longOf("socksDown", "socks_down"),
+                udpDropped = longOf("udpDropped"),
                 pipeStallUp = boolOf("pipeStallUp", "pipe_stall_up"),
+                // (1.0.5) Server liveness (server failover). An
+                // older core has none: 0 / -1 / false never trigger.
+                serverSilentMs = longOf("serverSilentMs"),
+                resolverErrAgoMs = if (obj.containsKey("resolverErrAgoMs")) longOf("resolverErrAgoMs") else -1L,
+                serverEverAuth = boolOf("serverEverAuth"),
                 pipeStallDown = boolOf("pipeStallDown", "pipe_stall_down"),
                 geoError = strOf("geoError", "geo_error"),
                 // (1.0.16, items 4/5): two-stage resolver scan.
@@ -592,13 +785,18 @@ class CoreTunnelBridge {
                 scanVerifiedResolvers = verifiedResolversOf("scanVerified"),
                 scanVerifiedCount = intOf("scanVerifiedCount", "scan_verified_count"),
                 // Background healthy probe: size of the Go core's
-                // background probe list (remembered 16 minus
+                // background probe list (the remembered pool minus
                 // evicted resolvers). Missing on an older core.
                 healthyProbeCount = intOf("healthyProbeCount", "healthy_probe_count"),
                 // (1.0.53): the Go core's current probe list, so the
                 // sync can drop evicted resolvers from the pool.
                 // Missing on an older core — defaults empty.
                 probeResolvers = stringListOf("probeResolvers"),
+                // (2026-12-04): session-only network DNS servers and
+                // the IPv6 state. Missing on an older core.
+                networkResolvers = stringListOf("networkResolvers"),
+                ipv6State = strOf("ipv6"),
+                deviceIpv6 = boolOf("deviceIpv6"),
                 // (1.0.3): resolver-list warnings (ranges > /20
                 // skipped, 5000 cap). Missing on an older core.
                 resolverListWarnings = stringListOf("resolverListWarnings"),

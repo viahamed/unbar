@@ -63,7 +63,7 @@ public final class SubscriptionStore: ObservableObject {
         if let urlError = SubscriptionFetcher.validateHttpsUrl(cleanUrl) {
             let errorStatus = SubscriptionStatus.error(kind: urlError, detail: nil)
             status = errorStatus
-            SharedLog.append("Subscription rejected (\(urlError)): \(cleanUrl)")
+            SharedLog.append("Subscription rejected (\(urlError)): \(cleanUrl)", level: .warn, tag: "Subscription")
             completion?(errorStatus)
             return
         }
@@ -88,7 +88,7 @@ public final class SubscriptionStore: ObservableObject {
         if let urlError = SubscriptionFetcher.validateHttpsUrl(cleanUrl) {
             let errorStatus = SubscriptionStatus.error(kind: urlError, detail: nil)
             status = errorStatus
-            SharedLog.append("Subscription URL edit rejected (\(urlError)): \(cleanUrl)")
+            SharedLog.append("Subscription URL edit rejected (\(urlError)): \(cleanUrl)", level: .warn, tag: "Subscription")
             completion?(errorStatus)
             return
         }
@@ -99,7 +99,7 @@ public final class SubscriptionStore: ObservableObject {
         if subscriptions.contains(where: { $0.url == cleanUrl && $0.id != id }) {
             let errorStatus = SubscriptionStatus.error(kind: .invalidURL, detail: nil)
             status = errorStatus
-            SharedLog.append("Subscription URL edit rejected (URL already used): \(cleanUrl)")
+            SharedLog.append("Subscription URL edit rejected (URL already used): \(cleanUrl)", level: .warn, tag: "Subscription")
             completion?(errorStatus)
             return
         }
@@ -133,7 +133,7 @@ public final class SubscriptionStore: ObservableObject {
         if subscriptions.isEmpty && !statusIsError {
             status = nil
         }
-        SharedLog.append("Deleted subscription \(target.url)")
+        SharedLog.append("Deleted subscription \(target.url)", level: .info, tag: "Subscription")
     }
 
     /// Refreshes every subscription in the background, when the
@@ -175,7 +175,7 @@ public final class SubscriptionStore: ObservableObject {
         }
         updatingIds.insert(subscription.id)
         status = .updating
-        SharedLog.append("Updating subscription \(subscription.url)")
+        SharedLog.append("Updating subscription \(subscription.url)", level: .info, tag: "Subscription")
 
         SubscriptionFetcher.fetch(url: subscription.url) { [weak self] result in
             guard let self = self else { return }
@@ -184,7 +184,7 @@ public final class SubscriptionStore: ObservableObject {
             case .failure(let kind, let detail):
                 let errorStatus = SubscriptionStatus.error(kind: kind, detail: detail)
                 self.status = errorStatus
-                SharedLog.append("Subscription failed \(subscription.url): \(kind) \(detail ?? "")")
+                SharedLog.append("Subscription failed \(subscription.url): \(kind) \(detail ?? "")", level: .error, tag: "Subscription")
                 completion?(errorStatus)
             case .success(let output):
                 completion?(self.applyFetchOutput(output, to: subscription))
@@ -253,7 +253,7 @@ public final class SubscriptionStore: ObservableObject {
         let updatedStatus = SubscriptionStatus.updated(serverCount: accepted.count,
                                                        skippedCount: skipped)
         status = updatedStatus
-        SharedLog.append("Updated subscription \(subscription.url): \(accepted.count) servers, \(skipped) skipped")
+        SharedLog.append("Updated subscription \(subscription.url): \(accepted.count) servers, \(skipped) skipped", level: .info, tag: "Subscription")
         return updatedStatus
     }
 }

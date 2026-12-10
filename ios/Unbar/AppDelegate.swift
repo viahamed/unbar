@@ -18,6 +18,11 @@ public class AppDelegate: UIResponder, UIApplicationDelegate {
         // Subscriptions auto-update in the background when the switch
         // is on; manual servers are never touched by a refresh.
         SubscriptionStore.shared.refreshAllSubscriptionsIfNeeded()
+        // (1.0.5-beta53 iOS) Widget + Live Activity follow the tunnel.
+        SystemSurfaces.shared.start()
+        // The install's sharing password, made once (Android
+        // ensureSharePassword on every start).
+        ShareKeychain.ensurePassword()
         return true
     }
 

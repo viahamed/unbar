@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,8 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,17 +46,27 @@ import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 
+@OptIn(ExperimentalMaterial3Api::class) // FilterChip on older Material3
 @Composable
 fun ExportConfigDialog(
     serverName: String,
     exportUri: String,
+    // (1.0.5-beta51): the server's subscription link, when it came from
+    // one. The dialog then has two modes: the config itself, or the
+    // subscription link as a QR, so another phone can add the whole
+    // subscription by scanning instead of typing the link.
+    subscriptionUrl: String? = null,
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
-    val qrBitmap = remember(exportUri) {
-        runCatching { ConfigShareCodec.generateQrBitmap(exportUri, 560) }.getOrNull()
+    var showSubscription by remember { mutableStateOf(false) }
+    val shownText = if (showSubscription && subscriptionUrl != null) subscriptionUrl else exportUri
+    val qrBitmap = remember(shownText) {
+        runCatching { ConfigShareCodec.generateQrBitmap(shownText, 560) }.getOrNull()
     }
-    var copied by remember { mutableStateOf(false) }
+    var copied by remember(shownText) { mutableStateOf(false) }
+    val copySource = remember { MutableInteractionSource() }
+    val closeSource = remember { MutableInteractionSource() }
 
     // (A4, 1.0.15): scale+fade enter/exit instead of popping in/out.
     AnimatedDialog(onDismiss = onDismiss) { dismiss ->
@@ -67,6 +80,20 @@ fun ExportConfigDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (subscriptionUrl != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            UnbarFilterChip(
+                                selected = !showSubscription,
+                                onClick = { showSubscription = false },
+                                label = { Text(stringResource(R.string.qr_mode_config)) }
+                            )
+                            UnbarFilterChip(
+                                selected = showSubscription,
+                                onClick = { showSubscription = true },
+                                label = { Text(stringResource(R.string.subscription_url_label)) }
+                            )
+                        }
+                    }
                     if (qrBitmap != null) {
                         Box(
                             modifier = Modifier
@@ -78,20 +105,24 @@ fun ExportConfigDialog(
                         ) {
                             Image(
                                 bitmap = qrBitmap.asImageBitmap(),
-                                contentDescription = "Config QR Code",
+                                contentDescription = stringResource(
+                                    if (showSubscription) R.string.cd_subscription_qr else R.string.cd_config_qr
+                                ), // (1.0.5-beta48)
                                 modifier = Modifier.size(190.dp)
                             )
                         }
                     }
                     Text(
-                        text = exportUri,
+                        text = shownText,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = stringResource(R.string.export_security_note),
+                        text = stringResource(
+                            if (showSubscription) R.string.subscription_qr_note else R.string.export_security_note
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -100,15 +131,21 @@ fun ExportConfigDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        clipboard.setText(AnnotatedString(exportUri))
+                        clipboard.setText(AnnotatedString(shownText))
                         copied = true
-                    }
+                    },
+                    interactionSource = copySource,
+                    modifier = Modifier.pressScale(copySource, 0.95f)
                 ) {
                     Text(if (copied) "✓ ${stringResource(R.string.copy)}" else stringResource(R.string.copy))
                 }
             },
             dismissButton = {
-                TextButton(onClick = dismiss) {
+                TextButton(
+                    onClick = dismiss,
+                    interactionSource = closeSource,
+                    modifier = Modifier.pressScale(closeSource, 0.95f)
+                ) {
                     Text(stringResource(R.string.close))
                 }
             }
@@ -126,10 +163,14 @@ fun ImportConfigForm(
     val clipboard = LocalClipboardManager.current
     var rawText by remember(initialText) { mutableStateOf(initialText) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    val scanSource = remember { MutableInteractionSource() }
+    val pasteSource = remember { MutableInteractionSource() }
+    val cancelSource = remember { MutableInteractionSource() }
+    val importSource = remember { MutableInteractionSource() }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "Paste an unbar:// link or exported JSON config (from QR or clipboard).",
+            text = stringResource(R.string.import_paste_hint), // (1.0.5-beta48)
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -139,7 +180,7 @@ fun ImportConfigForm(
                 rawText = it
                 errorText = null
             },
-            label = { Text("unbar://... or JSON") },
+            label = { Text(stringResource(R.string.import_field_label)) }, // (1.0.5-beta48)
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
             maxLines = 5
@@ -149,7 +190,11 @@ fun ImportConfigForm(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OutlinedButton(onClick = onScanQr) {
+            OutlinedButton(
+                onClick = onScanQr,
+                interactionSource = scanSource,
+                modifier = Modifier.pressScale(scanSource, 0.95f)
+            ) {
                 Icon(
                     Icons.Rounded.QrCodeScanner,
                     contentDescription = null,
@@ -164,9 +209,11 @@ fun ImportConfigForm(
                         rawText = it
                         errorText = null
                     }
-                }
+                },
+                interactionSource = pasteSource,
+                modifier = Modifier.pressScale(pasteSource, 0.95f)
             ) {
-                Text("Paste")
+                Text(stringResource(R.string.subscription_paste)) // (1.0.5-beta48)
             }
         }
         if (errorText != null) {
@@ -182,7 +229,11 @@ fun ImportConfigForm(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                interactionSource = cancelSource,
+                modifier = Modifier.pressScale(cancelSource, 0.95f)
+            ) {
                 Text(stringResource(R.string.cancel))
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -191,7 +242,9 @@ fun ImportConfigForm(
                     val err = onImport(rawText)
                     if (err == null) onDismiss() else errorText = err
                 },
-                enabled = rawText.isNotBlank()
+                enabled = rawText.isNotBlank(),
+                interactionSource = importSource,
+                modifier = Modifier.pressScale(importSource, 0.95f, enabled = rawText.isNotBlank())
             ) {
                 // This button imports the pasted/scanned config — it is
                 // an action, not a settings Save (the app has no Save

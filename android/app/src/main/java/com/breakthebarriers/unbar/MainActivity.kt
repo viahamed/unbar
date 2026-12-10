@@ -8,7 +8,27 @@ import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.dp
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -23,9 +43,12 @@ import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.model.AppLanguage
+import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.ui.MainViewModel
 import com.breakthebarriers.unbar.ui.UnbarApp
+import com.breakthebarriers.unbar.ui.theme.UnbarDarkBg
+import com.breakthebarriers.unbar.ui.theme.UnbarLightBg
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -106,9 +129,28 @@ class MainActivity : AppCompatActivity() {
         // themes.xml) covers the window before the first frame, so
         // there is no white flash.
         handleIncomingUri(intent)
+        // (1.0.5-beta51): edge to edge. The navigation bar (Android's
+        // home / back buttons) is transparent, like Telegram: the app
+        // draws behind it. The status bar is transparent too, with
+        // the same fade (see the root Box below).
+        applySystemBars(dark = isSystemDarkNow())
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+            val appDark = when (themeMode) {
+                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            // The navigation bar's button colour follows the app's own
+            // theme (light buttons on the dark theme, dark on light),
+            // not the system's, so the buttons stay readable when the
+            // app theme differs from the system theme.
+            DisposableEffect(appDark) {
+                applySystemBars(dark = appDark)
+                onDispose {}
+            }
 
             LaunchedEffect(settings.language) {
                 // Only a genuine runtime change recreates the activity.
@@ -135,11 +177,75 @@ class MainActivity : AppCompatActivity() {
             CompositionLocalProvider(
                 LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
             ) {
-                UnbarApp(
-                    viewModel = viewModel,
-                    onRequestConnect = { startConnectionFlow() }
-                )
+                // (1.0.5-beta51): both system bars are transparent and
+                // the app runs behind them, like Telegram. Each top bar
+                // (Material TopAppBar) still keeps its content below
+                // the status bar. The ime padding keeps text fields
+                // above the keyboard (edge to edge turns off the
+                // window's own resize).
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.ime)
+                ) {
+                    UnbarApp(
+                        viewModel = viewModel,
+                        onRequestConnect = { startConnectionFlow() }
+                    )
+                    // A soft fade behind the navigation bar, from the
+                    // app background (bottom) to clear (top), so the
+                    // buttons stay readable over content. Draw only:
+                    // it takes no touches, so taps reach the app.
+                    val fadeColor = if (appDark) UnbarDarkBg else UnbarLightBg
+                    // The same fade at the top, behind the status bar:
+                    // app background at the top edge to clear below it.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 16.dp)))
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to fadeColor.copy(alpha = 0.92f),
+                                    0.55f to fadeColor.copy(alpha = 0.55f),
+                                    1f to fadeColor.copy(alpha = 0f)
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .windowInsetsBottomHeight(WindowInsets.navigationBars.add(WindowInsets(bottom = 16.dp)))
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to fadeColor.copy(alpha = 0f),
+                                    0.45f to fadeColor.copy(alpha = 0.55f),
+                                    1f to fadeColor.copy(alpha = 0.92f)
+                                )
+                            )
+                    )
+                }
             }
+        }
+    }
+
+    private fun isSystemDarkNow(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    // Transparent status and navigation bars. dark = the app theme is
+    // dark, so the bar icons are light. Android 10+ would otherwise
+    // lay a grey contrast scrim over the 3-button navigation bar, so
+    // that is turned off too.
+    private fun applySystemBars(dark: Boolean) {
+        val t = android.graphics.Color.TRANSPARENT
+        enableEdgeToEdge(
+            statusBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
+            navigationBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
         }
     }
 

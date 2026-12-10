@@ -1,7 +1,12 @@
 package com.breakthebarriers.unbar.ui.theme
 
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -11,7 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -23,6 +30,10 @@ val UnbarBlue = Color(0xFF1A5BAA)
 val UnbarBlueLight = Color(0xFF6E9FDB)
 val UnbarOrange = Color(0xFFF7853A)
 val UnbarOrangeDark = Color(0xFFF7954A)
+// Dark navy text on the light blue (#6E9FDB): white text on it is
+// too faint (~2.75:1). Same value as the dark theme's onPrimary,
+// which was chosen for exactly this fill.
+val UnbarNavyOnBlueLight = Color(0xFF0B1E36)
 val UnbarDarkBg = Color(0xFF101722)
 val UnbarDarkSurface = Color(0xFF18212E)
 val UnbarDarkSurfaceVariant = Color(0xFF202B3A)
@@ -85,7 +96,9 @@ private val LightColors = lightColorScheme(
 
 private val DarkColors = darkColorScheme(
     primary = UnbarBlueLight,
-    onPrimary = Color.White,
+    // (1.0.5) Dark navy on the light blue: white text on #6E9FDB was
+    // too faint on filled buttons.
+    onPrimary = Color(0xFF0B1E36),
     primaryContainer = Color(0xFF1E3352),
     onPrimaryContainer = Color.White,
     secondary = UnbarOrangeDark,
@@ -110,6 +123,7 @@ private val DarkColors = darkColorScheme(
     onError = Color(0xFF1F0C00)
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UnbarTheme(
     themeMode: AppThemeMode,
@@ -125,9 +139,19 @@ fun UnbarTheme(
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
             typography = UnbarTypography,
-            shapes = UnbarShapes,
-            content = content
-        )
+            shapes = UnbarShapes
+        ) {
+            // (1.0.5) UX rule, app-wide: no touch ripple or grey press box on
+            // any button, menu item, row or icon. Material 3 components read
+            // LocalRippleConfiguration (null = no ripple); plain clickable()
+            // reads LocalIndication. Both must be set inside MaterialTheme,
+            // which provides the ripple defaults.
+            CompositionLocalProvider(
+                LocalRippleConfiguration provides null,
+                LocalIndication provides NoIndication,
+                content = content
+            )
+        }
     }
 }
 
@@ -178,3 +202,12 @@ private val UnbarShapes = Shapes(
     // Dialogs: 24dp content inset + 8dp inner fields/boxes = 32dp.
     extraLarge = RoundedCornerShape(32.dp)
 )
+
+// (1.0.5) Indication that draws nothing: no ripple, no pressed overlay.
+private object NoIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        object : Modifier.Node() {}
+
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = -1
+}

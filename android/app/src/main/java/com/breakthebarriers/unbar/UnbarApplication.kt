@@ -9,9 +9,11 @@ import com.breakthebarriers.unbar.data.db.UnbarDatabase
 import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.data.security.SocksPasswordStore
 import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
+import com.breakthebarriers.unbar.data.tunnel.ShareManager
 import com.breakthebarriers.unbar.data.tunnel.TunnelManager
 import com.breakthebarriers.unbar.model.LogLevel
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
+import com.breakthebarriers.unbar.tunnel.HevStallCounter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -31,6 +33,14 @@ class AppContainer(application: UnbarApplication) {
         logStore = logStore,
         bridge = coreBridge
     )
+    // (1.0.5) Connection sharing over a hotspot / Wi-Fi.
+    val shareManager = ShareManager(
+        context = application,
+        settingsRepo = settingsRepository,
+        tunnelManager = tunnelManager,
+        bridge = coreBridge,
+        logStore = logStore
+    )
 }
 
 class UnbarApplication : MultiDexApplication() {
@@ -41,6 +51,14 @@ class UnbarApplication : MultiDexApplication() {
         super.onCreate()
         ForegroundTracker.register(this)
         container = AppContainer(this)
+        // (1.0.5-beta4, battery) The connected stats loop ticks every
+        // 10s while nobody watches; the app coming to the foreground
+        // wakes it so the UI gets fresh numbers at once.
+        ForegroundTracker.onForegroundChanged = { foreground ->
+            if (foreground) container.tunnelManager.wakeStatsLoop()
+        }
+        // (1.0.5) Geo lists live in app storage, downloaded after install.
+        container.coreBridge.setGeoDir(java.io.File(filesDir, "geo").absolutePath)
         // Route bridge lifecycle/failure messages into the in-app
         // diagnostic log (not just logcat), so a bridge failure is
         // visible on the Logs screen. LogStore drops INFO/WARN when
@@ -48,7 +66,14 @@ class UnbarApplication : MultiDexApplication() {
         HevSocks5Tunnel.logSink = { level, message ->
             when (level) {
                 LogLevel.INFO -> container.logStore.info("HevSocks5Tunnel", message)
-                LogLevel.WARN -> container.logStore.warn("HevSocks5Tunnel", message)
+                // (1.0.5-beta48) splice_f EAGAIN fires up to once a second
+                // during any upload stall and filled the 500-line buffer.
+                // Count it here; the 20s Stats tick writes one summary.
+                LogLevel.WARN -> if (message.contains("splice_f EAGAIN")) {
+                    HevStallCounter.record(message)
+                } else {
+                    container.logStore.warn("HevSocks5Tunnel", message)
+                }
                 LogLevel.ERROR -> container.logStore.error("HevSocks5Tunnel", message)
             }
         }
@@ -61,6 +86,10 @@ class UnbarApplication : MultiDexApplication() {
             }
             // (1.0.3): stored DNS answer size 768/1024/1232 -> 752/992/Auto.
             runCatching { container.settingsRepository.migrateMaxAnswer() }
+            // (1.0.5-beta5, 11c): saved per-network 512 -> Auto (see
+            // NetworkSettingsStore.migrate512ToAuto for why this is
+            // safe — the global manual 512 is a different store).
+            runCatching { container.tunnelManager.networkSettings.migrate512ToAuto() }
         }
         // (1.0.15, L4/B3/C2): no WorkManager health worker is scheduled
         // on cold start anymore. The periodic worker reconnected
@@ -84,6 +113,9 @@ object ForegroundTracker : Application.ActivityLifecycleCallbacks {
     var isForeground: Boolean = false
         private set
     private var startedCount = 0
+    // (1.0.5-beta4): called on the main thread when isForeground flips.
+    @Volatile
+    var onForegroundChanged: ((Boolean) -> Unit)? = null
 
     fun register(app: Application) {
         app.registerActivityLifecycleCallbacks(this)
@@ -91,12 +123,17 @@ object ForegroundTracker : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityStarted(activity: Activity) {
         startedCount++
+        val was = isForeground
         isForeground = true
+        if (!was) onForegroundChanged?.invoke(true)
     }
 
     override fun onActivityStopped(activity: Activity) {
         startedCount = (startedCount - 1).coerceAtLeast(0)
-        if (startedCount == 0) isForeground = false
+        if (startedCount == 0 && isForeground) {
+            isForeground = false
+            onForegroundChanged?.invoke(false)
+        }
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}

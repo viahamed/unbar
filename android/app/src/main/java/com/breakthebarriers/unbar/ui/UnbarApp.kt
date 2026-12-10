@@ -1,5 +1,9 @@
 package com.breakthebarriers.unbar.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -17,6 +21,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,10 +30,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
@@ -53,12 +61,16 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -74,6 +86,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -89,6 +103,7 @@ import com.breakthebarriers.unbar.ui.screens.HistoryScreen
 import com.breakthebarriers.unbar.ui.screens.HomeScreen
 import com.breakthebarriers.unbar.ui.screens.LogsScreen
 import com.breakthebarriers.unbar.ui.screens.PerAppRoutingScreen
+import com.breakthebarriers.unbar.ui.screens.NetworkTestScreen
 import com.breakthebarriers.unbar.ui.screens.QrScannerScreen
 import com.breakthebarriers.unbar.ui.screens.ServersScreen
 import com.breakthebarriers.unbar.ui.screens.SettingsScreen
@@ -106,6 +121,7 @@ private object Routes {
     const val LOGS = "logs"
     const val HISTORY = "history"
     const val QR_SCAN = "qr_scan"
+    const val NETWORK_TEST = "network_test"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,6 +137,12 @@ fun UnbarApp(
     // (or the single field) it needs inside itself, so a toggle only
     // recomposes the screen that shows it.
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    // (1.0.5-beta51): the logs shortcut in the Home top bar shows only
+    // while Settings > logs is on. Only this one field is collected,
+    // so other settings changes do not recompose the app shell.
+    val diagnosticLogsEnabled by remember {
+        viewModel.settings.map { it.diagnosticLogsEnabled }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.settings.value.diagnosticLogsEnabled)
     // (1.0.4, H1): a config import staged for confirmation (deep
     // link, QR scan or pasted link). The dialog below is the only
     // place it is accepted — nothing is inserted before the user
@@ -151,8 +173,16 @@ UnbarTheme(themeMode = themeMode) {
 
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
     val showChrome = currentRoute in topLevelRoutes
+    var capsuleExpanded by remember { mutableStateOf(false) }
+    // (1.0.5-beta52): any screen change closes the capsule.
+    LaunchedEffect(currentRoute) { capsuleExpanded = false }
 
     Scaffold(
+        // (1.0.5-beta51): no bottom inset — the top-level screens run
+        // behind the transparent navigation bar (the TopAppBar keeps
+        // its own content below the status bar). Drill-down screens have
+        // their own Scaffold, which still keeps clear of it.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             if (showChrome) {
                 // (1.0.25): the TopAppBar's own container color animates
@@ -164,8 +194,34 @@ UnbarTheme(themeMode = themeMode) {
                 // flips instantly too; the TopAppBar itself is
                 // transparent, so its internal animation has nothing
                 // visible to animate.
+                // (1.0.5-beta51): translucent, like Telegram: the
+                // screens scroll behind it. Surface at 95% at the top
+                // edge to 80% at the bar's bottom, then a 16dp fade to
+                // clear below the bar (drawn outside its bounds, so it
+                // adds nothing to the bar's height).
+                val barColor = MaterialTheme.colorScheme.surface
                 Box(
-                    modifier = Modifier.background(MaterialTheme.colorScheme.surface)
+                    modifier = Modifier.drawBehind {
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to barColor.copy(alpha = 0.95f),
+                                1f to barColor.copy(alpha = 0.80f),
+                                startY = 0f,
+                                endY = size.height
+                            )
+                        )
+                        val fade = 16.dp.toPx()
+                        drawRect(
+                            Brush.verticalGradient(
+                                0f to barColor.copy(alpha = 0.80f),
+                                1f to barColor.copy(alpha = 0f),
+                                startY = size.height,
+                                endY = size.height + fade
+                            ),
+                            topLeft = Offset(0f, size.height),
+                            size = Size(size.width, fade)
+                        )
+                    }
                 ) {
                     // (1.0.31): the Home top bar (logo + moon) stays LTR
                     // in every language — in Persian the bar must not
@@ -191,30 +247,16 @@ UnbarTheme(themeMode = themeMode) {
                             label = "topBarTitle"
                         ) { route ->
                             when (route) {
-                                // (1.0.15): the brand tagline sits next
-                                // to the wordmark on Home — smaller
-                                // than the name but readable (12sp,
-                                // muted gray, matching the logo
-                                // tagline), always in English in both
-                                // languages (it is the brand tagline,
-                                // same as the logo).
-                                Routes.HOME -> Row(
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    UnbarLogo(
-                                        isDark = isDark,
-                                        showTagline = false,
-                                        iconSize = 28.dp,
-                                        compact = true
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = stringResource(R.string.brand_tagline),
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
+                                // (1.0.5): Home shows the approved logo
+                                // lockup (wordmark with "by Break The
+                                // Barriers" under it), the same image as
+                                // Splash and About — Hamed chose option B
+                                // (2026-12-02) over the tagline beside it.
+                                Routes.HOME -> UnbarLogo(
+                                    isDark = isDark,
+                                    showTagline = true,
+                                    iconSize = 42.dp
+                                )
                                 Routes.SERVERS -> Text(stringResource(R.string.servers_title))
                                 Routes.SETTINGS -> Text(stringResource(R.string.settings_title))
                                 Routes.ABOUT -> Text(stringResource(R.string.about_title))
@@ -236,16 +278,19 @@ UnbarTheme(themeMode = themeMode) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            navController.navigate(Routes.LOGS)
+                                    // (1.0.5-beta51): only while logs are on in Settings.
+                                    if (diagnosticLogsEnabled) {
+                                        IconButton(
+                                            onClick = {
+                                                navController.navigate(Routes.LOGS)
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.BugReport,
+                                                contentDescription = stringResource(R.string.view_logs),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
                                         }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.BugReport,
-                                            contentDescription = stringResource(R.string.view_logs),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
                                     }
                                     IconButton(
                                         onClick = {
@@ -256,10 +301,16 @@ UnbarTheme(themeMode = themeMode) {
                                     ) {
                                         Icon(
                                             imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                            contentDescription = null,
+                                            // (1.0.5-beta48) screen-reader label (invisible).
+                                            contentDescription = stringResource(
+                                                if (isDark) R.string.cd_theme_to_light else R.string.cd_theme_to_dark
+                                            ),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
+                                    // (1.0.5-beta51): the theme toggle sits a little
+                                    // in from the right edge.
+                                    Spacer(modifier = Modifier.width(8.dp))
                                 }
                             }
                         }
@@ -270,9 +321,16 @@ UnbarTheme(themeMode = themeMode) {
             }
         }
     ) { innerPadding ->
+        // (1.0.5-beta51): the content is NOT padded below the top bar
+        // any more: the top-level screens scroll behind the
+        // translucent bar (like Telegram) and start their content
+        // LocalTopBarInset down instead.
+        CompositionLocalProvider(
+            LocalTopBarInset provides innerPadding.calculateTopPadding(),
+            LocalCapsuleExpanded provides capsuleExpanded
+        ) {
         Box(
             modifier = Modifier
-                .padding(innerPadding)
                 .fillMaxSize()
         ) {
             // (A1, 1.0.15): Material motion for navigation.
@@ -308,7 +366,24 @@ UnbarTheme(themeMode = themeMode) {
                     exitTransition = fadeThroughExit,
                     popEnterTransition = fadeThroughEnter,
                     popExitTransition = fadeThroughExit
-                ) {
+                ) { homeEntry ->
+                    // (1.0.5-beta4, battery) Home is "visible" while its
+                    // destination is STARTED (on top, Activity started):
+                    // the latency re-ping runs only then.
+                    DisposableEffect(homeEntry) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            when (event) {
+                                Lifecycle.Event.ON_START -> viewModel.setHomeVisible(true)
+                                Lifecycle.Event.ON_STOP -> viewModel.setHomeVisible(false)
+                                else -> Unit
+                            }
+                        }
+                        homeEntry.lifecycle.addObserver(observer)
+                        onDispose {
+                            homeEntry.lifecycle.removeObserver(observer)
+                            viewModel.setHomeVisible(false)
+                        }
+                    }
                     val servers by viewModel.servers.collectAsStateWithLifecycle()
                     // (1.0.21, lag fix): Home collects the settings
                     // itself, inside its destination — a settings
@@ -316,7 +391,10 @@ UnbarTheme(themeMode = themeMode) {
                     val settings by viewModel.settings.collectAsStateWithLifecycle()
                     HomeScreen(
                         snapshotFlow = viewModel.tunnelSnapshot,
+                        displayStatusFlow = viewModel.displayStatus,
                         latchedErrorFlow = viewModel.latchedError,
+                        killSwitchHoldingFlow = viewModel.killSwitchHolding,
+                        killSwitchReasonFlow = viewModel.killSwitchReason,
                         settings = settings,
                         servers = servers,
                         dailyUsageBytesFlow = viewModel.dailyUsageBytes,
@@ -358,6 +436,8 @@ UnbarTheme(themeMode = themeMode) {
                     // server id — a narrow derived flow, not the whole
                     // settings object.
                     val activeServerId by viewModel.activeServerId.collectAsStateWithLifecycle()
+                    val autoFailover by viewModel.autoFailover.collectAsStateWithLifecycle()
+                    val autoSelectOnConnect by viewModel.autoSelectOnConnect.collectAsStateWithLifecycle()
                     ServersScreen(
                         servers = servers,
                         activeServerId = activeServerId,
@@ -384,7 +464,11 @@ UnbarTheme(themeMode = themeMode) {
                         onRefreshSubscription = viewModel::refreshSubscription,
                         onDeleteSubscription = viewModel::deleteSubscription,
                         onSetAutoUpdateSubscriptions = viewModel::setAutoUpdateSubscriptions,
-                        onClearSubscriptionError = viewModel::clearSubscriptionError
+                        onClearSubscriptionError = viewModel::clearSubscriptionError,
+                        autoFailover = autoFailover,
+                        onSetAutoFailover = viewModel::setAutoFailover,
+                        autoSelectOnConnect = autoSelectOnConnect,
+                        onSetAutoSelectOnConnect = viewModel::setAutoSelectOnConnect
                     )
                 }
 
@@ -405,6 +489,8 @@ UnbarTheme(themeMode = themeMode) {
                         resolverScanStatusFlow = viewModel.resolverScanStatus,
                         notificationsAllowedFlow = viewModel.notificationsAllowed,
                         isIgnoringBatteryFlow = viewModel.isIgnoringBattery,
+                        systemVpnProtectionFlow = viewModel.systemVpnProtection,
+                        onSetKillSwitch = viewModel::setKillSwitch,
                         onTestResolvers = viewModel::testResolvers,
                         onStopScan = viewModel::stopScan,
                         onPauseScan = viewModel::pauseScan,
@@ -421,15 +507,24 @@ UnbarTheme(themeMode = themeMode) {
                         onSetSocksConfig = viewModel::setSocksConfig,
                         onSetBandwidthLimit = viewModel::setBandwidthLimit,
                         onSetIranGeoBypass = viewModel::setIranGeoBypass,
+                        geoFilesInfo = viewModel::geoFilesInfo,
+                        onUpdateGeoFiles = viewModel::updateGeoFiles,
                         onSetCustomBypassList = viewModel::setCustomBypassList,
                         onSetLanguage = viewModel::setLanguage,
                         onSetThemeMode = viewModel::setThemeMode,
                         onSetShowSpeedsInNotification = viewModel::setShowSpeedsInNotification,
+                        shareStateFlow = viewModel.shareState,
+                        onSetShareEnabled = viewModel::setShareEnabled,
+                        onSetSharePort = viewModel::setSharePort,
+                        onSetShareCredentials = viewModel::setShareCredentials,
+                        onSetShareRequireAuth = viewModel::setShareRequireAuth,
                         onSetDiagnosticLogsEnabled = viewModel::setDiagnosticLogsEnabled,
                         onOpenPerAppRouting = { navController.navigate(Routes.PER_APP) },
+                        onOpenNetworkTest = { navController.navigate(Routes.NETWORK_TEST) },
                         onOpenLogs = { navController.navigate(Routes.LOGS) },
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
-                        pathStatsProvider = viewModel::currentPathStats
+                        pathStatsProvider = viewModel::currentPathStats,
+                        autoMtuFlow = viewModel.autoMtu
                     )
                 }
 
@@ -467,6 +562,27 @@ UnbarTheme(themeMode = themeMode) {
                 }
 
                 composable(
+                    route = Routes.NETWORK_TEST,
+                    enterTransition = drillEnter,
+                    exitTransition = drillExit,
+                    popEnterTransition = drillPopEnter,
+                    popExitTransition = drillPopExit
+                ) {
+                    // (1.0.5) Network test.
+                    val result by viewModel.networkTest.collectAsStateWithLifecycle()
+                    val saved by viewModel.networkSettingsEntries.collectAsStateWithLifecycle()
+                    NetworkTestScreen(
+                        result = result,
+                        savedForThisNetwork = remember(saved, result) { viewModel.savedForThisNetwork() },
+                        onStart = viewModel::startNetworkTest,
+                        onStop = viewModel::stopNetworkTest,
+                        onUseForThisNetwork = viewModel::rememberForThisNetwork,
+                        onForget = viewModel::forgetForThisNetwork,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
                     route = Routes.LOGS,
                     enterTransition = drillEnter,
                     exitTransition = drillExit,
@@ -474,12 +590,34 @@ UnbarTheme(themeMode = themeMode) {
                     popExitTransition = drillPopExit
                 ) {
                     val logs by viewModel.logs.collectAsStateWithLifecycle()
+                    // (1.0.5): clearing the log is not undoable, so it asks first.
+                    var confirmClearLogs by remember { mutableStateOf(false) }
                     LogsScreen(
                         logs = logs,
-                        onClear = viewModel::clearLogs,
+                        onClear = { confirmClearLogs = true },
                         onExportText = viewModel::exportLogsText,
                         onBack = { navController.popBackStack() }
                     )
+                    if (confirmClearLogs) {
+                        AlertDialog(
+                            onDismissRequest = { confirmClearLogs = false },
+                            title = { Text(stringResource(R.string.clear_logs_title)) },
+                            text = { Text(stringResource(R.string.clear_logs_message)) },
+                            confirmButton = {
+                                Button(onClick = {
+                                    confirmClearLogs = false
+                                    viewModel.clearLogs()
+                                }) {
+                                    Text(stringResource(R.string.clear))
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmClearLogs = false }) {
+                                    Text(stringResource(R.string.cancel))
+                                }
+                            }
+                        )
+                    }
                 }
 
                 composable(
@@ -515,11 +653,31 @@ UnbarTheme(themeMode = themeMode) {
                 }
             }
 
+            // (1.0.5-beta52): while the capsule is open, a touch anywhere
+            // outside it closes it (and is not passed to the screen).
+            if (showChrome && capsuleExpanded) {
+                // Composed after the NavHost, so Back closes the
+                // capsule before it leaves the screen.
+                BackHandler { capsuleExpanded = false }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(onPress = { capsuleExpanded = false })
+                        }
+                )
+            }
             if (showChrome) {
                 FloatingCapsuleMenu(
                     currentRoute = currentRoute,
+                    expanded = capsuleExpanded,
+                    onExpandedChange = { capsuleExpanded = it },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        // (1.0.5-beta51): the app runs behind the
+                        // transparent navigation bar; the capsule
+                        // stays 16dp above it.
+                        .navigationBarsPadding()
                         .padding(bottom = 16.dp),
                     onNavigate = { route ->
                         if (route == Routes.HOME) {
@@ -603,6 +761,7 @@ UnbarTheme(themeMode = themeMode) {
                 )
             }
         }
+            } // LocalTopBarInset
     }
 }
 
@@ -679,16 +838,17 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
 @Composable
 private fun FloatingCapsuleMenu(
     currentRoute: String,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     onNavigate: (String) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    // (1.0.2): 316dp (was 340dp) — 12sp labels and 5dp pill insets
-    // let 4 items of 63dp (+8dp start inset = 260dp) hold the longest
-    // label ("Settings" / "تنظیمات") without ellipsis. The 56dp close
-    // button is unchanged, so items = 316-56.
+    // (1.0.5-beta52): no close (X) button any more. Open, the capsule
+    // holds only the four items: 4 x 63dp + 8dp inset each side =
+    // 268dp. It closes when an item is picked, on a tap outside it
+    // (the scrim in UnbarApp) or on Back.
     val capsuleWidth by animateDpAsState(
-        targetValue = if (expanded) 316.dp else 56.dp,
+        targetValue = if (expanded) 268.dp else 56.dp,
         animationSpec = tween(220),
         label = "capsuleMenuWidth"
     )
@@ -706,54 +866,66 @@ private fun FloatingCapsuleMenu(
             .width(capsuleWidth)
             .height(56.dp),
         shape = RoundedCornerShape(16.dp),
-        color = UnbarCapsuleBlue,
-        shadowElevation = 6.dp
+        // (1.0.5-beta51): slightly see-through, so the screen shows
+        // behind the capsule.
+        color = UnbarCapsuleBlue.copy(alpha = 0.92f),
+        // (1.0.5-beta52): no shadow. Android draws an elevation shadow
+        // only around the edges of a see-through shape, so the middle
+        // showed as a lighter rectangle through the 82% fill.
+        shadowElevation = 0.dp
     ) {
-        Row(
+        Box(
             modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
+            contentAlignment = Alignment.Center
         ) {
             AnimatedVisibility(
                 visible = expanded,
                 enter = fadeIn(animationSpec = tween(180)),
                 exit = fadeOut(animationSpec = tween(120)),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxSize()
                     .clipToBounds()
             ) {
-                Row(
-                    modifier = Modifier
-                        .requiredWidth(260.dp)
-                        .fillMaxHeight()
-                        .padding(start = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items.forEach { (route, labelRes, icon) ->
-                        val selected = currentRoute == route
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .clickable {
-                                    expanded = false
-                                    onNavigate(route)
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CapsuleMenuItem(icon, labelRes, selected)
+                Box(contentAlignment = Alignment.Center) {
+                    Row(
+                        modifier = Modifier
+                            .requiredWidth(268.dp)
+                            .fillMaxHeight()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items.forEach { (route, labelRes, icon) ->
+                            val selected = currentRoute == route
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable {
+                                        onExpandedChange(false)
+                                        onNavigate(route)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CapsuleMenuItem(icon, labelRes, selected)
+                            }
                         }
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { expanded = !expanded },
-                contentAlignment = Alignment.Center
+            AnimatedVisibility(
+                visible = !expanded,
+                enter = fadeIn(animationSpec = tween(180)),
+                exit = fadeOut(animationSpec = tween(120))
             ) {
-                CapsuleMenuIcon(expanded = expanded)
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable { onExpandedChange(true) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    CapsuleMenuIcon(expanded = false)
+                }
             }
         }
     }

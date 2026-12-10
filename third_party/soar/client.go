@@ -30,7 +30,9 @@ type Config struct {
 	// SafeQName is the name length every path starts at; some networks drop longer names (Iran
 	// ~101). Paths probe up to MaxQName. Defaults 101 and 253.
 	SafeQName, MaxQName int
-	// Hold is how long the server may hold an idle poll. Default 500ms.
+	// Hold is how long the server may hold an idle poll before a path has an RTT
+	// estimate. Once a path has one, each poll holds clamp(2*effRTT, 200ms, 1s)
+	// instead; see path.adaptiveHold. Default 500ms.
 	Hold time.Duration
 	// MaxInflight caps queries outstanding across all paths. Default 128; at most 1,024, which
 	// keeps pending queries well inside the DNS ID space.
@@ -44,6 +46,18 @@ type Config struct {
 	StreamWindow uint64 // per-stream receive window. Default 256 KiB.
 	SendBuffer   int    // per-stream send buffer. Default 64 KiB.
 	MaxStreams   int    // Default 64; at most 256, so stream control frames fit the session's queue.
+	// UpBudgetMin/UpBudgetMax (1.0.5-beta35) bound the session-wide budget
+	// for unacked upstream bytes across all streams: ~3 s of the measured
+	// ack rate, clamped to [UpBudgetMin, UpBudgetMax]. 0 (the default)
+	// disables it. See session.upBudgetLocked.
+	UpBudgetMin int
+	UpBudgetMax int
+	// DataGrade (1.0.5-beta35): when true, stream data rides only on
+	// "data-grade" paths — at the full query name length (MaxQName) and
+	// with loss below dataGradeMaxLoss — whenever at least one such path
+	// is usable. Other paths still carry polls, acks and probes. See
+	// dataGradeLocked.
+	DataGrade bool
 	// SessionIdle retires a session with no streams and no authenticated answer for this long:
 	// the next Dial handshakes again rather than reuse a session the server may have ended
 	// (an idle client sends nothing, and the reference server forgets a session after 2
@@ -59,6 +73,12 @@ type Config struct {
 	// TCP says, "off" included. Optional. It runs with the client's lock held, including
 	// when discovery adds a resolver, so it must return quickly and not call the Client.
 	StreamOnly func(resolver string) bool
+	// AlsoTCP (vendored change, unbar 1.0.5-beta51) reports resolvers that
+	// get a TCP/53 path next to their UDP one from the start, as TCP "on"
+	// does for every resolver: the resolver scan's vetting client uses it
+	// for resolvers that answered over both in stage 1, so both transports
+	// are verified even with TCP "auto". Optional; same rules as StreamOnly.
+	AlsoTCP func(resolver string) bool
 	// ListenPacket opens the client's UDP socket, and DialTCP its TCP/53 connections; a VPN
 	// client points them past its own tunnel, a test harness through a proxy. Defaults: net.
 	ListenPacket func(ctx context.Context, network, address string) (net.PacketConn, error)
@@ -127,6 +147,131 @@ const (
 	// maxInflightCap caps MaxInflight whatever it's set to. With expired queries kept for
 	// lateGrace too, pending queries stay far below the 65,536 DNS IDs.
 	maxInflightCap = 1024
+	// adaptedMaxInflightHigh is the ceiling the adaptive MaxInflight cap may
+	// rise to: 512, the value that collapsed the tunnel in the 1.0.49 field
+	// test when raised blindly — so the cap only ever rises to it under the
+	// rise rule in updateAdaptedMaxInflightLocked (pinned at the current cap
+	// on a clean network), and falls back at once when the median loss
+	// spikes. (1.0.5-beta10)
+	adaptedMaxInflightHigh = 512
+	// adaptRiseLoss / adaptFallLoss are the median-loss thresholds for the
+	// adaptive MaxInflight cap and the want bonus: rise only below 0.15,
+	// fall at once above 0.30. The median is over CARRIER paths (see
+	// medianCarrierLossRateLocked), not the whole pool: the beta12 field
+	// test showed the pool median stays high while the carriers are clean,
+	// so the cap and the bonus never engaged. The beta8 loss cap still uses
+	// the pool median. The gap between the thresholds is hysteresis, so
+	// the cap does not flap on a network hovering at one threshold.
+	// (1.0.5-beta10, carrier median 1.0.5-beta13)
+	adaptRiseLoss = 0.15
+	adaptFallLoss = 0.30
+	// carrierMinSuccesses / carrierMinOutcomes define a CARRIER path for
+	// the adaptive cap and want bonus (see medianCarrierLossRateLocked): a
+	// verified path with at least 10 successes (on-time or late —
+	// successes counts late arrivals too, see onLateSuccess) — a path
+	// delivering data reaches that in seconds, while a barely-tried path
+	// does not — and at least 10 outcomes recorded in the last
+	// lossWindow (10 s), so it is carrying traffic right now, not
+	// idling on a decayed rate.
+	// (1.0.5-beta13)
+	carrierMinSuccesses = 10
+	carrierMinOutcomes  = 10
+	// adaptRiseFrac is the fraction of the current effective cap that must
+	// be live before the cap may rise: live >= 90% of the cap means the
+	// download is actually pinned at it, not merely busy. (1.0.5-beta10)
+	adaptRiseFrac = 0.9
+	// (1.0.5-beta26) stage 2: the adaptive per-path window cap (winCap).
+	// winCap starts at pathWindowStart — 64, the proven stage-1 value
+	// (beta25: no collapse at 64), so a session never performs below
+	// beta25 even if the raise gate stays closed — and may rise by
+	// winCapRaiseStep, at most once per winCapRaiseEvery, to
+	// pathWindowHigh, on a clean, full path; it drops back to
+	// pathWindowFloor (32) at once on loss, RTT inflation, or suspension.
+	// The drop floor is the floor, and re-ramping after a drop is allowed:
+	// the 1.0.44 lesson is that loss here is censorship, not congestion,
+	// so the window must never be pinned low — only the raised headroom
+	// above the floor is ever taken away.
+	//   - raise: loss below winCapRaiseLoss over at least
+	//     winCapMinOutcomes in the last lossWindow, and effRTT below
+	//     winCapRaiseRTT x baseEffRTT (the resolver queue is not filling).
+	//     effRTT, not raw srtt: srtt mostly sees the fast tail.
+	//   - drop: loss above winCapDropLoss, or effRTT above
+	//     winCapDropRTT x baseEffRTT, or the path is suspended.
+	// The adaptive logic governs in every regime, single- and
+	// multi-path alike (1.0.5-beta30): the ≥3-carrier freeze is removed
+	// — the beta28 field test on the full resolver pool showed the clean
+	// paths saturated at MaxPathWindow 64 while the backlog was full, so
+	// the frozen ceiling was the binding constraint on liveQ in
+	// multi-path mode. The freeze's original reason (winCap starting at
+	// 32, before any path has the 100 outcomes the first raise needs)
+	// no longer applies since beta27 raised the start to 64.
+	// (1.0.5-beta27) the gates were retuned on the beta26 field test: the
+	// good path's loss (~0.10) sat above the old 0.05 raise gate, so the
+	// window never rose from 32 — the raise gate is now 0.15 and the drop
+	// gate 0.25, keeping the hysteresis gap, and the start is 64.
+	// (1.0.5-beta28) the RTT baseline is now matched to the quantity the
+	// gates measure: the old baseRTT was the minimum on-time srtt, while
+	// effRTT returns lateSrtt whenever late answers exist — late answers
+	// are slow by definition, so lateSrtt runs 2-4x srtt and the raise
+	// gate (effRTT < 1.5x min-srtt) could almost never open while the
+	// drop gate fired easily, pinning the window at 32 in all three
+	// beta27 field tests. baseEffRTT is the minimum effRTT instead, so
+	// a path with late answers is judged against its own slow tail.
+	// (1.0.5-beta29) the ceiling rises to 128: beta28's field test proved
+	// the ramp reaches and holds 96 cleanly (liveQ equals the window sum,
+	// want above it), so the next step is 128. 256 stays out: 256/path x
+	// 2 paths is 512 in flight, the total that collapsed the tunnel in
+	// 1.0.49.
+	// (1.0.5-beta30) the ≥3-carrier freeze is removed (see above): the
+	// same raise/drop logic now governs in all regimes. With ~6 clean
+	// paths at 128 each the total (768) exceeds the global cap (512
+	// high), so the global cap binds instead — that is expected; it is
+	// the safety valve.
+	// (1.0.5-beta31) the ceiling rises to 192: beta30's field test proved
+	// the multi-path unfreeze works — clean paths ramp to 128 and hold,
+	// the 93 MB file downloaded fully, liveQ stays ~383 below the global
+	// cap (512) while want and the backlog are full, so the window is
+	// still the bottleneck. 256 stays out: 256/path x 2 paths is 512 in
+	// flight, the total that collapsed the tunnel in 1.0.49.
+	// (1.0.5-beta32) the ceiling rises to 256, the end point: beta31's
+	// field test proved 192 reaches and holds — one path held 192 for
+	// ~60 s in the download log, best 20 s window ~4.1 Mbps (the highest
+	// pool-test peak yet), session healthy, liveQ stays ~380 below the
+	// global cap (512) while want (385) and the backlog (255) are full,
+	// so the window is still the bottleneck: the evidence gate for 256 is
+	// met. 2 paths x 256 is 512 in flight, exactly the total that
+	// collapsed the tunnel in 1.0.49 — the safety valves that did not
+	// exist then (loss-gated global cap, per-path drop on loss/RTT/
+	// suspension, floor 32) bound it now. Field protocol: test
+	// single-8.8.8.8 first, watch for collapse, drop back to 192 if it
+	// collapses.
+	pathWindowFloor  = 32
+	pathWindowStart  = 64
+	pathWindowHigh   = 256
+	winCapRaiseStep  = 16.0
+	winCapRaiseEvery = 2 * time.Second
+	// adaptEvery (1.0.5-beta48) is the most often fillLocked runs the
+	// adapt hooks (MaxInflight, winCap, want bonus).
+	adaptEvery        = 100 * time.Millisecond
+	winCapRaiseLoss   = 0.15
+	winCapDropLoss    = 0.25
+	winCapMinOutcomes = 100
+	winCapRaiseRTT    = 1.5
+	winCapDropRTT     = 2.0
+	// baseEffRTTWindow is how long a baseEffRTT baseline stays valid: the
+	// minimum effRTT observed within it, re-seeded from the current
+	// effRTT once it goes stale.
+	baseEffRTTWindow = 60 * time.Second
+	// wantBonusMax is the bonus added to the backlog term in wantQueries
+	// when the server queue is saturated (backlog == saturatedBacklog):
+	// 2+255+128 = 385, still below the 512 effective MaxInflight cap.
+	// The bonus is loss-gated by updateWantBonusLocked, with the same
+	// thresholds as the adaptive MaxInflight cap. (1.0.5-beta11)
+	wantBonusMax = 128
+	// saturatedBacklog is the backlog value that means the server queue is
+	// saturated: the server reports queued packets in one byte, capped at
+	// 255, so 255 means "at least 255 packets queued". (1.0.5-beta11)
+	saturatedBacklog = 255
 	// maxPending is a hard ceiling on pending queries (live and expired), so a free DNS ID
 	// always exists and newTxnLocked's random pick always terminates.
 	maxPending = 60000
@@ -139,17 +284,36 @@ const (
 	// lossWindow is how far back lossRate looks: long enough to usually hold at least
 	// ~100 outcomes on a busy path, short enough that one loss burst stops dominating
 	// the rate once it ages out. See lossRate.
-	lossWindow    = 10 * time.Second
-	lateGrace     = 3 * time.Second
-	helloRetry    = time.Second
-	maxHelloPaths = 16
+	lossWindow = 10 * time.Second
+	// lossMemoryHalfLife is how fast a path's last measured loss rate decays once its
+	// 10 s outcome window has emptied: halved per interval, so a burst stops
+	// dominating the rate instead of the path reading as healthy at once.
+	// See lossRate. (1.0.5-beta8)
+	lossMemoryHalfLife = 30 * time.Second
+	// probeBudget is how many queries may be in flight on probe-class paths
+	// (lossRate >= 0.5, or any path but the best-scoring one) at once: enough to
+	// keep their loss rates fresh, few enough that traffic still concentrates
+	// on the best path. See pickPathLocked. (1.0.5-beta8)
+	probeBudget = 2
+	// pollCreditMax caps the poll credit bucket: wantQueries counts at most 128 of
+	// it, so the bucket can ride out a burst of data answers without growing
+	// without bound. pollCreditDecay is how fast the bucket halves with no data
+	// answers. (1.0.5-beta8; beta11 raised the counted share 32 -> 128, so the
+	// credit term reaches 32+128 = 160.)
+	pollCreditMax   = 128
+	pollCreditDecay = 5 * time.Second
+	lateGrace       = 3 * time.Second
+	helloRetry      = time.Second
+	maxHelloPaths   = 16
 	// idlePollFirst is the first gap between slow polls while no data is flowing; the
 	// gap doubles after each idle poll, to idlePollMax. See fillLocked.
 	idlePollFirst = 500 * time.Millisecond
 	idlePollMax   = 10 * time.Second
-	// warmupPollCap caps outstanding polls while a session is warming up (any path
-	// unverified, or the first warmupWindow after the first hello), so polls can't
-	// crowd data and verification out of the path windows. See fillLocked.
+	// warmupPollCap caps outstanding polls while a session is warming up (no
+	// verified path yet, or the first warmupWindow after the first hello), so
+	// polls can't crowd data and verification out of the path windows. See
+	// fillLocked. (1.0.5-beta12: the old "any path unverified" rule never ended
+	// when dead resolvers never verified.)
 	warmupPollCap = 4
 	warmupWindow  = 3 * time.Second
 )
@@ -176,9 +340,29 @@ type Client struct {
 	cacheDone      chan struct{} // closed once storeCache has flushed and exited
 
 	lastDump time.Time
+	// lastWarmup/lastLivePolls are the previous fillLocked pass's warm-up flag and
+	// live poll count, for the SOAR_DEBUG dump in run(). Guarded by Client.mu.
+	// (1.0.5-beta8)
+	lastWarmup    bool
+	lastLivePolls int
+	// adaptedMaxInflight is the adaptive cap on queries outstanding across
+	// all paths: it starts at cfg.MaxInflight and may rise to 512 only when
+	// pinned on a clean network, falling back at once on loss (see
+	// updateAdaptedMaxInflightLocked). Guarded by Client.mu.
+	// (1.0.5-beta10)
+	adaptedMaxInflight int
+	// winCapActive is whether the stage-2 adaptive per-path window is
+	// governing right now: set by updateWinCapLocked once per fill pass.
+	// Since 1.0.5-beta30 it is always true — the ≥3-carrier freeze is
+	// removed and the adaptation governs in every regime. Guarded by
+	// Client.mu. (1.0.5-beta26)
+	winCapActive bool
 	// lastIdleSweep is the last run() pass that closed idle streams; the sweep runs at
 	// most once every 10 s. Guarded by Client.mu.
 	lastIdleSweep time.Time
+	// lastAdapt is the last fillLocked pass that ran the adapt hooks
+	// (1.0.5-beta48); they run at most once per adaptEvery.
+	lastAdapt time.Time
 
 	// 1.0.43 diagnostics (counters only, no behaviour): authenticated answers
 	// split data vs empty, late vs on time, and downstream stream bytes, so the
@@ -196,6 +380,21 @@ type Client struct {
 	// ack hook runs under the session lock, outside Client.mu.
 	// (1.0.51)
 	upBytes atomic.Uint64
+
+	// Server liveness for the app's server failover (unbar 1.0.5), guarded by Client.mu.
+	// lastServerAuth is the last answer the server authenticated (data, poll or hello) on any
+	// session; unlike clientSession.lastAuth it survives a re-handshake. errAns/lastErrAns count
+	// unauthenticated error answers (SERVFAIL, REFUSED, unsigned NXDOMAIN, TC): a resolver that
+	// returns them is reachable, so a run of them with no authenticated answer points at the
+	// server (or its zone), not at the resolvers. started is when the client was created.
+	lastServerAuth time.Time
+	// askingSince is when the first query (hello, data or poll, on any session or path) went
+	// out since the last authenticated answer; zero while nothing has been asked since. The
+	// server is "silent" for now-askingSince: a client that asks nothing is idle, not cut off.
+	askingSince time.Time
+	lastErrAns  time.Time
+	errAns      int
+	started     time.Time
 }
 
 type path struct {
@@ -204,27 +403,58 @@ type path struct {
 	sibling   bool     // a TCP path was added for this UDP path
 	candidate bool     // added by discovery; pruned if it never answers
 	created   time.Time
-	qtype     uint16 // record type carrying answers: TXT, or AAAA where TXT is refused
-	srtt      time.Duration
-	rttvar    time.Duration
-	hasRTT    bool
+	// doomed: when a candidate with no RTT estimate first looked failed; it is pruned only
+	// lateGrace later, so a late answer can still teach it its round trip (upstream v0.2.6, #20).
+	doomed time.Time
+	qtype  uint16 // record type carrying answers: TXT, or AAAA where TXT is refused
+	srtt   time.Duration
+	rttvar time.Duration
+	hasRTT bool
 	// lateSrtt/lateRttvar track the same EWMA over answers that arrived
 	// after their query had already expired. On paths where most answers
-	// are late, srtt only ever sees the fast tail (onLateSuccess must not
-	// move it — the query was already counted lost), so an RTO built from
-	// it is shorter than the path's real answer time and the path keeps
-	// expiring its own queries and suspending itself. The late estimator
-	// lets the deadline learn how long the path actually takes; see
-	// effRTT and onLateSuccess.
+	// are late, srtt mostly sees the fast tail: onLateSuccess must not
+	// move it (the query was already counted lost), and only onLate
+	// samples a late round trip into it, when the RTO looks too short.
+	// An RTO built from srtt alone is shorter than the path's real
+	// answer time and the path keeps expiring its own queries and
+	// suspending itself. The late estimator lets the deadline learn
+	// how long the path actually takes; see effRTT and onLateSuccess.
 	lateSrtt   time.Duration
 	lateRttvar time.Duration
 	hasLateRTT bool
 	cwnd       float64
 	ssthresh   float64
-	inflight   int
-	outcomes   [outcomeWindow]lossOutcome // one fate per query, with when it was recorded
-	outIdx     int
-	outN       int
+	// 1.0.5-beta26 stage 2: the adaptive per-path window cap. winCap
+	// starts at pathWindowStart (64, the proven stage-1 value) and may
+	// rise to pathWindowHigh on a clean, full path; it drops back to the
+	// floor (32) at once on loss, RTT inflation, or suspension. capWin is
+	// updateWinCapLocked maintains once per fill pass: capWin follows
+	// winCap in every regime (1.0.5-beta30: the ≥3-carrier freeze is
+	// removed). baseEffRTT is the minimum
+	// effRTT observed in the last baseEffRTTWindow, with when it was
+	// observed: the baseline the raise/drop RTT gates judge queueing
+	// against. It must be the same quantity the gates measure (effRTT,
+	// not the on-time srtt): a path whose answers mostly arrive late has
+	// a lateSrtt far above its srtt, so a min-srtt baseline would pin its
+	// window at the floor (1.0.5-beta28). lastWinRaise is when winCap
+	// last rose — a drop arms it too, so a re-ramp needs 2 s of clean
+	// conditions after a drop.
+	winCap       float64
+	capWin       float64
+	baseEffRTT   time.Duration
+	baseEffRTTAt time.Time
+	lastWinRaise time.Time
+	inflight     int
+	outcomes     [outcomeWindow]lossOutcome // one fate per query, with when it was recorded
+	outIdx       int
+	outN         int
+	// lastRate/lastAt are the last loss rate the outcome window actually measured, and
+	// when: once the 10 s window has emptied, lossRate returns this rate decayed
+	// (halved per lossMemoryHalfLife) instead of 0, so a path that went quiet after
+	// a loss burst doesn't read as healthy the moment its window empties.
+	// (1.0.5-beta8)
+	lastRate float64
+	lastAt   time.Time
 	// outSeq counts every record() write, monotonically: it lets a late answer tell
 	// whether the outcome slot its loss went into is still that loss, or has since
 	// been reused by the ring (see onLateSuccess). outEpoch counts the times the
@@ -311,6 +541,10 @@ type pendingQuery struct {
 	errRcode int  // an error answer arrived (-1: none); it may be forged, so we keep waiting
 	errTC    bool // that answer was truncated
 	class    int  // the answer-size class this query asked for
+	// hold is the server hold this query asked for (the path's adaptiveHold at send
+	// time): the deadline, the early-expiry margin and the holdClass byte all read
+	// this one value, so they can never disagree. (1.0.5-beta8)
+	hold time.Duration
 	// lossIdx/lossSeq/lossEpoch locate the outcome slot failLocked's onLoss wrote for
 	// this query (the pre-call p.outIdx and p.outSeq, and the window epoch), so a
 	// late answer can overwrite that loss instead of appending a new success.
@@ -345,6 +579,19 @@ type clientSession struct {
 	dataSinceFill int
 	idleAt        time.Time
 	idleGap       time.Duration
+	// 1.0.5-beta8 poll credit bucket, guarded by Client.mu (see wantQueries):
+	// each data-carrying answer earns 1/(1-lossBest) credit (capped at 5 per
+	// answer, bucket capped at pollCreditMax), each poll sent spends 1. The
+	// bucket lets a busy session poll above the 32 floor, up to 160, while it
+	// is earning data answers; it decays (halved per pollCreditDecay with no
+	// data answers) and resets to 0 when the session retires idle.
+	pollCredit float64
+	lastDataAt time.Time // when the last data-carrying answer arrived; zero if none yet
+	// 1.0.5-beta11 saturated-backlog want bonus, guarded by Client.mu (see
+	// updateWantBonusLocked): 0 or wantBonusMax (128). wantQueries adds it
+	// to the backlog term only while the server queue is saturated
+	// (backlog == saturatedBacklog); with no streams it never applies.
+	wantBonus int
 }
 
 // errSessionIdle ends a session retired for idling; see Config.SessionIdle.
@@ -387,6 +634,7 @@ func (cs *clientSession) retireIfIdle(now time.Time, limit time.Duration) {
 		}
 	}
 	if !cs.closed && now.Sub(since) >= limit && !cs.busyLocked() {
+		cs.pollCredit = 0 // 1.0.5-beta8: a retired session earns nothing again
 		cs.closeLocked(errSessionIdle)
 	}
 }
@@ -421,7 +669,8 @@ func NewClient(cfg Config) (*Client, error) {
 		return nil, err
 	}
 	c := &Client{cfg: cfg, z: z, pc: pc, pending: make(map[uint16]*pendingQuery),
-		wakeCh: make(chan struct{}, 1), done: make(chan struct{})}
+		wakeCh: make(chan struct{}, 1), done: make(chan struct{}), started: time.Now()}
+	c.adaptedMaxInflight = cfg.MaxInflight // (1.0.5-beta10) base cap; rises only via updateAdaptedMaxInflightLocked
 	for _, r := range cfg.Resolvers {
 		if err := c.addPathLocked(r); err != nil {
 			cfg.Logger.Warn("bad resolver", "resolver", r, "err", err)
@@ -458,7 +707,7 @@ func (c *Client) addPathLocked(r string) error {
 		return nil
 	}
 	c.paths = append(c.paths, c.newPath(ua, false))
-	if c.cfg.TCP == "on" {
+	if c.cfg.TCP == "on" || (c.cfg.TCP != "off" && c.cfg.AlsoTCP != nil && c.cfg.AlsoTCP(r)) {
 		c.paths[len(c.paths)-1].sibling = true
 		c.paths = append(c.paths, c.newPath(ua, true))
 	}
@@ -466,7 +715,7 @@ func (c *Client) addPathLocked(r string) error {
 }
 
 func (c *Client) newPath(ua *net.UDPAddr, tcp bool) *path {
-	p := &path{addr: ua, cwnd: 4, ssthresh: float64(c.cfg.MaxPathWindow), created: time.Now(),
+	p := &path{addr: ua, cwnd: 4, ssthresh: float64(c.cfg.MaxPathWindow), winCap: pathWindowStart, capWin: float64(c.cfg.MaxPathWindow), created: time.Now(),
 		nameLen: c.cfg.SafeQName, sizeCeil: c.cfg.maxLimitClass() + 1, maxClass: c.cfg.maxLimitClass(), qtype: typeTXT}
 	if tcp {
 		p.tcp = c.startTCP(ua.String())
@@ -621,8 +870,11 @@ func (c *Client) run() {
 				if p.heldN > 0 {
 					meanHeld = p.heldSum / time.Duration(p.heldN)
 				}
-				line += fmt.Sprintf(" [%s/%s cw=%.1f in=%d rtt=%v loss=%.2f v=%v succ=%d late=%d exp=%d never=%d held=%v/%v]", p.addr.IP, tr, p.cwnd, p.inflight, p.srtt.Round(time.Millisecond), p.lossRate(), p.verified, p.successes-p.lateArrivals, p.lateArrivals, p.expPoll+p.expData, p.neverArrived, meanHeld.Round(time.Millisecond), p.heldMax.Round(time.Millisecond))
+				line += fmt.Sprintf(" [%s/%s cw=%.1f cap=%.0f in=%d rtt=%v loss=%.2f v=%v succ=%d late=%d exp=%d never=%d held=%v/%v size=%d/%d/%d]", p.addr.IP, tr, p.cwnd, p.capWin, p.inflight, p.srtt.Round(time.Millisecond), p.lossRate(), p.verified, p.successes-p.lateArrivals, p.lateArrivals, p.expPoll+p.expData, p.neverArrived, meanHeld.Round(time.Millisecond), p.heldMax.Round(time.Millisecond), p.sizeOK, p.sizeCeil, p.test)
 			}
+			// 1.0.5-beta8: the last fill pass's warm-up flag and live poll count, so a
+			// stalled dump line shows whether polls were capped by warm-up or by want.
+			line += fmt.Sprintf(" warmup=%v livePolls=%d", c.lastWarmup, c.lastLivePolls)
 			if c.sess != nil && c.sess.session != nil {
 				c.sess.mu.Lock()
 				line += fmt.Sprintf(" backlog=%d sent=%d lostQ=%d dataAns=%d emptyAns=%d downBytes=%d upBytes=%d", c.sess.backlog, len(c.sess.sent), len(c.sess.lostQ), c.ansData, c.ansEmpty, c.downBytes, c.upBytes.Load())
@@ -657,6 +909,12 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 		if p.suspended.After(now) && p.suspended.Before(next) {
 			next = p.suspended
 		}
+		// A candidate waiting out its late grace is pruned when it ends (upstream v0.2.6).
+		if !p.doomed.IsZero() && !p.verified && !p.hasRTT && p.outN >= 3 {
+			if t := p.doomed.Add(lateGrace); t.Before(next) {
+				next = t
+			}
+		}
 	}
 	// 1.0.44: wake for the next idle poll, or the slow poll would wait out the
 	// one-second default below and poll slower than its gap.
@@ -690,24 +948,54 @@ func (p *path) effRTT() (srtt, rttvar time.Duration) {
 	return srtt, rttvar
 }
 
+// adaptiveHold is how long the server may hold an idle poll on p: twice the path's
+// effective RTT, so a fast path's polls turn around quickly instead of waiting out
+// the fixed 500 ms, clamped to [200ms, 1s]. The 200 ms floor is below it a poll
+// returns empty before the server can attach data; the 1 s ceiling is below the
+// server's 1.5 s MaxHold, and longer holds occupy cwnd/inflight slots and the
+// server's held queue while delaying poll loss detection. A path with no RTT
+// estimate yet falls back to the configured Hold. (1.0.5-beta8)
+func (p *path) adaptiveHold(fallback time.Duration) time.Duration {
+	if !p.hasRTT && !p.hasLateRTT {
+		return fallback
+	}
+	srtt, _ := p.effRTT()
+	return min(max(2*srtt, 200*time.Millisecond), time.Second)
+}
+
+// holdClassOf is the hold-class byte a hold encodes in the query header: units of
+// 100 ms, capped at 15 (SPEC §7.2).
+func holdClassOf(hold time.Duration) int {
+	return min(int(hold/(100*time.Millisecond)), 15)
+}
+
 // rto is how long a query on p may take before it's presumed lost, excluding any hold.
 func (p *path) rto() time.Duration {
 	if !p.hasRTT && !p.hasLateRTT {
 		return time.Second
 	}
 	srtt, rttvar := p.effRTT()
-	return min(max(srtt+max(4*rttvar, 50*time.Millisecond), 200*time.Millisecond), 3*time.Second)
+	return min(max(srtt+max(4*rttvar, 50*time.Millisecond), 200*time.Millisecond), maxRTO)
 }
+
+// maxRTO caps rto (upstream Soar v0.2.6, #18: was 3 s). Recursive resolvers retry upstream on
+// their own timers, so a slow path can take several seconds; a late answer arrives up to
+// lateGrace past the first 1 s timeout, so up to about 4 s, and the cap leaves room above that.
+const maxRTO = 6 * time.Second
 
 // lossRate is the share of queries lost over the last lossWindow (10 s). The old
 // 20-slot ring read 1.0 after a single loss burst on a path with thousands of
 // successes, because the ring held only the burst; a time window counts every
 // outcome in the window, so bursts age out and long-lived paths report their real
 // rate. With fewer than 100 outcomes in the window it uses all of them; with none
-// in the window (or no outcomes at all) it returns 0.
+// in the window it returns the last measured rate decayed (halved per
+// lossMemoryHalfLife) instead of 0: a path that went quiet after a loss burst must
+// not read as healthy the moment its window empties, or the pick-path score would
+// pile traffic onto it and the suspension trigger would trust a stale 0.
+// (1.0.5-beta8 amnesia fix.) With no outcomes at all it returns 0.
 func (p *path) lossRate() float64 {
 	if p.outN == 0 {
-		return 0
+		return p.decayedLastRate()
 	}
 	now := time.Now()
 	n, lost := 0, 0
@@ -721,9 +1009,37 @@ func (p *path) lossRate() float64 {
 		}
 	}
 	if n == 0 {
+		return p.decayedLastRate()
+	}
+	rate := float64(lost) / float64(n)
+	p.lastRate, p.lastAt = rate, now
+	return rate
+}
+
+// decayedLastRate is the last window rate, halved per lossMemoryHalfLife since it
+// was measured; 0 when no rate was ever measured.
+func (p *path) decayedLastRate() float64 {
+	if p.lastAt.IsZero() {
 		return 0
 	}
-	return float64(lost) / float64(n)
+	return p.lastRate * math.Pow(0.5, float64(time.Since(p.lastAt))/float64(lossMemoryHalfLife))
+}
+
+// recentOutcomes counts the outcomes the path recorded within the last
+// lossWindow (10 s): how much traffic it is carrying right now. A path with
+// no recent outcomes is idle, suspended, or only getting the probe trickle,
+// and must not count as a carrier — its lossRate would be the decayed last
+// rate, which drifts toward 0 as its window empties and would read a dead
+// path as clean. (1.0.5-beta13)
+func (p *path) recentOutcomes() int {
+	now := time.Now()
+	n := 0
+	for i := range p.outN {
+		if now.Sub(p.outcomes[i].at) <= lossWindow {
+			n++
+		}
+	}
+	return n
 }
 
 func (p *path) record(lost bool) {
@@ -733,30 +1049,25 @@ func (p *path) record(lost bool) {
 	p.outSeq++
 }
 
-func (p *path) onSuccess(now time.Time, rtt time.Duration, maxWin int) {
+func (p *path) onSuccess(now time.Time, rtt time.Duration) {
 	p.record(false)
 	p.consec = 0
 	p.verified = true
 	p.lastSuccess = now
 	p.successes++
 	if rtt > 0 {
-		if !p.hasRTT {
-			p.srtt, p.rttvar, p.hasRTT = rtt, rtt/2, true
-		} else {
-			d := p.srtt - rtt
-			if d < 0 {
-				d = -d
-			}
-			p.rttvar = (3*p.rttvar + d) / 4
-			p.srtt = (7*p.srtt + rtt) / 8
-		}
+		p.sampleRTT(rtt)
 	}
 	if p.cwnd < p.ssthresh {
 		p.cwnd++
 	} else {
 		p.cwnd += 1 / p.cwnd
 	}
-	p.cwnd = min(p.cwnd, float64(maxWin))
+	// (1.0.5-beta26) the ceiling is the adaptive capWin updateWinCapLocked
+	// maintains once per fill pass — winCap in every regime (1.0.5-beta30:
+	// the ≥3-carrier freeze is removed) — never MaxPathWindow directly,
+	// so winCap may rise above it, to 128.
+	p.cwnd = min(p.cwnd, p.capWin)
 }
 
 // onLateSuccess records an authenticated answer that arrived after its query had
@@ -780,7 +1091,14 @@ func (p *path) onSuccess(now time.Time, rtt time.Duration, maxWin int) {
 // a live path must not sit parked at the 2.0 floor until its backoff elapses while
 // its answers do arrive. A path that is not suspended gets no window change — the
 // answer is late, so it must not grow cwnd.
-func (p *path) onLateSuccess(now time.Time, q *pendingQuery) {
+func (p *path) onLateSuccess(now time.Time, q *pendingQuery, held time.Duration) {
+	// Upstream Soar v0.2.6 (#18): a late poll's round trip, less the server's hold, is a
+	// sample too, but only while p's rto looks too short: no estimate yet, or a run of two or
+	// more expiries, and nothing on p answered in time since this poll was sent. Decided
+	// before this answer updates consec and lastSuccess. A path answering on time is left
+	// alone, since a late answer there may be a resolver's own retry.
+	samplePoll := q != nil && q.poll && (!p.hasRTT && !p.hasLateRTT || p.consec >= 2) &&
+		p.lastSuccess.Before(q.sent)
 	if q != nil && q.lossRecorded && q.lossIdx >= 0 && q.lossIdx < outcomeWindow &&
 		q.lossEpoch == p.outEpoch && p.outSeq-q.lossSeq <= outcomeWindow {
 		// Only the lost flag flips: the outcome keeps its original time, so it
@@ -800,11 +1118,15 @@ func (p *path) onLateSuccess(now time.Time, q *pendingQuery) {
 	// its own queries. Same EWMA smoothing as onSuccess. This must not
 	// move srtt itself: the query was already counted lost, and the
 	// pick-path score reads srtt.
-	if q != nil && !q.poll {
+	if q != nil && (!q.poll || samplePoll) {
 		// A late answer can only arrive within deadline+lateGrace of
 		// sending; anything older is a caller that never set sent, and
 		// must not poison the estimator.
-		if age := now.Sub(q.sent); age > 0 && age <= 10*time.Second {
+		age := now.Sub(q.sent)
+		if q.poll {
+			age -= held
+		}
+		if age > 0 && age <= 10*time.Second {
 			if !p.hasLateRTT {
 				p.lateSrtt, p.lateRttvar, p.hasLateRTT = age, age/2, true
 			} else {
@@ -815,11 +1137,83 @@ func (p *path) onLateSuccess(now time.Time, q *pendingQuery) {
 				p.lateRttvar = (3*p.lateRttvar + d) / 4
 				p.lateSrtt = (7*p.lateSrtt + age) / 8
 			}
+			// (1.0.5-beta28) the late estimator feeds effRTT, so the
+			// matched baseline follows it here as well as in sampleRTT.
+			p.noteEffRTT()
 		}
 	}
 	if !p.suspended.IsZero() && p.suspended.After(now) {
 		p.suspended = time.Time{}
-		p.cwnd = max(p.cwnd, p.cwndAtSuspend)
+		// (1.0.5-beta26) the restore is capped at the adaptive ceiling:
+		// a path whose raised headroom was dropped (winCap back to the
+		// 32 floor) restarts at the floor, not at the raised window the
+		// suspension cut it from. The floor is the proven default, never
+		// the 2.0 floor 1.0.44 removed, and re-ramping is allowed.
+		p.cwnd = min(max(p.cwnd, p.cwndAtSuspend), p.capWin)
+	}
+}
+
+// sampleRTT folds a query's round trip, less any time the server held it, into srtt and rttvar
+// (RFC 6298 §2).
+func (p *path) sampleRTT(rtt time.Duration) {
+	if rtt <= 0 {
+		return
+	}
+	if !p.hasRTT {
+		p.srtt, p.rttvar, p.hasRTT = rtt, rtt/2, true
+	} else {
+		d := p.srtt - rtt
+		if d < 0 {
+			d = -d
+		}
+		p.rttvar = (3*p.rttvar + d) / 4
+		p.srtt = (7*p.srtt + rtt) / 8
+	}
+	// (1.0.5-beta28) the baseline follows the same quantity the gates
+	// measure: see noteEffRTT.
+	p.noteEffRTT()
+}
+
+// noteEffRTT refreshes the matched RTT baseline after either input to
+// effRTT changed — the on-time srtt (via sampleRTT) or the lateSrtt (via
+// onLateSuccess): baseEffRTT is the minimum effRTT observed in the last
+// baseEffRTTWindow. A baseline older than the window is re-seeded from
+// the current effRTT, so a path that got slower long ago does not keep a
+// low baseline forever. A path with no estimate yet (baseEffRTT == 0)
+// blocks both the raise and the RTT drop, exactly as the old min-srtt
+// baseline did. (1.0.5-beta28)
+func (p *path) noteEffRTT() {
+	eff, _ := p.effRTT()
+	if eff <= 0 {
+		return
+	}
+	if p.baseEffRTT == 0 || eff < p.baseEffRTT || time.Since(p.baseEffRTTAt) > baseEffRTTWindow {
+		p.baseEffRTT, p.baseEffRTTAt = eff, time.Now()
+	}
+}
+
+// onLate takes the round trip of a query that was sent at sent and answered after it expired, as
+// a sample only when p's rto looks too short: p has no estimate yet, or its last two queries or
+// more expired, and nothing on it was answered in time since this one was sent (see onAnswer). A
+// single late answer on a path that's otherwise on time is left alone.
+//
+// The first estimate an unverified path gets this way clears its losses, which were timeouts too
+// short for it, not signs that it's dead: they would rank it behind dead resolvers, and get a
+// candidate dropped before a query could use what it learned. That happens once: a candidate that
+// keeps failing with the learned timeout is dropped as before.
+//
+// (1.0.5-beta5, N1): restored from merge-1.0.5 @ c4fd500 — beta3 deleted it, so a late answer no
+// longer seeded srtt and the first-estimate loss forgiveness was gone. It MUST run before
+// onLateSuccess at both late-answer call sites: onLateSuccess resets consec and moves
+// lastSuccess, which would hide the "rto too short" condition onLate reads.
+func (p *path) onLate(sent time.Time, rtt time.Duration) {
+	if (!p.hasRTT || p.consec >= 2) && p.lastSuccess.Before(sent) {
+		first := !p.hasRTT
+		p.sampleRTT(rtt)
+		if first && p.hasRTT && !p.verified {
+			p.outN, p.outIdx, p.consec = 0, 0, 0
+			p.lastRate, p.lastAt = 0, time.Time{} // the losses were timeouts, not loss
+		}
 	}
 }
 
@@ -852,8 +1246,16 @@ func (p *path) onLoss(now time.Time) {
 	// quarter window, and the parked paths shrank the total window
 	// until the tunnel decayed 35 -> 3 KB/s. A genuinely dead path
 	// still suspends once its window fills with losses.
-	if p.consec >= 5 && p.lossRate() > 0.5 && now.Sub(p.lastSuccess) > 2*time.Second {
-		backoff := min(time.Duration(1<<min(p.consec-5, 4))*time.Second, 15*time.Second)
+	// 1.0.5-beta8: the backoff cap scales with the loss rate at trigger,
+	// 5 s at 0.5 rising linearly to 15 s at 1.0: a barely-failing path is
+	// retried sooner than a dead one. The first suspension is usually
+	// consec 5, so 1 s either way; the cap only bites on repeat
+	// suspensions, where the old fixed 15 s kept a recovering path
+	// parked longest.
+	lr := p.lossRate()
+	if p.consec >= 5 && lr > 0.5 && now.Sub(p.lastSuccess) > 2*time.Second {
+		capBackoff := min(max(5*time.Second+time.Duration((lr-0.5)*20*float64(time.Second)), 5*time.Second), 15*time.Second)
+		backoff := min(time.Duration(1<<min(p.consec-5, 4))*time.Second, capBackoff)
 		p.suspended = now.Add(backoff)
 		// No window cut on suspension: the loss here is the network
 		// dropping packets, not congestion, and cutting a healthy
@@ -959,7 +1361,10 @@ func (p *path) sizeOutcome(class int, lost bool, now time.Time) {
 		}
 		full := p.testWin.n >= len(p.testWin.lost) && p.baseWin.n >= 8
 		if blatant(&p.testWin, &p.baseWin) || full && worse(&p.testWin, &p.baseWin) {
-			p.sizeFailed(p.sizeOK, 0, now)
+			// (1.0.5-beta5, claim 23): a failed guard steps down ONE
+			// class, not to 512 — sizeFailed's back argument is the
+			// new sizeOK, and the failed class becomes the ceiling.
+			p.sizeFailed(p.sizeOK, p.sizeOK-1, now)
 			return
 		}
 		if full {
@@ -1051,7 +1456,7 @@ func (c *Client) expireLocked(now time.Time) {
 			}
 			continue
 		}
-		// Packet threshold: a query overtaken by seven or more later answers on this path
+		// Packet threshold: a query overtaken by three or more later answers on this path
 		// was answered. For a poll, that later query must itself be a poll: the server
 		// answers data queries at once while it holds polls, so being overtaken by those
 		// is no sign of loss, but it releases held polls in arrival order, so a later poll
@@ -1063,17 +1468,19 @@ func (c *Client) expireLocked(now time.Time) {
 			answered = q.p.maxPollAnswered
 		}
 		// The time margin matches the query's deadline: a poll may be held by the server
-		// for up to Hold, so the margin adds it, as the deadline does. Without it a held
+		// for up to its hold, so the margin adds it, as the deadline does. Without it a held
 		// poll is declared lost while the server is still entitled to hold it.
 		// The margin uses the effective RTT (see effRTT): with the
 		// on-time estimate alone, a query on a slow-but-alive path is
-		// expired early as soon as eight later answers overtake it.
+		// expired early as soon as four later answers overtake it.
 		srtt, rttvar := q.p.effRTT()
 		margin := srtt + 2*rttvar
 		if q.poll {
-			margin += c.cfg.Hold
+			margin += q.hold
 		}
-		early := q.p.hasRTT && answered >= q.seq+8 && now.Sub(q.sent) > margin
+		// 1.0.5-beta8: back to upstream's four (v0.2.6): eight let a lost query sit
+		// through twice as many answers before its slot freed.
+		early := q.p.hasRTT && answered >= q.seq+4 && now.Sub(q.sent) > margin
 		if now.Before(q.deadline) && !early {
 			continue
 		}
@@ -1145,7 +1552,8 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 		// Some resolvers refuse TXT (seen in Iran): carry answers in AAAA records instead.
 		p.qtype = typeAAAA
 		p.outN, p.outIdx, p.consec, p.suspended = 0, 0, 0, time.Time{}
-		p.outEpoch++ // the window was reset: any outstanding loss slot is stale
+		p.lastRate, p.lastAt = 0, time.Time{} // the window was reset: no rate survives it
+		p.outEpoch++                          // the window was reset: any outstanding loss slot is stale
 	} else {
 		if refused {
 			p.consec += 2
@@ -1196,17 +1604,206 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 // far less than they did at 101. The floor is 16: the midpoint between
 // the working 8 and the crowding 32. If the field test shows the upload
 // regressing, the floor goes back to 8.
-func (cs *clientSession) wantQueries(dataAnswers int) int {
+// 1.0.5-beta7: floor raised to 32 for the field test, to lift the
+// poll-rate limit on downloads on lossy networks. If the upload
+// regresses, the floor goes back to 16.
+// 1.0.5-beta8: the floor is a credit bucket, not a fixed count. Each
+// data-carrying answer earns 1/(1-lossBest) credit (see earnPollCreditLocked),
+// each poll sent spends 1, so a session earning data answers may poll up to
+// 128 above the floor — 160 in all — while a session earning nothing stays at
+// the beta7 floor of 32. Only the bucket's contribution is clamped to 128:
+// the backlog term (2+backlog) can exceed 160 when the server has data queued
+// and must stay as-is, still bounded by MaxInflight. With no streams the want
+// stays 0-1 exactly as before: an idle session never earns credit.
+// 1.0.5-beta11: (A) when the server queue is saturated (backlog == 255, the
+// one-byte cap) the backlog term gains the loss-gated wantBonus (0 or 128),
+// so want reaches 2+255+128 = 385 — still below the 512 effective
+// MaxInflight cap. The bonus is computed once per fill pass by
+// updateWantBonusLocked and only takes effect while saturated. (B) The
+// credit term counts up to 128 of the bucket instead of 32.
+func (cs *clientSession) wantQueries() int {
 	if len(cs.streams) == 0 {
 		if len(cs.toAck) > 0 || cs.dataInFlight() {
 			return 1
 		}
 		return 0
 	}
-	return max(16, 2+cs.backlog, dataAnswers)
+	backlogTerm := 2 + cs.backlog
+	if cs.backlog == saturatedBacklog {
+		backlogTerm += cs.wantBonus
+	}
+	return max(32, backlogTerm, 32+min(int(cs.pollCredit), 128))
+}
+
+// decayPollCredit halves the poll bucket per pollCreditDecay with no data answers.
+// Called once per fillLocked pass; lastDataAt advances to now so the decay
+// compounds correctly across passes. (1.0.5-beta8)
+func (cs *clientSession) decayPollCredit(now time.Time) {
+	if cs.pollCredit <= 0 || cs.lastDataAt.IsZero() {
+		return
+	}
+	if elapsed := now.Sub(cs.lastDataAt); elapsed >= pollCreditDecay {
+		cs.pollCredit *= math.Pow(0.5, float64(elapsed)/float64(pollCreditDecay))
+		cs.lastDataAt = now
+	}
+}
+
+// updateWantBonusLocked moves the saturated-backlog want bonus once per fill
+// pass (called from fillLocked, under Client.mu), with the same loss gating
+// as the adaptive MaxInflight cap (same thresholds, same hysteresis):
+//   - Rise: carrier median loss over at least 3 carrier paths below 0.15
+//     raises the bonus to wantBonusMax (128). The bonus only takes effect
+//     in wantQueries while the server queue is saturated (backlog == 255),
+//     so a clean network arms it and the download uses it as soon as the
+//     server has data queued.
+//   - Fall: carrier median loss above 0.30 over at least 3 carrier paths
+//     drops the bonus to 0 at once. The fall uses the carrier
+//     signal too: in the target scenario the pool median is ~0.9, so a
+//     pool-median fall would undo every rise at once and the bonus could
+//     never stay armed. Safety is preserved because the fall fires the
+//     moment the carriers themselves get lossy — the 1.0.49 collapse was
+//     mass losses on the paths carrying traffic, and that is exactly what
+//     the carrier signal measures.
+//   - Hold: with fewer than 3 carrier paths the bonus stays where it is
+//     (1.0.5-beta13 review fix S2). The old fall fired here at once —
+//     and beta13 counts fast-churning carriers, not slow-moving verified
+//     paths, so a single carrier suspension (1-15 s) flapped the bonus
+//     128 -> 0. Trade-off, decided explicitly: a 1-2 carrier session
+//     that is genuinely lossy no longer falls fast — the beta8 loss cap
+//     (still the pool median) and path suspensions remain the guards.
+//   - Between 0.15 and 0.30 the bonus stays where it is.
+//
+// The bonus never applies with no streams (wantQueries returns 0/1 there).
+// (1.0.5-beta11, carrier median 1.0.5-beta13)
+func (c *Client) updateWantBonusLocked() {
+	cs := c.sess
+	if cs == nil {
+		return
+	}
+	median, n := c.medianCarrierLossRateLocked()
+	if n >= 3 && median > adaptFallLoss {
+		cs.wantBonus = 0
+		return
+	}
+	if n >= 3 && median < adaptRiseLoss {
+		cs.wantBonus = wantBonusMax
+	}
+}
+
+// updateWinCapLocked adapts the per-path window cap (winCap) once per fill
+// pass (called from fillLocked, under Client.mu). (1.0.5-beta26 stage 2)
+//
+// Each path is raised or dropped by its own signal (see dropWinCapLocked /
+// raiseWinCapLocked), and its ceiling (capWin) and ssthresh follow winCap,
+// so cwnd grows toward winCap — in every regime, single- and multi-path
+// alike. (1.0.5-beta30) the ≥3-carrier freeze is removed: the beta28 field
+// test on the full resolver pool showed the clean paths saturated at
+// MaxPathWindow 64 while the backlog was full, so the frozen ceiling was
+// the binding constraint on liveQ in multi-path mode. The freeze's
+// original reason — winCap starting at 32, before any path has the 100
+// outcomes the first raise needs — no longer applies since beta27 raised
+// the start to 64, the proven stage-1 value. The hook manages the ceiling
+// (capWin/ssthresh) only; it never cuts cwnd itself. Only the drop cuts
+// cwnd (to the 32 floor), as the design orders. The global
+// effectiveMaxInflight cap (256/512) still sits above everything and is
+// unchanged.
+func (c *Client) updateWinCapLocked(now time.Time) {
+	c.winCapActive = true
+	for _, p := range c.paths {
+		if p.dropWinCapLocked(now) {
+			p.capWin = p.winCap
+			p.ssthresh = p.winCap
+			continue
+		}
+		p.raiseWinCapLocked(now)
+		p.capWin = max(p.winCap, pathWindowFloor)
+		p.ssthresh = p.winCap
+	}
+}
+
+// dropWinCapLocked drops p's winCap to the floor (and clamps cwnd down to
+// it) when any drop trigger fires: the path's loss rises above
+// winCapDropLoss, its effRTT exceeds winCapDropRTT x baseEffRTT, or it is
+// suspended. A path already at the floor has nothing to take away. A drop
+// arms the raise cadence, so a re-ramp needs winCapRaiseEvery of clean
+// conditions after it — re-ramping is allowed, only the raised headroom
+// above the floor is ever taken away (1.0.44). Returns true when it
+// dropped. Caller must hold Client.mu. (1.0.5-beta26)
+func (p *path) dropWinCapLocked(now time.Time) bool {
+	if p.winCap <= pathWindowFloor {
+		return false
+	}
+	drop := false
+	if p.lossRate() > winCapDropLoss {
+		drop = true
+	} else if p.baseEffRTT > 0 {
+		if eff, _ := p.effRTT(); eff > time.Duration(winCapDropRTT*float64(p.baseEffRTT)) {
+			drop = true
+		}
+	}
+	if !drop && p.suspended.After(now) {
+		drop = true
+	}
+	if !drop {
+		return false
+	}
+	p.winCap = pathWindowFloor
+	p.cwnd = min(p.cwnd, pathWindowFloor)
+	p.lastWinRaise = now
+	return true
+}
+
+// raiseWinCapLocked raises p's winCap by winCapRaiseStep (up to
+// pathWindowHigh), at most once per winCapRaiseEvery, only when ALL hold:
+// the path is verified and really full (inflight >= cwnd-1); its loss is
+// below winCapRaiseLoss over at least winCapMinOutcomes in the last
+// lossWindow; and its effRTT is below winCapRaiseRTT x baseEffRTT (the
+// resolver queue is not filling) — effRTT, not raw srtt, because srtt
+// mostly sees the fast tail. The loss count reuses the outcome-window
+// machinery: recentOutcomes and lossRate both count only outcomes
+// recorded within lossWindow (10 s), over the timestamped outcome ring.
+// Caller must hold Client.mu. (1.0.5-beta26)
+func (p *path) raiseWinCapLocked(now time.Time) {
+	if p.winCap >= pathWindowHigh || !p.verified {
+		return
+	}
+	if now.Sub(p.lastWinRaise) < winCapRaiseEvery {
+		return
+	}
+	if float64(p.inflight) < p.cwnd-1 {
+		return
+	}
+	if p.recentOutcomes() < winCapMinOutcomes || p.lossRate() >= winCapRaiseLoss {
+		return
+	}
+	if p.baseEffRTT <= 0 {
+		return
+	}
+	if eff, _ := p.effRTT(); eff >= time.Duration(winCapRaiseRTT*float64(p.baseEffRTT)) {
+		return
+	}
+	p.winCap = min(p.winCap+winCapRaiseStep, pathWindowHigh)
+	p.lastWinRaise = now
 }
 
 func (c *Client) fillLocked(now time.Time) {
+	// (1.0.5-beta48) The three adapt hooks below scan every path's
+	// 256-outcome ring (and sort medians) under c.mu. run() calls
+	// fillLocked on every wake, which under load is hundreds of times a
+	// second, while their inputs move on a 10 s loss window and a raise
+	// is allowed only every 2 s. Run them at most once per adaptEvery;
+	// a drop reacts at most adaptEvery later.
+	if c.lastAdapt.IsZero() || now.Sub(c.lastAdapt) >= adaptEvery || now.Before(c.lastAdapt) {
+		c.lastAdapt = now
+		// (1.0.5-beta10) Adapt the MaxInflight cap, before any send
+		// decision reads it below.
+		c.updateAdaptedMaxInflightLocked()
+		// (1.0.5-beta26) Adapt the per-path window caps on the same cadence.
+		c.updateWinCapLocked(now)
+		// (1.0.5-beta11) Adapt the saturated-backlog want bonus on the same
+		// loss signal, before any send decision reads want below.
+		c.updateWantBonusLocked()
+	}
 	cs := c.sess
 	if cs == nil || len(c.pending) >= maxPending {
 		return
@@ -1219,26 +1816,37 @@ func (c *Client) fillLocked(now time.Time) {
 		return
 	}
 	// 1.0.44 ack-clocking: read and reset the data-answer credit once per fill, so
-	// the whole pass shares one count (wantQueries takes it as an argument). A pass
-	// that sends nothing loses the credit; the session recovers through the idle
-	// poll below, or at once if it has data to send or the server reports backlog.
+	// the whole pass shares one count. A pass that sends nothing loses the credit;
+	// the session recovers through the idle poll below, or at once if it has data
+	// to send or the server reports backlog. (The credit still paces the idle
+	// poll below; the poll floor itself now comes from the pollCredit bucket,
+	// see wantQueries.)
 	credit := cs.dataSinceFill
 	cs.dataSinceFill = 0
-	// 1.0.44 warm-up priority: while any path is unverified, or the session is still
-	// in its first seconds, polls must not crowd data and verification out of the
-	// path windows. Hellos already go first (sendHellosLocked above, before the
-	// session exists) and verification probes go next (the loop below); the poll
-	// cap in the main loop is the remaining piece — data queries are unaffected.
-	warmup := false
-	for _, p := range c.paths {
-		if !p.verified {
-			warmup = true
-			break
+	// 1.0.5-beta8: the bucket decays with no data answers, once per pass.
+	cs.decayPollCredit(now)
+	// 1.0.5-beta12 warm-up priority: warm-up lasts only while the session is
+	// actually warming up — no verified path yet, or the first warmupWindow
+	// after the first hello. The old rule ("any path unverified") never ended:
+	// dead resolvers that never verify kept warmup true for the whole session,
+	// capping live polls at warmupPollCap (4) while want was 385 (field-proven
+	// in the beta11 Irancell test: liveQ stuck at 7-13). Dead stragglers still
+	// get their verification probes via the loop below, and the cap still
+	// applies while the session is young or unverified; data queries are
+	// unaffected either way.
+	warmup := !cs.firstHello.IsZero() && now.Sub(cs.firstHello) < warmupWindow
+	if !warmup {
+		verified := false
+		for _, p := range c.paths {
+			if p.verified {
+				verified = true
+				break
+			}
 		}
+		warmup = !verified
 	}
-	if !warmup && !cs.firstHello.IsZero() && now.Sub(cs.firstHello) < warmupWindow {
-		warmup = true
-	}
+	// 1.0.5-beta8: keep the last pass's warm-up flag for the SOAR_DEBUG dump.
+	c.lastWarmup = warmup
 	// Keep one probe on each unverified path, so new and recovering resolvers get vetted, but
 	// only while there's real traffic: a lost probe's ack and LOST bookkeeping mustn't count, or
 	// it would beget another probe and an idle session would never go quiet.
@@ -1255,7 +1863,7 @@ func (c *Client) fillLocked(now time.Time) {
 		if !busy {
 			break
 		}
-		if c.liveQueriesLocked() >= c.cfg.MaxInflight || len(c.pending) >= maxPending {
+		if c.liveQueriesLocked() >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			break
 		}
 		if !p.verified && p.inflight == 0 && p.usable(now) {
@@ -1277,12 +1885,14 @@ func (c *Client) fillLocked(now time.Time) {
 				}
 			}
 		}
-		if inflight >= c.cfg.MaxInflight || len(c.pending) >= maxPending {
+		// 1.0.5-beta8: keep the last pass's live poll count for the SOAR_DEBUG dump.
+		c.lastLivePolls = livePolls
+		if inflight >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			return
 		}
 		cs.mu.Lock()
 		hasData := cs.hasData()
-		want := cs.wantQueries(credit)
+		want := cs.wantQueries()
 		backlog := cs.backlog
 		cs.mu.Unlock()
 		if !hasData && polls >= want {
@@ -1305,7 +1915,19 @@ func (c *Client) fillLocked(now time.Time) {
 				return
 			}
 		}
-		p := c.pickPathLocked(now, nil)
+		var p *path
+		if hasData {
+			// (1.0.5-beta37) data goes to a data-grade path; with every one
+			// at its window, a poll elsewhere only while polls are short of
+			// want — never the rest of maxQ.
+			var gated bool
+			p, gated = c.pickDataPathLocked(now)
+			if p == nil && gated && livePolls < want {
+				p = c.pickPathLocked(now, nil)
+			}
+		} else {
+			p = c.pickPathLocked(now, nil)
+		}
 		if p == nil {
 			return
 		}
@@ -1324,12 +1946,196 @@ func (c *Client) fillLocked(now time.Time) {
 	}
 }
 
+// medianLossRateLocked is the median lossRate over verified paths, and how
+// many verified paths contributed. With fewer than 3 verified paths the
+// median is untrustworthy (same threshold as adaptiveLossCapLocked). This is
+// the POOL median: it still feeds the beta8 loss cap (adaptiveLossCapLocked),
+// which wants the health of the whole pool. The adaptive cap and the want
+// bonus use the carrier median instead (medianCarrierLossRateLocked).
+// Caller must hold Client.mu. (1.0.5-beta10)
+func (c *Client) medianLossRateLocked() (median float64, n int) {
+	var rates []float64
+	for _, p := range c.paths {
+		if p.verified {
+			rates = append(rates, p.lossRate())
+		}
+	}
+	n = len(rates)
+	if n == 0 {
+		return 0, 0
+	}
+	return medianFloat64(rates), n
+}
+
+// medianCarrierLossRateLocked is the median lossRate over CARRIER paths only,
+// and how many carriers contributed: verified paths with at least
+// carrierMinSuccesses successes (on-time or late) and at least
+// carrierMinOutcomes outcomes in the last lossWindow, that are usable
+// right now. The pool median
+// measures pool health, but on a lossy network most of the pool is lossy
+// even while the few paths carrying the download are clean — in the beta12
+// field test the pool median never dropped below the 0.15 rise gate, so the
+// adaptive cap and the want bonus never engaged while liveQ sat pinned at
+// 256. The carrier median measures the paths the download actually depends
+// on instead, so the cap and the bonus can rise on a clean carrier set.
+//
+// Stale carriers cannot drag the median down (optimistic bias): a path that
+// stops carrying traffic — suspended, dead, or merely unpicked — records no
+// new outcomes, so its window empties within lossWindow and recentOutcomes
+// drops below carrierMinOutcomes; and a suspended path is excluded outright
+// by usable(). A carrier that starts losing, by contrast, keeps recording
+// loss outcomes (onLoss records every expiry), so it stays in the set with
+// a rising lossRate and the fall still fires. With fewer than 3 carriers
+// the median is untrustworthy, same threshold as the pool median.
+// Caller must hold Client.mu. (1.0.5-beta13)
+func (c *Client) medianCarrierLossRateLocked() (median float64, n int) {
+	now := time.Now()
+	var rates []float64
+	for _, p := range c.paths {
+		if p.verified && p.successes >= carrierMinSuccesses && p.usable(now) && p.recentOutcomes() >= carrierMinOutcomes {
+			rates = append(rates, p.lossRate())
+		}
+	}
+	n = len(rates)
+	if n == 0 {
+		return 0, 0
+	}
+	return medianFloat64(rates), n
+}
+
+// effectiveMaxInflightLocked is the cap fillLocked and the hello/duplicate
+// sends enforce: the adapted cap, clamped to [cfg.MaxInflight, 512]. When
+// cfg.MaxInflight is already >= 512 (some tests set 1024) the effective cap
+// is cfg.MaxInflight, never lower. Caller must hold Client.mu.
+// (1.0.5-beta10)
+func (c *Client) effectiveMaxInflightLocked() int {
+	if c.cfg.MaxInflight >= adaptedMaxInflightHigh {
+		return c.cfg.MaxInflight
+	}
+	return min(max(c.adaptedMaxInflight, c.cfg.MaxInflight), adaptedMaxInflightHigh)
+}
+
+// updateAdaptedMaxInflightLocked moves the adapted cap once per fill pass
+// (called from fillLocked, under Client.mu):
+//   - Rise: live queries at >= 90% of the current effective cap, with the
+//     carrier median loss over at least 3 carrier paths below 0.15 — the
+//     download is actually pinned at the cap on a clean carrier set —
+//     raises the cap to 512. Beta9 field telemetry (liveQ 5-8 against
+//     maxQ 256) showed the 256 cap is not binding on a lossy network, so
+//     an unpinned client never rises.
+//   - Fall: carrier median loss over at least 3 carrier paths above 0.30
+//     drops the cap back to cfg.MaxInflight at once. The fast fallback is
+//     the guard against the 1.0.49 collapse, where a blind 512 drove mass
+//     consecutive losses, path suspensions and cwnd floors. The fall uses
+//     the carrier signal, not the pool median: in the target scenario the
+//     pool median is ~0.9, so a pool-median fall would undo every rise at
+//     once and the cap could never stay at 512.
+//   - Hold: with fewer than 3 carrier paths the cap stays where it is
+//     (1.0.5-beta13 review fix S2) — a transient carrier suspension
+//     must not flap the cap 512 -> 256. Same trade-off as the want
+//     bonus: a 1-2 carrier session that is genuinely lossy no longer
+//     falls fast; the beta8 loss cap and suspensions remain the guards.
+//
+// The base cap cfg.MaxInflight is never modified. (1.0.5-beta10, carrier
+// median 1.0.5-beta13)
+func (c *Client) updateAdaptedMaxInflightLocked() {
+	if c.cfg.MaxInflight >= adaptedMaxInflightHigh {
+		return
+	}
+	median, n := c.medianCarrierLossRateLocked()
+	if n >= 3 && median > adaptFallLoss {
+		c.adaptedMaxInflight = c.cfg.MaxInflight
+		return
+	}
+	if n >= 3 && median < adaptRiseLoss && float64(c.liveQueriesLocked()) >= adaptRiseFrac*float64(c.effectiveMaxInflightLocked()) {
+		c.adaptedMaxInflight = adaptedMaxInflightHigh
+	}
+}
+
+// adaptiveLossCapLocked is the loss penalty cap for pickPathLocked: the median loss
+// rate over verified paths, shifted and clamped to [0.5, 0.9]. Healthy (median ~0)
+// caps at 0.5 (max 2x penalty); lossy (median >= 0.4) caps at 0.9 (max 10x); a
+// median ~0.3 lands at ~0.8, the beta7 behaviour. With fewer than 3 verified paths
+// the median is untrustworthy and the cap is the beta7 value, 0.8.
+// (1.0.5-beta8)
+func (c *Client) adaptiveLossCapLocked() float64 {
+	median, n := c.medianLossRateLocked()
+	if n < 3 {
+		return 0.8
+	}
+	return min(max(0.5+median, 0.5), 0.9)
+}
+
+// medianFloat64 is the median of v (sorted in place); 0 for an empty slice.
+func medianFloat64(v []float64) float64 {
+	if len(v) == 0 {
+		return 0
+	}
+	slices.Sort(v)
+	mid := len(v) / 2
+	if len(v)%2 == 1 {
+		return v[mid]
+	}
+	return (v[mid-1] + v[mid]) / 2
+}
+
+// bestLossRateLocked is the lowest lossRate over verified paths; 0 when none is
+// verified. The poll credit earn rate keys off the best path, not the answering
+// one: a data answer proves the best path is delivering, whatever path carried it.
+// (1.0.5-beta8)
+func (c *Client) bestLossRateLocked() float64 {
+	best := 0.0
+	found := false
+	for _, p := range c.paths {
+		if p.verified {
+			if lr := p.lossRate(); !found || lr < best {
+				best, found = lr, true
+			}
+		}
+	}
+	return best
+}
+
+// earnPollCreditLocked credits the poll bucket for one data-carrying answer: the
+// answer earns 1/(1-lossBest) polls, capped at 5 per answer (a near-dead best
+// path would otherwise mint unbounded credit), with the bucket capped at
+// pollCreditMax. (1.0.5-beta8)
+func (c *Client) earnPollCreditLocked(cs *clientSession, now time.Time) {
+	earn := 1 / (1 - c.bestLossRateLocked())
+	cs.pollCredit = min(cs.pollCredit+min(earn, 5), pollCreditMax)
+	cs.lastDataAt = now
+}
+
 // pickPathLocked returns the path with a free slot and the earliest expected answer.
 func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
-	var best *path
-	var bestScore float64
+	return c.pickPathFilteredLocked(now, exclude, nil)
+}
+
+// pickDataPathLocked (1.0.5-beta37) picks the next path for a query that
+// should carry stream data. Under Config.DataGrade, while a data-grade path is
+// usable, only data-grade paths are candidates. ok is false when data-grade
+// paths exist but all are at their window: the caller then must not spend a
+// slot on a short-name path, which would only send a poll (beta36 log: a
+// name_len=101 path with window 256 took ~500 of 512 slots as empty polls,
+// emptyAns +470/s, while the upload crawled at ~1.6 KB/s).
+func (c *Client) pickDataPathLocked(now time.Time) (p *path, gated bool) {
+	if !c.cfg.DataGrade || !c.anyDataGradeLocked(now) {
+		return c.pickPathLocked(now, nil), false
+	}
+	return c.pickPathFilteredLocked(now, nil, c.isDataGradeLocked), true
+}
+
+func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func(*path) bool) *path {
+	capLoss := c.adaptiveLossCapLocked()
+	type cand struct {
+		p     *path
+		score float64
+		loss  float64
+	}
+	var cands []cand
+	bestIdx := -1
 	for _, p := range c.paths {
-		if p == exclude {
+		if p == exclude || (allow != nil && !allow(p)) {
 			continue
 		}
 		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && p.inflight > 0) {
@@ -1340,17 +2146,67 @@ func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
 		// mostly arrive late, so scoring by it picks slow paths as if
 		// they were fast.
 		rtt := p.rto()
-		// 1.0.42: cap the loss penalty at 0.5 (max 2x) instead of 0.9 (10x).
-		// At 10x, a high-loss path is almost never picked, so it records no
-		// new outcomes and its lossRate stays frozen while traffic piles
-		// onto the few lowest-loss paths. A 2x cap still prefers good paths
-		// but keeps the whole healthy set in play.
-		score := float64(rtt) * (1 + float64(p.inflight)/p.cwnd) / (1 - min(p.lossRate(), 0.5))
-		if best == nil || score < bestScore {
-			best, bestScore = p, score
+		// 1.0.5-beta8: the loss penalty cap adapts to the median loss over
+		// verified paths (see adaptiveLossCapLocked): 0.5 when healthy, up
+		// to 0.9 when lossy, 0.8 with too few proven paths. A fixed cap
+		// either freezes high-loss paths out (0.9: their lossRate stops
+		// updating while traffic piles onto the few lowest-loss paths) or
+		// spreads traffic too thinly (0.5: a 2x cap barely prefers good
+		// paths on a lossy network).
+		loss := p.lossRate()
+		score := float64(rtt) * (1 + float64(p.inflight)/p.cwnd) / (1 - min(loss, capLoss))
+		cands = append(cands, cand{p, score, loss})
+		if bestIdx < 0 || score < cands[bestIdx].score {
+			bestIdx = len(cands) - 1
 		}
 	}
-	return best
+	if bestIdx < 0 {
+		return nil
+	}
+	best := cands[bestIdx]
+	// Probe reserve (1.0.5-beta8): keep at most probeBudget queries in flight on
+	// probe-class paths — lossRate >= 0.5, or any path but the best-scoring one —
+	// so their loss rates stay measured instead of freezing while all traffic
+	// concentrates on the best path. While fewer than probeBudget probe queries
+	// are out, the next pick goes to the best probe-class path with a free slot;
+	// once the budget is full, the best path overall wins. With no proven
+	// (verified) path the reserve does not apply: verification traffic must
+	// flow unimpeded.
+	proven := false
+	for _, cd := range cands {
+		if cd.p.verified {
+			proven = true
+			break
+		}
+	}
+	if !proven {
+		return best.p
+	}
+	isProbe := func(cd cand) bool { return cd.loss >= 0.5 || cd.p != best.p }
+	probeSet := make(map[*path]bool, len(cands))
+	for _, cd := range cands {
+		if isProbe(cd) {
+			probeSet[cd.p] = true
+		}
+	}
+	probeInflight := 0
+	for _, q := range c.pending {
+		if !q.expired && probeSet[q.p] {
+			probeInflight++
+		}
+	}
+	if probeInflight < probeBudget {
+		probeBestIdx := -1
+		for i := range cands {
+			if isProbe(cands[i]) && (probeBestIdx < 0 || cands[i].score < cands[probeBestIdx].score) {
+				probeBestIdx = i
+			}
+		}
+		if probeBestIdx >= 0 {
+			return cands[probeBestIdx].p
+		}
+	}
+	return best.p
 }
 
 func (c *Client) newTxnLocked() uint16 {
@@ -1384,7 +2240,7 @@ func (c *Client) sendHellosLocked(cs *clientSession, now time.Time) {
 	order := slices.Clone(c.paths)
 	slices.SortStableFunc(order, func(a, b *path) int { return a.lastHello.Compare(b.lastHello) })
 	for _, p := range order {
-		if sent >= maxHelloPaths || c.liveQueriesLocked() >= c.cfg.MaxInflight || len(c.pending) >= maxPending {
+		if sent >= maxHelloPaths || c.liveQueriesLocked() >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			break
 		}
 		if !p.usable(now) || p.inflight > 0 || now.Sub(p.lastHello) < helloRetry {
@@ -1397,6 +2253,33 @@ func (c *Client) sendHellosLocked(cs *clientSession, now time.Time) {
 		c.sendLocked(p, &pendingQuery{p: p, sess: cs, hello: true, scout: true}, payload, now, time.Second)
 		sent++
 	}
+}
+
+// dataGradeMaxLoss (1.0.5-beta35): a path at or above this loss rate is
+// too lossy to carry stream data. The beta32 upload log had paths at
+// 0.94-1.0 loss holding data queries until expiry, each one a stranded
+// chunk to retransmit.
+const dataGradeMaxLoss = 0.9
+
+// isDataGradeLocked reports whether p may carry stream data under
+// Config.DataGrade: verified, at the full name length (name_len=101 paths
+// carry ~1/3 of the payload per query — ~42 B vs ~135 B in the beta32
+// log — for the same slot in the global inflight cap), and loss below
+// dataGradeMaxLoss. Caller holds Client.mu.
+func (c *Client) isDataGradeLocked(p *path) bool {
+	return p.verified && p.nameLen >= c.cfg.MaxQName && p.lossRate() < dataGradeMaxLoss
+}
+
+// anyDataGradeLocked reports whether some usable path is data-grade. With
+// none (all paths short or lossy), every verified path carries data as
+// before, so DataGrade can never stall an upload. Caller holds Client.mu.
+func (c *Client) anyDataGradeLocked(now time.Time) bool {
+	for _, p := range c.paths {
+		if p.usable(now) && c.isDataGradeLocked(p) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allowDup bool) {
@@ -1427,8 +2310,16 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 	budget := c.z.maxPayload(nameLen) - 4 - tagLen - 1
 	if !p.verified {
 		budget = minPlain // probe: don't strand data on a path that may be dead
+	} else if c.cfg.DataGrade && !probe && !c.isDataGradeLocked(p) && c.anyDataGradeLocked(now) {
+		// (1.0.5-beta35) a short-name or near-dead path carries no stream
+		// data while a data-grade path is usable: see dataGradeLocked.
+		budget = minPlain
 	}
-	holdClass := min(int(c.cfg.Hold/(100*time.Millisecond)), 15)
+	// 1.0.5-beta8: the hold is per-path and per-query — twice this path's effective
+	// RTT, clamped — and the one value stored on the query feeds the holdClass byte,
+	// the deadline and the early-expiry margin, so they can never disagree.
+	hold := p.adaptiveHold(c.cfg.Hold)
+	holdClass := holdClassOf(hold)
 	class := p.nextClass()
 	hdr := byte(holdClass<<4 | class)
 
@@ -1453,12 +2344,18 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 
 	timeout := p.rto()
 	if !data {
-		timeout += c.cfg.Hold
+		timeout += hold
 	}
 	if cs.unanswered.IsZero() {
 		cs.unanswered = now
 	}
-	c.sendLocked(p, &pendingQuery{p: p, sess: cs, pn: pn, probe: probe, scout: !p.verified, poll: !data, class: class}, payload, now, timeout)
+	q := &pendingQuery{p: p, sess: cs, pn: pn, probe: probe, scout: !p.verified, poll: !data, class: class, hold: hold}
+	c.sendLocked(p, q, payload, now, timeout)
+	// 1.0.5-beta8: one poll out spends one credit (only when the query actually
+	// went out: a skipped send keeps its credit).
+	if !data && c.pending[q.txn] == q {
+		cs.pollCredit = max(cs.pollCredit-1, 0)
+	}
 	// The tail of an upload (often a whole request) goes out twice, on another path if there is one.
 	if dup {
 		// A different resolver, so the copies don't share a failure; the same one if it's all we have.
@@ -1466,7 +2363,7 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 		if p2 == nil || !p2.verified {
 			p2 = c.pickPathLocked(now, nil)
 		}
-		if p2 != nil && p2.verified && c.liveQueriesLocked() < c.cfg.MaxInflight {
+		if p2 != nil && p2.verified && c.liveQueriesLocked() < c.effectiveMaxInflightLocked() {
 			cs.mu.Lock()
 			ok := cs.requeue(pkt)
 			cs.mu.Unlock()
@@ -1486,6 +2383,9 @@ func (c *Client) sendLocked(p *path, q *pendingQuery, payload []byte, now time.T
 		return
 	}
 	q.question = msg[hdrLen : end+4]
+	if c.askingSince.IsZero() {
+		c.askingSince = now
+	}
 	q.sent, q.deadline = now, now.Add(timeout)
 	q.seq = p.nextSeq
 
@@ -1540,6 +2440,10 @@ func (c *Client) onAnswer(msg []byte) {
 	p := q.p
 	late := q.expired
 	if a.tc || a.rcode != rcodeOK || !a.hasTXT {
+		// Any answer that is not an authenticated one still proves the resolver answers.
+		// Counted before the forged/late filters below: for liveness only, it changes nothing.
+		c.errAns++
+		c.lastErrAns = now
 		if a.rcode == rcodeNXDomain {
 			// Only a reply the server signed over this question ends the session; an unsigned
 			// NXDOMAIN may be injected, so it's ignored like a forged NOERROR.
@@ -1586,6 +2490,7 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	delete(c.pending, a.txn)
 	cs.lastAuth, cs.unanswered = now, time.Time{}
+	c.lastServerAuth, c.askingSince = now, time.Time{}
 	// The liveness clock runs from the first query since the last authenticated answer. With
 	// other queries still out it restarts now rather than stopping: if every path then goes
 	// dead, nothing new is sent to restart it, and the session must still be presumed lost.
@@ -1623,6 +2528,10 @@ func (c *Client) onAnswer(msg []byte) {
 		// so a session that goes quiet after data starts its slow poll at
 		// idlePollFirst instead of mid-backoff.
 		cs.dataSinceFill++
+		// 1.0.5-beta8: a data answer also earns poll credit (see
+		// earnPollCreditLocked), so a session earning data may poll above
+		// the 32 floor.
+		c.earnPollCreditLocked(cs, now)
 		cs.idleGap = 0
 		cs.idleAt = time.Time{}
 	} else {
@@ -1636,10 +2545,18 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	cs.mu.Unlock()
 	if late {
+		// The query already counted as lost. Its round trip is a sample only if no answer on
+		// this path came in time since it was sent: then rto is too short for the path, which
+		// would otherwise never learn how slow it is, and every query on it would keep expiring
+		// before its answer. A path answering on time is left alone, since a late answer there
+		// may be a resolver's own retry, whose round trip the client can't measure.
+		// (1.0.5-beta5, N1): onLate FIRST — onLateSuccess below resets consec and moves
+		// lastSuccess, which would hide the condition onLate reads.
+		p.onLate(q.sent, now.Sub(q.sent)-held)
 		// The answer authenticated and its bytes were delivered, so for liveness the
 		// path did answer — but the query was already counted lost, and failLocked
 		// already gave its inflight slot back, so this updates liveness only.
-		p.onLateSuccess(now, q)
+		p.onLateSuccess(now, q, held)
 		return
 	}
 	p.inflight--
@@ -1654,7 +2571,7 @@ func (c *Client) onAnswer(msg []byte) {
 		// consecutive probe failures with no success in between count.
 		p.probeFails = 0
 	}
-	p.onSuccess(now, now.Sub(q.sent)-held, c.cfg.MaxPathWindow)
+	p.onSuccess(now, now.Sub(q.sent)-held)
 	p.sizeOutcome(q.class, false, now)
 }
 
@@ -1666,18 +2583,23 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, now time.Time) {
 		return // forged
 	}
 	delete(c.pending, q.txn)
+	c.lastServerAuth, c.askingSince = now, time.Time{}
 	if !q.expired {
 		p.inflight--
-		p.onSuccess(now, now.Sub(q.sent), c.cfg.MaxPathWindow)
+		p.onSuccess(now, now.Sub(q.sent))
 	} else {
+		// As with a late data answer: without the sample, a resolver slower than the first 1 s
+		// timeout probes with that timeout again, and discovery drops it before it can learn.
+		// (1.0.5-beta5, N1): onLate FIRST, same ordering as onAnswer.
+		p.onLate(q.sent, now.Sub(q.sent))
 		// Same late-answer liveness treatment as onAnswer: the hello authenticated,
 		// but failLocked already counted the loss and gave the slot back.
-		p.onLateSuccess(now, q)
+		p.onLateSuccess(now, q, 0)
 	}
 	if cs.established {
 		return
 	}
-	cfg := streamConfig{StreamWindow: c.cfg.StreamWindow, SendBuffer: c.cfg.SendBuffer, MaxStreams: c.cfg.MaxStreams}
+	cfg := streamConfig{StreamWindow: c.cfg.StreamWindow, SendBuffer: c.cfg.SendBuffer, MaxStreams: c.cfg.MaxStreams, UpBudgetMin: c.cfg.UpBudgetMin, UpBudgetMax: c.cfg.UpBudgetMax}
 	cs.session = newSession(true, cfg, up, down)
 	// (1.0.51) True upstream wire counter: acked bytes, each once.
 	cs.session.onAckedBytes = func(n uint64) { c.upBytes.Add(n) }

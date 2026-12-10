@@ -1,5 +1,6 @@
 /*
- * JNI wrapper for the vendored tunnel bridge, release 2.20.0 (MIT — see the vendored tree's LICENSE file).
+ * JNI wrapper for the vendored tunnel bridge, release 2.21.0 (MIT — see the
+ * vendored tree's LICENSE file). (1.0.5-beta48: version corrected from 2.20.0.)
  *
  * The tunnel runs on its own pthread: hev_socks5_tunnel_main_from_str
  * blocks until hev_socks5_tunnel_quit() is called, so start/stop are
@@ -10,8 +11,10 @@
  * Upstream ships its own JNI binding (src/hev-jni.c) bound to the fixed
  * class hev.htproxy.TProxyService and taking a config file path; this
  * wrapper is used instead so the config can be passed as a string and
- * the class can live in Unbar's package. Upstream's src/hev-jni.c is
- * therefore excluded from the build (see Android.mk).
+ * the class can live in Unbar's package. Upstream's src/hev-jni.c was
+ * excluded from the build (see Android.mk) and, (1.0.5-beta48), deleted
+ * from the vendored tree: it carried a dead copy of the 11-value stats
+ * patch while this file - the one actually compiled - returned only 4.
  */
 
 #include <jni.h>
@@ -251,20 +254,40 @@ Java_com_breakthebarriers_unbar_tunnel_HevSocks5Tunnel_nativeGetStats(
 ) {
     (void)clazz;
     size_t tx_packets = 0, tx_bytes = 0, rx_packets = 0, rx_bytes = 0;
+    /* (1.0.5-beta48) The 11-value layout HevSocks5Tunnel.getStats()
+     * reads: [0..3] tx/rx packets/bytes, [4],[5] rejected UDP
+     * packets/bytes (1.0.5-beta36), [6..10] lwIP TCP input counters
+     * dupSeg, oowSeg, dropNoPcb, dropErrMem, dropOther (1.0.5-beta38).
+     * Before beta48 only [0..3] were returned here (the 11-value patch
+     * sat in the unbuilt upstream src/hev-jni.c), so udpRej/dup/oow/drop
+     * in the Stats line were always 0. */
+    size_t rej_packets = 0, rej_bytes = 0;
+    size_t dup_seg = 0, oow_seg = 0, drop_no_pcb = 0, drop_err_mem = 0,
+           drop_other = 0;
 
     if (atomic_load(&tunnel_running)) {
         hev_socks5_tunnel_stats(&tx_packets, &tx_bytes, &rx_packets, &rx_bytes);
+        hev_socks5_tunnel_udp_reject_stats(&rej_packets, &rej_bytes);
+        hev_socks5_tunnel_tcp_diag_stats(&dup_seg, &oow_seg, &drop_no_pcb,
+                                         &drop_err_mem, &drop_other);
     }
 
-    jlongArray result = (*env)->NewLongArray(env, 4);
+    jlongArray result = (*env)->NewLongArray(env, 11);
     if (result) {
-        jlong stats[4] = {
+        jlong stats[11] = {
             (jlong)tx_packets,
             (jlong)tx_bytes,
             (jlong)rx_packets,
-            (jlong)rx_bytes
+            (jlong)rx_bytes,
+            (jlong)rej_packets,
+            (jlong)rej_bytes,
+            (jlong)dup_seg,
+            (jlong)oow_seg,
+            (jlong)drop_no_pcb,
+            (jlong)drop_err_mem,
+            (jlong)drop_other
         };
-        (*env)->SetLongArrayRegion(env, result, 0, 4, stats);
+        (*env)->SetLongArrayRegion(env, result, 0, 11, stats);
     }
 
     return result;

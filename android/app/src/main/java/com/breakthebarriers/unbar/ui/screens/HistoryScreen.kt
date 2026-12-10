@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.screens
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +39,7 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.db.SessionEntity
 import com.breakthebarriers.unbar.ui.components.formatBytes
 import com.breakthebarriers.unbar.ui.components.formatElapsed
+import com.breakthebarriers.unbar.ui.components.pressScale
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,15 +57,25 @@ fun HistoryScreen(
     monthlyUsageBytes: Long,
     onBack: () -> Unit
 ) {
-    val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.US) }
+    // (1.0.5-beta48) Month names and digits follow the app language
+    // (Persian in fa) instead of always English.
+    val dateFmt = remember {
+        val loc = Locale.getDefault()
+        SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(loc, "MMMd HHmm"), loc)
+    }
+    val backSource = remember { MutableInteractionSource() }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.history_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backSource,
+                        modifier = Modifier.pressScale(backSource, 0.85f)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back)) // (1.0.5-beta48)
                     }
                 }
             )

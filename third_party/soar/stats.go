@@ -17,6 +17,7 @@ type PathStat struct {
 	Window      float64       `json:"window"`
 	NameLen     int           `json:"name_len"`     // current query-name cap
 	AnswerLimit int           `json:"answer_limit"` // answer size cap sizing has accepted for this path; 0 until verified
+	SizeFailed  bool          `json:"size_failed"`  // a bigger answer size failed on this path, so its ceiling is real (1.0.5-beta5)
 	RecordType  string        `json:"record_type"`
 	Successes   int           `json:"successes"`
 	LastSuccess time.Time     `json:"last_success,omitzero"`
@@ -30,6 +31,13 @@ type PathStat struct {
 	EmptyAns    int           `json:"emptyAns"`   // empty (poll) answers, session-wide (same on every path)
 	DownBytes   uint64        `json:"downBytes"`  // payload bytes of data-carrying answers, session-wide
 	UpBytes     uint64        `json:"upBytes"`    // payload bytes the server acknowledged, session-wide (1.0.51)
+	// (1.0.5-beta9) Session-wide poll telemetry, same on every path:
+	// whether the download is pinned at the cap (live == want == max)
+	// or starved for answers (live < want, the network isn't answering).
+	LiveQueries int `json:"liveQueries"` // DNS queries outstanding now (non-expired)
+	WantQueries int `json:"wantQueries"` // polls fillLocked wants outstanding (beta7 floor + credit + backlog)
+	Backlog     int `json:"backlog"`     // data the server has queued for this session
+	MaxInflight int `json:"maxInflight"` // effective (adapted) MaxInflight cap the want is bounded by (1.0.5-beta10: rises to 512 when pinned on a clean network, falls back at once on loss)
 }
 
 // PathStats returns a snapshot of every path, in the order paths were added: configured
@@ -38,6 +46,15 @@ type PathStat struct {
 func (c *Client) PathStats() []PathStat {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// (1.0.5-beta9) Session-wide poll telemetry, computed once: the
+	// same lock order as run() — c.mu, then the session's mu.
+	live := c.liveQueriesLocked()
+	want, backlog := 0, 0
+	if cs := c.sess; cs != nil && cs.session != nil {
+		cs.mu.Lock()
+		want, backlog = cs.wantQueries(), cs.backlog
+		cs.mu.Unlock()
+	}
 	now := time.Now()
 	out := make([]PathStat, 0, len(c.paths))
 	for _, p := range c.paths {
@@ -69,6 +86,13 @@ func (c *Client) PathStats() []PathStat {
 			EmptyAns:    c.ansEmpty,
 			DownBytes:   c.downBytes,
 			UpBytes:     c.upBytes.Load(),
+			LiveQueries: live,
+			WantQueries: want,
+			Backlog:     backlog,
+			// (1.0.5-beta10) Report the EFFECTIVE cap, so a field test can
+			// see 512 when the adaptive cap has engaged (and 256 when it
+			// has fallen back) instead of the static configured base.
+			MaxInflight: c.effectiveMaxInflightLocked(),
 		}
 		if p.tcp != nil {
 			s.Transport = "tcp"
@@ -82,6 +106,13 @@ func (c *Client) PathStats() []PathStat {
 		if p.verified {
 			s.AnswerLimit = 512 + 48*p.sizeOK
 		}
+		// sizeCeil starts one past the largest class and only ever
+		// moves down, when a class fails to arrive (sizeFailed): a
+		// ceiling at or below the largest class means some bigger
+		// size was tried and failed. The network test needs this
+		// to tell "512 is the proven ceiling" from "the vet ended
+		// before any size trial ran" (1.0.5-beta5, 512 bug).
+		s.SizeFailed = p.sizeCeil <= p.maxClass
 		if p.qtype == typeAAAA {
 			s.RecordType = "AAAA"
 		}
@@ -121,4 +152,37 @@ func (c *Client) Established() bool {
 	default:
 		return false
 	}
+}
+
+// Liveness is the client-wide server liveness snapshot (unbar 1.0.5, server failover).
+// LastAuth is the last answer the server authenticated, on any session (zero: none yet);
+// LastErrAnswer and ErrAnswers are unauthenticated error answers from resolvers (they prove a
+// resolver is reachable, not that the server is); Started is when the client was created.
+type Liveness struct {
+	LastAuth      time.Time
+	AskingSince   time.Time // first query sent since LastAuth; zero when nothing was asked since
+	LastErrAnswer time.Time
+	ErrAnswers    int
+	Started       time.Time
+}
+
+// Liveness returns the client's server liveness snapshot.
+func (c *Client) Liveness() Liveness {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return Liveness{LastAuth: c.lastServerAuth, AskingSince: c.askingSince, LastErrAnswer: c.lastErrAns, ErrAnswers: c.errAns, Started: c.started}
+}
+
+// DrainStreamCloses (1.0.5-beta38) returns and clears the current session's
+// stream close records: one line per upload-sized stream (or aborted one)
+// that ended since the last call, oldest first, plus how many were dropped
+// because the bounded buffer overflowed. Diagnostics only.
+func (c *Client) DrainStreamCloses() (records []string, dropped int) {
+	c.mu.Lock()
+	cs := c.sess
+	c.mu.Unlock()
+	if cs == nil {
+		return nil, 0
+	}
+	return cs.drainCloseLog()
 }

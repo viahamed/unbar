@@ -10,7 +10,9 @@ import android.service.quicksettings.TileService
 import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
+import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.TunnelStatus
+import com.breakthebarriers.unbar.model.stringRes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -89,21 +91,31 @@ class UnbarTileService : TileService() {
         val tile = qsTile ?: return
         val container = (application as UnbarApplication).container
         val snapshot = container.tunnelManager.snapshot.value
+        // (1.0.5, F1) The tile follows the same display state as the
+        // home card. Subtitle: the server name while the tunnel is
+        // healthy, the pill label while it is not (connecting,
+        // reconnecting, not answering, blocked) — so a problem is
+        // visible in the shade without opening the app.
+        val display = container.tunnelManager.displayStatus.value
         tile.icon = Icon.createWithResource(this, R.drawable.ic_notification_ub)
         tile.label = getString(R.string.tile_label)
         when (snapshot.status) {
             TunnelStatus.CONNECTED -> {
                 tile.state = Tile.STATE_ACTIVE
-                // Subtitle (API 29+): the connected server, so the
-                // shade shows at a glance which server is in use.
+                // Subtitle (API 29+): the connected server while
+                // healthy, the pill label while there is a problem.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = snapshot.connectedServerName.ifBlank { null }
+                    tile.subtitle = when (display) {
+                        DisplayStatus.PROTECTED, DisplayStatus.PROXY_READY ->
+                            snapshot.connectedServerName.ifBlank { null }
+                        else -> getString(display.stringRes())
+                    }
                 }
             }
             TunnelStatus.CONNECTING, TunnelStatus.DISCONNECTING -> {
                 tile.state = Tile.STATE_ACTIVE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = null
+                    tile.subtitle = getString(display.stringRes())
                 }
             }
             TunnelStatus.DISCONNECTED, TunnelStatus.ERROR -> {

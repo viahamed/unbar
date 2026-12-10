@@ -53,8 +53,20 @@ public struct AppSettingsSnapshot: Codable {
     public var bandwidthDownKBps: Int     // 0 = unlimited
     public var geoBypass: Bool
     public var bypassDomains: String      // comma-separated
+    /// "Always-on" in the UI (key kept): on-demand VPN. (1.0.5, H5)
+    /// On for new installs; a stored value is always kept.
     public var onDemandEnabled: Bool
+    /// (1.0.5, H5) Kill switch: when the tunnel fails, block traffic
+    /// (includeAllNetworks + the provider stays up and reconnects)
+    /// instead of letting it go direct. VPN mode only. The extension
+    /// reads it live from the snapshot, like autoFailover.
+    public var killSwitch: Bool
     public var autoSelectFastest: Bool
+    // (1.0.5) Switch to another saved server when the connected one
+    // stops answering. The extension reads it live from the snapshot.
+    public var autoFailover: Bool
+    /// (1.0.5) Test the servers on each connect and use the fastest.
+    public var autoSelectOnConnect: Bool
     public var appearance: String
     public var language: String
     // Legacy pre-redesign resolver fields: migration source only,
@@ -80,8 +92,11 @@ public struct AppSettingsSnapshot: Codable {
         bandwidthDownKBps: 0,
         geoBypass: false,
         bypassDomains: "",
-        onDemandEnabled: false,
+        onDemandEnabled: true,
+        killSwitch: true,
         autoSelectFastest: true,
+        autoFailover: true,
+        autoSelectOnConnect: false,
         appearance: "system",
         language: "system",
         poolResolvers: nil,
@@ -93,7 +108,7 @@ public struct AppSettingsSnapshot: Codable {
                 mtu: Int, maxAnswer: Int, tcpModeEnabled: Bool, scanUdpTcp: Bool = false, autoUpdateSubscriptions: Bool,
                 socksPort: Int, socksUsername: String, bandwidthUpKBps: Int,
                 bandwidthDownKBps: Int, geoBypass: Bool, bypassDomains: String,
-                onDemandEnabled: Bool, autoSelectFastest: Bool, appearance: String,
+                onDemandEnabled: Bool, killSwitch: Bool = true, autoSelectFastest: Bool, autoFailover: Bool = true, autoSelectOnConnect: Bool = false, appearance: String,
                 language: String, poolResolvers: String? = nil, manualResolver: String? = nil) {
         self.connectionMode = connectionMode
         self.resolverMode = resolverMode
@@ -113,7 +128,10 @@ public struct AppSettingsSnapshot: Codable {
         self.geoBypass = geoBypass
         self.bypassDomains = bypassDomains
         self.onDemandEnabled = onDemandEnabled
+        self.killSwitch = killSwitch
         self.autoSelectFastest = autoSelectFastest
+        self.autoFailover = autoFailover
+        self.autoSelectOnConnect = autoSelectOnConnect
         self.appearance = appearance
         self.language = language
         self.poolResolvers = poolResolvers
@@ -139,8 +157,15 @@ public struct AppSettingsSnapshot: Codable {
         bandwidthDownKBps = try c.decodeIfPresent(Int.self, forKey: .bandwidthDownKBps) ?? 0
         geoBypass = try c.decodeIfPresent(Bool.self, forKey: .geoBypass) ?? false
         bypassDomains = try c.decodeIfPresent(String.self, forKey: .bypassDomains) ?? ""
+        // A stored blob always carries onDemandEnabled, so an
+        // existing install keeps its choice; the true default for new
+        // installs comes from `default` / the @Published initial value
+        // (no stored blob at all).
         onDemandEnabled = try c.decodeIfPresent(Bool.self, forKey: .onDemandEnabled) ?? false
+        killSwitch = try c.decodeIfPresent(Bool.self, forKey: .killSwitch) ?? true
         autoSelectFastest = try c.decodeIfPresent(Bool.self, forKey: .autoSelectFastest) ?? true
+        autoFailover = try c.decodeIfPresent(Bool.self, forKey: .autoFailover) ?? true
+        autoSelectOnConnect = try c.decodeIfPresent(Bool.self, forKey: .autoSelectOnConnect) ?? false
         appearance = try c.decodeIfPresent(String.self, forKey: .appearance) ?? "system"
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "system"
         poolResolvers = try c.decodeIfPresent(String.self, forKey: .poolResolvers)
@@ -160,6 +185,10 @@ public final class AppSettings: ObservableObject {
     /// saved: nothing from a link is added — or activated — until the
     /// user confirms it in the dialog. Set by SceneDelegate.
     @Published public var pendingImport: Server?
+    /// The resolvers the staged link carries (Android
+    /// PendingConfigImport.resolvers): on confirm they become the
+    /// Custom list; empty leaves the resolver settings untouched.
+    public var pendingImportResolvers: [String] = []
     @Published public var connectionMode: ConnectionMode = .vpn { didSet { save() } }
     @Published public var resolverMode: ResolverMode = .builtIn { didSet { save() } }
     @Published public var customResolvers: String = "" { didSet { save() } }
@@ -184,10 +213,34 @@ public final class AppSettings: ObservableObject {
     // only the default for fresh installs changed.
     @Published public var geoBypass: Bool = false { didSet { save() } }
     @Published public var bypassDomains: String = "" { didSet { save() } }
-    @Published public var onDemandEnabled: Bool = false { didSet { save() } }
+    // (1.0.5, H5) "Always-on": on for new installs (no stored
+    // settings); a stored value from an earlier version is kept.
+    @Published public var onDemandEnabled: Bool = true { didSet { save() } }
+    // (1.0.5, H5) Kill switch, default on (see AppSettingsSnapshot).
+    @Published public var killSwitch: Bool = true { didSet { save() } }
     @Published public var autoSelectFastest: Bool = true { didSet { save() } }
+    @Published public var autoFailover: Bool = true { didSet { save() } }
+    @Published public var autoSelectOnConnect: Bool = false { didSet { save() } }
     @Published public var appearance: AppearanceChoice = .system { didSet { save() } }
     @Published public var language: LanguageChoice = .system { didSet { save() } }
+
+    // (1.0.5-beta53 iOS, Android "Speeds in notification", default on)
+    // The Live Activity's line shows upload/download speeds; off = the
+    // status text only. In the App Group directly, so it needs no
+    // change to the settings snapshot.
+    @Published public var showSpeedsInLiveActivity: Bool =
+        AppGroup.defaults?.object(forKey: SharedFlags.speedsInLiveActivity) as? Bool ?? true {
+        didSet { AppGroup.defaults?.set(showSpeedsInLiveActivity, forKey: SharedFlags.speedsInLiveActivity) }
+    }
+
+    // (1.0.5-beta53 iOS, Android beta48/51 "Diagnostic logs", default
+    // off) Detailed logs (the Stats line, stream closes); while on, a
+    // logs button also shows at the top of Home. The extension reads
+    // it from the App Group.
+    @Published public var diagnosticLogs: Bool =
+        AppGroup.defaults?.bool(forKey: SharedFlags.diagnosticLogs) ?? false {
+        didSet { AppGroup.defaults?.set(diagnosticLogs, forKey: SharedFlags.diagnosticLogs) }
+    }
 
     private var loading = false
 
@@ -228,28 +281,53 @@ public final class AppSettings: ObservableObject {
         return resolverMode == .builtIn
     }
 
+    /// (1.0.5-beta53 iOS, Android beta51) The saved-resolver pool of the
+    /// current mode and list: "" Built-in; Custom and Import each keep
+    /// their own Soar-verified pool per list (a hash of the normalized
+    /// list), so editing the list or importing a new file starts empty.
+    public var resolverPoolId: String {
+        switch resolverMode {
+        case .builtIn:
+            return ""
+        case .custom, .imported:
+            let normalized = ResolverNormalization.normalizeResolvers(userResolvers.joined(separator: ","))
+            return ResolverHealthStore.poolId(mode: resolverMode.rawValue, normalizedEntries: normalized)
+        }
+    }
+
+    /// (1.0.5-beta53 iOS) The store behind resolverPoolId.
+    public var poolStore: ResolverHealthStore {
+        return ResolverHealthStore.forPool(resolverPoolId)
+    }
+
     /// Resolvers handed to the core when a tunnel starts. Built-in
     /// with a remembered pool uses the top 16 (the fast-start seed:
     /// start from paths known healthy instead of re-scanning the
     /// whole bundled list); the rest of the pool goes as Discovery
     /// candidates (connectCandidates). Built-in with an empty
     /// memory falls back to "" so the core uses the bundled list.
-    /// Custom uses only the user's normalized resolvers.
+    /// (1.0.5-beta53 iOS, Android beta51) Custom and Import work the
+    /// same way once their list has a saved pool: the top 16 of it,
+    /// the rest of the pool and the whole list going as user
+    /// candidates (connectUserCandidates); with no pool yet, the
+    /// user's whole normalized list as before.
     public var connectResolvers: String {
         switch resolverMode {
         case .builtIn:
             let remembered = ResolverHealthStore.shared.freshAddrs()
             return remembered.isEmpty ? "" : Array(remembered.prefix(ResolverHealthStore.seedCount)).joined(separator: ", ")
         case .custom, .imported:
-            return effectiveResolvers
+            let pool = poolStore.freshAddrs()
+            return pool.isEmpty ? effectiveResolvers
+                : Array(pool.prefix(ResolverHealthStore.seedCount)).joined(separator: ", ")
         }
     }
 
     /// (1.0.53, item 40): the rest of the remembered pool (pool
     /// minus the fast-start seed), RTT-ordered — the Soar client
     /// vets them as Discovery candidates at connect and keeps
-    /// Want=16 healthy, replacing dead ones itself. Custom mode
-    /// has no pool: empty.
+    /// Want=16 healthy, replacing dead ones itself. Custom and
+    /// Import use connectUserCandidates instead: empty.
     public var connectCandidates: String {
         switch resolverMode {
         case .builtIn:
@@ -260,16 +338,32 @@ public final class AppSettings: ObservableObject {
         }
     }
 
+    /// (1.0.5-beta53 iOS, Android beta51 userCandidatesForSettings):
+    /// Custom / Import with a saved pool — the rest of the pool first,
+    /// then the user's whole list (the core expands it and drops what
+    /// is already a seed), vetted by Soar Discovery like the Built-in
+    /// candidates but with no bundled list. Empty in Built-in or when
+    /// the list has no pool yet (the core then runs as before).
+    public var connectUserCandidates: String {
+        guard resolverMode != .builtIn else { return "" }
+        let pool = poolStore.freshAddrs()
+        guard !pool.isEmpty else { return "" }
+        let list = ResolverNormalization.normalizeResolvers(userResolvers.joined(separator: ","))
+        return (Array(pool.dropFirst(ResolverHealthStore.seedCount)) + list).joined(separator: ", ")
+    }
+
     /// (1.0.53, item 40): the list the Go core's 30s loop
     /// re-probes — the whole remembered pool in Built-in mode
-    /// (it rotates 16 per round), the user's own resolvers in
-    /// Custom mode (unchanged).
+    /// (it rotates 16 per round); (1.0.5-beta53 iOS) in Custom and
+    /// Import the list's pool when it has one, else the user's own
+    /// resolvers.
     public var connectProbeResolvers: String {
         switch resolverMode {
         case .builtIn:
             return ResolverHealthStore.shared.freshAddrs().joined(separator: ", ")
         case .custom, .imported:
-            return effectiveResolvers
+            let pool = poolStore.freshAddrs()
+            return pool.isEmpty ? effectiveResolvers : pool.joined(separator: ", ")
         }
     }
 
@@ -377,7 +471,10 @@ public final class AppSettings: ObservableObject {
             geoBypass: geoBypass,
             bypassDomains: bypassDomains,
             onDemandEnabled: onDemandEnabled,
+            killSwitch: killSwitch,
             autoSelectFastest: autoSelectFastest,
+            autoFailover: autoFailover,
+            autoSelectOnConnect: autoSelectOnConnect,
             appearance: appearance.rawValue,
             language: language.rawValue,
             poolResolvers: nil,
@@ -424,7 +521,10 @@ public final class AppSettings: ObservableObject {
         geoBypass = snap.geoBypass
         bypassDomains = snap.bypassDomains
         onDemandEnabled = snap.onDemandEnabled
+        killSwitch = snap.killSwitch
         autoSelectFastest = snap.autoSelectFastest
+        autoFailover = snap.autoFailover
+        autoSelectOnConnect = snap.autoSelectOnConnect
         appearance = AppearanceChoice(rawValue: snap.appearance) ?? .system
         language = LanguageChoice(rawValue: snap.language) ?? .system
     }
@@ -523,6 +623,8 @@ public final class AppSettings: ObservableObject {
             bypassDomains: bypassDomains,
             candidates: connectCandidates,
             probeResolvers: connectProbeResolvers,
+            userCandidates: connectUserCandidates,
+            poolId: resolverPoolId,
             scanTransport: scanTransportString
         )
     }

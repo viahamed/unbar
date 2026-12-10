@@ -27,6 +27,15 @@ alongside its source — see the paths listed below.
 - **libyaml** — MIT, Copyright (c) 2022 hev
   (`android/app/src/main/cpp/hev-socks5-tunnel-src/third-part/yaml/LICENSE`)
 
+## Iran geo bypass data
+
+- Not bundled (1.0.5): the app downloads the lists into its private storage
+  once after the first connect, and again only when the user taps
+  "Update geo files" (`core/geofiles.go`)
+- Source: https://github.com/FDeghy/Iran-v2ray-rules (release branch,
+  `clash/ipcidr/ir.txt` and `ir.txt`)
+- License: GNU General Public License v3.0
+
 ## Bundled range data (Soar)
 
 - Location: `third_party/soar/data/`
