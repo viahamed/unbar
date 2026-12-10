@@ -45,10 +45,11 @@ func TestNormalizeResolverEntry(t *testing.T) {
 // ir.txt; the other 159 were merged in, 75 of them only after a
 // 2026-11-21 audit found the first merge had dropped them).
 // (2026-12-04, Hamed's request): the 1.0.35 Iranian-only rule is
-// relaxed — 24 public, UNFILTERED resolvers (Google, Cloudflare,
+// relaxed — 32 public, UNFILTERED resolvers (Google, Cloudflare,
 // Quad9 unsecured, AdGuard non-filtering, DNS.SB, Control D
-// unfiltered; IPv4 and IPv6) now ship in public-resolvers.txt. They
-// are kept out of this file and appended BEHIND it (bundledResolvers),
+// unfiltered; IPv4 and IPv6) now ship in public-resolvers.txt. (24
+// on 2026-12-04; 8 IPv4 counterparts merged in 2026-12-09 for 1.0.5.)
+// They are kept out of this file and appended BEHIND it (bundledResolvers),
 // so the Iranian list stays 2,462 entries and is still tried first;
 // TestBundledResolversIncludePublic checks the combined list.
 func TestBundledIRResolversHavePorts(t *testing.T) {
@@ -69,15 +70,15 @@ func TestBundledIRResolversHavePorts(t *testing.T) {
 }
 
 // TestBundledResolversIncludePublic (2026-12-04): the built-in list is
-// the Iranian list first, in order, then the 24 public unfiltered
+// the Iranian list first, in order, then the 32 public unfiltered
 // resolvers; every entry parses as a UDP address (IPv6 bracketed), the
 // IPv6 ones are real IPv6, and no filtering variant slipped in.
 func TestBundledResolversIncludePublic(t *testing.T) {
-	if len(bundledPublicResolvers) != 24 {
-		t.Fatalf("bundledPublicResolvers has %d entries, want 24", len(bundledPublicResolvers))
+	if len(bundledPublicResolvers) != 32 {
+		t.Fatalf("bundledPublicResolvers has %d entries, want 32", len(bundledPublicResolvers))
 	}
-	if len(bundledResolvers) != 2462+24 {
-		t.Fatalf("bundledResolvers has %d entries, want %d", len(bundledResolvers), 2462+24)
+	if len(bundledResolvers) != 2462+32 {
+		t.Fatalf("bundledResolvers has %d entries, want %d", len(bundledResolvers), 2462+32)
 	}
 	for i, r := range bundledIRResolvers {
 		if bundledResolvers[i] != r {
@@ -114,8 +115,12 @@ func TestBundledResolversIncludePublic(t *testing.T) {
 			t.Fatalf("public list is missing %s", want)
 		}
 	}
-	// Filtering variants must never be in the list.
-	for _, bad := range []string{"9.9.9.9:53", "1.1.1.2:53", "1.1.1.3:53", "94.140.14.14:53", "76.76.2.1:53", "[2620:fe::fe]:53"} {
+	// Filtering variants must never be in the list. (2026-12-09, Hamed's
+	// rule: only FAMILY-content filtering is excluded. Malware-only and
+	// ad-blocking variants are allowed: Quad9 9.9.9.9, Cloudflare 1.1.1.2
+	// and AdGuard Default 94.140.14.14 ship in the list since the 1.0.5
+	// merge; the family variants below stay out.)
+	for _, bad := range []string{"1.1.1.3:53", "76.76.2.1:53", "[2620:fe::fe]:53"} {
 		for _, r := range bundledResolvers {
 			if r == bad {
 				t.Fatalf("filtering resolver %s is in the built-in list", bad)
