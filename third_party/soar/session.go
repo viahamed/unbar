@@ -82,6 +82,8 @@ type session struct {
 	lostQ       []uint64 // client: upstream pns to report lost
 	replyOf     map[uint64]uint64
 	rxData      bool // the last received packet carried stream or control frames
+	rxPad       int  // padding bytes in the last received packet
+	rxPing      bool // the last received packet carried a PING (answer-size pad request)
 
 	streams      map[uint64]*stream
 	progress     map[uint64]streamProgress // bytes transferred + last progress per stream, for the idle close
@@ -437,12 +439,19 @@ func decodePN(largest uint64, have bool, trunc uint16) uint64 {
 // receive processes an authenticated packet's frames. It reports whether the packet was new.
 // Caller holds s.mu.
 func (s *session) receive(pn uint64, frames []byte, now time.Time) (bool, error) {
+	s.rxPad, s.rxPing = 0, false
 	// recvd only remembers the last replayWindow pns, so anything older is refused outright.
 	if s.recvd.contains(pn) || (s.haveRecv && pn+replayWindow < s.largestRecv) {
 		// A duplicate (a resolver's retry) isn't reapplied, but its frames still say whether it
 		// carried data, which decides whether the server may hold it (SPEC §7.2).
 		parseFrames(frames, func(f *frame) error {
-			if f.typ != frAck && f.typ != frLost && f.typ != frPing {
+			if f.typ == frPing {
+				s.rxPing = true
+			}
+			if f.typ == frPadding {
+				s.rxPad = f.pad
+			}
+			if f.typ != frAck && f.typ != frLost && f.typ != frPing && f.typ != frPadding {
 				s.rxData = true
 			}
 			return nil
@@ -458,14 +467,19 @@ func (s *session) receive(pn uint64, frames []byte, now time.Time) (bool, error)
 	}
 	eliciting := false
 	err := parseFrames(frames, func(f *frame) error {
-		if f.typ != frAck && f.typ != frLost {
+		if f.typ != frAck && f.typ != frLost && f.typ != frPadding {
 			eliciting = true
 		}
-		if f.typ != frAck && f.typ != frLost && f.typ != frPing {
+		if f.typ == frPadding {
+			s.rxPad = f.pad
+		}
+		if f.typ != frAck && f.typ != frLost && f.typ != frPing && f.typ != frPadding {
 			s.rxData = true
 		}
 		switch {
 		case f.typ == frPing:
+			s.rxPing = true
+		case f.typ == frPadding:
 		case f.typ == frAck:
 			s.onAck(f.ranges, now)
 		case f.typ == frLost:

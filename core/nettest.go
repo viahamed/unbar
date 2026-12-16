@@ -446,10 +446,11 @@ func summarizeNetTest(rows []NetTestRow, noServer bool, userMaxAnswer int) NetTe
 	if maxLimit > 0 {
 		s.RecMaxAnswer = recommendedAnswerSize(maxLimit, anySizeFailed)
 		// (1.0.5-beta5, claim 14): the suggestion must not exceed
-		// the user's manual setting — a manual 512 must never be
-		// answered with Auto (0) or a bigger class for this
-		// network. 0 here means the user is on Auto: no cap.
-		if userMaxAnswer > 0 && (s.RecMaxAnswer == 0 || s.RecMaxAnswer > userMaxAnswer) {
+		// the user's manual cap below the top size — a manual 512
+		// must never be answered with Auto (0) or a bigger class
+		// for this network. 0 (Auto) and manual 1232 impose no cap
+		// here: a top-size result suggests Auto, never forced 1232.
+		if userMaxAnswer > 0 && userMaxAnswer < 1232 && (s.RecMaxAnswer == 0 || s.RecMaxAnswer > userMaxAnswer) {
 			s.RecMaxAnswer = userMaxAnswer
 		}
 	}
@@ -460,7 +461,7 @@ func summarizeNetTest(rows []NetTestRow, noServer bool, userMaxAnswer int) NetTe
 // recommendedAnswerSize maps the largest answer size a verified path
 // accepted to the Soar class it proved (512+48k), not to the nearest
 // Settings chip below it (1.0.5): rounding 1136 down to 992 threw
-// away up to 224 bytes per answer. 1232 (the top class) is Auto (0);
+// away up to 224 bytes per answer. 1232 (the top class) suggests Auto (0), not manual forced 1232;
 // below 512 the smallest class is all that is left.
 // (1.0.5-beta5, 512 bug): a 512 limit with NO bigger size ever
 // failed means the vet ended before any size trial ran — nothing

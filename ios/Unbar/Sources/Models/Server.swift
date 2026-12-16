@@ -27,8 +27,7 @@ public struct Server: Identifiable, Codable, Equatable {
     /// never mistaken for a real round trip). nil = older save / none.
     public var lastLatencyProbe: String?
     /// (Android ServerEntity.lastTestedAtMs) Unix ms of the last test or
-    /// live latency save; nil = never. Feeds the failover policy and the
-    /// connect-time "worth auto-testing" check.
+    /// live latency save; nil = never. Feeds the failover policy.
     public var lastTestedAtMs: Int64?
     /// (Android ServerEntity.lastServerIp, 1.0.5 item 2) Last-known IP
     /// of this server, as resolved by the Go core through the tunnel

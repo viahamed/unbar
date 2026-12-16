@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.datastore.NetworkSettingsStore
+import com.breakthebarriers.unbar.data.datastore.normalizeMaxAnswer
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.model.NetTestResult
 import com.breakthebarriers.unbar.model.NetTestRow
@@ -173,16 +174,21 @@ fun NetworkTestScreen(
                         if (s.hasRec) {
                             // The app's TCP switch offers auto/on; "only" is shown and saved as on.
                             val tcpOn = s.recTcpMode == "on" || s.recTcpMode == "only"
+                            // Same normalization as every other stored
+                            // size, so what is shown, compared and
+                            // saved is the canonical value (legacy
+                            // 768/1024 -> 752/992, invalid -> Auto).
+                            val recMaxAnswer = normalizeMaxAnswer(s.recMaxAnswer)
                             val tcpLabel = stringResource(if (tcpOn) R.string.network_test_tcp_on else R.string.network_test_tcp_auto)
-                            val sizeLabel = if (s.recMaxAnswer == 0) stringResource(R.string.network_test_size_auto) else localizedNumber(s.recMaxAnswer)
+                            val sizeLabel = if (recMaxAnswer == 0) stringResource(R.string.network_test_size_auto) else localizedNumber(recMaxAnswer)
                             Text(
                                 text = stringResource(R.string.network_test_suggest, tcpLabel, sizeLabel),
                                 style = MaterialTheme.typography.bodyMedium
                             )
-                            val alreadySaved = savedForThisNetwork?.let { it.tcpOn == tcpOn && it.maxAnswer == s.recMaxAnswer } == true
+                            val alreadySaved = savedForThisNetwork?.let { it.tcpOn == tcpOn && it.maxAnswer == recMaxAnswer } == true
                             if (!alreadySaved) {
                                 Button(
-                                    onClick = { noNetwork = !onUseForThisNetwork(tcpOn, s.recMaxAnswer) },
+                                    onClick = { noNetwork = !onUseForThisNetwork(tcpOn, recMaxAnswer) },
                                     interactionSource = useSource,
                                     modifier = Modifier.pressScale(useSource, 0.95f)
                                 ) {

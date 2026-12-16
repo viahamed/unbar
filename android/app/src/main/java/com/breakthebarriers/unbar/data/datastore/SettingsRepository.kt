@@ -162,8 +162,8 @@ class SettingsRepository(
             discoveryCountry = prefs[Keys.DISCOVERY_COUNTRY]?.ifBlank { "IR" } ?: "IR",
             tcpMode = prefs[Keys.TCP_MODE] ?: false,
             scanUdpTcp = prefs[Keys.SCAN_UDP_TCP] ?: false,
-            // MTU (1.0.34): 0 = Auto (measure the interface MTU at
-            // connect and subtract the tunnel overhead); otherwise
+            // MTU: 0 = Auto (mirror the underlying interface MTU at
+            // connect, clamped to 1280..1500); otherwise
             // 1280/1400/1500. Anything else is stored as Auto (0).
             mtu = validMtu(prefs[Keys.MTU] ?: 0),
             maxAnswer = validMaxAnswer(prefs[Keys.MAX_ANSWER] ?: 0),
@@ -420,7 +420,8 @@ class SettingsRepository(
     }
 
     // DNS answer-size cap (1.0.28; 1.0.3 class boundaries): 0 = Auto,
-    // otherwise 512/752/992 (see normalizeMaxAnswer). Anything else
+    // 1232 = manual top size from the first query (guarded fallback),
+    // otherwise a stored exact class size (see normalizeMaxAnswer). Anything else
     // is stored as Auto (0).
     suspend fun setMaxAnswer(value: Int) {
         context.unbarDataStore.edit { it[Keys.MAX_ANSWER] = validMaxAnswer(value) }
@@ -481,11 +482,12 @@ class SettingsRepository(
     // DNS answer-size cap. (1.0.3): Soar only works in answer-size
     // classes of 512+48k bytes (512, 560, ... 1184, 1232) and floors
     // any other value to its class, so the manual choices are class
-    // boundaries now: Auto (0) / 512 / 752 / 992. Legacy values are
-    // migrated: 768 -> 752 and 1024 -> 992 (what Soar actually used
-    // for them), 1232 -> Auto (1232 is exactly what Auto probes up
-    // to). Any other class boundary below 1232 is kept as is;
-    // anything else reads back as Auto.
+    // boundaries; selectable chips are Auto (0) / 512 / 1232. Auto probes
+    // from 512 up to 1232; manual 1232 starts at the top size and
+    // only steps down if large answers are dropped. Legacy values
+    // are migrated: 768 -> 752 and 1024 -> 992 (what Soar actually
+    // used for them). Any other class boundary up to 1232 is kept as
+    // is; anything else reads back as Auto.
     private fun validMaxAnswer(value: Int): Int = normalizeMaxAnswer(value)
 
     // (1.0.3): persist the migration once, so the stored value
@@ -880,17 +882,20 @@ fun droppedResolverTokens(raw: String): List<String> {
         .distinct()
 }
 
-// (1.0.3) DNS answer-size cap normalization, shared by the read
-// path, the setter and the one-time migration. Mirrors the core's
-// normalizeMaxAnswer except that 1232 maps to Auto here (the manual
-// 1232 option was removed: it equals Auto).
-val MANUAL_MAX_ANSWER_OPTIONS = listOf(512, 752, 992)
+// DNS answer-size cap normalization, shared by the read path, the
+// setter and the one-time migration. Mirrors the core's
+// normalizeMaxAnswer: 1232 is the distinct manual top size, above
+// 1232 reads back as Auto.
+// Selectable chips only: Auto (0, separate) / 512 / 1232. A stored
+// exact/legacy value (e.g. 752, 992, or a network-test size) is kept
+// and shown as its own selected chip until another option is tapped.
+val MANUAL_MAX_ANSWER_OPTIONS = listOf(512, 1232)
 
 fun normalizeMaxAnswer(value: Int): Int = when {
     value == 0 -> 0
     value == 768 -> 752
     value == 1024 -> 992
-    value >= 1232 -> 0
+    value > 1232 -> 0
     value >= 512 && (value - 512) % 48 == 0 -> value
     else -> 0
 }

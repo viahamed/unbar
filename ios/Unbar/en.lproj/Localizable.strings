@@ -96,7 +96,7 @@
 "settings.resolvers" = "Resolvers";
 "settings.routing" = "Routing";
 "settings.socks_note" = "SOCKS mode only offers a local proxy on 127.0.0.1. iOS limits what other apps can do with it, so VPN is recommended.";
-"settings.system_footer" = "Per-app VPN needs enterprise management.";
+"settings.system_footer" = "Per-app routing isn't available on iOS.";
 "settings.title" = "Settings";
 "start_failed" = "The tunnel could not be started.";
 
@@ -109,6 +109,8 @@
 "update.no_page" = "This release has no release page.";
 "update.open_release" = "Open release page";
 
+"menu.open" = "Open menu";
+"menu.close" = "Close menu";
 "tab.home" = "Home";
 "tab.servers" = "Servers";
 "tab.settings" = "Settings";
@@ -148,9 +150,9 @@
 "settings.history" = "Connection history";
 "settings.dns_answer_size_auto" = "Auto";
 "settings.dns_answer_size_live" = "Auto is using %d bytes now.";
-"settings.dns_answer_size_explanation" = "Most data one DNS answer may carry. Keep Auto; try a smaller value on a lossy network.";
+"settings.dns_answer_size_explanation" = "Auto finds the best size, up to 1232. Use 512 on a lossy network and 1232 on a good one.";
 "settings.dns_answer_size_label" = "DNS answer size";
-"settings.mtu_explanation" = "Packet size for the tunnel. Keep Auto; try 1280 if pages stall.";
+"settings.mtu_explanation" = "Inner packet size for VPN mode. Keep Auto; it matches your network interface. This is separate from DNS answer size.";
 "settings.mtu_label" = "MTU (VPN mode only)";
 "settings.mtu_auto" = "Auto";
 "settings.remembered_resolvers_title" = "Saved working resolvers";
@@ -214,9 +216,9 @@
 "tutorial.settings.tcp.title" = "TCP mode";
 "tutorial.settings.tcp.body" = "Normally Unbar talks to resolvers over UDP. TCP mode adds a second, TCP path to each one, which helps on networks that block or slow down UDP, but uses more battery and data. Even when it is off, Unbar uses TCP for resolvers where UDP fails. Turn it on if connecting is slow or keeps failing. It applies on the next connect.";
 "tutorial.settings.mtu.title" = "MTU";
-"tutorial.settings.mtu.body" = "The largest packet size the VPN sends (VPN mode only). Auto picks it for your network and is right for most people. If pages stall or images half-load, try 1280; on a steady connection, 1500 can be a bit faster. It applies on the next connect.";
+"tutorial.settings.mtu.body" = "The largest inner IP packet the VPN interface accepts (VPN mode only). Auto matches your network interface, between 1280 and 1500, and is right for most people. It is separate from DNS answer size, which controls the outer DNS packets. It applies on the next connect.";
 "tutorial.settings.answer_size.title" = "DNS answer size";
-"tutorial.settings.answer_size.body" = "How much data each DNS answer may carry back to you. Bigger is faster; smaller holds up better on bad or filtered networks. Auto starts small and grows by itself to what your network allows, and is the best choice for most people. If apps stall, pick a smaller size. Network test can suggest the right size for your network. It applies on the next connect.";
+"tutorial.settings.answer_size.body" = "Bigger is faster; smaller holds up better on weak or filtered networks. Auto finds the best size, up to 1232, and suits most people. Use 512 on a lossy network and 1232 on a good one; 1232 steps down by itself if large answers are dropped. It applies on the next connect.";
 "tutorial.settings.resolvers.title" = "Resolvers";
 "tutorial.settings.resolvers.body" = "Resolvers are the DNS servers your traffic passes through. Built-in uses Unbar's own list and is right for most people; it remembers which resolvers worked on each network (your SIM or Wi-Fi), so reconnecting there is quicker. Custom uses only the resolvers you type in, and Import loads them from a .txt file of IPs and ranges, cleaned up for you. Custom and Import each keep their own saved resolvers after a scan and connect with the best of them first, like Built-in.";
 "tutorial.settings.test_resolvers.title" = "Scan resolvers";
@@ -226,7 +228,7 @@
 "tutorial.settings.bandwidth.title" = "Speed limit";
 "tutorial.settings.bandwidth.body" = "Caps upload and download speed through the tunnel, in KB/s, for example to save data. 0 means no limit.";
 "tutorial.settings.geo_bypass.title" = "Open Iranian sites directly";
-"tutorial.settings.geo_bypass.body" = "Off by default. When on, Iranian sites and IPs skip the tunnel and open directly, so they are faster and do not use the tunnel. Those sites see your real IP. If a direct connection fails, it goes through the tunnel instead. The site lists download by themselves the first time you connect with this on; tap Update geo files to refresh them later.";
+"tutorial.settings.geo_bypass.body" = "Off by default. When on, Iranian sites and IPs skip the tunnel and open directly, so they are faster and do not use the tunnel. Those sites see your real IP. If a direct connection fails, it goes through the tunnel instead. The site lists download by themselves while you are connected with this on and refresh automatically once a day; you can also tap Update geo files at any time.";
 "tutorial.settings.bypass_list.title" = "Your own bypass list";
 "tutorial.settings.bypass_list.body" = "Domains or IPs you want to open directly, outside the tunnel, one per line.";
 "tutorial.settings.update.title" = "Check for update";
@@ -358,6 +360,7 @@
 
 /* (1.0.5) Network test */
 "nettest.title" = "Network test";
+"nettest.explanation" = "Checks whether the DNS tunnel can get through on this network and suggests the best settings for it.";
 "nettest.intro" = "Checks what gets through on this network: plain DNS, DNS reaching your server, and a real tunnel handshake. It changes nothing and works connected or not.";
 "nettest.start" = "Start test";
 "nettest.stop" = "Stop";

@@ -239,17 +239,22 @@ fun ServersScreen(
         ) {
             // Tutorial — two-level accordion at the top of the Servers
             // screen. Only the "Tutorial" header shows first; tapping it
-            // reveals the 6 Servers topics, and tapping a topic shows
+            // reveals the grouped Servers topics, and tapping a topic shows
             // its short paragraph.
             item(key = "tutorial") {
                 TutorialAccordion(
                     groups = listOf(
                         TutorialGroup(
-                            titleRes = null,
+                            titleRes = R.string.tutorial_servers_group_add,
                             topics = listOf(
                                 TutorialTopic(R.string.tutorial_servers_add_title, R.string.tutorial_servers_add_body),
                                 TutorialTopic(R.string.tutorial_servers_import_title, R.string.tutorial_servers_import_body),
-                                TutorialTopic(R.string.tutorial_servers_subscription_title, R.string.tutorial_servers_subscription_body),
+                                TutorialTopic(R.string.tutorial_servers_subscription_title, R.string.tutorial_servers_subscription_body)
+                            )
+                        ),
+                        TutorialGroup(
+                            titleRes = R.string.tutorial_servers_group_choose,
+                            topics = listOf(
                                 TutorialTopic(R.string.tutorial_servers_latency_title, R.string.tutorial_servers_latency_body),
                                 TutorialTopic(R.string.tutorial_servers_failover_title, R.string.tutorial_servers_failover_body),
                                 TutorialTopic(R.string.tutorial_servers_edit_title, R.string.tutorial_servers_edit_body)

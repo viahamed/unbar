@@ -61,6 +61,23 @@ class CoreTunnelBridge {
     // Every reader captures it to a local first.
     @Volatile
     private var tunnel: Tunnel? = null
+
+    // (1.0.6) Session ownership. The VPN service runs each connect
+    // attempt as a generation and claims the Go session with
+    // beginSession(generation) before its pre-start setters.
+    // start/startSocks/stopSocks/stop all carry the generation:
+    // a queued stop for an older generation can never capture and
+    // stop a fresh session's tunnel (the old stop() grabbed
+    // whatever `tunnel` pointed at when it finally ran).
+    //
+    // A superseded generation's tunnel object is retired, not
+    // dropped: stop(oldGeneration) still stops exactly that
+    // object. An unowned tunnel (created for a resolver scan /
+    // network test before any connect) is claimed as-is, so its
+    // scan/vet state survives into the first session.
+    @Volatile
+    private var tunnelOwner: Long = 0L
+    private val retiredTunnels = mutableMapOf<Long, Tunnel>() // guarded by this
     private val json = Json { ignoreUnknownKeys = true }
 
     // (1.0.5, privacy) HTTPS GET through the tunnel (see TunnelHttp).
@@ -82,6 +99,40 @@ class CoreTunnelBridge {
     // reconnect keeps the screen-off probe cadence.
     @Volatile
     private var screenOn: Boolean = true
+
+    /**
+     * (1.0.6) Claim the Go session for [owner] (a VPN-service
+     * generation). Must be called before the pre-start setters so
+     * they apply to this owner's tunnel object. Idempotent for the
+     * same owner.
+     */
+    @Synchronized
+    fun beginSession(owner: Long) {
+        if (owner == 0L) return
+        if (tunnelOwner == owner) {
+            ensureCreated()
+            return
+        }
+        val existing = tunnel
+        if (existing != null && tunnelOwner == 0L) {
+            // Unowned scan/test tunnel: claim it, preserving the
+            // state the setters/scan already stored on it.
+            tunnelOwner = owner
+            return
+        }
+        if (existing != null) {
+            // Previous owner's object: retire it so its owner's
+            // stop() can still stop exactly it, and give this
+            // owner a fresh object. The fresh object gets geoDir /
+            // screen state from ensureCreated(); every other
+            // per-session value is re-applied by the connect path
+            // before start().
+            retiredTunnels[tunnelOwner] = existing
+        }
+        tunnel = null
+        tunnelOwner = owner
+        ensureCreated()
+    }
 
     @Synchronized
     fun ensureCreated(): Tunnel {
@@ -169,15 +220,23 @@ class CoreTunnelBridge {
         val errorAtMs: Long = 0L
     )
 
+    /**
+     * (1.0.6) Start the tunnel for [owner]. Returns false without
+     * touching anything when [owner] no longer owns the session
+     * (superseded by a newer generation), so a stale connect
+     * attempt cannot start — or restart — a fresh session's core.
+     */
     @Synchronized
     fun start(
+        owner: Long,
         zone: String,
         serverKeyB64: String,
         resolvers: List<String>,
         discoveryEnabled: Boolean,
         country: String,
         tcpMode: Boolean
-    ) {
+    ): Boolean {
+        if (tunnelOwner != owner) return false
         val t = ensureCreated()
         val resolversCsv = resolvers.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
         // Go core expects tcpMode as a string: "auto" (default), "on", "only" or "off".
@@ -185,16 +244,29 @@ class CoreTunnelBridge {
         // (1.0.15, hygiene): "only" and "off" are edge cases the
         // toggle deliberately does not offer.
         t.start(zone, serverKeyB64, resolversCsv, discoveryEnabled, country, if (tcpMode) "on" else "auto")
+        return true
     }
 
+    /** (1.0.6) Owner-tagged startSocks; false when superseded. */
     @Synchronized
-    fun startSocks(port: Int, user: String, pass: String) {
-        tunnel?.startSocks(port.toLong(), user, pass)
+    fun startSocks(owner: Long, port: Int, user: String, pass: String): Boolean {
+        if (tunnelOwner != owner) return false
+        val t = tunnel ?: return false
+        t.startSocks(port.toLong(), user, pass)
+        return true
     }
 
-    @Synchronized
-    fun stopSocks() {
-        tunnel?.stopSocks()
+    /**
+     * (1.0.6) Owner-tagged stopSocks: stops the SOCKS listener of
+     * [owner]'s tunnel object (current or retired), never a fresh
+     * session's. The Go call runs outside the monitor, like stop().
+     */
+    fun stopSocks(owner: Long) {
+        val t: Tunnel?
+        synchronized(this) {
+            t = if (tunnelOwner == owner) tunnel else retiredTunnels[owner]
+        }
+        runCatching { t?.stopSocks() }
     }
 
     // (1.0.5) Connection sharing over a hotspot / Wi-Fi (core/share.go).
@@ -227,8 +299,8 @@ class CoreTunnelBridge {
         tunnel?.setGeoBypass(enabled)
     }
 
-    // DNS answer-size cap (1.0.28): 0 = Auto (Soar default), otherwise
-    // a Soar class boundary 512+48k (1.0.3: 512/752/992 from the UI).
+    // DNS answer-size cap (1.0.28): 0 = Auto, 1232 = manual top size
+    // from the first query, otherwise a Soar class boundary 512+48k.
     // Stored on the Go tunnel; Start() reads it
     // when building the client config, so it applies on next connect.
     // ensureCreated() so the value also sticks when called before the
@@ -616,18 +688,31 @@ class CoreTunnelBridge {
     // grab-under-lock / close-after-unlock pattern. Holding the
     // Kotlin monitor across those blocking Go calls used to let
     // a stuck stop freeze every other bridge call.
-    fun stop() {
+    //
+    // (1.0.6) Owner-tagged: only [owner]'s tunnel object (current
+    // or retired) is captured and stopped. A queued stop for an
+    // older generation is a no-op for a fresh session, and
+    // repeating stop(owner) is idempotent (the object is claimed
+    // exactly once). Returns true when an object was stopped.
+    fun stop(owner: Long): Boolean {
+        if (owner == 0L) return false
         val t: Tunnel?
         synchronized(this) {
-            t = tunnel
-            tunnel = null
+            t = when {
+                tunnelOwner == owner -> tunnel.also {
+                    tunnel = null
+                    tunnelOwner = 0L
+                }
+                else -> retiredTunnels.remove(owner)
+            }
         }
-        if (t == null) return
+        if (t == null) return false
         // (1.0.15, R4): no detachTun — the Go tunstack is the iOS
         // data plane and is never attached on Android, so there is
         // nothing to detach.
         runCatching { t.stopSocks() }
         runCatching { t.stop() }
+        return true
     }
 
     private fun parseStatsJson(raw: String): TunnelStats {

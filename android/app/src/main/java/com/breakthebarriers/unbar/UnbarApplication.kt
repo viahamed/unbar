@@ -84,7 +84,7 @@ class UnbarApplication : MultiDexApplication() {
                 // (1.0.4, H7): the Go core follows the same switch.
                 container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)
             }
-            // (1.0.3): stored DNS answer size 768/1024/1232 -> 752/992/Auto.
+            // Stored DNS answer size legacy 768/1024 -> 752/992; 1232 stays manual.
             runCatching { container.settingsRepository.migrateMaxAnswer() }
             // (1.0.5-beta5, 11c): saved per-network 512 -> Auto (see
             // NetworkSettingsStore.migrate512ToAuto for why this is

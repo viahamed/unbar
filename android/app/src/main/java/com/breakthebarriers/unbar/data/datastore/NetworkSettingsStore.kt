@@ -32,12 +32,20 @@ class NetworkSettingsStore(context: Context) {
     private val _entries = MutableStateFlow(load())
     val entries: StateFlow<Map<String, Entry>> = _entries.asStateFlow()
 
-    fun get(networkKey: String?): Entry? = networkKey?.let { _entries.value[it] }
+    // The stored answer size always goes through the same
+    // normalization as the global setting (normalizeMaxAnswer):
+    // Auto/512/1232 and exact class sizes (512+48k) are kept,
+    // legacy 768/1024 become 752/992, anything else becomes Auto.
+    // A raw legacy/invalid per-network value must never reach the
+    // core just because it bypassed SettingsRepository.
+    fun get(networkKey: String?): Entry? = networkKey?.let { key ->
+        _entries.value[key]?.let { it.copy(maxAnswer = normalizeMaxAnswer(it.maxAnswer)) }
+    }
 
     @Synchronized
     fun put(networkKey: String, tcpOn: Boolean, maxAnswer: Int) {
         val map = _entries.value.toMutableMap()
-        map[networkKey] = Entry(tcpOn, maxAnswer, System.currentTimeMillis())
+        map[networkKey] = Entry(tcpOn, normalizeMaxAnswer(maxAnswer), System.currentTimeMillis())
         while (map.size > MAX_NETWORKS) {
             val oldest = map.minByOrNull { it.value.savedAtMs }?.key ?: break
             map.remove(oldest)
@@ -62,21 +70,28 @@ class NetworkSettingsStore(context: Context) {
     // SettingsRepository's own store and is untouched.
     @Synchronized
     fun migrate512ToAuto() {
-        val map = _entries.value
-        if (map.values.none { it.maxAnswer == 512 }) return
-        val migrated = map.mapValues { (_, e) ->
-            if (e.maxAnswer == 512) e.copy(maxAnswer = 0) else e
+        // No early return: save() also persists the normalized form
+        // of every stored size (legacy 768/1024, invalid values), so
+        // the on-disk value catches up with what load()/get() show.
+        val migrated = _entries.value.mapValues { (_, e) ->
+            val normalized = normalizeMaxAnswer(e.maxAnswer)
+            e.copy(maxAnswer = if (normalized == 512) 0 else normalized)
         }
         save(migrated)
     }
 
     private fun save(map: Map<String, Entry>) {
+        // Last line of defence: nothing unnormalized is persisted or
+        // emitted, whichever path built the map.
+        val normalized = map.mapValues { (_, e) ->
+            e.copy(maxAnswer = normalizeMaxAnswer(e.maxAnswer))
+        }
         val o = JSONObject()
-        map.forEach { (k, e) ->
+        normalized.forEach { (k, e) ->
             o.put(k, JSONObject().put("tcpOn", e.tcpOn).put("maxAnswer", e.maxAnswer).put("savedAt", e.savedAtMs))
         }
         prefs.edit().putString(KEY, o.toString()).apply()
-        _entries.value = map.toMap()
+        _entries.value = normalized.toMap()
     }
 
     // ---- (2026-12-04) Network DNS servers that carried the tunnel ----
@@ -136,7 +151,11 @@ class NetworkSettingsStore(context: Context) {
         val o = JSONObject(prefs.getString(KEY, null) ?: return emptyMap())
         o.keys().asSequence().associateWith { k ->
             val e = o.getJSONObject(k)
-            Entry(e.optBoolean("tcpOn"), e.optInt("maxAnswer"), e.optLong("savedAt"))
+            Entry(
+                e.optBoolean("tcpOn"),
+                normalizeMaxAnswer(e.optInt("maxAnswer")),
+                e.optLong("savedAt")
+            )
         }
     }.getOrDefault(emptyMap())
 }

@@ -21,7 +21,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.model.AppThemeMode
 
 // 1.0.2 "Cloud" palette: softer, cleaner light and dark themes.
@@ -127,6 +131,7 @@ private val DarkColors = darkColorScheme(
 @Composable
 fun UnbarTheme(
     themeMode: AppThemeMode,
+    persian: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -138,7 +143,7 @@ fun UnbarTheme(
     CompositionLocalProvider(LocalUnbarDark provides darkTheme) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
-            typography = UnbarTypography,
+            typography = if (persian) UnbarTypographyFa else UnbarTypographyEn,
             shapes = UnbarShapes
         ) {
             // (1.0.5) UX rule, app-wide: no touch ripple or grey press box on
@@ -165,25 +170,49 @@ private val CenteredLine = LineHeightStyle(
 
 private fun TextStyle.centred(): TextStyle = copy(lineHeightStyle = CenteredLine)
 
-private val UnbarTypography: Typography = Typography().let { t ->
+// (1.0.6) Embedded brand fonts: Vazirmatn for the Persian UI,
+// Inter for the English UI (same pairing as Unbar for Windows).
+// Both are SIL OFL 1.1 — see third_party/vazirmatn/OFL.txt and
+// third_party/inter/OFL.txt. Monospace spots (logs, addresses,
+// credentials) keep FontFamily.Monospace on purpose.
+private val Vazirmatn = FontFamily(
+    Font(R.font.vazirmatn_regular, FontWeight.Normal),
+    Font(R.font.vazirmatn_medium, FontWeight.Medium),
+    Font(R.font.vazirmatn_semibold, FontWeight.SemiBold),
+    Font(R.font.vazirmatn_bold, FontWeight.Bold),
+    Font(R.font.vazirmatn_extrabold, FontWeight.ExtraBold)
+)
+
+private val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+    Font(R.font.inter_extrabold, FontWeight.ExtraBold)
+)
+
+private fun unbarTypography(family: FontFamily): Typography = Typography().let { t ->
     Typography(
-        displayLarge = t.displayLarge.centred(),
-        displayMedium = t.displayMedium.centred(),
-        displaySmall = t.displaySmall.centred(),
-        headlineLarge = t.headlineLarge.centred(),
-        headlineMedium = t.headlineMedium.centred(),
-        headlineSmall = t.headlineSmall.centred(),
-        titleLarge = t.titleLarge.centred(),
-        titleMedium = t.titleMedium.centred(),
-        titleSmall = t.titleSmall.centred(),
-        bodyLarge = t.bodyLarge.centred(),
-        bodyMedium = t.bodyMedium.centred(),
-        bodySmall = t.bodySmall.centred(),
-        labelLarge = t.labelLarge.centred(),
-        labelMedium = t.labelMedium.centred(),
-        labelSmall = t.labelSmall.centred()
+        displayLarge = t.displayLarge.centred().copy(fontFamily = family),
+        displayMedium = t.displayMedium.centred().copy(fontFamily = family),
+        displaySmall = t.displaySmall.centred().copy(fontFamily = family),
+        headlineLarge = t.headlineLarge.centred().copy(fontFamily = family),
+        headlineMedium = t.headlineMedium.centred().copy(fontFamily = family),
+        headlineSmall = t.headlineSmall.centred().copy(fontFamily = family),
+        titleLarge = t.titleLarge.centred().copy(fontFamily = family),
+        titleMedium = t.titleMedium.centred().copy(fontFamily = family),
+        titleSmall = t.titleSmall.centred().copy(fontFamily = family),
+        bodyLarge = t.bodyLarge.centred().copy(fontFamily = family),
+        bodyMedium = t.bodyMedium.centred().copy(fontFamily = family),
+        bodySmall = t.bodySmall.centred().copy(fontFamily = family),
+        labelLarge = t.labelLarge.centred().copy(fontFamily = family),
+        labelMedium = t.labelMedium.centred().copy(fontFamily = family),
+        labelSmall = t.labelSmall.centred().copy(fontFamily = family)
     )
 }
+
+private val UnbarTypographyFa: Typography = unbarTypography(Vazirmatn)
+private val UnbarTypographyEn: Typography = unbarTypography(Inter)
 
 // (1.0.2) UX rule, app-wide: nested corner radius = outer radius -
 // padding. Top-level cards are 24dp with 16dp padding, so panels,

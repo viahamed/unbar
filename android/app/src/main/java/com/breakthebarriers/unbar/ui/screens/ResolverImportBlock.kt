@@ -117,8 +117,13 @@ internal fun ResolverImportBlock(
         reading = true
         errorRes = null
         scope.launch {
-            val read = withContext(Dispatchers.IO) { readResolverFile(context, uri) }
-            reading = false
+            val read = try {
+                withContext(Dispatchers.IO) { readResolverFile(context, uri) }
+            } finally {
+                // Error or cancellation: never leave the button
+                // stuck in its reading state.
+                reading = false
+            }
             when (read) {
                 ImportReadResult.TooLarge -> errorRes = R.string.import_error_too_large
                 ImportReadResult.Unreadable -> errorRes = R.string.import_error_unreadable

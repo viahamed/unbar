@@ -65,7 +65,6 @@ import com.breakthebarriers.unbar.ui.components.TutorialGroup
 import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -95,6 +94,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -201,7 +203,7 @@ fun SettingsScreen(
     ) {
         // 0. Tutorial — two-level accordion at the top of Settings.
         // Only the "Tutorial" header shows first; tapping it reveals
-        // the 19 Settings topics grouped under their 6 headings, and
+        // the 23 Settings topics grouped under their 6 headings, and
         // tapping a topic shows its short paragraph.
         item(key = "tutorial") {
             TutorialAccordion(
@@ -443,18 +445,23 @@ private fun ConnectionSection(
             checked = tcpMode,
             onCheckedChange = onSetTcpMode
         )
-        // MTU (VPN mode only): the packet size for the tunnel. Auto
-        // (1.0.34, default) measures the network interface MTU and
-        // subtracts the tunnel overhead, so it fits the real path;
-        // 1280 helps when pages stall, 1500 can be faster on a
-        // stable link. Saves immediately on tap (no Save button),
-        // applies on next connect.
+        // MTU (VPN mode only): the inner TUN packet size (not the
+        // outer DNS answer size). Auto (default) mirrors the
+        // underlying interface MTU, clamped to 1280..1500; 1280 is
+        // the safe IPv6 minimum. Saves immediately on tap (no Save
+        // button), applies on next connect.
         Text(
             text = stringResource(R.string.mtu_label),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // FlowRow, like the DNS answer-size chips below: on a narrow
+        // screen or at a large font size the four chips wrap onto a
+        // second line instead of squeezing/clipping.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             UnbarFilterChip(
                 selected = mtu == 0,
                 onClick = { onSetMtu(0) },
@@ -484,11 +491,11 @@ private fun ConnectionSection(
         )
         // (1.0.5): one "applies on next connect" line at the end of the section covers mode, TCP, MTU and DNS answer size.
         // DNS answer size (1.0.28): the cap on how much downstream
-        // data one DNS answer may carry. Auto lets the client probe
-        // up to 1232 bytes; a manual value caps it. Smaller answers
-        // are more likely to arrive on a lossy path, larger ones are
-        // faster on a healthy path. Saves immediately on tap (no
-        // Save button), applies on next connect.
+        // data one DNS answer may carry. Auto probes from 512 up to
+        // 1232 bytes; manual 1232 starts at the top size (guarded
+        // fallback if large answers drop); smaller manual values cap
+        // it lower. Saves immediately on tap (no Save button),
+        // applies on next connect.
         Text(
             text = stringResource(R.string.dns_answer_size_label),
             style = MaterialTheme.typography.bodyMedium,
@@ -508,11 +515,11 @@ private fun ConnectionSection(
                 onClick = { onSetMaxAnswer(0) },
                 label = { Text(stringResource(R.string.dns_answer_size_auto)) }
             )
-            // (1.0.3): Soar class boundaries (512+48k); 768/1024 were
-            // floored by Soar to 752/992 anyway, and 1232 equals Auto.
-            // (1.0.5) A size the network test saved that is not one of
-            // the chips (any class 512+48k, e.g. 1136) gets its own
-            // selected chip, so the choice stays visible.
+            // Selectable chips: Auto / 512 / 1232. A stored size that
+            // is not one of them (legacy 752/992, or a network-test
+            // exact class size such as 1136) gets its own selected
+            // chip, so the existing choice stays visible and is not
+            // silently changed; tapping another chip removes it.
             val answerOptions = if (maxAnswer != 0 && maxAnswer !in MANUAL_MAX_ANSWER_OPTIONS)
                 (MANUAL_MAX_ANSWER_OPTIONS + maxAnswer).sorted() else MANUAL_MAX_ANSWER_OPTIONS
             answerOptions.forEach { value ->
@@ -542,6 +549,7 @@ private fun ConnectionSection(
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         NavigationRow(
             label = stringResource(R.string.network_test),
+            subtitle = stringResource(R.string.network_test_explanation),
             onClick = onOpenNetworkTest
         )
     }
@@ -591,7 +599,10 @@ private fun ResolversSection(
     // field is never rewritten while the user is actively typing.
     // Discovery is always on and the country is always IR now, so
     // those two arguments are fixed (1.0.16).
-    LaunchedEffect(customText) {
+    // Keyed on discoveryMode too: switching mode inside the 3s
+    // window restarts the debounce, so the pending save can never
+    // fire with the OLD mode and revert the user's switch.
+    LaunchedEffect(customText, discoveryMode) {
         delay(3000)
         val normalized = normalizeResolvers(customText)
         val joined = normalized.joinToString(",")
@@ -1001,6 +1012,7 @@ private fun RoutingSection(
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
             NavigationRow(
                 label = "${stringResource(R.string.per_app_routing)} ($perAppPackagesCount)",
+                subtitle = stringResource(R.string.per_app_routing_explanation),
                 onClick = onOpenPerAppRouting
             )
         }
@@ -1613,8 +1625,13 @@ private fun SystemDiagnosticsSection(
         if (updateChecking) return
         updateChecking = true
         updateScope.launch {
-            val result = AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
-            updateChecking = false
+            val result = try {
+                AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+            } finally {
+                // Error or cancellation: the row must not stay
+                // stuck in its checking state.
+                updateChecking = false
+            }
             when (result) {
                 is UpdateCheckResult.UpToDate -> showUpdateToast(R.string.update_latest)
                 is UpdateCheckResult.Failed -> showUpdateToast(
@@ -2163,6 +2180,7 @@ private fun SettingsCard(
 @Composable
 private fun NavigationRow(
     label: String,
+    subtitle: String? = null,
     onClick: () -> Unit
 ) {
     val navSource = remember { MutableInteractionSource() }
@@ -2175,7 +2193,16 @@ private fun NavigationRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Icon(
             Icons.Rounded.ChevronRight,
             contentDescription = null,
@@ -2238,34 +2265,36 @@ private fun NavigationRow(
     }
 }
 
-// (1.0.3): small transport tag on a remembered resolver row: "UDP"
-// on the blue container, "TCP" on the orange container, "UDP·TCP"
-// on blue with orange text (blue and orange only in this UI). Pill
-// radius 8dp (InnerPanelRadius) with 6/1dp padding; text centred.
+// (1.0.3): small transport label on a remembered resolver row:
+// "UDP" in blue and "TCP" in orange; in "UDP·TCP" each part keeps
+// its own colour and the dot stays neutral. Text only, with no
+// background pill.
 @Composable private fun TransportTag(transport: String) {
     val t = transport.lowercase().replace(" ", "")
-    val (label, container, content) = when (t) {
-        "udp" -> Triple("UDP", UnbarBlue.copy(alpha = 0.16f), MaterialTheme.colorScheme.primary)
-        "tcp" -> Triple("TCP", UnbarOrange.copy(alpha = 0.20f), UnbarOrange)
-        "udp+tcp", "tcp+udp" -> Triple("UDP·TCP", UnbarBlue.copy(alpha = 0.16f), UnbarOrange)
+    val blue = MaterialTheme.colorScheme.primary
+    val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    val label = when (t) {
+        "udp" -> buildAnnotatedString {
+            withStyle(SpanStyle(color = blue)) { append("UDP") }
+        }
+        "tcp" -> buildAnnotatedString {
+            withStyle(SpanStyle(color = UnbarOrange)) { append("TCP") }
+        }
+        "udp+tcp", "tcp+udp" -> buildAnnotatedString {
+            withStyle(SpanStyle(color = blue)) { append("UDP") }
+            withStyle(SpanStyle(color = neutral)) { append("·") }
+            withStyle(SpanStyle(color = UnbarOrange)) { append("TCP") }
+        }
         else -> return
     }
-    Box(
-        modifier = Modifier
-            .padding(start = 6.dp)
-            .background(container, RoundedCornerShape(InnerPanelRadius))
-            .padding(horizontal = 6.dp, vertical = 1.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = content,
-            textAlign = TextAlign.Center,
-            maxLines = 1
-        )
-    }
+    Text(
+        text = label,
+        modifier = Modifier.padding(start = 6.dp),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        maxLines = 1
+    )
 }
 
 private fun parseLines(raw: String): List<String> = raw.split('\n', ',').map { it.trim()

@@ -664,6 +664,9 @@ func TestClientConfigDefaults(t *testing.T) {
 			if cfg.MaxAnswer != tc.maxAnswer {
 				t.Fatalf("clientConfig MaxAnswer = %d, want %d", cfg.MaxAnswer, tc.maxAnswer)
 			}
+			if want := tc.maxAnswer == 1232; cfg.StartAtMaxAnswer != want {
+				t.Fatalf("clientConfig StartAtMaxAnswer = %v, want %v (manual 1232 only)", cfg.StartAtMaxAnswer, want)
+			}
 			if cfg.MaxStreams != soarMaxStreams {
 				t.Fatalf("clientConfig MaxStreams = %d, want %d", cfg.MaxStreams, soarMaxStreams)
 			}

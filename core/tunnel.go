@@ -389,8 +389,10 @@ type Tunnel struct {
 	// [1280, 1500]: 1280 is the IPv6 minimum, 1500 the Ethernet MTU.
 	mtu int
 	// maxAnswer is the DNS answer-size cap the user chose (1.0.28):
-	// 0 = Auto (the Soar default — paths probe up to 1232 bytes),
-	// otherwise a Soar class boundary 512+48k (see SetMaxAnswer). Start() passes it to the
+	// 0 = Auto (paths probe from 512 up to 1232 bytes), 1232 = manual
+	// top size (paths start and stay at 1232, guarded by the canary
+	// fallback), otherwise a Soar class boundary 512+48k (see
+	// SetMaxAnswer). Start() passes it to the
 	// Soar client as MaxAnswer. A manual value caps how much
 	// downstream data one DNS answer may carry; smaller answers are
 	// more likely to arrive on a lossy path, larger ones carry more
@@ -645,7 +647,11 @@ func (t *Tunnel) SetVetCredentials(zone, serverKeyB64, country, tcpMode string) 
 // class when the path is created, from unexported config, and has no
 // API to change it on a running client).
 //
-// 0 = Auto (the Soar default — paths probe up to 1232 bytes).
+// 0 = Auto (paths probe from 512 up to 1232 bytes). 1232 is a
+// distinct manual choice: paths start at 1232 from the first query
+// and stay there unless the canary guard proves large answers are
+// being dropped, in which case they step down (see
+// soar.Config.StartAtMaxAnswer).
 // Soar only works in answer-size classes of 512+48k bytes (k = 0..15):
 // 512, 560, 608, 656, 704, 752, 800, 848, 896, 944, 992, 1040, 1088,
 // 1136, 1184, 1232. A class-boundary value is stored as is. The legacy
@@ -733,8 +739,9 @@ func clientConfig(zone string, key ed25519.PublicKey, res []string, discoveryEna
 		// (1.0.5-beta24) stage-1 window experiment: per-path window 32 -> 64.
 		// (1.0.5-beta48) only the initial ceiling now: the client's
 		// adaptive winCap may take a path to 256 (see the comment above).
-		MaxPathWindow: 64,
-		MaxAnswer:     maxAnswer,
+		MaxPathWindow:    64,
+		MaxAnswer:        maxAnswer,
+		StartAtMaxAnswer: maxAnswer == 1232,
 		// (1.0.5-beta35) session-wide upload budget: ~3 s of the
 		// measured ack rate, clamped to 128-512 KiB, instead of up to
 		// 64 KiB x every open stream (~2 MB queued in the beta32 log).
@@ -884,6 +891,11 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// (2026-12-04) Is IPv6 usable through the tunnel? Checked once
 	// connected, then re-checked (ipv6.go).
 	go t.ipv6CheckLoop()
+	// (1.0.6) A connection can stay up for days: check hourly whether
+	// the geo lists have become a day old (maybeAutoUpdateGeo gates the
+	// actual download on geo bypass, connected state and its daily
+	// attempt limit).
+	go t.geoAutoUpdateLoop()
 	return nil
 }
 
@@ -900,7 +912,8 @@ func (t *Tunnel) probe() {
 	conn.Close()
 	t.rttMs.Store(time.Since(start).Milliseconds())
 	t.state.Store("connected")
-	// (1.0.5): fetch the geo lists if none are on disk (bypass on, once a day).
+	// (1.0.5; daily refresh in 1.0.6): fetch missing or day-old geo
+	// lists (bypass on, at most one automatic attempt a day).
 	t.maybeAutoUpdateGeo()
 }
 
@@ -1863,6 +1876,12 @@ func (t *Tunnel) vetResolvers(ctx context.Context, addrs []string, tcpOnly, both
 	if zone == "" || len(key) == 0 {
 		return nil
 	}
+	if maxAnswer == 1232 {
+		// Manual 1232 forces the top size on the real connection; the
+		// scan still probes at Auto so vetting/ranking measure the
+		// network instead of assuming it is good.
+		maxAnswer = 0
+	}
 	cfg := clientConfig(zone, key, addrs, false, country, tcpMode, maxAnswer, nil)
 	if len(tcpOnly) > 0 {
 		cfg.StreamOnly = func(r string) bool { return tcpOnly[r] }
@@ -2663,8 +2682,9 @@ func (t *Tunnel) SetGeoBypass(enabled bool) {
 	t.mu.Lock()
 	t.geoOn = enabled
 	t.mu.Unlock()
-	// (1.0.5-beta2) Turned on while connected with no lists yet: fetch them
-	// (subject to the once-a-day limit in maybeAutoUpdateGeo).
+	// (1.0.5-beta2; daily refresh in 1.0.6) Turned on while connected:
+	// fetch missing or day-old lists (subject to the once-a-day attempt
+	// limit in maybeAutoUpdateGeo).
 	if enabled {
 		t.maybeAutoUpdateGeo()
 	}

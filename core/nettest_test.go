@@ -167,6 +167,14 @@ func TestSummarizeNetTest(t *testing.T) {
 		t.Errorf("capped 800: RecMaxAnswer %d, want 512", capped2.RecMaxAnswer)
 	}
 	// A suggestion below the manual cap is untouched.
+	// Manual 1232 is not a cap for the suggestion: a top-size result
+	// still suggests Auto, never forced 1232.
+	forced := summarizeNetTest([]NetTestRow{
+		{Resolver: "a", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 1232, TunnelRTTMs: 100},
+	}, false, 1232)
+	if forced.RecMaxAnswer != 0 {
+		t.Errorf("manual 1232: RecMaxAnswer %d, want 0 (Auto)", forced.RecMaxAnswer)
+	}
 	under := summarizeNetTest([]NetTestRow{
 		{Resolver: "a", ZoneUDP: ntOK, Verified: true, Transport: "udp", RecordType: "TXT", AnswerLimit: 800, SizeFailed: true, TunnelRTTMs: 100},
 	}, false, 992)

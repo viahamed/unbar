@@ -231,16 +231,18 @@ private var connectionSection: some View {
         }
         VStack(alignment: .leading, spacing: 8) {
             Text(loc.tr("settings.dns_answer_size_label"))
-            HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 8) {
                 answerSizeChip(0)
-                // (1.0.3): Soar class boundaries; 768/1024 were
-                // floored to 752/992 anyway and 1232 equals Auto.
-                // (1.0.5) A size the network test saved that is not one
-                // of the chips (any class 512+48k, e.g. 1136) gets its
-                // own selected chip, so the choice stays visible.
+                // Selectable chips: Auto / 512 / 1232. A stored size
+                // that is not one of them (legacy 752/992, or a
+                // network-test exact class size such as 1136) gets
+                // its own selected chip, so the existing choice stays
+                // visible; tapping another chip removes it.
                 ForEach(answerSizeOptions, id: \.self) { value in
                     answerSizeChip(value)
                 }
+              }
             }
             // (1.0.5) Live size under Auto: what Soar has proven so far.
             if settings.maxAnswer == 0 {
@@ -253,7 +255,10 @@ private var connectionSection: some View {
         NavigationLink(destination: NetworkTestView()
                         .environmentObject(loc)
                         .environmentObject(vpn)) {
-            Text(loc.tr("nettest.title"))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(loc.tr("nettest.title"))
+                NoteText(loc.tr("nettest.explanation"))
+            }
         }
     }
 }
@@ -290,8 +295,8 @@ private func mtuChip(_ value: Int) -> some View {
     .buttonStyle(ScaleOnPressStyle())
 }
 
-// DNS answer-size cap (1.0.28; 1.0.3 class boundaries): 0 = Auto,
-// otherwise 512/752/992. Same chip style as MTU, with tighter
+// DNS answer-size cap (1.0.28; class boundaries): 0 = Auto,
+// 1232 = manual top size, otherwise a stored exact size. Same chip style as MTU, with tighter
 // spacing/padding so all options fit one row. Auto-saves on tap (no
 // Save button), applies on next connect (logged as such).
 private func answerSizeChip(_ value: Int) -> some View {
@@ -1356,7 +1361,7 @@ struct PathDiagnosticsPanel: View {
 
 // (1.0.5) Downloaded Iran geo lists: state and the Update button. The
 // lists are not bundled; they download once after the first connect,
-// then only from this button. Polls every second while an update runs,
+// then refresh daily by themselves; this button forces one now. Polls every second while an update runs,
 // every 5 s otherwise.
 private struct GeoFilesRow: View {
     @EnvironmentObject private var vpn: VPNManager

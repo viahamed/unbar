@@ -1,9 +1,5 @@
 package com.breakthebarriers.unbar.ui
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -65,6 +61,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,12 +74,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,6 +97,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.ui.components.UnbarLogo
 import com.breakthebarriers.unbar.ui.screens.AboutScreen
@@ -137,6 +139,7 @@ fun UnbarApp(
     // (or the single field) it needs inside itself, so a toggle only
     // recomposes the screen that shows it.
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val language by viewModel.language.collectAsStateWithLifecycle()
     // (1.0.5-beta51): the logs shortcut in the Home top bar shows only
     // while Settings > logs is on. Only this one field is collected,
     // so other settings changes do not recompose the app shell.
@@ -151,14 +154,24 @@ fun UnbarApp(
     val importError by viewModel.importError.collectAsStateWithLifecycle()
     // (1.0.16): the Compose splash (SplashScreen) is shown until the app data is ready (showHome) AND 1000ms have elapsed since the splash was first drawn — the minimum is measured from the first drawn frame, inside SplashScreen. The 5s timeout inside showHome is the safety net. splashFinished is one-way: once the main UI appears the splash never comes back (e.g. on a later recomposition).
     val showHome by viewModel.showHome.collectAsStateWithLifecycle()
-    var splashFinished by remember { mutableStateOf(false) }
+    // rememberSaveable: a rotation (or other configuration change)
+    // must neither replay the splash nor close an open capsule menu.
+    var splashFinished by rememberSaveable { mutableStateOf(false) }
+    var capsuleExpanded by rememberSaveable { mutableStateOf(false) }
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
     }
 
-UnbarTheme(themeMode = themeMode) {
+UnbarTheme(
+    themeMode = themeMode,
+    persian = when (language) {
+        AppLanguage.PERSIAN -> true
+        AppLanguage.ENGLISH -> false
+        AppLanguage.SYSTEM -> java.util.Locale.getDefault().language == "fa"
+    }
+) {
     if (!splashFinished) {
         SplashScreen(
             isDark = isDark,
@@ -173,9 +186,9 @@ UnbarTheme(themeMode = themeMode) {
 
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
     val showChrome = currentRoute in topLevelRoutes
-    var capsuleExpanded by remember { mutableStateOf(false) }
-    // (1.0.5-beta52): any screen change closes the capsule.
-    LaunchedEffect(currentRoute) { capsuleExpanded = false }
+    // (1.0.6) Original capsule behaviour: tapping the menu opens it
+    // and it stays open across item picks and screen changes. Only
+    // the X at the right of the items closes it.
 
     Scaffold(
         // (1.0.5-beta51): no bottom inset — the top-level screens run
@@ -400,6 +413,7 @@ UnbarTheme(themeMode = themeMode) {
                         dailyUsageBytesFlow = viewModel.dailyUsageBytes,
                         resolverScanStatusFlow = viewModel.resolverScanStatus,
                         onScanResolvers = viewModel::testResolvers,
+                        onStopScan = viewModel::stopScan,
                         onConnectClick = onRequestConnect,
                         onDisconnectClick = { viewModel.disconnect() },
                         // (1.0.52): the status-card mode switcher. The
@@ -653,20 +667,6 @@ UnbarTheme(themeMode = themeMode) {
                 }
             }
 
-            // (1.0.5-beta52): while the capsule is open, a touch anywhere
-            // outside it closes it (and is not passed to the screen).
-            if (showChrome && capsuleExpanded) {
-                // Composed after the NavHost, so Back closes the
-                // capsule before it leaves the screen.
-                BackHandler { capsuleExpanded = false }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures(onPress = { capsuleExpanded = false })
-                        }
-                )
-            }
             if (showChrome) {
                 FloatingCapsuleMenu(
                     currentRoute = currentRoute,
@@ -803,7 +803,7 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
                 // Nested radius: capsule 16dp - 5dp inset = 11dp.
                 RoundedCornerShape(11.dp)
             )
-            .padding(horizontal = 5.dp, vertical = 4.dp),
+            .padding(horizontal = 3.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -843,10 +843,17 @@ private fun FloatingCapsuleMenu(
     modifier: Modifier = Modifier,
     onNavigate: (String) -> Unit
 ) {
-    // (1.0.5-beta52): no close (X) button any more. Open, the capsule
-    // holds only the four items: 4 x 63dp + 8dp inset each side =
-    // 268dp. It closes when an item is picked, on a tap outside it
-    // (the scrim in UnbarApp) or on Back.
+    // (1.0.6) Original capsule behaviour restored, with the current
+    // size and transparency unchanged: open is still 268dp wide and
+    // 56dp tall at 92% opacity, closed is still 56dp. The X close
+    // button sits at the physical right of the items inside that
+    // same 268dp (8dp start inset + 204dp items + 56dp X); item
+    // widths are weighted so the longest labels still fit.
+    // Picking an item, tapping outside, Back and screen changes do
+    // not close it; only the X does. In Persian the item order stays
+    // right-to-left (Home nearest the X); in English it is
+    // left-to-right. The row itself is laid out LTR so the X is on
+    // the physical right in both languages.
     val capsuleWidth by animateDpAsState(
         targetValue = if (expanded) 268.dp else 56.dp,
         animationSpec = tween(220),
@@ -860,6 +867,21 @@ private fun FloatingCapsuleMenu(
             Triple(Routes.ABOUT, R.string.nav_about, Icons.Rounded.Info)
         )
     }
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val orderedItems = if (isRtl) items.reversed() else items
+    // The capsule keeps its fixed size (268x56dp open), so its labels
+    // cannot grow without bound: at a very large system font the
+    // longest label ("Settings") ellipsized inside its weighted slot.
+    // Cap the effective font scale for the capsule content only
+    // (dp sizes are untouched); labels still grow with the system
+    // font up to the cap, and fit on one line past it.
+    val density = LocalDensity.current
+    val capsuleDensity = remember(density) {
+        Density(density.density, density.fontScale.coerceAtMost(1.15f))
+    }
+    val toggleDescription = stringResource(
+        if (expanded) R.string.cd_close_menu else R.string.cd_open_menu
+    )
 
     Surface(
         modifier = modifier
@@ -874,36 +896,43 @@ private fun FloatingCapsuleMenu(
         // showed as a lighter rectangle through the 82% fill.
         shadowElevation = 0.dp
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
+        CompositionLocalProvider(
+            LocalLayoutDirection provides LayoutDirection.Ltr,
+            LocalDensity provides capsuleDensity
         ) {
-            AnimatedVisibility(
-                visible = expanded,
-                enter = fadeIn(animationSpec = tween(180)),
-                exit = fadeOut(animationSpec = tween(120)),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = fadeIn(animationSpec = tween(180)),
+                    exit = fadeOut(animationSpec = tween(120)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds()
+                ) {
                     Row(
                         modifier = Modifier
-                            .requiredWidth(268.dp)
+                            .requiredWidth(212.dp)
                             .fillMaxHeight()
-                            .padding(horizontal = 8.dp),
+                            .padding(start = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items.forEach { (route, labelRes, icon) ->
+                        orderedItems.forEach { (route, labelRes, icon) ->
                             val selected = currentRoute == route
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(
+                                        when (route) {
+                                            Routes.SETTINGS -> 1.24f
+                                            Routes.SERVERS -> 1.02f
+                                            else -> 0.82f
+                                        }
+                                    )
                                     .fillMaxHeight()
-                                    .clickable {
-                                        onExpandedChange(false)
-                                        onNavigate(route)
-                                    },
+                                    .clickable { onNavigate(route) },
                                 contentAlignment = Alignment.Center
                             ) {
                                 CapsuleMenuItem(icon, labelRes, selected)
@@ -911,20 +940,15 @@ private fun FloatingCapsuleMenu(
                         }
                     }
                 }
-            }
-            AnimatedVisibility(
-                visible = !expanded,
-                enter = fadeIn(animationSpec = tween(180)),
-                exit = fadeOut(animationSpec = tween(120))
-            ) {
                 Box(
                     modifier = Modifier
                         .size(56.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onExpandedChange(true) },
+                        .semantics { contentDescription = toggleDescription }
+                        .clickable { onExpandedChange(!expanded) },
                     contentAlignment = Alignment.Center
                 ) {
-                    CapsuleMenuIcon(expanded = false)
+                    CapsuleMenuIcon(expanded = expanded)
                 }
             }
         }

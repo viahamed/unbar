@@ -156,7 +156,7 @@ public struct TunnelConfig: Codable {
     /// pool probe uses the same transports as the scan.
     public var scanTransport: String
     public var mtu: Int                      // TUN MTU: 0 = Auto (measure interface MTU at connect), else 1280/1400/1500
-    public var maxAnswer: Int                // DNS answer-size cap: 0 = Auto (probe up to 1232), else (1.0.3) 512/752/992
+    public var maxAnswer: Int                // DNS answer-size cap: 0 = Auto (probe 512->1232), 1232 = manual top size, else a stored exact class size
     public var mode: String                  // "vpn" | "socks"
     public var socksPort: Int
     public var socksUsername: String

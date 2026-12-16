@@ -19,7 +19,7 @@ Features:
 * Share the tunnel with devices on your hotspot or Wi-Fi: SOCKS5 and HTTP on one port, password always required, QR code, no root
 * Optional Iran geo bypass (off by default): Iranian sites and IPs go direct and see your real IP. The lists are not bundled; they download through the tunnel after the first connect and update on request
 * Custom bypass list and per-app routing
-* TCP mode, bandwidth limits, auto MTU and DNS answer size (Auto, 512, 752 or 992; on Auto the size in use is shown while connected)
+* TCP mode, bandwidth limits, auto MTU and DNS answer size (Auto, 512 or manual 1232; on Auto the size in use is shown while connected)
 * Shared DNS cache for VPN and SOCKS mode: if the tunnel drops for a moment, names resolved in the last day still answer
 * Notification with the server's name and live upload and download speeds
 * Path diagnostics, live stats, connection history, Quick Settings tile and home-screen widget

@@ -162,10 +162,10 @@
     <string name="tcp_mode_explanation">Adds a TCP path next to UDP for every resolver. Turn it on if UDP is blocked; it uses more battery.</string>
     <string name="mtu_label">MTU (VPN mode only)</string>
     <string name="mtu_auto">Auto</string>
-    <string name="mtu_explanation">Packet size for the tunnel. Keep Auto; try 1280 if pages stall.</string>
+    <string name="mtu_explanation">Inner packet size for VPN mode. Keep Auto; it matches your network interface. This is separate from DNS answer size.</string>
     <string name="mtu_live">Auto is using %1$d now.</string>
     <string name="dns_answer_size_label">DNS answer size</string>
-    <string name="dns_answer_size_explanation">Most data one DNS answer may carry. Keep Auto; try a smaller value on a lossy network.</string>
+    <string name="dns_answer_size_explanation">Auto finds the best size, up to 1232. Use 512 on a lossy network and 1232 on a good one.</string>
     <string name="dns_answer_size_auto">Auto</string>
     <string name="dns_answer_size_live">Auto is using %1$d bytes now.</string>
     <string name="applies_on_reconnect">Connection changes apply on the next connect.</string>
@@ -174,6 +174,7 @@
     <string name="socks_password_needs_username">A password only works with a username — enter a username above, or clear the password. A password saved without a username is ignored and the proxy runs without authentication.</string>
     <string name="custom_bypass_list">Custom bypass list</string>
     <string name="per_app_routing">Per-app routing</string>
+    <string name="per_app_routing_explanation">Choose which apps use the VPN.</string>
     <string name="battery_optimization">Disable battery optimization</string>
     <string name="status_exempted">Exempted</string>
     <string name="notification_permission">Notification permission</string>
@@ -229,6 +230,13 @@
     <string name="guide_title">Guide</string>
 
     <!-- Servers Tutorial -->
+    <string name="tutorial_home_group_start">Getting started</string>
+    <string name="tutorial_home_group_connection">Connection</string>
+    <string name="tutorial_home_group_cards">Cards</string>
+    <string name="tutorial_servers_group_add">Add a server</string>
+    <string name="tutorial_servers_group_choose">Choose and manage</string>
+    <string name="tutorial_home_menu_title">Bottom menu</string>
+    <string name="tutorial_home_menu_body">Tap the menu at the bottom to open Home, Servers, Settings and About. It stays open while you move between pages; tap × on the right to close it.</string>
     <string name="tutorial_servers_add_title">Add server</string>
     <string name="tutorial_servers_add_body">Tap + and enter the server\'s name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.</string>
     <string name="tutorial_servers_import_title">Import a link or QR code</string>
@@ -236,7 +244,7 @@
     <string name="tutorial_servers_subscription_title">Subscription</string>
     <string name="tutorial_servers_subscription_body">Add a subscription link and Unbar keeps its servers up to date from that link; those servers carry a Subscription label. Scanning a QR code of a subscription link opens the Subscription page with the link already filled in. Servers you added yourself are never touched.</string>
     <string name="tutorial_servers_latency_title">Latency test and Fastest</string>
-    <string name="tutorial_servers_latency_body">The latency test shows how fast each server answers. With Fastest on (it is off by default), every connect first tests your servers and uses the quickest one; connecting takes a little longer. Turning it on while disconnected also picks the fastest server once, right away.</string>
+    <string name="tutorial_servers_latency_body">The latency test shows how fast each server answers, without changing your choice. With Fastest on (it is off by default), every connect first tests your servers and uses the quickest one; connecting takes a little longer. Turning it on while disconnected also picks the fastest server once, right away. With Fastest off, Unbar uses the server you chose; turning it off during a test cancels the automatic choice.</string>
     <string name="tutorial_servers_edit_title">Edit, delete and share</string>
     <string name="tutorial_servers_edit_body">Tap a server to edit or delete it. Export config shares it as a link or a QR code, so a friend can add it in one step. For a server from a subscription, you can also show the subscription link as a QR code, so the other phone gets the whole subscription. Share it only with people you trust.</string>
 
@@ -251,23 +259,23 @@
     <string name="tutorial_settings_tcp_title">TCP mode</string>
     <string name="tutorial_settings_tcp_body">Normally Unbar talks to resolvers over UDP. TCP mode adds a second, TCP path to each one, which helps on networks that block or slow down UDP, but uses more battery and data. Even when it is off, Unbar uses TCP for resolvers where UDP fails. Turn it on if connecting is slow or keeps failing. It applies on the next connect.</string>
     <string name="tutorial_settings_mtu_title">MTU</string>
-    <string name="tutorial_settings_mtu_body">The largest packet size the VPN sends (VPN mode only). Auto picks it for your network and is right for most people. If pages stall or images half-load, try 1280; on a steady connection, 1500 can be a bit faster. It applies on the next connect.</string>
+    <string name="tutorial_settings_mtu_body">The largest inner IP packet the VPN interface accepts (VPN mode only). Auto matches your network interface, between 1280 and 1500, and is right for most people. It is separate from DNS answer size, which controls the outer DNS packets. It applies on the next connect.</string>
     <string name="tutorial_settings_answer_title">DNS answer size</string>
-    <string name="tutorial_settings_answer_body">How much data each DNS answer may carry back to you. Bigger is faster; smaller holds up better on bad or filtered networks. Auto starts small and grows by itself to what your network allows, and is the best choice for most people. If apps stall, pick a smaller size. Network test can suggest the right size for your network. It applies on the next connect.</string>
+    <string name="tutorial_settings_answer_body">Bigger is faster; smaller holds up better on weak or filtered networks. Auto starts safely, checks the sizes in between, and stays on the largest size that really gets through, up to 1232. Use 512 on a lossy network. On a good network, 1232 starts at the top and steps down by itself if large answers are dropped. It applies on the next connect.</string>
     <string name="tutorial_settings_resolvers_title">Resolvers</string>
     <string name="tutorial_settings_resolvers_body">Resolvers are the DNS servers your traffic passes through. Built-in uses Unbar\'s own list and is right for most people; it remembers which resolvers worked on each network (your SIM or Wi-Fi), so reconnecting there is quicker. Custom uses only the resolvers you type in, and Import loads them from a .txt file of IPs and ranges, cleaned up for you. Custom and Import each keep their own saved resolvers after a scan and connect with the best of them first, like Built-in.</string>
     <string name="tutorial_settings_test_title">Scan resolvers</string>
-    <string name="tutorial_settings_test_body">Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP, TCP or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and lists the saved ones after a scan.</string>
+    <string name="tutorial_settings_test_body">Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP in blue, TCP in orange, or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and lists the saved ones after a scan.</string>
     <string name="tutorial_settings_proxy_title">Local proxy</string>
     <string name="tutorial_settings_proxy_body">In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Username &amp; password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.</string>
     <string name="tutorial_settings_bandwidth_title">Speed limit</string>
     <string name="tutorial_settings_bandwidth_body">Caps upload and download speed through the tunnel, in KB/s, for example to save data. 0 means no limit.</string>
     <string name="tutorial_settings_bypass_title">Open Iranian sites directly</string>
-    <string name="tutorial_settings_bypass_body">Off by default. When on, Iranian sites and IPs skip the tunnel and open directly, so they are faster and do not use the tunnel. Those sites see your real IP. If a direct connection fails, it goes through the tunnel instead. The site lists download by themselves the first time you connect with this on; tap Update geo files to refresh them later.</string>
+    <string name="tutorial_settings_bypass_body">Off by default. When on, Iranian sites and IPs skip the tunnel and open directly, so they are faster and do not use the tunnel. Those sites see your real IP. If a direct connection fails, it goes through the tunnel instead. The site lists download by themselves while you are connected with this on and refresh automatically once a day; you can also tap Update geo files at any time.</string>
     <string name="tutorial_settings_bypass_list_title">Your own bypass list</string>
     <string name="tutorial_settings_bypass_list_body">Domains or IPs you want to open directly, outside the tunnel, one per line.</string>
     <string name="tutorial_settings_per_app_title">Choose apps</string>
-    <string name="tutorial_settings_per_app_body">Pick which apps use the VPN and which do not. For example, send only Telegram and your browser through Unbar, and leave everything else on the normal connection to save the tunnel\'s limited speed.</string>
+    <string name="tutorial_settings_per_app_body">Choose which apps use the VPN. Bypass selected sends every app through Unbar except the ones you pick; Only selected sends just the apps you pick, such as Telegram and your browser, and leaves everything else on the normal connection.</string>
     <string name="tutorial_settings_update_title">Check for update</string>
     <string name="tutorial_settings_update_body">Checks for a newer version. If there is one, you see what is new; tap Download to install it (Android may ask you to allow installs from Unbar first). Unbar checks the file\'s fingerprint before installing and refuses a file that does not match.</string>
     <string name="tutorial_settings_logs_title">Logs</string>
@@ -287,7 +295,7 @@
     <string name="tutorial_home_active_resolvers_title">Active resolvers</string>
     <string name="tutorial_home_active_resolvers_body">How many resolvers are carrying your traffic right now. More is usually steadier. When one stops working, Unbar replaces it by itself, so you do not need to scan again.</string>
     <string name="tutorial_home_scan_title">Resolvers card and Scan</string>
-    <string name="tutorial_home_scan_body">The Resolvers card has a Scan button that looks for resolvers that work on your network. Three dots show its steps: it finds resolvers that answer, checks each one can really reach your server, then ranks the good ones and saves them for next time. It works connected or not. Scan when connecting is slow or after you change network; otherwise there is no need.</string>
+    <string name="tutorial_home_scan_body">The Resolvers card has a Scan button that looks for resolvers that work on your network. Three dots show its steps: it finds resolvers that answer, checks each one can really reach your server, then ranks the good ones and saves them for next time. It works connected or not. While a scan runs, the button becomes Stop and stops the scan completely. Scan when connecting is slow or after you change network; otherwise there is no need.</string>
     <string name="tutorial_home_today_title">Today</string>
     <string name="tutorial_home_today_body">How much data the tunnel has carried today. It resets at midnight.</string>
     <string name="tutorial_home_session_total_title">Session total</string>
@@ -357,7 +365,7 @@
     <string name="resolver_list_check_count">This list will use %1$d resolvers.</string>
     <string name="resolver_list_check_dropped">%1$d addresses will be left out (ranges wider than /20 are skipped; the list is capped at 5000).</string>
     <string name="tutorial_servers_failover_title">Auto switch</string>
-    <string name="tutorial_servers_failover_body">On by default, and useful once you have two or more servers. If your server stops answering for about 45 seconds while the internet is still there, Unbar first tries reconnecting, then moves to another working server, and lets the failed one rest for a while before trying it again. Your chosen server is always tried first.</string>
+    <string name="tutorial_servers_failover_body">On by default, and useful once you have two or more servers. If your server stops answering for about 45 seconds while the internet is still there, Unbar first tries reconnecting, then moves to another working server for that session, and lets the failed one rest for a while before trying it again. Your chosen server is always tried first and is not overwritten.</string>
     <string name="failover_switched">Server not answering. Switched to %1$s.</string>
     <string name="share_section">Share connection</string>
     <string name="share_enable">Share over hotspot or Wi‑Fi</string>
@@ -432,6 +440,7 @@
     <string name="geo_error_unknown">Unknown error; details in the log</string>
     <!-- (1.0.5) Network test -->
     <string name="network_test">Network test</string>
+    <string name="network_test_explanation">Checks whether the DNS tunnel can get through on this network and suggests the best settings for it.</string>
     <string name="network_test_intro">Checks what gets through on this network: plain DNS, DNS reaching your server, and a real tunnel handshake. It changes nothing and works connected or not.</string>
     <string name="network_test_start">Start test</string>
     <string name="network_test_stop">Stop</string>
@@ -470,10 +479,10 @@
     <string name="network_test_st_error">error</string>
     <string name="network_test_st_none">not checked</string>
     <string name="tutorial_settings_nettest_title">Network test</string>
-    <string name="tutorial_settings_nettest_body">Checks, step by step, what works on the network you are on right now: plain DNS, DNS reaching your server, and a real tunnel connection. It changes nothing by itself. If it finds better settings, tap Use for this network and Unbar uses them whenever you are on this network; other networks keep your normal settings. Share report leaves out your server\'s address and key.</string>
+    <string name="tutorial_settings_nettest_body">Checks, step by step, what works on the network you are on right now: plain DNS, DNS reaching your server, and a real tunnel connection. It changes nothing by itself. If it suggests TCP mode or a DNS answer size, tap Use for this network and Unbar uses them whenever you are on this network; other networks keep your normal settings. Forget removes the saved settings for this network. Share report leaves out your server\'s address and key.</string>
     <!-- (1.0.5) guide: appearance, history, battery -->
     <string name="tutorial_settings_appearance_title">Appearance and language</string>
-    <string name="tutorial_settings_appearance_body">Choose the language (System, English or فارسی) and theme (System, Light or Dark). System follows your phone. Changes apply at once.</string>
+    <string name="tutorial_settings_appearance_body">Choose the language (System, English or فارسی) and theme (System, Light or Dark). System follows your phone. Persian uses Vazirmatn and English uses Inter automatically. Changes apply at once.</string>
     <string name="tutorial_settings_history_title">Connection history</string>
     <string name="tutorial_settings_history_body">Your past sessions: which server, when, for how long and how much data. The top card shows this month\'s total.</string>
     <string name="tutorial_settings_battery_title">Battery and notifications</string>
@@ -484,6 +493,8 @@
     <string name="tutorial_home_detectability_body">Your traffic inside the tunnel is encrypted, so no one watching the network can read what you send or receive. But they can still tell you are using a DNS tunnel: all your lookups go to one tunnel domain, and their shape, timing and volume stand out from ordinary DNS traffic. While a session lasts, it can also be linked across the resolvers it uses. This is how DNS tunneling works, not a flaw in the app — anyone who can see your DNS traffic, such as your network operator, can tell a tunnel is in use, even though they cannot read what is inside it.</string>
 
     <!-- (1.0.5-beta48) Former hard-coded UI text, now translated. -->
+    <string name="cd_open_menu">Open menu</string>
+    <string name="cd_close_menu">Close menu</string>
     <string name="cd_theme_to_light">Switch to light theme</string>
     <string name="cd_theme_to_dark">Switch to dark theme</string>
     <string name="cd_btb_logo">Break The Barriers</string>

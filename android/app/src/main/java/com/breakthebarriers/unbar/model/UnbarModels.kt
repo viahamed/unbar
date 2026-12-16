@@ -237,16 +237,17 @@ data class AppSettings(
     // and at connect (the background pool probe uses it too).
     val scanUdpTcp: Boolean = false,
     // MTU for the VPN tunnel (VPN mode only; SOCKS mode has no TUN).
-    // 0 = Auto (1.0.34): measure the active network interface MTU
-    // and subtract the tunnel encapsulation overhead, so the TUN
-    // MTU fits the real path instead of guessing. A manual value
-    // (1280/1400/1500) is used as-is. Applied to the TUN
-    // interface, the tunnel bridge and the Go tunstack together,
-    // on next connect.
+    // This is the inner TUN packet size, not the outer DNS answer
+    // size. 0 = Auto: mirror the underlying interface MTU, clamped
+    // to 1280..1500 (no overhead subtracted — inner packets are
+    // terminated locally, not encapsulated). A manual value
+    // (1280/1400/1500) is used as-is. Applied to the TUN interface
+    // and the tunnel bridge together, on next connect.
     val mtu: Int = 0,
-    // DNS answer-size cap (1.0.28): 0 = Auto (the Soar default —
-    // paths probe up to 1232 bytes), otherwise (1.0.3) a Soar class
-    // boundary: 512/752/992 (legacy 768/1024/1232 are migrated).
+    // DNS answer-size cap (1.0.28): 0 = Auto (paths probe from 512
+    // up to 1232 bytes), 1232 = manual top size from the first query
+    // (guarded fallback), otherwise a Soar class boundary:
+    // a stored exact class size (legacy 768/1024 migrate to 752/992).
     // Smaller answers are more likely to arrive on a lossy path,
     // larger ones carry more downstream data per round-trip.
     // Applied to the tunnel core on next connect.

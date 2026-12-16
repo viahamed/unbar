@@ -43,7 +43,7 @@ public struct AppSettingsSnapshot: Codable {
     public var importFileName: String
     public var importedAtMs: Int64
     public var mtu: Int                  // 0 = Auto (measure interface MTU at connect), else 1280/1400/1500
-    public var maxAnswer: Int            // DNS answer-size cap: 0 = Auto (probe up to 1232), else (1.0.3) 512/752/992
+    public var maxAnswer: Int            // DNS answer-size cap: 0 = Auto (probe 512->1232), 1232 = manual top size, else a stored exact class size
     public var tcpModeEnabled: Bool      // false = "auto", true = "on"
     public var scanUdpTcp: Bool          // (1.0.3) resolver scan: false = UDP, true = UDP + TCP
     public var autoUpdateSubscriptions: Bool
@@ -423,15 +423,20 @@ public final class AppSettings: ObservableObject {
 
     /// (1.0.3) The manual DNS answer-size choices: Soar class
     /// boundaries (512+48k). Auto (0) is offered separately.
-    public static let manualMaxAnswerOptions = [512, 752, 992]
+    // Selectable chips only; a stored exact/legacy value (e.g. 752,
+    // 992, or a network-test size) is kept and shown as its own
+    // selected chip until another option is tapped.
+    public static let manualMaxAnswerOptions = [512, 1232]
 
     /// DNS answer-size cap. (1.0.3): Soar only works in answer-size
     /// classes of 512+48k bytes (512, 560, ... 1184, 1232) and floors
     /// any other value to its class, so the manual choices are class
-    /// boundaries: Auto (0) / 512 / 752 / 992. Legacy values migrate:
-    /// 768 -> 752, 1024 -> 992 (what Soar actually used), 1232 ->
-    /// Auto (1232 is exactly what Auto probes up to). Any other class
-    /// boundary below 1232 is kept; anything else reads back as Auto.
+    /// boundaries; selectable chips are Auto (0) / 512 / 1232. Auto probes
+    /// from 512 up to 1232; manual 1232 starts at the top size and
+    /// only steps down if large answers are dropped. Legacy values
+    /// migrate: 768 -> 752, 1024 -> 992 (what Soar actually used).
+    /// Any other class boundary up to 1232 is kept; anything else
+    /// reads back as Auto.
     /// The load path runs every stored value through this, so the
     /// migrated value is saved on the next settings save.
     public static func validatedMaxAnswer(_ v: Int) -> Int {
@@ -439,7 +444,7 @@ public final class AppSettings: ObservableObject {
         case 0: return 0
         case 768: return 752
         case 1024: return 992
-        case let x where x >= 1232: return 0
+        case let x where x > 1232: return 0
         case let x where x >= 512 && (x - 512) % 48 == 0: return x
         default: return 0
         }

@@ -222,6 +222,47 @@ private fun cancelStatsJob() {
         statsJob = null
     }
 }
+
+// Live-settings applies (applyLiveSettings) are serialized and
+// coalesced here, latest-wins. MainViewModel already serializes
+// write + fresh read + applyLiveSettings in tap order, but the old
+// code launched each apply on the IO scope, so two snapshots could
+// run concurrently on different pool threads and the OLDER one
+// could finish last, re-applying stale fields over the newer ones
+// (each bridge setter is @Synchronized on its own, never as a
+// group). Now a submission only records the newest pending
+// snapshot under liveSettingsLock, with its generation assigned
+// synchronously at submission time, and a single drainer coroutine
+// applies snapshots one at a time: a snapshot superseded while it
+// is still pending is never applied at all, and one superseded
+// mid-apply stops before its next field, so the final applied
+// state is always the newest submitted snapshot.
+// liveSettingsLock is held only for these tiny state reads/writes
+// — never across a bridge call, a log write or a launch — so the
+// connect/disconnect/stop paths (which only flip the flags below
+// through the mark* transitions) can never block on, or deadlock
+// with, a drainer that is inside a blocking bridge setter.
+private val liveSettingsLock = Any()
+// Generation of the newest submitted snapshot. Bumped on every
+// submission and on invalidation (disconnect/error/hold), so an
+// in-flight apply can tell it has been superseded.
+private var liveSettingsGeneration = 0L
+// The newest snapshot not yet picked up by the drainer (coalesced:
+// a newer submission simply replaces it), and its generation.
+private var pendingLiveSettings: AppSettings? = null
+private var pendingLiveSettingsGeneration = 0L
+// True only between markConnected and the next markConnecting /
+// terminal transition. Submissions are accepted only while this is
+// true AND the status is CONNECTED, checked atomically under
+// liveSettingsLock, so a submission racing a disconnect can never
+// slip a snapshot in after the disconnect invalidated the queue
+// and have it applied to the NEXT session.
+private var liveSettingsAccepting = false
+// Single-drainer guard. The token identifies the current drainer
+// so a late completion handler of an old drainer can never clear
+// the flag of (and thereby duplicate) a newer one.
+private var liveSettingsDrainerActive = false
+private var liveSettingsDrainerToken = 0L
 private var lastRecordedUp = 0L
 private var lastRecordedDown = 0L
 // (1.0.38, e-i): usage deltas accumulate in memory and flush to
@@ -301,6 +342,13 @@ private var lastPoolWriteMs = 0L
 private val _testScanRunning = MutableStateFlow(false)
 val testScanRunning: StateFlow<Boolean> = _testScanRunning.asStateFlow()
 private var testScanJob: Job? = null
+// Set by Stop (Home or Settings) and cleared when a new full scan
+// is launched. It closes the start-up race: Stop can be tapped
+// after the UI already shows the scan as running but before the
+// preparation coroutine has handed the scan to the Go core, when
+// bridge.stopScan() alone would still be a no-op and the scan
+// would then start anyway.
+private val scanStopRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 
 // Narrow flow for Settings: emits ONLY when scan state or
 // responder/verified counts change, never on 1.5s speed/byte ticks.
@@ -429,6 +477,18 @@ fun requestDisconnect() {
 }
 
 fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
+    // A (re)connect is starting: stop accepting live-settings
+    // submissions and defer any snapshot already accepted while
+    // CONNECTED until markConnected. The service applies the
+    // settings it read at connect start directly on the bridge
+    // before markConnected, and that read can predate the newest
+    // accepted snapshot, so applying the snapshot mid-connect
+    // could be overwritten by those connect-time writes; applying
+    // it right after markConnected makes the newest snapshot the
+    // final state instead. The pending snapshot is kept, not
+    // invalidated — see invalidateLiveSettings for the terminal
+    // transitions, where the next connect reads fresh settings.
+    setLiveSettingsAccepting(false)
     // (1.0.5, S3-temp) No tunnel yet, but one is being established:
     // suppress the direct fallback until a terminal state clears it
     // (markConnected / markDisconnected / markError).
@@ -473,6 +533,11 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
             connectedSinceMs = sessionStartedAtMs ?: nowMs
         )
     }
+    // Connected: accept live-settings submissions again. The
+    // service's connect-time bridge writes all happened before
+    // this call, so a snapshot deferred across the (re)connect is
+    // kicked at the end of this function and lands after them.
+    setLiveSettingsAccepting(true)
     refreshDisplayStatus()
     startStatsLoop(server.id, resolvedIp, server.zone)
     // (1.0.5, privacy): the app's own fetches use the tunnel now.
@@ -521,9 +586,17 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
         UnbarTileService.requestUpdate(context)
     }
     UnbarWidgetUpdater.update(context)
+    // Apply a live-settings snapshot deferred across this
+    // (re)connect, if one is pending (no-op otherwise).
+    kickLiveSettingsDrainer()
 }
 
 fun markDisconnecting() {
+    // The session is ending: drop any pending live-settings
+    // snapshot and stop accepting new ones. The stored settings
+    // are read fresh by the next connect, which re-applies every
+    // live field on the bridge, so nothing is lost by dropping it.
+    invalidateLiveSettings()
     TunnelHttp.route = null
     // (1.0.5, S3-temp) suppressDirect is deliberately left alone
     // here: this state is transient and markDisconnected follows it
@@ -535,6 +608,9 @@ fun markDisconnecting() {
 }
 
 fun markDisconnected() {
+    // See markDisconnecting: no pending live-settings snapshot may
+    // survive into the next session.
+    invalidateLiveSettings()
     TunnelHttp.route = null
     // (1.0.5, S3-temp) Fully disconnected: direct fallback is
     // allowed again — this is the bootstrap case.
@@ -563,6 +639,9 @@ fun markDisconnected() {
 }
 
 fun markError(message: String) {
+    // See markDisconnecting: the next connect reads the stored
+    // settings fresh, so a pending snapshot is dropped, not kept.
+    invalidateLiveSettings()
     TunnelHttp.route = null
     // (1.0.5, S3-temp) Error with no hold: direct fallback is
     // allowed again — same bootstrap case as disconnected.
@@ -601,6 +680,13 @@ fun markError(message: String) {
 // CONNECTING — so the Home footer, the tile and the widget all offer
 // Disconnect — and no error text is shown.
 fun markKillSwitchHolding(reason: String?) {
+    // See markDisconnecting: the hold's retry reads the stored
+    // settings fresh at connect start, so a pending snapshot is
+    // dropped, not deferred across the hold. (The status stays
+    // CONNECTING here, so this invalidation — not the status — is
+    // what keeps the snapshot from being deferred and applied
+    // after the retry connects.)
+    invalidateLiveSettings()
     TunnelHttp.route = null
     // (1.0.5, S3-temp) The blackhole is up and the tunnel is down:
     // suppress the direct fallback until the retry connects
@@ -673,23 +759,222 @@ fun applyLiveSettings(settings: AppSettings) {
     // takes effect on next connect (TUN + bridge + Go tunstack
     // are all sized at connect time), and the Settings screen
     // says so. No auto-reconnect is triggered.
-    if (_snapshot.value.status != TunnelStatus.CONNECTED) return
-    scope.launch {
+    //
+    // The snapshot is not applied on a fresh IO coroutine any
+    // more: it becomes the single pending snapshot (replacing any
+    // older pending one) and the one drainer applies it in
+    // generation order, so an older snapshot can never finish
+    // after a newer one and re-apply stale fields. Acceptance is
+    // checked atomically with the enqueue under liveSettingsLock:
+    // a submission racing a disconnect either lands before the
+    // disconnect's invalidation (and is dropped by it) or sees
+    // accepting == false / status != CONNECTED and is rejected,
+    // exactly like the old early return while not connected. The
+    // stored value is unaffected either way; the next connect
+    // reads it fresh.
+    synchronized(liveSettingsLock) {
+        if (!liveSettingsAccepting ||
+            _snapshot.value.status != TunnelStatus.CONNECTED
+        ) return
+        liveSettingsGeneration++
+        pendingLiveSettings = settings
+        pendingLiveSettingsGeneration = liveSettingsGeneration
+    }
+    kickLiveSettingsDrainer()
+}
+
+private fun setLiveSettingsAccepting(accepting: Boolean) {
+    synchronized(liveSettingsLock) {
+        liveSettingsAccepting = accepting
+    }
+}
+
+// Terminal transition (disconnecting/disconnected/error/hold):
+// stop accepting submissions, drop the pending snapshot and bump
+// the generation so an apply already in flight stops before its
+// next field instead of writing into a dying (or the next)
+// session. Never waits for the drainer: at most the one bridge
+// setter already past its gate check can still land, and the
+// next connect re-applies every live field from the stored
+// settings, so that one field cannot survive as stale state.
+private fun invalidateLiveSettings() {
+    synchronized(liveSettingsLock) {
+        liveSettingsAccepting = false
+        liveSettingsGeneration++
+        pendingLiveSettings = null
+    }
+}
+
+// Starts the single drainer if there is a pending snapshot and
+// the session can take it now. A pending snapshot deferred across
+// a (re)connect simply stays pending here; markConnected kicks
+// again once the status is CONNECTED.
+private fun kickLiveSettingsDrainer() {
+    val token = synchronized(liveSettingsLock) {
+        if (liveSettingsDrainerActive ||
+            pendingLiveSettings == null ||
+            !liveSettingsAccepting ||
+            _snapshot.value.status != TunnelStatus.CONNECTED
+        ) return
+        liveSettingsDrainerActive = true
+        ++liveSettingsDrainerToken
+    }
+    val job = scope.launch { drainLiveSettings(token) }
+    job.invokeOnCompletion { cause ->
+        if (cause == null) return@invokeOnCompletion
+        // The drainer was cancelled or failed. If it never ran,
+        // its finally never executed either, so clear the guard
+        // here (token-checked: a newer drainer must not be
+        // disturbed) and restart it, or the newest pending
+        // snapshot would be stranded with every later kick
+        // seeing a drainer that no longer exists. Not restarted
+        // when the manager scope itself is cancelled — the new
+        // job would only complete cancelled again and spin.
+        val wasCurrent = synchronized(liveSettingsLock) {
+            if (liveSettingsDrainerToken != token) {
+                false
+            } else {
+                liveSettingsDrainerActive = false
+                true
+            }
+        }
+        if (wasCurrent && scope.isActive) kickLiveSettingsDrainer()
+    }
+}
+
+// Applies pending snapshots one at a time until none is left or
+// the session stops accepting them (deferred across a reconnect,
+// or invalidated). Blocking bridge writes only, no suspension
+// points: cancellation cannot interrupt a snapshot half-way, and
+// the loop re-checks the queue under liveSettingsLock after every
+// snapshot, so a submission that arrived while the drainer was
+// busy is picked up here, while one that arrives after the final
+// check finds the guard cleared and starts a fresh drainer.
+private fun drainLiveSettings(token: Long) {
+    try {
+        while (true) {
+            val next = synchronized(liveSettingsLock) {
+                val pending = pendingLiveSettings
+                if (pending == null ||
+                    !liveSettingsAccepting ||
+                    _snapshot.value.status != TunnelStatus.CONNECTED
+                ) {
+                    if (liveSettingsDrainerToken == token) {
+                        liveSettingsDrainerActive = false
+                    }
+                    null
+                } else {
+                    pendingLiveSettings = null
+                    pendingLiveSettingsGeneration to pending
+                }
+            } ?: return
+            applyLiveSettingsSnapshot(next.first, next.second)
+        }
+    } finally {
+        synchronized(liveSettingsLock) {
+            if (liveSettingsDrainerToken == token) {
+                liveSettingsDrainerActive = false
+            }
+        }
+    }
+}
+
+// Gate checked before every field of a snapshot (and once after
+// the last one). False means: stop applying this snapshot.
+// - Superseded or invalidated (a newer generation exists): the
+//   newer pending snapshot carries every field, so the rest of
+//   this one is redundant stale state; the drainer applies the
+//   newer one next, which is what makes the final state newest.
+// - A (re)connect started meanwhile (status CONNECTING, or
+//   CONNECTED with accepting already switched off by
+//   markConnecting before it published the new status): re-queue
+//   the whole snapshot so markConnected re-applies it after the
+//   connect-time bridge writes, instead of losing it or letting
+//   those writes overwrite it.
+// - Any other non-connected status: the session ended without an
+//   invalidation reaching us first; drop the snapshot (the next
+//   connect reads the stored settings fresh).
+// The check and the bridge write after it are not atomic — no
+// lock is held across the write — so one field can still land
+// just after a transition; the re-queue/invalidation rules above
+// plus the connect-time re-apply of every field bound that to a
+// transient single field, never the final state.
+private fun shouldApplyLiveSettingsField(
+    generation: Long,
+    settings: AppSettings
+): Boolean {
+    synchronized(liveSettingsLock) {
+        if (generation != liveSettingsGeneration) return false
+        val status = _snapshot.value.status
+        if (liveSettingsAccepting && status == TunnelStatus.CONNECTED) {
+            return true
+        }
+        if (status == TunnelStatus.CONNECTING ||
+            (status == TunnelStatus.CONNECTED && !liveSettingsAccepting)
+        ) {
+            if (pendingLiveSettings == null) {
+                pendingLiveSettings = settings
+                pendingLiveSettingsGeneration = generation
+            }
+        }
+        return false
+    }
+}
+
+private fun applyLiveSettingsSnapshot(generation: Long, settings: AppSettings) {
+    // Same fields, same order as before. Each write is attempted
+    // even if an earlier one threw (the old runCatching skipped
+    // the rest), so one failing setter cannot keep the remaining
+    // newest fields from landing; the first failure is logged.
+    val writes: List<() -> Unit> = listOf(
+        { bridge.setBandwidthLimit(settings.uploadLimitBps, settings.downloadLimitBps) },
+        { bridge.setGeoBypass(settings.iranGeoBypass) },
+        // (1.0.3): the answer size is stored on the Go tunnel here
+        // but only takes effect on the NEXT connect (Soar fixes
+        // each path's answer class at path creation) — the log
+        // says so instead of claiming it was applied live.
+        { bridge.setMaxAnswer(settings.maxAnswer) },
+        // (1.0.3): scan transport — the next scan and the
+        // background pool probe pick it up at once.
+        { bridge.setScanTransport(settings.scanUdpTcp) },
+        { bridge.setBypassDomains(settings.customBypassList) }
+    )
+    var failure: Throwable? = null
+    for (write in writes) {
+        if (!shouldApplyLiveSettingsField(generation, settings)) return
+        try {
+            write()
+        } catch (e: CancellationException) {
+            // Never swallow cancellation, but do not lose the
+            // newest snapshot to it either: re-queue it (unless a
+            // newer one is already pending) and let the drainer's
+            // completion handler restart the drain.
+            synchronized(liveSettingsLock) {
+                if (generation == liveSettingsGeneration &&
+                    pendingLiveSettings == null
+                ) {
+                    pendingLiveSettings = settings
+                    pendingLiveSettingsGeneration = generation
+                }
+            }
+            throw e
+        } catch (e: Throwable) {
+            if (failure == null) failure = e
+        }
+    }
+    // A transition during the last write re-queues (reconnect) or
+    // supersedes (newer snapshot) the whole snapshot, so it is
+    // re-applied after the connect-time writes / by the newer
+    // snapshot instead of being logged as the final state.
+    if (!shouldApplyLiveSettingsField(generation, settings)) return
+    val error = failure
+    if (error != null) {
         runCatching {
-            bridge.setBandwidthLimit(settings.uploadLimitBps, settings.downloadLimitBps)
-            bridge.setGeoBypass(settings.iranGeoBypass)
-            // (1.0.3): the answer size is stored on the Go tunnel here
-            // but only takes effect on the NEXT connect (Soar fixes
-            // each path's answer class at path creation) — the log
-            // says so instead of claiming it was applied live.
-            bridge.setMaxAnswer(settings.maxAnswer)
-            // (1.0.3): scan transport — the next scan and the
-            // background pool probe pick it up at once.
-            bridge.setScanTransport(settings.scanUdpTcp)
-            bridge.setBypassDomains(settings.customBypassList)
+            logStore.warn("TunnelManager", "Failed to apply live settings: ${error.message}")
+        }
+    } else {
+        runCatching {
             logStore.info("TunnelManager", "Applied live routing and bandwidth settings; DNS answer size applies on next connect")
-        }.onFailure {
-            logStore.warn("TunnelManager", "Failed to apply live settings: ${it.message}")
         }
     }
 }
@@ -706,9 +991,14 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
             // (1.0.4, H7): the probe tunnel follows the Diagnostic
             // logs setting too, so its dial errors carry no
             // destinations while the switch is off.
+            // This probe uses its own bridge instance, so a fixed
+            // non-zero owner is enough for the session-ownership API.
+            val probeOwner = 1L
+            probeBridge.beginSession(probeOwner)
             probeBridge.setDiagnosticLogging(settings.diagnosticLogsEnabled)
             probeBridge.setMaxAnswer(settings.maxAnswer)
-            probeBridge.start(
+            val probeStarted = probeBridge.start(
+                owner = probeOwner,
                 zone = server.zone,
                 serverKeyB64 = server.publicKeyB64,
                 resolvers = resolvers,
@@ -716,6 +1006,9 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
                 country = settings.discoveryCountry,
                 tcpMode = settings.tcpMode
             )
+            if (!probeStarted) {
+                throw IllegalStateException("probe tunnel superseded")
+            }
             // Health check (dial-based): confirms the tunnel works
             // at all. test() only opens a stream on an established
             // session, so its ~1ms is NOT a real latency — it is
@@ -764,7 +1057,7 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
             logStore.error("ServerTest", "${server.name} failed: ${e.message}")
             throw e
         } finally {
-            probeBridge.stop()
+            probeBridge.stop(1L)
         }
     }
 }
@@ -884,6 +1177,7 @@ fun testResolvers() {
 // refreshStatsAfterScan at the end. A manual scan cancels a
 // running background one (same job slot).
 private fun launchFullScan(manual: Boolean) {
+    scanStopRequested.set(false)
     if (manual) {
         // (1.0.33, fix 3): clear the previous scan's results up
         // front, so a new scan never shows stale numbers from the
@@ -895,6 +1189,7 @@ private fun launchFullScan(manual: Boolean) {
     testScanJob?.cancel()
     testScanJob = scope.launch {
         val startedAtMs = System.currentTimeMillis()
+        var handedToCore = false
         try {
             runCatching {
                 val settings = settingsRepo.current()
@@ -943,12 +1238,24 @@ private fun launchFullScan(manual: Boolean) {
                     logStore.info("TunnelManager", "Scan transport: UDP+TCP for this scan (stored TCP-only resolvers found)")
                 }
                 bridge.setScanTransport(scanUdpTcp)
-                bridge.testResolvers()
+                // Stop tapped during preparation: never hand the
+                // scan to the core at all.
+                if (!scanStopRequested.get()) {
+                    handedToCore = true
+                    bridge.testResolvers()
+                    // Stop may have landed while the core was
+                    // starting and before its cancel func was
+                    // registered; repeat it now that it exists.
+                    if (scanStopRequested.get()) bridge.stopScan()
+                }
             }.onFailure {
                 logStore.warn("TunnelManager", "Test resolvers failed: ${it.message}")
             }
             var sawRunning = runCatching { bridge.stats().scanRunning }.getOrDefault(false)
-            while (isActive && !sawRunning && System.currentTimeMillis() - startedAtMs < 5_000L) {
+            while (
+                isActive && !sawRunning && !scanStopRequested.get() &&
+                System.currentTimeMillis() - startedAtMs < 5_000L
+            ) {
                 delay(200L)
                 sawRunning = runCatching { bridge.stats().scanRunning }.getOrDefault(false)
             }
@@ -986,7 +1293,15 @@ private fun launchFullScan(manual: Boolean) {
                 }
             }
             if (!sawRunning) {
-                refreshStatsAfterScan()
+                if (handedToCore) {
+                    refreshStatsAfterScan()
+                } else if (manual) {
+                    // Stopped during preparation: the core never
+                    // ran this scan, so its stats still describe
+                    // the previous one — keep the cleared counts
+                    // instead of resurrecting them.
+                    clearScanResults()
+                }
             } else {
                 logStore.warn("TunnelManager", "Test resolvers timed out after 240s")
                 // (1.0.5-beta13 review fix S6): the timeout path used
@@ -1082,13 +1397,17 @@ private fun isCharging(context: Context): Boolean {
 }
 
 // (1.0.32): stop / pause / resume a running full scan, from the
-// Settings Stop / Pause / Resume buttons. Delegates to the Go
-// core; no-ops when no scan is running. Stop does NOT cancel the
-// polling job above — the Go scan winds down within ~2s (in-flight
-// probes finish), the poll observes scanRunning go false, and
+// Home Stop pill and the Settings Stop / Pause / Resume buttons.
+// Stop delegates to the Go core and also sets scanStopRequested,
+// so a Stop tapped during scan preparation prevents the scan
+// from starting at all. It does NOT cancel the polling job
+// above — the Go scan winds down within ~2s (in-flight probes
+// finish), the poll observes scanRunning go false, and
 // refreshStatsAfterScan fetches the partial results, so the user
-// sees what the scan found before it stopped.
+// sees what the scan found before it stopped. Stop wins over a
+// paused scan too.
 fun stopScan() {
+    scanStopRequested.set(true)
     bridge.stopScan()
 }
 

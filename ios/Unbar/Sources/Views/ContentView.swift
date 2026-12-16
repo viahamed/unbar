@@ -41,17 +41,6 @@ public var body: some View {
             .navigationViewStyle(StackNavigationViewStyle())
             .accentColor(Color("AccentColor"))
 
-            // (1.0.5-beta53 iOS, Android beta52): while the capsule is
-            // open, a touch anywhere outside it closes it and is not
-            // passed to the screen.
-            if router.capsuleExpanded {
-                Color.black.opacity(0.001)
-                    .edgesIgnoringSafeArea(.all)
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
-                        closeCapsule()
-                    })
-            }
-
             // (1.0.5-beta53 iOS, Android beta51) A soft fade behind
             // the home indicator, from the app background (bottom,
             // 92%) to clear (top), ending under the capsule. Draw
@@ -74,10 +63,6 @@ public var body: some View {
                 showSplash = false
             }
         }
-    }
-    // (1.0.5-beta53 iOS, Android beta52): any screen change closes the capsule.
-    .onChange(of: router.selectedTab) { _ in
-        closeCapsule()
     }
     .onAppear {
         if !didAutoUpdate {
@@ -131,13 +116,6 @@ public var body: some View {
                 discardImport()
             })
     }
-    }
-
-    private func closeCapsule() {
-        guard router.capsuleExpanded else { return }
-        withAnimation(.easeInOut(duration: 0.22)) {
-            router.capsuleExpanded = false
-        }
     }
 
     /// Adds the pending link import, without activating it — unless
@@ -206,24 +184,41 @@ private struct SystemBarFade: View {
 }
 
 // Capsule menu icon: white hamburger (3 lines; middle line shorter +
-// shifted left) — the approved Model C icon. (1.0.5-beta53 iOS, Android
-// beta52) The open capsule has no X any more: it closes on a tap
-// outside it, when an item is picked, or when the screen changes.
+// shifted left), turning into an X when expanded — the approved
+// Model C icon. (1.0.6) Original behaviour restored: tapping the
+// menu opens it and it stays open across item picks and screen
+// changes; only the X at the physical right of the items closes it.
 private struct CapsuleMenuIcon: View {
+    var expanded: Bool
+
     var body: some View {
-        VStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color.white)
-                .frame(width: 22, height: 2.5)
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color.white)
-                .frame(width: 15, height: 2.5)
-                .offset(x: -3.5)
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color.white)
-                .frame(width: 22, height: 2.5)
+        ZStack {
+            if expanded {
+                Path { path in
+                    path.move(to: CGPoint(x: 5.6, y: 5.6))
+                    path.addLine(to: CGPoint(x: 22.4, y: 22.4))
+                    path.move(to: CGPoint(x: 22.4, y: 5.6))
+                    path.addLine(to: CGPoint(x: 5.6, y: 22.4))
+                }
+                .stroke(Color.white,
+                        style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                .frame(width: 28, height: 28)
+            } else {
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white)
+                        .frame(width: 22, height: 2.5)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white)
+                        .frame(width: 15, height: 2.5)
+                        .offset(x: -3.5)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white)
+                        .frame(width: 22, height: 2.5)
+                }
+                .frame(width: 28, height: 28)
+            }
         }
-        .frame(width: 28, height: 28)
     }
 }
 
@@ -232,11 +227,11 @@ private struct FloatingCapsuleMenu: View {
     @Binding var isExpanded: Bool
     @ObservedObject var loc: LocalizationManager
 
-    private let items: [(tag: Int, titleKey: String, icon: String)] = [
-        (0, "tab.home", "house.fill"),
-        (1, "tab.servers", "server.rack"),
-        (2, "tab.settings", "gearshape.fill"),
-        (3, "settings.about", "info.circle.fill")
+    private let items: [(tag: Int, titleKey: String, icon: String, width: CGFloat)] = [
+        (0, "tab.home", "house.fill", 43),
+        (1, "tab.servers", "server.rack", 53),
+        (2, "tab.settings", "gearshape.fill", 65),
+        (3, "settings.about", "info.circle.fill", 43)
     ]
 
     // (1.0.2) Cloud theme: the capsule colour follows the theme
@@ -244,54 +239,53 @@ private struct FloatingCapsuleMenu: View {
     // UnbarCapsuleBlue.
     private let capsuleBlue = Color("CapsuleBlue")
 
-    // (1.0.5-beta53 iOS, Android beta52/53) Geometry: open, the capsule
-    // holds only the four items — 4 x 63pt + an 8pt inset on each side
-    // = 268pt (no close button); closed it is the 56 x 56 menu button.
-    // 56pt tall, 16pt corners.
+    // (1.0.6) Original behaviour restored, with the current size
+    // and transparency unchanged: open is still 268pt wide and 56pt
+    // tall at 92% opacity, closed is still 56 x 56. The X close
+    // button sits at the physical right of the items inside that
+    // same 268pt (8pt inset + 204pt items + 56pt X); item widths
+    // are weighted so the longest labels still fit. In Persian the
+    // item order stays right-to-left (Home nearest the X); in
+    // English it is left-to-right. The row itself is laid out LTR
+    // so the X is on the physical right in both languages.
     private let openWidth: CGFloat = 268
     private let height: CGFloat = 56
-    private let itemWidth: CGFloat = 63
     private let itemsInset: CGFloat = 8
 
     var body: some View {
-        ZStack {
+        let orderedItems = loc.isRTL ? Array(items.reversed()) : items
+        HStack(spacing: 0) {
             if isExpanded {
                 HStack(spacing: 0) {
-                    ForEach(items, id: \.tag) { item in
+                    ForEach(orderedItems, id: \.tag) { item in
                         Button(action: {
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                isExpanded = false
-                            }
                             selectedTab = item.tag
                         }) {
                             CapsuleMenuItem(icon: item.icon,
                                             title: loc.tr(item.titleKey),
                                             selected: selectedTab == item.tag)
-                                .frame(width: itemWidth, height: height, alignment: .center)
+                                .frame(width: item.width, height: height, alignment: .center)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PlainButtonStyle())
                     }
                 }
-                .padding(.horizontal, itemsInset)
-                .frame(width: openWidth, height: height)
-                .transition(.opacity)
-            } else {
-                Button(action: {
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        isExpanded = true
-                    }
-                }) {
-                    // 28pt icon centred in the 56x56 button: 14pt above
-                    // and below.
-                    CapsuleMenuIcon()
-                        .frame(width: height, height: height, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PlainButtonStyle())
+                .padding(.leading, itemsInset)
                 .transition(.opacity)
             }
+            Button(action: {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    isExpanded.toggle()
+                }
+            }) {
+                CapsuleMenuIcon(expanded: isExpanded)
+                    .frame(width: height, height: height, alignment: .center)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainButtonStyle())
+            .accessibilityLabel(loc.tr(isExpanded ? "menu.close" : "menu.open"))
         }
+        .environment(\.layoutDirection, .leftToRight)
         .frame(width: isExpanded ? openWidth : height, height: height)
         // (1.0.5-beta53 iOS, Android beta51/53): slightly see-through
         // (92% opaque), so the screen shows behind it; no shadow (a
@@ -327,7 +321,7 @@ private struct CapsuleMenuItem: View {
                 .frame(height: 14, alignment: .center)
         }
         .foregroundColor(.white)
-        .padding(.horizontal, 5)
+        .padding(.horizontal, 3)
         .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: UnbarRadius.capsulePill, style: .continuous)

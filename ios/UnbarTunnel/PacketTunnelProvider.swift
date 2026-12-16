@@ -307,8 +307,8 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // SetMTU) and the TUN interface (via the network settings
         // below). Applies on next connect.
         tunnel.setMTU(config.mtu)
-        // DNS answer-size cap (1.0.28): 0 = Auto, otherwise
-        // (1.0.3) a Soar class boundary 512/752/992. Applies on next connect.
+        // DNS answer-size cap (1.0.28): 0 = Auto, 1232 = manual top
+        // size, otherwise a stored exact size. Applies on next connect.
         tunnel.setMaxAnswer(effMaxAnswer)
 
         if config.mode == "socks" {
@@ -1498,56 +1498,54 @@ private final class PacketBridge {
     }
 }
 
-// MARK: - MTU Auto (1.0.34)
+// MARK: - MTU Auto
 
 /// MTU Auto: resolve the MTU setting to the effective value used
 /// for the Go tunstack (via SetMTU) and the TUN interface (via the
 /// network settings). A manual value (1280/1400/1500) is used
-/// as-is. Auto (0) measures the active network interface MTU (1.0.3:
-/// the interface NWPathMonitor reports as active) and
-/// subtracts the tunnel encapsulation overhead (IP + UDP + DNS
-/// framing), so the TUN MTU fits the real path instead of
-/// guessing; it falls back to 1280 (the safe value) when the
-/// interface MTU cannot be read.
-private let mtuAutoOverhead = 200
+/// as-is. Auto (0) mirrors the active physical interface MTU
+/// (the interface NWPathMonitor reports as active), clamped to
+/// [1280, 1500]: 1280 is the IPv6 minimum and 1500 the usual
+/// Wi-Fi/Ethernet ceiling. No encapsulation overhead is
+/// subtracted: inner IP packets are terminated by the local
+/// stack and their TCP streams are carried through the DNS
+/// tunnel, so an inner packet is never wrapped in an outer
+/// IP/UDP/DNS packet. The outer DNS answer size is a separate
+/// setting, probed per resolver path. Auto falls back to 1280
+/// when the interface MTU cannot be read. This is the local
+/// interface MTU, not a measured end-to-end path MTU.
 private let mtuAutoFallback = 1280
 
 private func resolveMTU(_ mtuSetting: Int, interfaceName: String? = nil) -> Int {
     if mtuSetting != 0 { return mtuSetting }
     let ifaceMtu = readInterfaceMTU(preferred: interfaceName)
-    let effective = (ifaceMtu ?? mtuAutoFallback) - mtuAutoOverhead
-    return min(max(effective, 1280), 1500)
+    return min(max(ifaceMtu ?? mtuAutoFallback, 1280), 1500)
 }
 
 /// Read an interface MTU via getifaddrs: the AF_LINK entry's
-/// if_data carries ifi_mtu. (1.0.3): when `preferred` (the active
-/// interface from NWPathMonitor currentPath.availableInterfaces) is
-/// given, that interface's MTU is used; with no name, or no match,
-/// it falls back to the old behaviour — the first usable
-/// (non-loopback) interface.
+/// if_data carries ifi_mtu. When `preferred` (the active physical
+/// interface from NWPathMonitor currentPath.availableInterfaces)
+/// is given, only that interface's MTU is used — never an
+/// arbitrary first interface, which could be our own utun on a
+/// reconnect. With no name, only a physical-looking interface
+/// (en* Wi-Fi/wired, pdp_ip* cellular) is accepted.
 private func readInterfaceMTU(preferred: String? = nil) -> Int? {
     var ifaddr: UnsafeMutablePointer<ifaddrs>?
     guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
     defer { freeifaddrs(ifaddr) }
-    var firstUsable: Int?
     var cursor: UnsafeMutablePointer<ifaddrs>? = first
     while let ptr = cursor {
         let ifa = ptr.pointee
         if let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_LINK) {
             let name = String(cString: ifa.ifa_name)
-            if name != "lo0", let data = ifa.ifa_data {
+            let wanted = preferred.map { name == $0 }
+                ?? (name.hasPrefix("en") || name.hasPrefix("pdp_ip"))
+            if wanted, let data = ifa.ifa_data {
                 let mtu = Int(data.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu)
-                if mtu > 0 {
-                    if let wanted = preferred {
-                        if name == wanted { return mtu }
-                        if firstUsable == nil { firstUsable = mtu }
-                    } else {
-                        return mtu
-                    }
-                }
+                if mtu > 0 { return mtu }
             }
         }
         cursor = ifa.ifa_next
     }
-    return firstUsable
+    return nil
 }
