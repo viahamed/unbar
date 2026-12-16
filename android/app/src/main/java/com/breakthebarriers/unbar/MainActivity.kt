@@ -51,6 +51,11 @@ import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
+    private companion object {
+        // ~100ms at 60Hz: enough for Home's first layout pass.
+        const val MAX_HEADER_WAIT_FRAMES = 6
+    }
+
     private val viewModel: MainViewModel by viewModels()
 
     // The language applied in attachBaseContext on this launch. The
@@ -246,11 +251,21 @@ class MainActivity : AppCompatActivity() {
     private fun runSplashExit(
         provider: androidx.core.splashscreen.SplashScreenViewProvider,
         transition: SplashTransitionState,
-        dark: Boolean
+        dark: Boolean,
+        attempt: Int = 0
     ) {
         val splashView = provider.view
         val iconView = provider.iconView
         val header = transition.headerLogoBounds
+        // The exit can fire before Home's header has been laid out
+        // (bounds still null) -> it used to fall back to a plain
+        // fade with no logo travel. Wait a few frames for it.
+        if (header == null && iconView != null && attempt < MAX_HEADER_WAIT_FRAMES) {
+            splashView.postOnAnimation {
+                runSplashExit(provider, transition, dark, attempt + 1)
+            }
+            return
+        }
         val reducedMotion = try {
             Settings.Global.getFloat(
                 contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
@@ -261,14 +276,28 @@ class MainActivity : AppCompatActivity() {
         val iconLocation = IntArray(2)
         iconView?.getLocationInWindow(iconLocation)
         val landing = if (!reducedMotion && iconView != null && header != null) {
-            SplashTransitionGeometry.landing(
-                iconLeft = iconLocation[0].toFloat(),
-                iconTop = iconLocation[1].toFloat(),
+            val iconLeft = iconLocation[0].toFloat()
+            val iconTop = iconLocation[1].toFloat()
+            // Measure the real drawn lockup; fall back to the 288dp
+            // canvas assumption only if it cannot be measured.
+            measureDrawnLogo(iconView, iconLeft, iconTop)?.let { logo ->
+                SplashTransitionGeometry.landingFromLogo(logo, iconLeft, iconTop, header)
+            } ?: SplashTransitionGeometry.landing(
+                iconLeft = iconLeft,
+                iconTop = iconTop,
                 iconWidth = iconView.width.toFloat(),
                 iconHeight = iconView.height.toFloat(),
                 header = header
             )
         } else null
+        // Diagnostics: which branch ran (Logs screen + logcat).
+        val diag = "exit api=${Build.VERSION.SDK_INT} icon=${iconView?.javaClass?.simpleName}" +
+            " ${iconView?.width}x${iconView?.height} header=$header attempt=$attempt" +
+            " reducedMotion=$reducedMotion landing=${landing != null}"
+        android.util.Log.i("UnbarSplash", diag)
+        runCatching {
+            (application as UnbarApplication).container.logStore.info("Splash", diag)
+        }
         // Fade only the splash background; the icon keeps travelling.
         val bgColor = if (dark) 0xFF101722.toInt() else 0xFFF6F9FD.toInt()
         val background = ColorDrawable(bgColor)
@@ -276,6 +305,12 @@ class MainActivity : AppCompatActivity() {
         if (landing != null && iconView != null) {
             iconView.pivotX = landing.pivotX
             iconView.pivotY = landing.pivotY
+        }
+        val rise = if (reducedMotion) 0f
+            else SplashTransitionGeometry.ENTRY_RISE_DP * resources.displayMetrics.density
+        if (!reducedMotion) {
+            transition.contentScale = SplashTransitionGeometry.ENTRY_SCALE_FROM
+            transition.contentOffsetY = rise
         }
         var removed = false
         fun finish() {
@@ -293,18 +328,27 @@ class MainActivity : AppCompatActivity() {
         }
         ValueAnimator.ofFloat(0f, 1f).apply {
             this.duration = duration
-            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+            // Emphasized decelerate: quick start, long gentle settle.
+            interpolator = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
             addUpdateListener { animator ->
                 val f = animator.animatedValue as Float
                 background.alpha = ((1f - f) * 255).toInt().coerceIn(0, 255)
                 transition.contentAlpha =
                     if (landing != null) SplashTransitionGeometry.contentAlpha(f) else f
+                if (!reducedMotion) {
+                    transition.contentScale = SplashTransitionGeometry.entryScale(f)
+                    transition.contentOffsetY = rise * (1f - f)
+                }
                 if (landing != null && iconView != null) {
                     val scale = 1f + (landing.scale - 1f) * f
                     iconView.scaleX = scale
                     iconView.scaleY = scale
                     iconView.translationX = landing.translationX * f
                     iconView.translationY = landing.translationY * f
+                } else if (iconView != null) {
+                    // No landing (header not measurable): fade the
+                    // logo out with the splash instead of popping.
+                    iconView.alpha = 1f - f
                 }
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -312,6 +356,58 @@ class MainActivity : AppCompatActivity() {
                 override fun onAnimationCancel(animation: android.animation.Animator) = finish()
             })
             start()
+        }
+    }
+
+    /**
+     * Visible pixel bounds of the splash lockup, in window
+     * coordinates. Renders the icon view once into a small bitmap
+     * and scans alpha, so it is correct whatever size/mask the
+     * system or OEM renderer used for the 288dp canvas.
+     */
+    private fun measureDrawnLogo(
+        iconView: android.view.View,
+        iconLeft: Float,
+        iconTop: Float
+    ): androidx.compose.ui.geometry.Rect? {
+        val w = iconView.width
+        val h = iconView.height
+        if (w <= 0 || h <= 0) return null
+        return try {
+            // Half resolution is plenty for a bounds scan.
+            val s = 0.5f
+            val bw = (w * s).toInt().coerceAtLeast(1)
+            val bh = (h * s).toInt().coerceAtLeast(1)
+            val bitmap = android.graphics.Bitmap.createBitmap(
+                bw, bh, android.graphics.Bitmap.Config.ARGB_8888
+            )
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.scale(s, s)
+            iconView.draw(canvas)
+            val pixels = IntArray(bw * bh)
+            bitmap.getPixels(pixels, 0, bw, 0, 0, bw, bh)
+            bitmap.recycle()
+            var minX = bw; var minY = bh; var maxX = -1; var maxY = -1
+            for (y in 0 until bh) {
+                val row = y * bw
+                for (x in 0 until bw) {
+                    if ((pixels[row + x] ushr 24) > 24) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            if (maxX < 0) return null
+            androidx.compose.ui.geometry.Rect(
+                iconLeft + minX / s,
+                iconTop + minY / s,
+                iconLeft + (maxX + 1) / s,
+                iconTop + (maxY + 1) / s
+            )
+        } catch (e: Throwable) {
+            null
         }
     }
 

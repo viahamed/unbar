@@ -360,6 +360,15 @@ UnbarTheme(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                // (1.0.6-beta10) Splash exit: the body rises a little
+                // and settles from 97% while it fades in. Only the
+                // body moves, never the top bar, so the header logo
+                // bounds the splash logo lands on stay exact.
+                .graphicsLayer {
+                    scaleX = splashTransition.contentScale
+                    scaleY = splashTransition.contentScale
+                    translationY = splashTransition.contentOffsetY
+                }
         ) {
             // (A1, 1.0.15): Material motion for navigation.
             // Top-level destinations fade through; drill-downs

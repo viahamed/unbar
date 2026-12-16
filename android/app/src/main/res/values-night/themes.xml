@@ -10,6 +10,15 @@
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>
     <style name="Theme.Unbar.Starting" parent="Theme.SplashScreen">
+        <!-- Android 11 and below: the system preview window is drawn
+             before any app code runs and can only follow the PHONE
+             theme, so a forced app Light/Dark flashed the wrong
+             colour first. No preview: the first frame shown is the
+             compat splash, already in the remembered app theme
+             (MainActivity picks StartingLight/Dark before install).
+             Android 12+ uses values-v31, where the system splash
+             follows UiModeManager.setApplicationNightMode instead. -->
+        <item name="android:windowDisablePreview">true</item>
         <item name="windowSplashScreenBackground">@color/unbar_dark_bg</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_dark</item>
         <item name="postSplashScreenTheme">@style/Theme.Unbar</item>

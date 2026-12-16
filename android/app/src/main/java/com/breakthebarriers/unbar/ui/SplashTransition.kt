@@ -17,11 +17,16 @@ class SplashTransitionState(active: Boolean) {
     var contentAlpha by mutableFloatStateOf(if (active) 0f else 1f)
     var headerLogoAlpha by mutableFloatStateOf(if (active) 0f else 1f)
     var headerLogoBounds by mutableStateOf<Rect?>(null)
+    /** Body (not the top bar) settles from slightly smaller/lower. */
+    var contentScale by mutableFloatStateOf(1f)
+    var contentOffsetY by mutableFloatStateOf(0f)
     var finished by mutableStateOf(!active)
         private set
 
     fun finish() {
         contentAlpha = 1f
+        contentScale = 1f
+        contentOffsetY = 0f
         headerLogoAlpha = 1f
         finished = true
     }
@@ -70,6 +75,40 @@ object SplashTransitionGeometry {
             pivotY = pivotY
         )
     }
+
+    /**
+     * Landing computed from where the lockup is ACTUALLY drawn
+     * (logo = its visible pixel bounds in window coordinates).
+     * Preferred over [landing]: Android 12+ and OEM splash renderers
+     * do not draw the 288dp canvas at the icon view's size (the
+     * framework scales/masks it), so assuming canvas == view made
+     * the logo land too large/offset and jump at the hand-off.
+     */
+    fun landingFromLogo(
+        logo: Rect,
+        iconLeft: Float,
+        iconTop: Float,
+        header: Rect
+    ): SplashLanding? {
+        if (logo.width <= 0f || logo.height <= 0f ||
+            header.width <= 0f || header.height <= 0f) return null
+        // Fit by height, but never overshoot the header width.
+        val scale = minOf(header.height / logo.height, header.width / logo.width)
+        return SplashLanding(
+            scale = scale,
+            translationX = header.center.x - logo.center.x,
+            translationY = header.center.y - logo.center.y,
+            pivotX = logo.center.x - iconLeft,
+            pivotY = logo.center.y - iconTop
+        )
+    }
+
+    /** Body entry: starts at this scale and this far lower (dp). */
+    const val ENTRY_SCALE_FROM = 0.97f
+    const val ENTRY_RISE_DP = 14f
+
+    fun entryScale(f: Float): Float =
+        ENTRY_SCALE_FROM + (1f - ENTRY_SCALE_FROM) * f.coerceIn(0f, 1f)
 
     /** Content starts fading slightly after the logo starts moving. */
     fun contentAlpha(fraction: Float): Float =
