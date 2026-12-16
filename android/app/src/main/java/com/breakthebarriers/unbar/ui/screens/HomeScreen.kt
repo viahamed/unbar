@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -1082,37 +1083,48 @@ private fun ScanResolversCard(
                     )
                 }
             }
-            BoxWithConstraints {
-                // At large font / on a narrow phone the label and pill
-                // no longer share one line ("Resolvers" broke mid-word
-                // in the 1.3 render): stack the pill under the label
-                // instead of squeezing either. Normal size unchanged.
-                val stacked = maxWidth < 150.dp || LocalDensity.current.fontScale > 1.15f
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = ImageVector.vectorResource(R.drawable.ic_stat_magnifier_check),
-                            contentDescription = null,
-                            tint = Color.Unspecified,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.home_resolvers_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (!stacked) scanPill()
-                    }
-                    if (stacked) {
-                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                            scanPill()
-                        }
+            // At large font / on a narrow phone the label and pill
+            // no longer share one line ("Resolvers" broke mid-word
+            // in the 1.3 render): stack the pill under the label
+            // instead of squeezing either. Normal size unchanged.
+            //
+            // Do NOT use BoxWithConstraints here: this card sits in
+            // an IntrinsicSize.Max stats row, and Compose throws
+            // IllegalStateException when an intrinsic measurement
+            // reaches a SubcomposeLayout (the beta3 startup crash:
+            // splash, then exit before Home). Derive the same card
+            // inner width from the window instead: Home has 16dp
+            // padding on each side, the row gap is 12dp, this card
+            // is half the remaining width, and its own horizontal
+            // padding is 14dp on each side.
+            val cardInnerWidth =
+                ((LocalConfiguration.current.screenWidthDp - 32 - 12) / 2f - 28).dp
+            val stacked = cardInnerWidth < 150.dp ||
+                LocalDensity.current.fontScale > 1.15f
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_stat_magnifier_check),
+                        contentDescription = null,
+                        tint = Color.Unspecified,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.home_resolvers_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!stacked) scanPill()
+                }
+                if (stacked) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        scanPill()
                     }
                 }
             }

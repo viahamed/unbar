@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.drawable.VectorDrawable
 import android.util.TypedValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -332,7 +333,45 @@ class UiAuditLayoutTest {
             assertTrue("splash icon attr missing for $qualifiers", found)
             return value.resourceId
         }
-        assertEquals(R.drawable.splash_icon_light, splashIcon("+en-notnight"))
-        assertEquals(R.drawable.splash_icon_dark, splashIcon("+en-night"))
+        assertEquals(R.drawable.splash_icon_light, splashIcon("+en-notnight-mdpi"))
+        assertEquals(R.drawable.splash_icon_dark, splashIcon("+en-night-mdpi"))
+
+        // Regression for the beta3 repeat-start defect: the splash
+        // icon must be a single 288dp vector (not a layer-list the
+        // OEM renderer can enlarge/mask), with the whole approved
+        // lockup drawn inside the 192dp visible circle.
+        listOf(R.drawable.splash_icon_light, R.drawable.splash_icon_dark)
+            .forEach { id ->
+                val drawable = context.getDrawable(id)
+                assertTrue(
+                    "splash icon is not a single vector: $drawable",
+                    drawable is VectorDrawable
+                )
+                drawable!!
+                assertEquals(288, drawable.intrinsicWidth)
+                assertEquals(288, drawable.intrinsicHeight)
+                val bitmap = Bitmap.createBitmap(288, 288, Bitmap.Config.ARGB_8888)
+                drawable.setBounds(0, 0, 288, 288)
+                drawable.draw(Canvas(bitmap))
+                var minX = 288; var minY = 288; var maxX = -1; var maxY = -1
+                var maxRadiusSq = 0
+                for (y in 0 until 288) for (x in 0 until 288) {
+                    if (android.graphics.Color.alpha(bitmap.getPixel(x, y)) > 0) {
+                        if (x < minX) minX = x
+                        if (y < minY) minY = y
+                        if (x > maxX) maxX = x
+                        if (y > maxY) maxY = y
+                        val dx = x - 144; val dy = y - 144
+                        val rSq = dx * dx + dy * dy
+                        if (rSq > maxRadiusSq) maxRadiusSq = rSq
+                    }
+                }
+                assertTrue("splash lockup missing/tiny: ${maxX-minX}x${maxY-minY}",
+                    maxX - minX >= 145 && maxY - minY >= 58)
+                assertTrue(
+                    "splash lockup escapes visible circle: r2=$maxRadiusSq",
+                    maxRadiusSq <= 97 * 97
+                )
+            }
     }
 }
