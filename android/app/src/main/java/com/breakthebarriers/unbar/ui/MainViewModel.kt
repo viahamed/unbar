@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.breakthebarriers.unbar.UnbarApplication
+import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.data.datastore.normalizeMaxAnswer
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.data.config.ExportedUnbarConfig
@@ -51,6 +52,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -113,7 +115,11 @@ val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
 // that leaves the theme untouched never reaches the root.
 val themeMode: StateFlow<AppThemeMode> = settings
     .map { it.themeMode }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppThemeMode.SYSTEM)
+    .stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        SettingsRepository.readThemeModeSync(application)
+    )
 
 // (1.0.6) Same narrow-flow pattern for the language: the root
 // needs it only to pick the UI font (Vazirmatn vs Inter).
@@ -277,6 +283,19 @@ fun refreshSystemStatuses() {
 }
 
 val tunnelSnapshot: StateFlow<TunnelUiSnapshot> = tunnelManager.snapshot
+
+// Event-driven connected state for Settings' live DNS-size note.
+// WhileSubscribed() with no timeout: when Settings leaves or the app
+// goes to the background and its lifecycle-aware collector stops,
+// this upstream mapping stops too; it never polls by itself.
+val isTunnelConnected: StateFlow<Boolean> = tunnelManager.snapshot
+    .map { it.status == TunnelStatus.CONNECTED }
+    .distinctUntilChanged()
+    .stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(),
+        tunnelManager.snapshot.value.status == TunnelStatus.CONNECTED
+    )
 
 // (1.0.5, F1) The display state (home pill, notification, widget,
 // tile) — the single source, computed in TunnelManager.

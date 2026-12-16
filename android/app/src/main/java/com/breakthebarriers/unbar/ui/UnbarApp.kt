@@ -58,6 +58,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -132,7 +133,8 @@ private object Routes {
 @Composable
 fun UnbarApp(
     viewModel: MainViewModel,
-    onRequestConnect: () -> Unit
+    onRequestConnect: () -> Unit,
+    onSplashFinished: () -> Unit = {}
 ) {
     // (1.0.21, lag fix): the root subscribes ONLY to the theme. The
     // full settings used to be collected here, so EVERY settings change
@@ -159,6 +161,9 @@ fun UnbarApp(
     // rememberSaveable: a rotation (or other configuration change)
     // must neither replay the splash nor close an open capsule menu.
     var splashFinished by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(splashFinished) {
+        if (splashFinished) onSplashFinished()
+    }
     var capsuleExpanded by rememberSaveable { mutableStateOf(false) }
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -540,7 +545,8 @@ UnbarTheme(
                         onOpenLogs = { navController.navigate(Routes.LOGS) },
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
                         pathStatsProvider = viewModel::currentPathStats,
-                        autoMtuFlow = viewModel.autoMtu
+                        autoMtuFlow = viewModel.autoMtu,
+                        connectedFlow = viewModel.isTunnelConnected
                     )
                 }
 

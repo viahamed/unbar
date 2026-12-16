@@ -6,8 +6,8 @@
      honoured, so the wide lockup was enlarged/masked and showed
      fragmented ("Jnba" / partial tagline) on repeat starts.
      Geometry: the exact approved light lockup paths, scaled to
-     152dp wide and centred 22dp above the canvas centre, matching
-     the Compose splash that follows; every corner stays inside
+     148.48x64dp and centred 30dp above the canvas centre, exactly
+     matching the Compose splash that follows; every corner stays inside
      the 192dp visible circle. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="288dp"
@@ -15,10 +15,10 @@
     android:viewportWidth="288"
     android:viewportHeight="288">
     <group
-        android:translateX="68"
-        android:translateY="89.26"
-        android:scaleX="0.17816"
-        android:scaleY="0.17816">
+        android:translateX="69.76"
+        android:translateY="82.02"
+        android:scaleX="0.17404"
+        android:scaleY="0.17404">
     <group android:translateX="3.684" android:translateY="214.126" android:scaleX="0.267738" android:scaleY="-0.267738">
         <path android:fillColor="#1A5BAA" android:pathData="M267 708V309Q267 260 288.5 231.5Q310 203 358 203Q406 203 429.0 231.5Q452 260 452 309V708H673V309Q673 208 631.0 136.5Q589 65 516.0 29.0Q443 -7 353 -7Q263 -7 193.5 29.0Q124 65 85.0 136.0Q46 207 46 309V708Z" />
     </group>

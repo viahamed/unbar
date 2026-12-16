@@ -114,6 +114,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.breakthebarriers.unbar.BuildConfig
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.datastore.MANUAL_MAX_ANSWER_OPTIONS
@@ -195,10 +196,14 @@ fun SettingsScreen(
     // Called off the main thread (it is a Go Stats() call).
     pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
     // (1.0.5) The MTU Auto is using in the running VPN session (0: none).
-    autoMtuFlow: StateFlow<Int> = MutableStateFlow(0)
+    autoMtuFlow: StateFlow<Int> = MutableStateFlow(0),
+    // Event-driven tunnel state; gates the live DNS-size note so it
+    // never polls while disconnected.
+    connectedFlow: StateFlow<Boolean> = MutableStateFlow(false)
 ) {
     val context = LocalContext.current
     val autoMtuInUse by autoMtuFlow.collectAsStateWithLifecycle()
+    val connected by connectedFlow.collectAsStateWithLifecycle()
     val initialSocksPassword by socksPasswordFlow.collectAsStateWithLifecycle()
 
     LazyColumn(
@@ -287,7 +292,8 @@ fun SettingsScreen(
                 onSetMaxAnswer = onSetMaxAnswer,
                 onOpenNetworkTest = onOpenNetworkTest,
                 pathStatsProvider = pathStatsProvider,
-                autoMtuInUse = autoMtuInUse
+                autoMtuInUse = autoMtuInUse,
+                connected = connected
             )
         }
 
@@ -424,7 +430,8 @@ private fun ConnectionSection(
     onSetMaxAnswer: (Int) -> Unit,
     onOpenNetworkTest: () -> Unit,
     pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
-    autoMtuInUse: Int = 0
+    autoMtuInUse: Int = 0,
+    connected: Boolean = false
 ) {
     val vpnSource = remember { MutableInteractionSource() }
     val socksSource = remember { MutableInteractionSource() }
@@ -538,7 +545,7 @@ private fun ConnectionSection(
         }
         // (1.0.5) Live size under Auto: what Soar has proven so far.
         if (maxAnswer == 0) {
-            LiveAnswerSizeNote(pathStatsProvider)
+            LiveAnswerSizeNote(connected = connected, pathStatsProvider = pathStatsProvider)
         }
         Text(
             text = stringResource(R.string.dns_answer_size_explanation),
@@ -1980,29 +1987,48 @@ private fun pathDiagnosticsReport(paths: List<CoreTunnelBridge.SoarPathStat>): S
 internal fun localizedNumber(value: Int): String =
     String.format(LocalConfiguration.current.locales[0], "%d", value)
 
-// (1.0.5) The answer size Auto is using right now: the largest
-// answer limit Soar has proven on a healthy path (verified, not
-// suspended). Soar sizes each path on its own, starting at 512 and
-// trying larger classes up to 1232, so this can rise while connected.
-// Re-read every 3 s off the main thread; hidden when not connected.
+// Auto sizes each resolver path on its own, starting at 512 and
+// trying larger classes up to 1232. Show only the largest size
+// actually proven on a verified, non-suspended path; a larger size
+// still being tested is never shown, so the note stays on the last
+// proven size (512 at first) until that larger size is proven.
+//
+// Battery: the proven size has no event of its own in the core, so
+// this reads it once when the note becomes visible and then every
+// 10 s — but only while connected AND this Settings destination is
+// RESUMED. repeatOnLifecycle cancels the delay/read loop as soon as
+// the user leaves Settings or backgrounds the app (the navigation
+// entry's lifecycle drops below RESUMED), and the connected gate
+// stops it on disconnect, so there are no periodic wakeups in any
+// of those states. Returning/resuming reads once immediately.
+internal const val LIVE_ANSWER_SIZE_REFRESH_MS = 10_000L
+
 internal fun liveAnswerLimit(paths: List<CoreTunnelBridge.SoarPathStat>): Int =
     paths.filter { it.verified && !it.suspended && it.answerLimit > 0 }
         .maxOfOrNull { it.answerLimit } ?: 0
 
 @Composable
-private fun LiveAnswerSizeNote(
+internal fun LiveAnswerSizeNote(
+    connected: Boolean,
     pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat>
 ) {
     var limit by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            limit = withContext(Dispatchers.IO) {
-                runCatching { liveAnswerLimit(pathStatsProvider()) }.getOrDefault(0)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(connected, lifecycleOwner) {
+        if (!connected) {
+            limit = 0
+            return@LaunchedEffect
+        }
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                limit = withContext(Dispatchers.IO) {
+                    runCatching { liveAnswerLimit(pathStatsProvider()) }.getOrDefault(0)
+                }
+                delay(LIVE_ANSWER_SIZE_REFRESH_MS)
             }
-            delay(10_000L)
         }
     }
-    if (limit > 0) {
+    if (connected && limit > 0) {
         Text(
             text = stringResource(R.string.dns_answer_size_live, limit),
             style = MaterialTheme.typography.bodySmall,

@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -122,6 +125,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // (1.0.6) No system-splash exit animation: the OEM fade/scale
+        // drew a second, offset copy of the lockup over the Compose
+        // splash (the visible flicker/ghost in beta4). Removing the
+        // system splash the moment it would exit leaves only the
+        // identical Compose splash underneath.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
         // The Compose splash (SplashScreen, shown by UnbarApp)
         // stays until the app data is ready (showHome); the 5s
         // timeout inside showHome is the safety net, so the splash
@@ -183,6 +194,7 @@ class MainActivity : AppCompatActivity() {
                 // the status bar. The ime padding keeps text fields
                 // above the keyboard (edge to edge turns off the
                 // window's own resize).
+                var splashFinished by rememberSaveable { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -190,8 +202,14 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     UnbarApp(
                         viewModel = viewModel,
-                        onRequestConnect = { startConnectionFlow() }
+                        onRequestConnect = { startConnectionFlow() },
+                        onSplashFinished = { splashFinished = true }
                     )
+                    // The bar fades use the main-screen background, which
+                    // differs slightly from the splash background; drawing
+                    // them over the splash made pale bands at the top and
+                    // bottom during the handoff.
+                    if (splashFinished) {
                     // A soft fade behind the navigation bar, from the
                     // app background (bottom) to clear (top), so the
                     // buttons stay readable over content. Draw only:
@@ -225,6 +243,7 @@ class MainActivity : AppCompatActivity() {
                                 )
                             )
                     )
+                    }
                 }
             }
         }

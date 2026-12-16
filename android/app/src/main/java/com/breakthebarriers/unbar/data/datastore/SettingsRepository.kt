@@ -36,6 +36,8 @@ class SettingsRepository(
     companion object {
         private const val LANGUAGE_PREFS_NAME = "unbar_language"
         private const val LANGUAGE_PREFS_KEY = "language"
+        private const val THEME_PREFS_NAME = "unbar_theme"
+        private const val THEME_PREFS_KEY = "theme_mode"
 
         /**
          * Synchronous best-effort read of the stored app language, for
@@ -75,6 +77,39 @@ class SettingsRepository(
             }.getOrDefault(AppLanguage.SYSTEM)
             prefs.edit().putString(LANGUAGE_PREFS_KEY, fromDataStore.name).apply()
             return fromDataStore
+        }
+
+        /**
+         * Synchronous best-effort read of the stored theme mode, so the
+         * first Compose splash frame already uses a forced light/dark
+         * theme instead of flipping when DataStore emits. Falls back to
+         * one bounded DataStore read for users who set a theme before
+         * this mirror existed, then seeds SharedPreferences.
+         */
+        fun readThemeModeSync(context: Context): AppThemeMode {
+            val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.getString(THEME_PREFS_KEY, null)?.let { raw ->
+                return runCatching { enumValueOf<AppThemeMode>(raw) }
+                    .getOrDefault(AppThemeMode.SYSTEM)
+            }
+            val fromDataStore = runCatching {
+                runBlocking {
+                    withTimeoutOrNull(200) {
+                        val raw = context.unbarDataStore.data.first()[Keys.THEME_MODE]
+                        if (raw == null) AppThemeMode.SYSTEM
+                        else runCatching { enumValueOf<AppThemeMode>(raw) }
+                            .getOrDefault(AppThemeMode.SYSTEM)
+                    }
+                } ?: AppThemeMode.SYSTEM
+            }.getOrDefault(AppThemeMode.SYSTEM)
+            prefs.edit().putString(THEME_PREFS_KEY, fromDataStore.name).apply()
+            return fromDataStore
+        }
+
+        /** Mirrors a theme change into SharedPreferences (see above). */
+        fun mirrorThemeMode(context: Context, themeMode: AppThemeMode) {
+            context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(THEME_PREFS_KEY, themeMode.name).commit()
         }
 
         /** Mirrors a language change into SharedPreferences (see above). */
@@ -472,6 +507,7 @@ class SettingsRepository(
     }
 
     suspend fun setThemeMode(themeMode: AppThemeMode) {
+        mirrorThemeMode(context, themeMode)
         context.unbarDataStore.edit { it[Keys.THEME_MODE] = themeMode.name }
     }
 

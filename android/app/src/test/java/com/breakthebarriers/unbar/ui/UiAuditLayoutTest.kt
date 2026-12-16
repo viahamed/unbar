@@ -368,6 +368,16 @@ class UiAuditLayoutTest {
                 }
                 assertTrue("splash lockup missing/tiny: ${maxX-minX}x${maxY-minY}",
                     maxX - minX >= 145 && maxY - minY >= 58)
+                // Exact handoff geometry: same 148.48x64dp lockup as
+                // the Compose splash, centred horizontally and 30dp
+                // above the canvas centre (logo centre y=114 of 288).
+                assertTrue(
+                    "splash lockup geometry drifted: x=$minX..$maxX y=$minY..$maxY",
+                    kotlin.math.abs((minX + maxX) / 2.0 - 143.5) <= 2.0 &&
+                        kotlin.math.abs((minY + maxY) / 2.0 - 113.5) <= 2.0 &&
+                        maxX - minX in 145..150 &&
+                        maxY - minY in 60..66
+                )
                 assertTrue(
                     "splash lockup escapes visible circle: r2=$maxRadiusSq",
                     maxRadiusSq <= 97 * 97
