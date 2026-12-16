@@ -2,14 +2,14 @@
 <!-- Branded launching window (light theme): the Unbar logo centered on
      the brand background, so the window shows the logo from the very
      first moment — no white/blank screen while the process starts and
-     Compose draws its first frame. The logo is sized (164x64dp) and
+     Compose draws its first frame. The logo is sized (148x64dp) and
      positioned (30dp above center, via the 60dp bottom inset) to match
      the Compose splash, so the handoff to the splash (logo + spinner)
      is seamless. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/unbar_light_bg" />
     <item
-        android:width="164dp"
+        android:width="148dp"
         android:height="64dp"
         android:gravity="center"
         android:bottom="60dp"

@@ -24,10 +24,12 @@ import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 fun UnbarFilterChip(
     selected: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
     label: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     // (1.0.5) The Servers-screen toggle chips fill blue when on.
     selectedColor: Color = UnbarOrange,
+    selectedLabelColor: Color = Color.White,
     // (1.0.5-beta13) Passed through so a call site can share the
     // press state with Modifier.pressScale on the chip.
     interactionSource: MutableInteractionSource? = null
@@ -46,11 +48,17 @@ fun UnbarFilterChip(
     FilterChip(
         selected = selected,
         onClick = onClick,
+        enabled = enabled,
         label = label,
-        modifier = if (interactionSource == null) modifier.pressScale(source, 0.95f) else modifier,
+        modifier = if (interactionSource == null) {
+            modifier.pressScale(source, 0.95f, enabled = enabled)
+        } else {
+            modifier
+        },
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = selectedColor,
-            selectedLabelColor = Color.White
+            selectedLabelColor = selectedLabelColor,
+            disabledSelectedContainerColor = selectedColor.copy(alpha = 0.38f)
         ),
         interactionSource = source
     )

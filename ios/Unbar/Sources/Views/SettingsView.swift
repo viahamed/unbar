@@ -6,6 +6,7 @@
 // Resolvers (1.0.16 redesign): Built-in uses the bundled 2,307 Iranian resolvers; Custom uses only the resolvers typed in the field; (1.0.2) Import uses only the list imported from a .txt file (its own stored list; Custom's is never touched). Every setting auto-saves — there is no Save button on any settings section. The custom field saves on a 3s debounce (typing resets the clock) and is never rewritten while typing.
 
 import SwiftUI
+import Network
 
 public struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettings
@@ -36,6 +37,8 @@ public struct SettingsView: View {
 @State private var bandwidthDownText = "0"
 // (Android mtu_live) the MTU Auto picked for the running session.
 @State private var autoMtuInUse = 0
+// The MTU Auto measured for the next connection.
+@State private var measuredAutoMtu = 0
 
 // Custom-resolver editing: the field holds its own text and only
 // writes back to settings on a 3s debounce, so the field is never
@@ -94,11 +97,21 @@ public var body: some View {
             bypassText = Self.bypassLines(settings.bypassDomains)
             bandwidthUpText = "\(settings.bandwidthUpKBps)"
             bandwidthDownText = "\(settings.bandwidthDownKBps)"
-            autoMtuInUse = AppGroup.defaults?.integer(forKey: SharedFlags.autoMtuInUse) ?? 0
+            refreshAutoMtu()
             refreshRemembered()
         }
         .onDisappear {
             save()
+        }
+        // Measured Auto MTU refreshes on foreground return and on
+        // connect/reconnect/disconnect. Event-driven only: no
+        // polling, no background wakeups.
+        .onReceive(NotificationCenter.default.publisher(
+            for: UIApplication.willEnterForegroundNotification)) { _ in
+            refreshAutoMtu()
+        }
+        .onReceive(vpn.$state) { _ in
+            refreshAutoMtu()
         }
         // One alert at a time (iOS 14 keeps only the last .alert on a
         // view): the update dialog or the update notice.
@@ -221,26 +234,38 @@ private var connectionSection: some View {
                     mtuChip(value)
                 }
             }
-            // (Android mtu_live) What Auto uses in this session.
-            if settings.mtu == 0 && autoMtuInUse > 0 && vpn.isConnected {
-                Text(loc.tr("settings.mtu_live", autoMtuInUse))
-                    .font(.footnote)
-                    .foregroundColor(Color("BrandBlue"))
+            // (Android mtu_live) What Auto uses in this session,
+            // and the measured next-connection value when it
+            // differs or nothing is applied (disconnected/Proxy).
+            if settings.mtu == 0 {
+                if vpn.isConnected && autoMtuInUse > 0 {
+                    Text(loc.tr("settings.mtu_live", autoMtuInUse))
+                        .font(.footnote)
+                        .foregroundColor(Color("BrandBlue"))
+                }
+                if measuredAutoMtu > 0 &&
+                    !(vpn.isConnected && measuredAutoMtu == autoMtuInUse) {
+                    Text(loc.tr("settings.mtu_next", measuredAutoMtu))
+                        .font(.footnote)
+                        .foregroundColor(Color("BrandBlue"))
+                }
             }
             NoteText(loc.tr("settings.mtu_explanation"))
         }
         VStack(alignment: .leading, spacing: 8) {
             Text(loc.tr("settings.dns_answer_size_label"))
-            HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 8) {
                 answerSizeChip(0)
-                // (1.0.3): Soar class boundaries; 768/1024 were
-                // floored to 752/992 anyway and 1232 equals Auto.
-                // (1.0.5) A size the network test saved that is not one
-                // of the chips (any class 512+48k, e.g. 1136) gets its
-                // own selected chip, so the choice stays visible.
+                // Selectable chips: Auto / 512 / 1232. A stored size
+                // that is not one of them (legacy 752/992, or a
+                // network-test exact class size such as 1136) gets
+                // its own selected chip, so the existing choice stays
+                // visible; tapping another chip removes it.
                 ForEach(answerSizeOptions, id: \.self) { value in
                     answerSizeChip(value)
                 }
+              }
             }
             // (1.0.5) Live size under Auto: what Soar has proven so far.
             if settings.maxAnswer == 0 {
@@ -253,9 +278,42 @@ private var connectionSection: some View {
         NavigationLink(destination: NetworkTestView()
                         .environmentObject(loc)
                         .environmentObject(vpn)) {
-            Text(loc.tr("nettest.title"))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(loc.tr("nettest.title"))
+                NoteText(loc.tr("nettest.explanation"))
+            }
         }
     }
+}
+
+/// Re-read the applied Auto MTU and refresh the measured
+/// next-connection value. While connected the extension owns the
+/// measurement (it publishes on start and every path change), so
+/// the shared value is read; while disconnected the app measures
+/// the active physical interface itself with a one-shot path
+/// monitor. Called on Settings appear, foreground return and VPN
+/// state change only.
+private func refreshAutoMtu() {
+    autoMtuInUse = AppGroup.defaults?.integer(forKey: SharedFlags.autoMtuInUse) ?? 0
+    if vpn.isConnected {
+        measuredAutoMtu = AppGroup.defaults?.integer(forKey: SharedFlags.measuredAutoMtu) ?? 0
+        return
+    }
+    let monitor = NWPathMonitor()
+    let queue = DispatchQueue(label: "org.breakthebarriers.unbar.mtu-probe")
+    monitor.pathUpdateHandler = { path in
+        monitor.cancel()
+        let name = path.availableInterfaces.first {
+            $0.type == .wifi || $0.type == .cellular || $0.type == .wiredEthernet
+        }?.name
+        let value = path.status == .satisfied
+            ? AutoMtu.measured(interfaceName: name) : 0
+        DispatchQueue.main.async {
+            measuredAutoMtu = value
+            AppGroup.defaults?.set(value, forKey: SharedFlags.measuredAutoMtu)
+        }
+    }
+    monitor.start(queue: queue)
 }
 
 private var answerSizeOptions: [Int] {
@@ -290,8 +348,8 @@ private func mtuChip(_ value: Int) -> some View {
     .buttonStyle(ScaleOnPressStyle())
 }
 
-// DNS answer-size cap (1.0.28; 1.0.3 class boundaries): 0 = Auto,
-// otherwise 512/752/992. Same chip style as MTU, with tighter
+// DNS answer-size cap (1.0.28; class boundaries): 0 = Auto,
+// 1232 = manual top size, otherwise a stored exact size. Same chip style as MTU, with tighter
 // spacing/padding so all options fit one row. Auto-saves on tap (no
 // Save button), applies on next connect (logged as such).
 private func answerSizeChip(_ value: Int) -> some View {
@@ -479,28 +537,25 @@ private var testResolversRow: some View {
         // Resume from vpn.scanPaused, so only one is ever shown.
         HStack(spacing: 8) {
             Button(action: testResolvers) {
-                HStack {
-                    Text(loc.tr("settings.test_resolvers"))
-                    Spacer()
-                }
+                OutlinedPillLabel(loc.tr("settings.test_resolvers"))
             }
-            .buttonStyle(ScaleOnPressStyle(tinted: true))
+            .buttonStyle(ScaleOnPressStyle())
             .disabled(isTestingResolvers || vpn.testScanRunning)
             if scanInProgress {
                 Button(action: { vpn.stopScan() }) {
-                    Text(loc.tr("settings.stop_scan"))
+                    OutlinedPillLabel(loc.tr("settings.stop_scan"))
                 }
-                .buttonStyle(ScaleOnPressStyle(tinted: true))
+                .buttonStyle(ScaleOnPressStyle())
                 if vpn.scanPaused {
                     Button(action: { vpn.resumeScan() }) {
-                        Text(loc.tr("settings.resume_scan"))
+                        OutlinedPillLabel(loc.tr("settings.resume_scan"))
                     }
-                    .buttonStyle(ScaleOnPressStyle(tinted: true))
+                    .buttonStyle(ScaleOnPressStyle())
                 } else {
                     Button(action: { vpn.pauseScan() }) {
-                        Text(loc.tr("settings.pause_scan"))
+                        OutlinedPillLabel(loc.tr("settings.pause_scan"))
                     }
-                    .buttonStyle(ScaleOnPressStyle(tinted: true))
+                    .buttonStyle(ScaleOnPressStyle())
                 }
             }
         }
@@ -712,13 +767,7 @@ private var rememberedSection: some View {
                         .font(.headline)
                     Spacer()
                     Button(action: copyAllRemembered) {
-                        Text(loc.tr("settings.copy_all_resolvers", remembered.count))
-                            .font(.subheadline)
-                            .foregroundColor(Color("BrandBlue"))
-                            .lineLimit(1)
-                            .padding(.horizontal, 12)
-                            .frame(height: 32)
-                            .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: 1))
+                        OutlinedPillLabel(loc.tr("settings.copy_all_resolvers", remembered.count))
                     }
                     .buttonStyle(ScaleOnPressStyle())
                 }
@@ -901,7 +950,7 @@ private var routingSection: some View {
     Section(header: Text(loc.tr("settings.routing"))) {
         // (1.0.5-beta53 iOS) The app's own switch — never the system Toggle.
         TCPModeSwitchRow(label: loc.tr("settings.geo_bypass"), isOn: $settings.geoBypass)
-        // (Android 1.0.4 M6) The cost of turning this on, in plain
+        // The cost of this being on, in plain
         // words, right under the switch.
         NoteText(loc.tr("settings.geo_bypass_warning"))
         GeoFilesRow()
@@ -1356,7 +1405,7 @@ struct PathDiagnosticsPanel: View {
 
 // (1.0.5) Downloaded Iran geo lists: state and the Update button. The
 // lists are not bundled; they download once after the first connect,
-// then only from this button. Polls every second while an update runs,
+// then refresh daily by themselves; this button forces one now. Polls every second while an update runs,
 // every 5 s otherwise.
 private struct GeoFilesRow: View {
     @EnvironmentObject private var vpn: VPNManager
@@ -1376,10 +1425,10 @@ private struct GeoFilesRow: View {
                     .foregroundColor(Color("BrandOrange"))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button(loc.tr("settings.geo_files_update")) {
-                vpn.updateGeoFiles { info = $0 ?? info }
+            Button(action: { vpn.updateGeoFiles { info = $0 ?? info } }) {
+                OutlinedPillLabel(loc.tr("settings.geo_files_update"))
             }
-            .buttonStyle(ScaleOnPressStyle(tinted: true))
+            .buttonStyle(ScaleOnPressStyle())
             .disabled(info?.updating == true)
         }
         .onAppear { vpn.geoFilesInfo(reload: true) { info = $0 } }
@@ -1489,9 +1538,11 @@ struct NetworkTestView: View {
                             saved = nil
                         }) {
                             Text(loc.tr("nettest.forget"))
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(Color("BrandBlue"))
-                                .frame(minHeight: 40)
+                                .padding(.horizontal, 10)
+                                .frame(height: 48, alignment: .center)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(ScaleOnPressStyle())
                     }

@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,7 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 
-@OptIn(ExperimentalMaterial3Api::class) // FilterChip on older Material3
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) // FilterChip on older Material3
 @Composable
 fun ExportConfigDialog(
     serverName: String,
@@ -81,16 +83,16 @@ fun ExportConfigDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (subscriptionUrl != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             UnbarFilterChip(
                                 selected = !showSubscription,
                                 onClick = { showSubscription = false },
-                                label = { Text(stringResource(R.string.qr_mode_config)) }
+                                label = { Text(stringResource(R.string.qr_mode_config), maxLines = 1, softWrap = false) }
                             )
                             UnbarFilterChip(
                                 selected = showSubscription,
                                 onClick = { showSubscription = true },
-                                label = { Text(stringResource(R.string.subscription_url_label)) }
+                                label = { Text(stringResource(R.string.subscription_url_label), maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -180,20 +182,20 @@ fun ImportConfigForm(
                 rawText = it
                 errorText = null
             },
-            label = { Text(stringResource(R.string.import_field_label)) }, // (1.0.5-beta48)
+            label = { Text(stringResource(R.string.import_field_label), maxLines = 1, softWrap = false) }, // (1.0.5-beta48)
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
             maxLines = 5
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
                 onClick = onScanQr,
                 interactionSource = scanSource,
-                modifier = Modifier.pressScale(scanSource, 0.95f)
+                modifier = Modifier.weight(1f).pressScale(scanSource, 0.95f)
             ) {
                 Icon(
                     Icons.Rounded.QrCodeScanner,
@@ -201,7 +203,7 @@ fun ImportConfigForm(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.scan_qr_code))
+                Text(stringResource(R.string.scan_qr_code), maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 onClick = {
@@ -211,9 +213,9 @@ fun ImportConfigForm(
                     }
                 },
                 interactionSource = pasteSource,
-                modifier = Modifier.pressScale(pasteSource, 0.95f)
+                modifier = Modifier.weight(1f).pressScale(pasteSource, 0.95f)
             ) {
-                Text(stringResource(R.string.subscription_paste)) // (1.0.5-beta48)
+                Text(stringResource(R.string.subscription_paste), maxLines = 1, softWrap = false) // (1.0.5-beta48)
             }
         }
         if (errorText != null) {

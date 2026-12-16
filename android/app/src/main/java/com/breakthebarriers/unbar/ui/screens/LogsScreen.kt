@@ -4,6 +4,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
@@ -76,7 +81,7 @@ fun LogsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/500)") },
+                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/500)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -114,22 +119,33 @@ fun LogsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics(mergeDescendants = true) {}
+                        .toggleable(
+                            value = showDetails,
+                            onValueChange = { showDetails = it },
+                            role = Role.Switch,
+                            interactionSource = detailsSource,
+                            indication = null
+                        )
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = stringResource(R.string.logs_show_details),
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
                     )
                     // (1.0.5-beta13) Switch model 2 blue (see
                     // UnbarSwitch): ON = brand blue, OFF =
                     // neutral grey by design.
                     UnbarSwitch(
                         checked = showDetails,
-                        onCheckedChange = { showDetails = it },
+                        onCheckedChange = null,
                         modifier = Modifier.pressScale(detailsSource, 0.95f),
-                        interactionSource = detailsSource
+                        interactionSource = detailsSource,
+                        interactive = false
                     )
                 }
             }

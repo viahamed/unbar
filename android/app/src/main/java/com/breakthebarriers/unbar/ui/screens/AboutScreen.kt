@@ -16,6 +16,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
@@ -350,6 +352,7 @@ private fun AboutLinkRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(InnerPanelRadius))
             .plainClickable(onClick = onClick, interactionSource = linkSource, pressState = linkPress),
         verticalAlignment = Alignment.CenterVertically,
@@ -403,6 +406,7 @@ private fun AboutDonationCard() {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .plainClickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
@@ -495,9 +499,10 @@ private fun DonationAddress(label: String, address: String) {
             }
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .clip(RoundedCornerShape(InnerPanelRadius))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .semantics(mergeDescendants = true) {}
                     .plainClickable(interactionSource = copySource, pressState = copyPress) {
                         clipboard.setText(AnnotatedString(address))
                         copied = true

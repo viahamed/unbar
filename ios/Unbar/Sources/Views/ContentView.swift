@@ -16,6 +16,8 @@ public struct ContentView: View {
 /// time, e.g. the server is already there.
 @State private var importError: String?
 @State private var showSplash = true
+@Namespace private var splashLogoNamespace
+@Environment(\.accessibilityReduceMotion) private var reduceMotion
 @State private var didAutoUpdate = false
 
 public init() {}
@@ -34,31 +36,22 @@ public var body: some View {
                         AboutView()
                     }
                 default:
-                    HomeView()
+                    HomeView(splashLogoNamespace: splashLogoNamespace,
+                             headerLogoVisible: !showSplash)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationViewStyle(StackNavigationViewStyle())
             .accentColor(Color("AccentColor"))
 
-            // (1.0.5-beta53 iOS, Android beta52): while the capsule is
-            // open, a touch anywhere outside it closes it and is not
-            // passed to the screen.
-            if router.capsuleExpanded {
-                Color.black.opacity(0.001)
-                    .edgesIgnoringSafeArea(.all)
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
-                        closeCapsule()
-                    })
-            }
-
-            // (1.0.5-beta53 iOS, Android beta51) A soft fade behind
-            // the home indicator, from the app background (bottom,
-            // 92%) to clear (top), ending under the capsule. Draw
-            // only: it takes no touches. The top edge needs no extra
-            // fade: the translucent navigation bar already starts
-            // behind the status bar (surface 95%), so a second layer
-            // there would darken it twice.
+            // Edge fade, bottom edge: app background at a flat 82%
+            // through the home-indicator area, with a 96pt smoothstep
+            // tail above it (zero slope at both ends, so no seam
+            // line where the fade starts). Drawn below
+            // the capsule, draw only: it takes no touches. The top
+            // edge is the navigation bar itself (flat 82% plus its
+            // 96pt shadow tail, see UnbarTopBar), so no second layer
+            // is added here.
             SystemBarFade()
 
             FloatingCapsuleMenu(selectedTab: $router.selectedTab,
@@ -70,14 +63,18 @@ public var body: some View {
                      loc.isRTL ? .rightToLeft : .leftToRight)
 
         if showSplash {
-            SplashView {
-                showSplash = false
+            SplashView(appearance: settings.appearance,
+                       logoNamespace: splashLogoNamespace,
+                       reduceMotion: reduceMotion) {
+                // Model 2: logo shrinks/moves to the Home header
+                // while the splash background fades, revealing Home.
+                withAnimation(reduceMotion
+                              ? .easeOut(duration: 0.18)
+                              : .timingCurve(0.2, 0, 0, 1, duration: 0.55)) {
+                    showSplash = false
+                }
             }
         }
-    }
-    // (1.0.5-beta53 iOS, Android beta52): any screen change closes the capsule.
-    .onChange(of: router.selectedTab) { _ in
-        closeCapsule()
     }
     .onAppear {
         if !didAutoUpdate {
@@ -133,13 +130,6 @@ public var body: some View {
     }
     }
 
-    private func closeCapsule() {
-        guard router.capsuleExpanded else { return }
-        withAnimation(.easeInOut(duration: 0.22)) {
-            router.capsuleExpanded = false
-        }
-    }
-
     /// Adds the pending link import, without activating it — unless
     /// the same server (zone + key) is already there, in which case
     /// nothing is added and the active server is left alone.
@@ -180,50 +170,81 @@ public var body: some View {
     }
 }
 
-/// (1.0.5-beta53 iOS, Android beta51 MainActivity) The fade behind the
-/// bottom system area: height = the bottom safe area (home indicator)
-/// + 16pt, so it ends exactly under the capsule (which sits 16pt above
-/// the safe area). Stops as on Android: clear at the top, 55% at 0.45,
-/// 92% at the bottom edge. AppBackground is a dynamic colour, so it
-/// follows the light/dark theme at once.
+/// Edge fade behind the bottom system area, as on Android: a 96pt
+/// smoothstep tail from clear (top) to 82%, then a flat 82% through
+/// the bottom safe area (home indicator) to the screen edge. The
+/// smoothstep slope is zero at both ends, so no seam line shows.
+/// The capsule is drawn after this view, so it stays at its own 92%
+/// over the fade. AppBackground is a dynamic colour, so it follows
+/// the light/dark theme at once.
 private struct SystemBarFade: View {
+    private let tailHeight: CGFloat = 96
+    private let barAlpha: Double = 0.82
+
     var body: some View {
         GeometryReader { geo in
+            let safeBottom = geo.safeAreaInsets.bottom
+            let totalHeight = tailHeight + safeBottom
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                LinearGradient(gradient: Gradient(stops: [
-                    .init(color: Color("AppBackground").opacity(0), location: 0),
-                    .init(color: Color("AppBackground").opacity(0.55), location: 0.45),
-                    .init(color: Color("AppBackground").opacity(0.92), location: 1)
-                ]), startPoint: .top, endPoint: .bottom)
-                .frame(height: geo.safeAreaInsets.bottom + 16)
+                LinearGradient(gradient: Gradient(stops: fadeStops(totalHeight: totalHeight)),
+                               startPoint: .top, endPoint: .bottom)
+                .frame(height: totalHeight)
             }
             .edgesIgnoringSafeArea(.bottom)
         }
         .allowsHitTesting(false)
         .accessibility(hidden: true)
     }
+
+    private func fadeStops(totalHeight: CGFloat) -> [Gradient.Stop] {
+        let tailFraction = totalHeight > 0 ? tailHeight / totalHeight : 1
+        func smooth(_ f: CGFloat) -> CGFloat { f * f * (3 - 2 * f) }
+        var stops: [Gradient.Stop] = [0, 0.25, 0.5, 0.75, 1].map { f in
+            .init(color: Color("AppBackground").opacity(barAlpha * Double(smooth(f))),
+                  location: tailFraction * f)
+        }
+        stops.append(.init(color: Color("AppBackground").opacity(barAlpha), location: 1))
+        return stops
+    }
 }
 
 // Capsule menu icon: white hamburger (3 lines; middle line shorter +
-// shifted left) — the approved Model C icon. (1.0.5-beta53 iOS, Android
-// beta52) The open capsule has no X any more: it closes on a tap
-// outside it, when an item is picked, or when the screen changes.
+// shifted left), turning into an X when expanded — the approved
+// Model C icon. (1.0.6) Original behaviour restored: tapping the
+// menu opens it and it stays open across item picks and screen
+// changes; only the X at the physical right of the items closes it.
 private struct CapsuleMenuIcon: View {
+    var expanded: Bool
+
     var body: some View {
-        VStack(spacing: 4) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color.white)
-                .frame(width: 22, height: 2.5)
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color.white)
-                .frame(width: 15, height: 2.5)
-                .offset(x: -3.5)
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color.white)
-                .frame(width: 22, height: 2.5)
+        ZStack {
+            if expanded {
+                Path { path in
+                    path.move(to: CGPoint(x: 5.6, y: 5.6))
+                    path.addLine(to: CGPoint(x: 22.4, y: 22.4))
+                    path.move(to: CGPoint(x: 22.4, y: 5.6))
+                    path.addLine(to: CGPoint(x: 5.6, y: 22.4))
+                }
+                .stroke(Color.white,
+                        style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                .frame(width: 28, height: 28)
+            } else {
+                VStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white)
+                        .frame(width: 22, height: 2.5)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white)
+                        .frame(width: 15, height: 2.5)
+                        .offset(x: -3.5)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.white)
+                        .frame(width: 22, height: 2.5)
+                }
+                .frame(width: 28, height: 28)
+            }
         }
-        .frame(width: 28, height: 28)
     }
 }
 
@@ -244,54 +265,53 @@ private struct FloatingCapsuleMenu: View {
     // UnbarCapsuleBlue.
     private let capsuleBlue = Color("CapsuleBlue")
 
-    // (1.0.5-beta53 iOS, Android beta52/53) Geometry: open, the capsule
-    // holds only the four items — 4 x 63pt + an 8pt inset on each side
-    // = 268pt (no close button); closed it is the 56 x 56 menu button.
-    // 56pt tall, 16pt corners.
-    private let openWidth: CGFloat = 268
+    // (1.0.6) Original behaviour restored, with the current shape,
+    // height and transparency unchanged: open is 260pt wide
+    // (slightly narrower) and 56pt tall at 92% opacity, closed is
+    // still 56 x 56. The X close button sits at the physical right
+    // of the items (4pt inset + four equal 53pt items + 44pt X).
+    // In Persian the
+    // item order stays right-to-left (Home nearest the X); in
+    // English it is left-to-right. The row itself is laid out LTR
+    // so the X is on the physical right in both languages.
+    private let openWidth: CGFloat = 260
     private let height: CGFloat = 56
-    private let itemWidth: CGFloat = 63
-    private let itemsInset: CGFloat = 8
+    private let itemsInset: CGFloat = 4
 
     var body: some View {
-        ZStack {
+        let orderedItems = loc.isRTL ? Array(items.reversed()) : items
+        HStack(spacing: 0) {
             if isExpanded {
                 HStack(spacing: 0) {
-                    ForEach(items, id: \.tag) { item in
+                    ForEach(orderedItems, id: \.tag) { item in
                         Button(action: {
-                            withAnimation(.easeInOut(duration: 0.22)) {
-                                isExpanded = false
-                            }
                             selectedTab = item.tag
                         }) {
                             CapsuleMenuItem(icon: item.icon,
                                             title: loc.tr(item.titleKey),
                                             selected: selectedTab == item.tag)
-                                .frame(width: itemWidth, height: height, alignment: .center)
+                                .frame(width: 53, height: height, alignment: .center)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PlainButtonStyle())
                     }
                 }
-                .padding(.horizontal, itemsInset)
-                .frame(width: openWidth, height: height)
-                .transition(.opacity)
-            } else {
-                Button(action: {
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        isExpanded = true
-                    }
-                }) {
-                    // 28pt icon centred in the 56x56 button: 14pt above
-                    // and below.
-                    CapsuleMenuIcon()
-                        .frame(width: height, height: height, alignment: .center)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PlainButtonStyle())
+                .padding(.leading, itemsInset)
                 .transition(.opacity)
             }
+            Button(action: {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    isExpanded.toggle()
+                }
+            }) {
+                CapsuleMenuIcon(expanded: isExpanded)
+                    .frame(width: isExpanded ? 44 : height, height: height, alignment: .center)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainButtonStyle())
+            .accessibilityLabel(loc.tr(isExpanded ? "menu.close" : "menu.open"))
         }
+        .environment(\.layoutDirection, .leftToRight)
         .frame(width: isExpanded ? openWidth : height, height: height)
         // (1.0.5-beta53 iOS, Android beta51/53): slightly see-through
         // (92% opaque), so the screen shows behind it; no shadow (a
@@ -301,9 +321,9 @@ private struct FloatingCapsuleMenu: View {
     }
 }
 
-/// (1.0.2) One capsule menu item. Every item, selected or not, has
-/// the same box — the pill's 5pt horizontal / 4pt vertical insets,
-/// a 22pt icon, a 2pt gap and one 14pt label line (12pt text) — so
+/// One capsule menu item. Every item, selected or not, has the
+/// same fixed 53x46pt square — a 22pt icon, a 2pt gap and one 14pt
+/// label line (12pt text) centred in it — so
 /// the icons sit on one line, the block (46pt) is centred in the
 /// 56pt capsule with 5pt above and below, and nothing moves when the
 /// selection moves. The selected item's pill is orange with an 11pt
@@ -327,8 +347,7 @@ private struct CapsuleMenuItem: View {
                 .frame(height: 14, alignment: .center)
         }
         .foregroundColor(.white)
-        .padding(.horizontal, 5)
-        .padding(.vertical, 4)
+        .frame(width: 53, height: 46, alignment: .center)
         .background(
             RoundedRectangle(cornerRadius: UnbarRadius.capsulePill, style: .continuous)
                 .fill(selected ? Color("BrandOrange") : Color.clear)
@@ -337,14 +356,32 @@ private struct CapsuleMenuItem: View {
 }
 
 /// The launch splash: the Unbar logo, static and centred (it never rotates), with a small loading circle spinning below it. Stays visible for at least 2000ms measured from the first drawn frame: the timer starts in onAppear, which fires when the splash is first presented for drawing.
-private struct SplashView: View { var onDone: () -> Void
+private struct SplashView: View {
+    var appearance: AppearanceChoice
+    var logoNamespace: Namespace.ID
+    var reduceMotion: Bool
+    var onDone: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Forced Light/Dark wins over the phone theme; System
+    /// follows it. Explicit colours (not only the dynamic asset)
+    /// so the splash is correct on its very first frame.
+    private var isDark: Bool {
+        switch appearance {
+        case .light: return false
+        case .dark: return true
+        case .system: return colorScheme == .dark
+        }
+    }
 
 var body: some View {
     ZStack {
         // (1.0.2) Cloud theme splash background (light #F6F9FD,
         // dark #101722), like Android's UnbarLightSplashBg.
-        Color("SplashBackground")
+        (isDark ? Color(red: 0.063, green: 0.090, blue: 0.133)
+                : Color(red: 0.965, green: 0.976, blue: 0.992))
             .edgesIgnoringSafeArea(.all)
+            .transition(.opacity)
         VStack(spacing: 28) {
             // Brand kit wordmark S1 + tagline: wide and transparent,
             // sized by width.
@@ -352,7 +389,12 @@ var body: some View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 220)
+                .matchedGeometryEffect(id: "splashLogo",
+                                       in: logoNamespace,
+                                       isSource: !reduceMotion)
+                .transition(.opacity)
             ActivityIndicator()
+                .transition(.opacity)
         }
     }
     .onAppear {

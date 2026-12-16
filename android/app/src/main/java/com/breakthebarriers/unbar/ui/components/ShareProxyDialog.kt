@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +32,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
@@ -43,6 +46,7 @@ import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
  * which v2rayNG, NekoBox and Shadowrocket import), and the plain
  * settings to type by hand (system Wi-Fi proxy, browsers).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ShareProxyDialog(
     state: ShareManager.State,
@@ -73,21 +77,21 @@ fun ShareProxyDialog(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         UnbarFilterChip(
                             selected = tab == 0,
                             onClick = { tab = 0 },
-                            label = { Text(stringResource(R.string.share_qr_telegram)) }
+                            label = { Text(stringResource(R.string.share_qr_telegram), maxLines = 1, softWrap = false) }
                         )
                         UnbarFilterChip(
                             selected = tab == 1,
                             onClick = { tab = 1 },
-                            label = { Text(stringResource(R.string.share_qr_socks)) }
+                            label = { Text(stringResource(R.string.share_qr_socks), maxLines = 1, softWrap = false) }
                         )
                         UnbarFilterChip(
                             selected = tab == 2,
                             onClick = { tab = 2 },
-                            label = { Text(stringResource(R.string.share_qr_manual)) }
+                            label = { Text(stringResource(R.string.share_qr_manual), maxLines = 1, softWrap = false) }
                         )
                     }
                     if (content != null && qrBitmap != null) {
@@ -160,8 +164,22 @@ fun ShareProxyDialog(
 
 @Composable
 private fun ManualLine(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.4f)
+        )
+        Text(
+            "\u2066$value\u2069",
+            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.6f)
+        )
     }
 }

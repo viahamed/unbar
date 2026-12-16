@@ -1,6 +1,10 @@
 package com.breakthebarriers.unbar.data.datastore
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -36,6 +40,9 @@ class SettingsRepository(
     companion object {
         private const val LANGUAGE_PREFS_NAME = "unbar_language"
         private const val LANGUAGE_PREFS_KEY = "language"
+        private const val THEME_PREFS_NAME = "unbar_theme"
+        private const val THEME_PREFS_KEY = "theme_mode"
+        private const val THEME_APPLIED_KEY = "theme_mode_applied_to_system"
 
         /**
          * Synchronous best-effort read of the stored app language, for
@@ -75,6 +82,123 @@ class SettingsRepository(
             }.getOrDefault(AppLanguage.SYSTEM)
             prefs.edit().putString(LANGUAGE_PREFS_KEY, fromDataStore.name).apply()
             return fromDataStore
+        }
+
+        /**
+         * Synchronous best-effort read of the stored theme mode, so the
+         * first Compose splash frame already uses a forced light/dark
+         * theme instead of flipping when DataStore emits. Falls back to
+         * one bounded DataStore read for users who set a theme before
+         * this mirror existed, then seeds SharedPreferences.
+         */
+        fun readThemeModeSync(context: Context): AppThemeMode {
+            val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.getString(THEME_PREFS_KEY, null)?.let { raw ->
+                return runCatching { enumValueOf<AppThemeMode>(raw) }
+                    .getOrDefault(AppThemeMode.SYSTEM)
+            }
+            val fromDataStore = runCatching {
+                runBlocking {
+                    withTimeoutOrNull(200) {
+                        val raw = context.unbarDataStore.data.first()[Keys.THEME_MODE]
+                        if (raw == null) AppThemeMode.SYSTEM
+                        else runCatching { enumValueOf<AppThemeMode>(raw) }
+                            .getOrDefault(AppThemeMode.SYSTEM)
+                    }
+                } ?: AppThemeMode.SYSTEM
+            }.getOrDefault(AppThemeMode.SYSTEM)
+            prefs.edit().putString(THEME_PREFS_KEY, fromDataStore.name).commit()
+            applyThemeModeToSystem(context, fromDataStore)
+            return fromDataStore
+        }
+
+        /**
+         * Persists a theme change synchronously and tells Android
+         * itself which night mode this app uses. This is the part
+         * that makes the NEXT cold-start splash correct from its
+         * first frame: on Android 12+ the system draws that splash
+         * before app code runs, resolving the starting theme with
+         * the per-application night mode persisted by
+         * UiModeManager.setApplicationNightMode. Merely calling
+         * setTheme() in MainActivity.onCreate is too late for that
+         * first frame when the forced app theme differs from the
+         * phone theme. Below Android 12, AppCompatDelegate is the
+         * equivalent local night-mode switch and is re-applied in
+         * Application.onCreate on every process start.
+         */
+        fun mirrorThemeMode(context: Context, themeMode: AppThemeMode) {
+            context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(THEME_PREFS_KEY, themeMode.name).commit()
+            applyThemeModeToSystem(context, themeMode)
+        }
+
+        internal fun applicationNightModeFor(themeMode: AppThemeMode): Int =
+            when (themeMode) {
+                AppThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+                AppThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                AppThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+            }
+
+        internal fun appCompatNightModeFor(themeMode: AppThemeMode): Int =
+            when (themeMode) {
+                AppThemeMode.SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                AppThemeMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+                AppThemeMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
+            }
+
+        /**
+         * Migration/startup hook: users who chose Light/Dark before
+         * this existed only have the DataStore/SharedPreferences
+         * value, so register it with Android once. The applied
+         * marker avoids re-issuing the same mode (and a needless
+         * configuration change) on every cold start; a forced mode
+         * whose current configuration disagrees is always repaired.
+         */
+        fun applyStoredThemeModeToSystem(context: Context) {
+            val themeMode = readThemeModeSync(context)
+            val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+            val configDark = (context.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val forcedMismatch = when (themeMode) {
+                AppThemeMode.LIGHT -> configDark
+                AppThemeMode.DARK -> !configDark
+                AppThemeMode.SYSTEM -> false
+            }
+            if (forcedMismatch || prefs.getString(THEME_APPLIED_KEY, null) != themeMode.name) {
+                applyThemeModeToSystem(context, themeMode)
+            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                // AppCompat's default is process-local, unlike the
+                // system-persisted Android 12+ mode above.
+                AppCompatDelegate.setDefaultNightMode(appCompatNightModeFor(themeMode))
+            }
+        }
+
+        private fun applyThemeModeToSystem(context: Context, themeMode: AppThemeMode) {
+            // Idempotent: re-issuing the same mode can trigger a
+            // needless configuration change (setThemeMode mirrors
+            // twice: synchronously in the ViewModel, then here).
+            val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+            val configDark = (context.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val forcedMismatch = when (themeMode) {
+                AppThemeMode.LIGHT -> configDark
+                AppThemeMode.DARK -> !configDark
+                AppThemeMode.SYSTEM -> false
+            }
+            if (!forcedMismatch &&
+                prefs.getString(THEME_APPLIED_KEY, null) == themeMode.name &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ) return
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val uiModeManager = context.getSystemService(UiModeManager::class.java)
+                    uiModeManager?.setApplicationNightMode(applicationNightModeFor(themeMode))
+                } else {
+                    AppCompatDelegate.setDefaultNightMode(appCompatNightModeFor(themeMode))
+                }
+                context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(THEME_APPLIED_KEY, themeMode.name).commit()
+            }
         }
 
         /** Mirrors a language change into SharedPreferences (see above). */
@@ -162,8 +286,8 @@ class SettingsRepository(
             discoveryCountry = prefs[Keys.DISCOVERY_COUNTRY]?.ifBlank { "IR" } ?: "IR",
             tcpMode = prefs[Keys.TCP_MODE] ?: false,
             scanUdpTcp = prefs[Keys.SCAN_UDP_TCP] ?: false,
-            // MTU (1.0.34): 0 = Auto (measure the interface MTU at
-            // connect and subtract the tunnel overhead); otherwise
+            // MTU: 0 = Auto (mirror the underlying interface MTU at
+            // connect, clamped to 1280..1500); otherwise
             // 1280/1400/1500. Anything else is stored as Auto (0).
             mtu = validMtu(prefs[Keys.MTU] ?: 0),
             maxAnswer = validMaxAnswer(prefs[Keys.MAX_ANSWER] ?: 0),
@@ -185,7 +309,10 @@ class SettingsRepository(
             hasSocksPassword = passwordStore.hasPassword(),
             uploadLimitBps = (prefs[Keys.UPLOAD_LIMIT_BPS] ?: 0L).coerceAtLeast(0L),
             downloadLimitBps = (prefs[Keys.DOWNLOAD_LIMIT_BPS] ?: 0L).coerceAtLeast(0L),
-            iranGeoBypass = prefs[Keys.IRAN_GEO_BYPASS] ?: false,
+            iranGeoBypass = resolveIranGeoBypass(
+                prefs[Keys.IRAN_GEO_BYPASS],
+                hasExistingSettings(prefs.asMap().keys)
+            ),
             customBypassList = parseLineList(prefs[Keys.CUSTOM_BYPASS_LIST]),
             perAppMode = parseEnum(prefs[Keys.PER_APP_MODE], PerAppRoutingMode.ALLOW_ALL_EXCEPT),
             perAppPackages = prefs[Keys.PER_APP_PACKAGES] ?: emptySet(),
@@ -420,7 +547,8 @@ class SettingsRepository(
     }
 
     // DNS answer-size cap (1.0.28; 1.0.3 class boundaries): 0 = Auto,
-    // otherwise 512/752/992 (see normalizeMaxAnswer). Anything else
+    // 1232 = manual top size from the first query (guarded fallback),
+    // otherwise a stored exact class size (see normalizeMaxAnswer). Anything else
     // is stored as Auto (0).
     suspend fun setMaxAnswer(value: Int) {
         context.unbarDataStore.edit { it[Keys.MAX_ANSWER] = validMaxAnswer(value) }
@@ -471,6 +599,7 @@ class SettingsRepository(
     }
 
     suspend fun setThemeMode(themeMode: AppThemeMode) {
+        mirrorThemeMode(context, themeMode)
         context.unbarDataStore.edit { it[Keys.THEME_MODE] = themeMode.name }
     }
 
@@ -481,11 +610,12 @@ class SettingsRepository(
     // DNS answer-size cap. (1.0.3): Soar only works in answer-size
     // classes of 512+48k bytes (512, 560, ... 1184, 1232) and floors
     // any other value to its class, so the manual choices are class
-    // boundaries now: Auto (0) / 512 / 752 / 992. Legacy values are
-    // migrated: 768 -> 752 and 1024 -> 992 (what Soar actually used
-    // for them), 1232 -> Auto (1232 is exactly what Auto probes up
-    // to). Any other class boundary below 1232 is kept as is;
-    // anything else reads back as Auto.
+    // boundaries; selectable chips are Auto (0) / 512 / 1232. Auto probes
+    // from 512 up to 1232; manual 1232 starts at the top size and
+    // only steps down if large answers are dropped. Legacy values
+    // are migrated: 768 -> 752 and 1024 -> 992 (what Soar actually
+    // used for them). Any other class boundary up to 1232 is kept as
+    // is; anything else reads back as Auto.
     private fun validMaxAnswer(value: Int): Int = normalizeMaxAnswer(value)
 
     // (1.0.3): persist the migration once, so the stored value
@@ -495,6 +625,24 @@ class SettingsRepository(
             val stored = prefs[Keys.MAX_ANSWER] ?: return@edit
             val normalized = normalizeMaxAnswer(stored)
             if (normalized != stored) prefs[Keys.MAX_ANSWER] = normalized
+        }
+    }
+
+    /**
+     * One-time default migration for Iran geo bypass. A fresh install
+     * starts with it on; an install that already has settings keeps
+     * the old implicit off choice unless it explicitly stored a
+     * value. Writing the resolved value makes later reads stable
+     * even after the user changes another setting first.
+     */
+    suspend fun migrateIranGeoBypassDefault() {
+        context.unbarDataStore.edit { prefs ->
+            if (prefs[Keys.IRAN_GEO_BYPASS] == null) {
+                prefs[Keys.IRAN_GEO_BYPASS] = resolveIranGeoBypass(
+                    null,
+                    hasExistingSettings(prefs.asMap().keys)
+                )
+            }
         }
     }
 
@@ -880,17 +1028,20 @@ fun droppedResolverTokens(raw: String): List<String> {
         .distinct()
 }
 
-// (1.0.3) DNS answer-size cap normalization, shared by the read
-// path, the setter and the one-time migration. Mirrors the core's
-// normalizeMaxAnswer except that 1232 maps to Auto here (the manual
-// 1232 option was removed: it equals Auto).
-val MANUAL_MAX_ANSWER_OPTIONS = listOf(512, 752, 992)
+// DNS answer-size cap normalization, shared by the read path, the
+// setter and the one-time migration. Mirrors the core's
+// normalizeMaxAnswer: 1232 is the distinct manual top size, above
+// 1232 reads back as Auto.
+// Selectable chips only: Auto (0, separate) / 512 / 1232. A stored
+// exact/legacy value (e.g. 752, 992, or a network-test size) is kept
+// and shown as its own selected chip until another option is tapped.
+val MANUAL_MAX_ANSWER_OPTIONS = listOf(512, 1232)
 
 fun normalizeMaxAnswer(value: Int): Int = when {
     value == 0 -> 0
     value == 768 -> 752
     value == 1024 -> 992
-    value >= 1232 -> 0
+    value > 1232 -> 0
     value >= 512 && (value - 512) % 48 == 0 -> value
     else -> 0
 }
@@ -911,3 +1062,22 @@ object ShareCredentials {
     fun validUsername(s: String) = USER_RE.matches(s)
     fun validPassword(s: String) = PASS_RE.matches(s)
 }
+
+
+/**
+ * Iran geo bypass is on only when there is no stored choice and no
+ * sign of an existing install's settings. An explicit stored true
+ * or false always wins.
+ */
+internal fun resolveIranGeoBypass(
+    stored: Boolean?,
+    hasExistingSettings: Boolean
+): Boolean = stored ?: !hasExistingSettings
+
+/**
+ * The share-password revision is written automatically on first
+ * start, so it alone does not prove an existing install. Any other
+ * stored setting does.
+ */
+internal fun hasExistingSettings(keys: Set<Preferences.Key<*>>): Boolean =
+    keys.any { it.name != "share_password_rev" }

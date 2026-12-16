@@ -17,6 +17,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 
 // (1.0.5-beta13) Press feedback is scale-only: the pressed element
 // shrinks to 0.95 and springs back. No ripple, no colour change —
@@ -68,6 +69,7 @@ internal fun Modifier.pressObserver(pressed: MutableState<Boolean>): Modifier =
 fun Modifier.scaleOnPress(
     enabled: Boolean = true,
     pressedScale: Float = 0.95f,
+    role: Role? = Role.Button,
     onClick: () -> Unit
 ): Modifier = composed {
     val pressed = remember { mutableStateOf(false) }
@@ -95,6 +97,7 @@ fun Modifier.scaleOnPress(
             interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
+            role = role,
             onClick = onClick
         )
 }

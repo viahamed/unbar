@@ -112,13 +112,7 @@ struct ShareSection: View {
             }
             Spacer()
             Button(action: { qrFor = a }) {
-                Text(loc.tr("share.show_qr"))
-                    .font(.system(size: 15))
-                    .padding(.horizontal, 16)
-                    .frame(height: 34, alignment: .center)
-                    .foregroundColor(Color("BrandBlue"))
-                    .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: 1))
-                    .contentShape(Capsule())
+                OutlinedPillLabel(loc.tr("share.show_qr"))
             }
             .buttonStyle(ScaleOnPressStyle())
         }

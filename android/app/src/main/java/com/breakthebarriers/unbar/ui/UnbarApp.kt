@@ -1,9 +1,5 @@
 package com.breakthebarriers.unbar.ui
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -28,9 +24,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.WindowInsets as LayoutWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
@@ -62,9 +63,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,16 +76,25 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -96,6 +108,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.ui.components.UnbarLogo
 import com.breakthebarriers.unbar.ui.screens.AboutScreen
@@ -107,7 +120,6 @@ import com.breakthebarriers.unbar.ui.screens.NetworkTestScreen
 import com.breakthebarriers.unbar.ui.screens.QrScannerScreen
 import com.breakthebarriers.unbar.ui.screens.ServersScreen
 import com.breakthebarriers.unbar.ui.screens.SettingsScreen
-import com.breakthebarriers.unbar.ui.screens.SplashScreen
 import com.breakthebarriers.unbar.ui.theme.UnbarCapsuleBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarTheme
@@ -128,7 +140,8 @@ private object Routes {
 @Composable
 fun UnbarApp(
     viewModel: MainViewModel,
-    onRequestConnect: () -> Unit
+    onRequestConnect: () -> Unit,
+    splashTransition: SplashTransitionState = SplashTransitionState(active = false)
 ) {
     // (1.0.21, lag fix): the root subscribes ONLY to the theme. The
     // full settings used to be collected here, so EVERY settings change
@@ -137,6 +150,7 @@ fun UnbarApp(
     // (or the single field) it needs inside itself, so a toggle only
     // recomposes the screen that shows it.
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val language by viewModel.language.collectAsStateWithLifecycle()
     // (1.0.5-beta51): the logs shortcut in the Home top bar shows only
     // while Settings > logs is on. Only this one field is collected,
     // so other settings changes do not recompose the app shell.
@@ -149,35 +163,38 @@ fun UnbarApp(
     // taps Add, and the server is never auto-activated.
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     val importError by viewModel.importError.collectAsStateWithLifecycle()
-    // (1.0.16): the Compose splash (SplashScreen) is shown until the app data is ready (showHome) AND 1000ms have elapsed since the splash was first drawn — the minimum is measured from the first drawn frame, inside SplashScreen. The 5s timeout inside showHome is the safety net. splashFinished is one-way: once the main UI appears the splash never comes back (e.g. on a later recomposition).
-    val showHome by viewModel.showHome.collectAsStateWithLifecycle()
-    var splashFinished by remember { mutableStateOf(false) }
+    // No Compose splash: MainActivity holds the system splash
+    // until viewModel.showHome, then animates its logo onto the
+    // Home header logo (model 2) while this content fades in.
+    // The header logo stays invisible until the splash logo lands
+    // on it, so the lockup is never drawn twice.
+    var capsuleExpanded by rememberSaveable { mutableStateOf(false) }
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
     }
 
-UnbarTheme(themeMode = themeMode) {
-    if (!splashFinished) {
-        SplashScreen(
-            isDark = isDark,
-            showHome = showHome,
-            onSplashFinished = { splashFinished = true }
-        )
-        return@UnbarTheme
+UnbarTheme(
+    themeMode = themeMode,
+    persian = when (language) {
+        AppLanguage.PERSIAN -> true
+        AppLanguage.ENGLISH -> false
+        AppLanguage.SYSTEM -> java.util.Locale.getDefault().language == "fa"
     }
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: Routes.HOME
 
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
     val showChrome = currentRoute in topLevelRoutes
-    var capsuleExpanded by remember { mutableStateOf(false) }
-    // (1.0.5-beta52): any screen change closes the capsule.
-    LaunchedEffect(currentRoute) { capsuleExpanded = false }
+    // (1.0.6) Original capsule behaviour: tapping the menu opens it
+    // and it stays open across item picks and screen changes. Only
+    // the X at the right of the items closes it.
 
     Scaffold(
+        modifier = Modifier.graphicsLayer { alpha = splashTransition.contentAlpha },
         // (1.0.5-beta51): no bottom inset — the top-level screens run
         // behind the transparent navigation bar (the TopAppBar keeps
         // its own content below the status bar). Drill-down screens have
@@ -194,27 +211,24 @@ UnbarTheme(themeMode = themeMode) {
                 // flips instantly too; the TopAppBar itself is
                 // transparent, so its internal animation has nothing
                 // visible to animate.
-                // (1.0.5-beta51): translucent, like Telegram: the
-                // screens scroll behind it. Surface at 95% at the top
-                // edge to 80% at the bar's bottom, then a 16dp fade to
-                // clear below the bar (drawn outside its bounds, so it
-                // adds nothing to the bar's height).
+                // Edge fade: translucent, like Telegram — the
+                // screens scroll behind it. The bar is surface at a
+                // flat 82%; only a short 28dp smooth tail starts at
+                // this Box's bottom (the actual header bottom), so
+                // it ends just under the logo/title and does not
+                // cover the Tutorial card. No blur.
                 val barColor = MaterialTheme.colorScheme.surface
                 Box(
                     modifier = Modifier.drawBehind {
+                        drawRect(barColor.copy(alpha = EdgeFade.BAR_ALPHA))
+                        val fade = EdgeFade.TOP_TAIL.toPx()
                         drawRect(
                             Brush.verticalGradient(
-                                0f to barColor.copy(alpha = 0.95f),
-                                1f to barColor.copy(alpha = 0.80f),
-                                startY = 0f,
-                                endY = size.height
-                            )
-                        )
-                        val fade = 16.dp.toPx()
-                        drawRect(
-                            Brush.verticalGradient(
-                                0f to barColor.copy(alpha = 0.80f),
-                                1f to barColor.copy(alpha = 0f),
+                                0f to barColor.copy(alpha = EdgeFade.topTailAlpha(0f)),
+                                0.25f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.25f)),
+                                0.5f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.5f)),
+                                0.75f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.75f)),
+                                1f to barColor.copy(alpha = EdgeFade.topTailAlpha(1f)),
                                 startY = size.height,
                                 endY = size.height + fade
                             ),
@@ -253,6 +267,20 @@ UnbarTheme(themeMode = themeMode) {
                                 // Splash and About — Hamed chose option B
                                 // (2026-12-02) over the tagline beside it.
                                 Routes.HOME -> UnbarLogo(
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            alpha = splashTransition.headerLogoAlpha
+                                        }
+                                        .onGloballyPositioned { coordinates ->
+                                            val pos = coordinates.positionInWindow()
+                                            splashTransition.headerLogoBounds =
+                                                androidx.compose.ui.geometry.Rect(
+                                                    pos.x,
+                                                    pos.y,
+                                                    pos.x + coordinates.size.width,
+                                                    pos.y + coordinates.size.height
+                                                )
+                                        },
                                     isDark = isDark,
                                     showTagline = true,
                                     iconSize = 42.dp
@@ -332,6 +360,15 @@ UnbarTheme(themeMode = themeMode) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                // (1.0.6-beta10) Splash exit: the body rises a little
+                // and settles from 97% while it fades in. Only the
+                // body moves, never the top bar, so the header logo
+                // bounds the splash logo lands on stay exact.
+                .graphicsLayer {
+                    scaleX = splashTransition.contentScale
+                    scaleY = splashTransition.contentScale
+                    translationY = splashTransition.contentOffsetY
+                }
         ) {
             // (A1, 1.0.15): Material motion for navigation.
             // Top-level destinations fade through; drill-downs
@@ -400,6 +437,7 @@ UnbarTheme(themeMode = themeMode) {
                         dailyUsageBytesFlow = viewModel.dailyUsageBytes,
                         resolverScanStatusFlow = viewModel.resolverScanStatus,
                         onScanResolvers = viewModel::testResolvers,
+                        onStopScan = viewModel::stopScan,
                         onConnectClick = onRequestConnect,
                         onDisconnectClick = { viewModel.disconnect() },
                         // (1.0.52): the status-card mode switcher. The
@@ -524,7 +562,10 @@ UnbarTheme(themeMode = themeMode) {
                         onOpenLogs = { navController.navigate(Routes.LOGS) },
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
                         pathStatsProvider = viewModel::currentPathStats,
-                        autoMtuFlow = viewModel.autoMtu
+                        autoMtuFlow = viewModel.autoMtu,
+                        measuredAutoMtuFlow = viewModel.measuredAutoMtu,
+                        onRefreshAutoMtuMeasurement = viewModel::refreshMeasuredAutoMtu,
+                        connectedFlow = viewModel.isTunnelConnected
                     )
                 }
 
@@ -653,21 +694,41 @@ UnbarTheme(themeMode = themeMode) {
                 }
             }
 
-            // (1.0.5-beta52): while the capsule is open, a touch anywhere
-            // outside it closes it (and is not passed to the screen).
-            if (showChrome && capsuleExpanded) {
-                // Composed after the NavHost, so Back closes the
-                // capsule before it leaves the screen.
-                BackHandler { capsuleExpanded = false }
+            if (showChrome) {
+                // Edge fade, bottom edge: one smoothstep gradient
+                // over the whole fade + navigation-bar height. Its
+                // slope is zero where it starts and where it reaches
+                // the flat 82%, so there is no seam line.
+                // Drawn above the scrolling content but below the
+                // capsule and the Servers FAB, so both keep their
+                // own colours. Draw only: no pointer input, so
+                // touches reach the content and controls.
+                val fadeColor = MaterialTheme.colorScheme.background
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTapGestures(onPress = { capsuleExpanded = false })
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .windowInsetsBottomHeight(
+                            LayoutWindowInsets.navigationBars
+                                .add(LayoutWindowInsets(bottom = EdgeFade.BOTTOM_TAIL))
+                        )
+                        .drawBehind {
+                            val tailFraction =
+                                (EdgeFade.BOTTOM_TAIL.toPx() / size.height).coerceIn(0f, 1f)
+                            fun stop(fraction: Float) =
+                                (tailFraction * fraction) to
+                                    fadeColor.copy(alpha = EdgeFade.bottomTailAlpha(fraction))
+                            drawRect(
+                                Brush.verticalGradient(
+                                    stop(0f), stop(0.25f), stop(0.5f),
+                                    stop(0.75f), stop(1f),
+                                    1f to fadeColor.copy(alpha = EdgeFade.BAR_ALPHA),
+                                    startY = 0f,
+                                    endY = size.height
+                                )
+                            )
                         }
                 )
-            }
-            if (showChrome) {
                 FloatingCapsuleMenu(
                     currentRoute = currentRoute,
                     expanded = capsuleExpanded,
@@ -798,12 +859,14 @@ private fun CapsuleMenuIcon(expanded: Boolean) {
 private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean) {
     Column(
         modifier = Modifier
+            // Equal fixed square for every item, selected or not, so
+            // the orange background never changes size with the label.
+            .size(width = 53.dp, height = 46.dp)
             .background(
                 if (selected) UnbarOrange else Color.Transparent,
                 // Nested radius: capsule 16dp - 5dp inset = 11dp.
                 RoundedCornerShape(11.dp)
-            )
-            .padding(horizontal = 5.dp, vertical = 4.dp),
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -829,7 +892,7 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
             fontWeight = FontWeight.Normal,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.Visible,
             color = Color.White
         )
     }
@@ -843,14 +906,25 @@ private fun FloatingCapsuleMenu(
     modifier: Modifier = Modifier,
     onNavigate: (String) -> Unit
 ) {
-    // (1.0.5-beta52): no close (X) button any more. Open, the capsule
-    // holds only the four items: 4 x 63dp + 8dp inset each side =
-    // 268dp. It closes when an item is picked, on a tap outside it
-    // (the scrim in UnbarApp) or on Back.
+    // (1.0.6) Original capsule behaviour restored, with the current
+    // shape, height and transparency unchanged: open is 260dp wide
+    // (slightly narrower) and 56dp tall at 92% opacity, closed is
+    // still 56dp. The X close button sits at the physical right of
+    // the items (4dp start inset + four equal 53dp items + 44dp X).
+    // Picking an item, tapping outside, Back and screen changes do
+    // not close it; only the X does. In Persian the item order stays
+    // right-to-left (Home nearest the X); in English it is
+    // left-to-right. The row itself is laid out LTR so the X is on
+    // the physical right in both languages.
     val capsuleWidth by animateDpAsState(
-        targetValue = if (expanded) 268.dp else 56.dp,
+        targetValue = if (expanded) 260.dp else 56.dp,
         animationSpec = tween(220),
         label = "capsuleMenuWidth"
+    )
+    val toggleWidth by animateDpAsState(
+        targetValue = if (expanded) 44.dp else 56.dp,
+        animationSpec = tween(220),
+        label = "capsuleToggleWidth"
     )
     val items = remember {
         listOf(
@@ -860,6 +934,20 @@ private fun FloatingCapsuleMenu(
             Triple(Routes.ABOUT, R.string.nav_about, Icons.Rounded.Info)
         )
     }
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val orderedItems = if (isRtl) items.reversed() else items
+    // The capsule keeps its fixed size (260x56dp open), so its labels
+    // cannot grow without bound: cap the effective font scale for
+    // the capsule content only (dp sizes are untouched) so the
+    // longest labels ("Settings" / "تنظیمات") always fit their
+    // equal 53dp square on one line, with no ellipsis.
+    val density = LocalDensity.current
+    val capsuleDensity = remember(density) {
+        Density(density.density, density.fontScale.coerceAtMost(1.1f))
+    }
+    val toggleDescription = stringResource(
+        if (expanded) R.string.cd_close_menu else R.string.cd_open_menu
+    )
 
     Surface(
         modifier = modifier
@@ -874,57 +962,55 @@ private fun FloatingCapsuleMenu(
         // showed as a lighter rectangle through the 82% fill.
         shadowElevation = 0.dp
     ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
+        CompositionLocalProvider(
+            LocalLayoutDirection provides LayoutDirection.Ltr,
+            LocalDensity provides capsuleDensity
         ) {
-            AnimatedVisibility(
-                visible = expanded,
-                enter = fadeIn(animationSpec = tween(180)),
-                exit = fadeOut(animationSpec = tween(120)),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = fadeIn(animationSpec = tween(180)),
+                    exit = fadeOut(animationSpec = tween(120)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clipToBounds()
+                ) {
                     Row(
                         modifier = Modifier
-                            .requiredWidth(268.dp)
+                            .requiredWidth(216.dp)
                             .fillMaxHeight()
-                            .padding(horizontal = 8.dp),
+                            .padding(start = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items.forEach { (route, labelRes, icon) ->
-                            val selected = currentRoute == route
+                        orderedItems.forEach { (route, labelRes, icon) ->
+                            val isSelected = currentRoute == route
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .width(53.dp)
                                     .fillMaxHeight()
-                                    .clickable {
-                                        onExpandedChange(false)
-                                        onNavigate(route)
-                                    },
+                                    .semantics { selected = isSelected }
+                                    .clickable(role = Role.Tab) { onNavigate(route) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                CapsuleMenuItem(icon, labelRes, selected)
+                                CapsuleMenuItem(icon, labelRes, isSelected)
                             }
                         }
                     }
                 }
-            }
-            AnimatedVisibility(
-                visible = !expanded,
-                enter = fadeIn(animationSpec = tween(180)),
-                exit = fadeOut(animationSpec = tween(120))
-            ) {
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .width(toggleWidth)
+                        .height(56.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable { onExpandedChange(true) },
+                        .semantics { contentDescription = toggleDescription }
+                        .clickable(role = Role.Button) { onExpandedChange(!expanded) },
                     contentAlignment = Alignment.Center
                 ) {
-                    CapsuleMenuIcon(expanded = false)
+                    CapsuleMenuIcon(expanded = expanded)
                 }
             }
         }

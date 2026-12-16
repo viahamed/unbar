@@ -27,6 +27,14 @@ alongside its source — see the paths listed below.
 - **libyaml** — MIT, Copyright (c) 2022 hev
   (`android/app/src/main/cpp/hev-socks5-tunnel-src/third-part/yaml/LICENSE`)
 
+## Fonts — Vazirmatn and Inter
+
+- Location: `android/app/src/main/res/font/` (embedded in the app)
+- Vazirmatn (Persian UI) — SIL Open Font License 1.1
+  (`third_party/vazirmatn/OFL.txt`)
+- Inter (English UI) — SIL Open Font License 1.1
+  (`third_party/inter/OFL.txt`)
+
 ## Iran geo bypass data
 
 - Not bundled (1.0.5): the app downloads the lists into its private storage

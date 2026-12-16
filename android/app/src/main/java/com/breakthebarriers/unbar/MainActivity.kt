@@ -8,27 +8,24 @@ import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.animation.ValueAnimator
+import android.graphics.drawable.ColorDrawable
+import android.provider.Settings
+import android.view.animation.PathInterpolator
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.unit.dp
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -40,18 +37,24 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.ui.MainViewModel
+import com.breakthebarriers.unbar.ui.SplashTransitionGeometry
+import com.breakthebarriers.unbar.ui.SplashTransitionState
 import com.breakthebarriers.unbar.ui.UnbarApp
-import com.breakthebarriers.unbar.ui.theme.UnbarDarkBg
-import com.breakthebarriers.unbar.ui.theme.UnbarLightBg
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+
+    private companion object {
+        // ~100ms at 60Hz: enough for Home's first layout pass.
+        const val MAX_HEADER_WAIT_FRAMES = 6
+    }
 
     private val viewModel: MainViewModel by viewModels()
 
@@ -64,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     // DataStore read could lag behind attachBaseContext), producing
     // the ~0.5s solid black flash.
     private var appliedLanguage: AppLanguage? = null
+
 
     // Apply the stored app language BEFORE the activity is created.
     // The LaunchedEffect in onCreate applies the language via
@@ -121,19 +125,61 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The ONLY splash is the system splash, held by AndroidX
+        // core-splashscreen until the first Home frame is ready
+        // (viewModel.showHome: settings + servers loaded). There
+        // is no Compose splash/logo/spinner underneath to redraw:
+        // beta7 video frames showed system splash -> launcher for
+        // one frame -> black -> Compose splash, because the
+        // framework splash exited before Compose painted and a
+        // pre-draw hold cannot keep it up. The keep-on-screen
+        // condition is the structural fix. Safety cap 3s so the
+        // splash can never hang; showHome itself also times out.
+        // Forced light/dark picks the matching starting theme
+        // before install, so background/logo never flip.
+        val forcedDark = when (SettingsRepository.readThemeModeSync(this)) {
+            AppThemeMode.SYSTEM -> isSystemDarkNow()
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.DARK -> true
+        }
+        setTheme(
+            if (forcedDark) R.style.Theme_Unbar_StartingDark
+            else R.style.Theme_Unbar_StartingLight
+        )
+        val splashScreen = installSplashScreen()
+        val splashStartMs = SystemClock.uptimeMillis()
+        splashScreen.setKeepOnScreenCondition {
+            !viewModel.showHome.value &&
+                SystemClock.uptimeMillis() - splashStartMs < 3000L
+        }
+        // Model 2 exit: the splash logo shrinks/moves onto the
+        // exact Home header logo (~550ms) while Home fades in.
+        // Only on a fresh launch; a recreated activity (language
+        // change) shows Home directly with no transition.
+        val splashTransition = SplashTransitionState(active = savedInstanceState == null)
+        if (savedInstanceState == null) {
+            splashScreen.setOnExitAnimationListener { provider ->
+                runSplashExit(provider, splashTransition, forcedDark)
+            }
+            // Safety: if the exit listener never fires, reveal Home.
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!splashTransition.finished) splashTransition.finish()
+            }, 4000)
+        } else {
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
         super.onCreate(savedInstanceState)
-        // The Compose splash (SplashScreen, shown by UnbarApp)
-        // stays until the app data is ready (showHome); the 5s
-        // timeout inside showHome is the safety net, so the splash
-        // can never hang. The branded windowBackground (see
-        // themes.xml) covers the window before the first frame, so
-        // there is no white flash.
+        // Wake a frame at the safety cap so the condition is
+        // re-evaluated even if nothing recomposes.
+        Handler(Looper.getMainLooper()).postDelayed(
+            { window.decorView.invalidate() }, 3050
+        )
         handleIncomingUri(intent)
         // (1.0.5-beta51): edge to edge. The navigation bar (Android's
         // home / back buttons) is transparent, like Telegram: the app
         // draws behind it. The status bar is transparent too, with
         // the same fade (see the root Box below).
-        applySystemBars(dark = isSystemDarkNow())
+        applySystemBars(dark = forcedDark)
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -188,45 +234,180 @@ class MainActivity : AppCompatActivity() {
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.ime)
                 ) {
+                    // Edge fade lives in UnbarApp (top bar flat 82%
+                    // + short 28dp tail; bottom smooth tail below the
+                    // capsule), so no second system-bar fade is
+                    // drawn here — it would darken the bars twice.
                     UnbarApp(
                         viewModel = viewModel,
-                        onRequestConnect = { startConnectionFlow() }
-                    )
-                    // A soft fade behind the navigation bar, from the
-                    // app background (bottom) to clear (top), so the
-                    // buttons stay readable over content. Draw only:
-                    // it takes no touches, so taps reach the app.
-                    val fadeColor = if (appDark) UnbarDarkBg else UnbarLightBg
-                    // The same fade at the top, behind the status bar:
-                    // app background at the top edge to clear below it.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 16.dp)))
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to fadeColor.copy(alpha = 0.92f),
-                                    0.55f to fadeColor.copy(alpha = 0.55f),
-                                    1f to fadeColor.copy(alpha = 0f)
-                                )
-                            )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .windowInsetsBottomHeight(WindowInsets.navigationBars.add(WindowInsets(bottom = 16.dp)))
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to fadeColor.copy(alpha = 0f),
-                                    0.45f to fadeColor.copy(alpha = 0.55f),
-                                    1f to fadeColor.copy(alpha = 0.92f)
-                                )
-                            )
+                        onRequestConnect = { startConnectionFlow() },
+                        splashTransition = splashTransition
                     )
                 }
             }
+        }
+    }
+
+    private fun runSplashExit(
+        provider: androidx.core.splashscreen.SplashScreenViewProvider,
+        transition: SplashTransitionState,
+        dark: Boolean,
+        attempt: Int = 0
+    ) {
+        val splashView = provider.view
+        val iconView = provider.iconView
+        val header = transition.headerLogoBounds
+        // The exit can fire before Home's header has been laid out
+        // (bounds still null) -> it used to fall back to a plain
+        // fade with no logo travel. Wait a few frames for it.
+        if (header == null && iconView != null && attempt < MAX_HEADER_WAIT_FRAMES) {
+            splashView.postOnAnimation {
+                runSplashExit(provider, transition, dark, attempt + 1)
+            }
+            return
+        }
+        val reducedMotion = try {
+            Settings.Global.getFloat(
+                contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+            ) == 0f
+        } catch (e: Exception) {
+            false
+        }
+        val iconLocation = IntArray(2)
+        iconView?.getLocationInWindow(iconLocation)
+        val landing = if (!reducedMotion && iconView != null && header != null) {
+            val iconLeft = iconLocation[0].toFloat()
+            val iconTop = iconLocation[1].toFloat()
+            // Measure the real drawn lockup; fall back to the 288dp
+            // canvas assumption only if it cannot be measured.
+            measureDrawnLogo(iconView, iconLeft, iconTop)?.let { logo ->
+                SplashTransitionGeometry.landingFromLogo(logo, iconLeft, iconTop, header)
+            } ?: SplashTransitionGeometry.landing(
+                iconLeft = iconLeft,
+                iconTop = iconTop,
+                iconWidth = iconView.width.toFloat(),
+                iconHeight = iconView.height.toFloat(),
+                header = header
+            )
+        } else null
+        // Diagnostics: which branch ran (Logs screen + logcat).
+        val diag = "exit api=${Build.VERSION.SDK_INT} icon=${iconView?.javaClass?.simpleName}" +
+            " ${iconView?.width}x${iconView?.height} header=$header attempt=$attempt" +
+            " reducedMotion=$reducedMotion landing=${landing != null}"
+        android.util.Log.i("UnbarSplash", diag)
+        runCatching {
+            (application as UnbarApplication).container.logStore.info("Splash", diag)
+        }
+        // Fade only the splash background; the icon keeps travelling.
+        val bgColor = if (dark) 0xFF101722.toInt() else 0xFFF6F9FD.toInt()
+        val background = ColorDrawable(bgColor)
+        splashView.background = background
+        if (landing != null && iconView != null) {
+            iconView.pivotX = landing.pivotX
+            iconView.pivotY = landing.pivotY
+        }
+        val rise = if (reducedMotion) 0f
+            else SplashTransitionGeometry.ENTRY_RISE_DP * resources.displayMetrics.density
+        if (!reducedMotion) {
+            transition.contentScale = SplashTransitionGeometry.ENTRY_SCALE_FROM
+            transition.contentOffsetY = rise
+        }
+        var removed = false
+        fun finish() {
+            if (removed) return
+            removed = true
+            // Swap in the same frame: header logo appears exactly
+            // where the splash logo landed, then splash is removed.
+            transition.finish()
+            provider.remove()
+        }
+        val duration = if (landing != null) {
+            SplashTransitionGeometry.DURATION_MS
+        } else {
+            SplashTransitionGeometry.REDUCED_MOTION_DURATION_MS
+        }
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            this.duration = duration
+            // Emphasized decelerate: quick start, long gentle settle.
+            interpolator = PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+            addUpdateListener { animator ->
+                val f = animator.animatedValue as Float
+                background.alpha = ((1f - f) * 255).toInt().coerceIn(0, 255)
+                transition.contentAlpha =
+                    if (landing != null) SplashTransitionGeometry.contentAlpha(f) else f
+                if (!reducedMotion) {
+                    transition.contentScale = SplashTransitionGeometry.entryScale(f)
+                    transition.contentOffsetY = rise * (1f - f)
+                }
+                if (landing != null && iconView != null) {
+                    val scale = 1f + (landing.scale - 1f) * f
+                    iconView.scaleX = scale
+                    iconView.scaleY = scale
+                    iconView.translationX = landing.translationX * f
+                    iconView.translationY = landing.translationY * f
+                } else if (iconView != null) {
+                    // No landing (header not measurable): fade the
+                    // logo out with the splash instead of popping.
+                    iconView.alpha = 1f - f
+                }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = finish()
+                override fun onAnimationCancel(animation: android.animation.Animator) = finish()
+            })
+            start()
+        }
+    }
+
+    /**
+     * Visible pixel bounds of the splash lockup, in window
+     * coordinates. Renders the icon view once into a small bitmap
+     * and scans alpha, so it is correct whatever size/mask the
+     * system or OEM renderer used for the 288dp canvas.
+     */
+    private fun measureDrawnLogo(
+        iconView: android.view.View,
+        iconLeft: Float,
+        iconTop: Float
+    ): androidx.compose.ui.geometry.Rect? {
+        val w = iconView.width
+        val h = iconView.height
+        if (w <= 0 || h <= 0) return null
+        return try {
+            // Half resolution is plenty for a bounds scan.
+            val s = 0.5f
+            val bw = (w * s).toInt().coerceAtLeast(1)
+            val bh = (h * s).toInt().coerceAtLeast(1)
+            val bitmap = android.graphics.Bitmap.createBitmap(
+                bw, bh, android.graphics.Bitmap.Config.ARGB_8888
+            )
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.scale(s, s)
+            iconView.draw(canvas)
+            val pixels = IntArray(bw * bh)
+            bitmap.getPixels(pixels, 0, bw, 0, 0, bw, bh)
+            bitmap.recycle()
+            var minX = bw; var minY = bh; var maxX = -1; var maxY = -1
+            for (y in 0 until bh) {
+                val row = y * bw
+                for (x in 0 until bw) {
+                    if ((pixels[row + x] ushr 24) > 24) {
+                        if (x < minX) minX = x
+                        if (x > maxX) maxX = x
+                        if (y < minY) minY = y
+                        if (y > maxY) maxY = y
+                    }
+                }
+            }
+            if (maxX < 0) return null
+            androidx.compose.ui.geometry.Rect(
+                iconLeft + minX / s,
+                iconTop + minY / s,
+                iconLeft + (maxX + 1) / s,
+                iconTop + (maxY + 1) / s
+            )
+        } catch (e: Throwable) {
+            null
         }
     }
 

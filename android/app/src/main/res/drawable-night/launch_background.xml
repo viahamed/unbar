@@ -8,7 +8,7 @@
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/unbar_dark_bg" />
     <item
-        android:width="164dp"
+        android:width="148dp"
         android:height="64dp"
         android:gravity="center"
         android:bottom="60dp"

@@ -2,10 +2,6 @@ package com.breakthebarriers.unbar.ui.screens
 
 import androidx.annotation.StringRes
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
-import com.breakthebarriers.unbar.ui.LocalCapsuleExpanded
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +10,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
@@ -55,7 +59,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,6 +76,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -164,7 +169,6 @@ fun ServersScreen(
     // subscription row; cleared when the sheet dismisses.
     var editingSubscriptionId by remember { mutableStateOf<Long?>(null) }
     // Press sources for the FAB and the two delete dialogs below.
-    val fabSource = remember { MutableInteractionSource() }
     val deleteConfirmSource = remember { MutableInteractionSource() }
     val deleteCancelSource = remember { MutableInteractionSource() }
     val subDeleteConfirmSource = remember { MutableInteractionSource() }
@@ -200,30 +204,9 @@ fun ServersScreen(
         }
     }
 
-    Scaffold(
-        floatingActionButton = {
-            // (1.0.5-beta52): hidden while the see-through capsule menu
-            // is open, since the capsule now covers it.
-            AnimatedVisibility(
-                visible = !LocalCapsuleExpanded.current,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-            FloatingActionButton(
-                onClick = {
-                    addSheetPage = AddSheetPage.Cards
-                    showAddSheet = true
-                },
-                containerColor = UnbarOrange,
-                contentColor = Color.White,
-                interactionSource = fabSource,
-                modifier = Modifier.pressScale(fabSource, 0.95f)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.add_sheet_title))
-            }
-            }
-        }
-    ) { _ ->
+    // Adding a server is the orange + in the Fastest row under the
+    // Tutorial; there is no bottom FAB.
+    Scaffold { _ ->
         // (Before-release #4): no .padding(innerPadding) here —
         // the parent Scaffold in UnbarApp already places this
         // content below the TopAppBar; applying the inner
@@ -239,23 +222,45 @@ fun ServersScreen(
         ) {
             // Tutorial — two-level accordion at the top of the Servers
             // screen. Only the "Tutorial" header shows first; tapping it
-            // reveals the 6 Servers topics, and tapping a topic shows
+            // reveals the grouped Servers topics, and tapping a topic shows
             // its short paragraph.
             item(key = "tutorial") {
                 TutorialAccordion(
                     groups = listOf(
                         TutorialGroup(
-                            titleRes = null,
+                            titleRes = R.string.tutorial_servers_group_add,
                             topics = listOf(
                                 TutorialTopic(R.string.tutorial_servers_add_title, R.string.tutorial_servers_add_body),
                                 TutorialTopic(R.string.tutorial_servers_import_title, R.string.tutorial_servers_import_body),
-                                TutorialTopic(R.string.tutorial_servers_subscription_title, R.string.tutorial_servers_subscription_body),
+                                TutorialTopic(R.string.tutorial_servers_subscription_title, R.string.tutorial_servers_subscription_body)
+                            )
+                        ),
+                        TutorialGroup(
+                            titleRes = R.string.tutorial_servers_group_choose,
+                            topics = listOf(
                                 TutorialTopic(R.string.tutorial_servers_latency_title, R.string.tutorial_servers_latency_body),
                                 TutorialTopic(R.string.tutorial_servers_failover_title, R.string.tutorial_servers_failover_body),
                                 TutorialTopic(R.string.tutorial_servers_edit_title, R.string.tutorial_servers_edit_body)
                             )
                         )
                     )
+                )
+            }
+
+            // Fastest | Auto switch | + directly under the Tutorial,
+            // above the Subscription card. The orange + opens the
+            // same Add sheet the old bottom FAB opened.
+            item(key = "server_actions") {
+                ServerAutoToggleChips(
+                    autoSelectOnConnect = autoSelectOnConnect,
+                    isAutoSelecting = isAutoSelecting,
+                    onSetAutoSelectOnConnect = onSetAutoSelectOnConnect,
+                    autoFailover = autoFailover,
+                    onSetAutoFailover = onSetAutoFailover,
+                    onAddServer = {
+                        addSheetPage = AddSheetPage.Cards
+                        showAddSheet = true
+                    }
                 )
             }
 
@@ -287,51 +292,6 @@ fun ServersScreen(
                         },
                         onDelete = { subscriptionPendingDelete = subscription },
                         modifier = Modifier.animateItemPlacement(tween(250))
-                    )
-                }
-            }
-
-            // (1.0.5) Two toggle chips, side by side, in the app's own
-            // chip style (like VPN / SOCKS in Settings). "Fastest" picks
-            // the fastest server on every connect (and once right away
-            // when turned on); "Auto switch" is the automatic server
-            // switch. Their explanations live in the tutorial.
-            // Selected fill = theme primary (#1A5BAA light / #6E9FDB
-            // dark, like the 1.0.4 switches), onPrimary label (6.73:1
-            // light / 6.10:1 dark); unselected and shape (8dp) are the
-            // 1.0.4 UnbarFilterChip defaults.
-            item(key = "server_actions") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    UnbarFilterChip(
-                        selected = autoSelectOnConnect,
-                        onClick = { onSetAutoSelectOnConnect(!autoSelectOnConnect) },
-                        label = {
-                            ChipLabel(
-                                selected = autoSelectOnConnect,
-                                busy = isAutoSelecting,
-                                icon = Icons.Rounded.AutoFixHigh,
-                                text = stringResource(R.string.auto_select_short)
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                        selectedColor = MaterialTheme.colorScheme.primary
-                    )
-                    UnbarFilterChip(
-                        selected = autoFailover,
-                        onClick = { onSetAutoFailover(!autoFailover) },
-                        label = {
-                            ChipLabel(
-                                selected = autoFailover,
-                                busy = false,
-                                icon = Icons.Rounded.SwapHoriz,
-                                text = stringResource(R.string.auto_failover_short)
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                        selectedColor = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -369,7 +329,10 @@ fun ServersScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItemPlacement(tween(250))
-                            .clickable { onSelectServer(server.id) },
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton
+                            ) { onSelectServer(server.id) },
                         shape = RoundedCornerShape(OuterCardRadius),
                         border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -425,12 +388,6 @@ fun ServersScreen(
                                             }
                                         }
                                     }
-                                    Text(
-                                        text = server.zone,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(start = 16.dp)
-                                    )
                                 }
 
                                 // Health / latency (1.0.15, C6): the ms is
@@ -482,7 +439,7 @@ fun ServersScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             HorizontalDivider()
                             Spacer(modifier = Modifier.height(4.dp))
                             val testSource = remember { MutableInteractionSource() }
@@ -691,6 +648,107 @@ fun ServersScreen(
 
 private enum class AddSheetPage { Cards, Import, Manual, Subscription }
 
+// (1.0.5) Two toggle chips, side by side, in the app's own chip
+// style (like VPN / SOCKS in Settings). "Fastest" picks the
+// fastest server on every connect (and once right away when
+// turned on); "Auto switch" is the automatic server switch.
+// Their explanations live in the tutorial. Selected fill = theme
+// primary (#1A5BAA light / #6E9FDB dark, like the 1.0.4
+// switches), onPrimary label (6.73:1 light / 6.10:1 dark);
+// unselected and shape (8dp) are the 1.0.4 UnbarFilterChip
+// defaults. Internal so the layout regression test can render
+// this row on its own.
+//
+// (1.0.6, approved compact preview): restore the exact 1.0.5
+// always-side-by-side row — equal halves, 10dp gap, 32dp visual
+// height, 8dp corners, 16dp icon and 4dp icon-to-label gap.
+// The short Persian label («سریع‌ترین») plus the tighter gap
+// keep check/icon + label inside the half without ellipsis.
+// Material's minimum interactive size keeps the touch target at
+// least 48dp high. The row never stacks.
+@Composable
+internal fun ServerAutoToggleChips(
+    autoSelectOnConnect: Boolean,
+    isAutoSelecting: Boolean,
+    onSetAutoSelectOnConnect: (Boolean) -> Unit,
+    autoFailover: Boolean,
+    onSetAutoFailover: (Boolean) -> Unit,
+    onAddServer: () -> Unit = {}
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        UnbarFilterChip(
+            selected = autoSelectOnConnect,
+            onClick = { onSetAutoSelectOnConnect(!autoSelectOnConnect) },
+            label = {
+                ChipLabel(
+                    selected = autoSelectOnConnect,
+                    busy = isAutoSelecting,
+                    icon = Icons.Rounded.AutoFixHigh,
+                    text = stringResource(R.string.auto_select_short)
+                )
+            },
+            modifier = Modifier
+                .weight(1f)
+                .height(32.dp),
+            selectedColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+        )
+        UnbarFilterChip(
+            selected = autoFailover,
+            onClick = { onSetAutoFailover(!autoFailover) },
+            label = {
+                ChipLabel(
+                    selected = autoFailover,
+                    busy = false,
+                    icon = Icons.Rounded.SwapHoriz,
+                    text = stringResource(R.string.auto_failover_short)
+                )
+            },
+            modifier = Modifier
+                .weight(1f)
+                .height(32.dp),
+            selectedColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+        )
+        // Orange + (approved row): 40dp wide, 32dp high, 8dp
+        // corners, 10dp gap from Auto switch; the touch target is
+        // 48dp high. Mirrors with the row in Persian (RTL).
+        val addSource = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(48.dp)
+                .pressScale(addSource, 0.95f)
+                .clickable(
+                    interactionSource = addSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onAddServer
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                color = UnbarOrange,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.size(width = 40.dp, height = 32.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.add_server),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AddSheet(
     page: AddSheetPage,
@@ -724,7 +782,11 @@ private fun AddSheet(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .heightIn(max = 640.dp)
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
@@ -811,7 +873,7 @@ private fun AddSheetBackButton(onClick: () -> Unit) {
         interactionSource = backSource,
         modifier = Modifier.pressScale(backSource, 0.95f)
     ) {
-        Text(text = "‹ " + stringResource(R.string.back))
+        Text(text = (if (LocalLayoutDirection.current == LayoutDirection.Rtl) "› " else "‹ ") + stringResource(R.string.back), maxLines = 1, softWrap = false)
     }
 }
 
@@ -840,7 +902,7 @@ private fun AddSheetCard(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleSmall,
@@ -888,7 +950,7 @@ private fun SubscriptionAddForm(
         OutlinedTextField(
             value = url,
             onValueChange = onUrlChange,
-            label = { Text(stringResource(R.string.subscription_url_label)) },
+            label = { Text(stringResource(R.string.subscription_url_label), maxLines = 1, softWrap = false) },
             placeholder = { Text("https://...") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(
@@ -949,7 +1011,7 @@ private fun SubscriptionAddForm(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = Color.White
+                        color = LocalContentColor.current
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
@@ -965,12 +1027,6 @@ private fun SubscriptionAddForm(
 
         SubscriptionStatusLine(
             status = effectiveSubscriptionStatus(subscriptionStatus, subscriptions)
-        )
-
-        Text(
-            text = stringResource(R.string.subscription_https_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Row(
@@ -1044,12 +1100,12 @@ private fun SubscriptionCard(
                     text = stringResource(R.string.subscription_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                SubscriptionStatusTrailing(status = status)
             }
+            // Status on its own row: beside the title it starved it
+            // to "Subscrip…" at 320dp / large font.
+            SubscriptionStatusTrailing(status = status)
 
             if (status is SubscriptionStatus.Error) {
                 Text(
@@ -1060,7 +1116,17 @@ private fun SubscriptionCard(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .toggleable(
+                        value = autoUpdateSubscriptions,
+                        onValueChange = onSetAutoUpdate,
+                        role = Role.Switch,
+                        interactionSource = autoUpdateSource,
+                        indication = null
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -1076,17 +1142,13 @@ private fun SubscriptionCard(
                 // grey by design.
                 UnbarSwitch(
                     checked = autoUpdateSubscriptions,
-                    onCheckedChange = onSetAutoUpdate,
+                    onCheckedChange = null,
                     modifier = Modifier.pressScale(autoUpdateSource, 0.95f),
-                    interactionSource = autoUpdateSource
+                    interactionSource = autoUpdateSource,
+                    interactive = false
                 )
             }
 
-            Text(
-                text = stringResource(R.string.subscription_https_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -1263,7 +1325,7 @@ private fun SubscriptionRowCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = subscription.url,
+                    text = "\u2066${subscription.url}\u2069",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1276,16 +1338,13 @@ private fun SubscriptionRowCard(
                         text = updatedText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Text(
                         text = stringResource(R.string.subscription_server_count, subscription.serverCount),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -1387,21 +1446,21 @@ private fun ServerEditorForm(
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text(stringResource(R.string.server_name)) },
+            label = { Text(stringResource(R.string.server_name), maxLines = 1, softWrap = false) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = zone,
             onValueChange = { zone = it; errorText = null },
-            label = { Text(stringResource(R.string.server_zone)) },
+            label = { Text(stringResource(R.string.server_zone), maxLines = 1, softWrap = false) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = pubKey,
             onValueChange = { pubKey = it; errorText = null },
-            label = { Text(stringResource(R.string.server_pubkey)) },
+            label = { Text(stringResource(R.string.server_pubkey), maxLines = 1, softWrap = false) },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier.fillMaxWidth()
@@ -1469,7 +1528,13 @@ private fun ChipLabel(
             selected -> Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
             else -> Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
         }
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(text = text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
     }
 }

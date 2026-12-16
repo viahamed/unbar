@@ -49,6 +49,10 @@ class UnbarApplication : MultiDexApplication() {
 
     override fun onCreate() {
         super.onCreate()
+        // Register/migrate the stored Light/Dark/System choice with
+        // Android itself, so the next cold-start system splash is
+        // already in the app theme from its first frame.
+        SettingsRepository.applyStoredThemeModeToSystem(this)
         ForegroundTracker.register(this)
         container = AppContainer(this)
         // (1.0.5-beta4, battery) The connected stats loop ticks every
@@ -79,12 +83,13 @@ class UnbarApplication : MultiDexApplication() {
         }
         // Apply the saved diagnostic-logging switch before anything logs.
         CoroutineScope(Dispatchers.IO).launch {
+            runCatching { container.settingsRepository.migrateIranGeoBypassDefault() }
             container.settingsRepository.settingsFlow.first().let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
                 // (1.0.4, H7): the Go core follows the same switch.
                 container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)
             }
-            // (1.0.3): stored DNS answer size 768/1024/1232 -> 752/992/Auto.
+            // Stored DNS answer size legacy 768/1024 -> 752/992; 1232 stays manual.
             runCatching { container.settingsRepository.migrateMaxAnswer() }
             // (1.0.5-beta5, 11c): saved per-network 512 -> Auto (see
             // NetworkSettingsStore.migrate512ToAuto for why this is

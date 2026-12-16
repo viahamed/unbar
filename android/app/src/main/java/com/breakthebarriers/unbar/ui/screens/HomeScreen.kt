@@ -8,6 +8,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -17,17 +22,29 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,7 +66,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -67,6 +83,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
@@ -76,6 +96,7 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -111,6 +132,7 @@ import kotlinx.coroutines.flow.StateFlow
 import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     snapshotFlow: StateFlow<TunnelUiSnapshot>,
@@ -127,6 +149,7 @@ fun HomeScreen(
     dailyUsageBytesFlow: StateFlow<Long>,
     resolverScanStatusFlow: StateFlow<ResolverScanStatus>,
     onScanResolvers: () -> Unit,
+    onStopScan: () -> Unit = {},
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
     onSwitchMode: (ConnectionMode) -> Unit,
@@ -157,7 +180,6 @@ fun HomeScreen(
 
 val isConnected = snapshot.status == TunnelStatus.CONNECTED
 val isBusy = snapshot.status == TunnelStatus.CONNECTING || snapshot.status == TunnelStatus.DISCONNECTING
-val addServerSource = remember { MutableInteractionSource() }
 
 Column(
     modifier = Modifier
@@ -165,28 +187,36 @@ Column(
         .verticalScroll(rememberScrollState())
         // (1.0.5-beta51): starts below the translucent top bar.
         .padding(top = LocalTopBarInset.current)
-        .padding(horizontal = 16.dp, vertical = 14.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp)
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp)
 ) {
     // (1.0.53, item 45): Home tutorial — two-level accordion at
     // the top of Home, same pattern as Settings/Servers: only
     // the "Guide" header shows first; tapping it reveals the
-    // 15 topics, each explaining one Home option.
+    // grouped topics, each explaining one Home option.
     TutorialAccordion(
         titleRes = R.string.guide_title,
         groups = listOf(
             TutorialGroup(
-                titleRes = null,
+                titleRes = R.string.tutorial_home_group_start,
                 topics = listOf(
-                    // (1.0.5-beta48) First-time overview for new users.
                     TutorialTopic(R.string.tutorial_home_start_title, R.string.tutorial_home_start_body),
-                    // (1.0.5) DNS-tunnel detectability: content is hidden, use is not.
                     TutorialTopic(R.string.tutorial_home_detectability_title, R.string.tutorial_home_detectability_body),
+                    TutorialTopic(R.string.tutorial_home_menu_title, R.string.tutorial_home_menu_body)
+                )
+            ),
+            TutorialGroup(
+                titleRes = R.string.tutorial_home_group_connection,
+                topics = listOf(
                     TutorialTopic(R.string.tutorial_home_status_title, R.string.tutorial_home_status_body),
-                    // (1.0.5) Kill switch notice on the status card.
                     TutorialTopic(R.string.tutorial_home_blocked_title, R.string.tutorial_home_blocked_body),
                     TutorialTopic(R.string.tutorial_home_server_ip_title, R.string.tutorial_home_server_ip_body),
-                    TutorialTopic(R.string.tutorial_home_mode_title, R.string.tutorial_home_mode_body),
+                    TutorialTopic(R.string.tutorial_home_mode_title, R.string.tutorial_home_mode_body)
+                )
+            ),
+            TutorialGroup(
+                titleRes = R.string.tutorial_home_group_cards,
+                topics = listOf(
                     TutorialTopic(R.string.tutorial_home_download_upload_title, R.string.tutorial_home_download_upload_body),
                     TutorialTopic(R.string.tutorial_home_latency_title, R.string.tutorial_home_latency_body),
                     TutorialTopic(R.string.tutorial_home_quality_title, R.string.tutorial_home_quality_body),
@@ -309,13 +339,16 @@ Column(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 // IP stays left-to-right in Persian too.
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        text = snapshot.connectedServerIp,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
+                                Box(modifier = Modifier.weight(1f, fill = false)) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = snapshot.connectedServerIp,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                                 if (country.length == 2) {
                                     Surface(
@@ -379,8 +412,7 @@ Column(
                             Text(
                                 text = reason,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -418,15 +450,19 @@ Column(
             thickness = 1.dp,
             modifier = Modifier.padding(top = 10.dp)
         )
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.scaleOnPress(
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .heightIn(min = 48.dp)
+                    .alpha(if (servers.isNotEmpty() || isConnected || isBusy) 1f else 0.4f)
+                    .scaleOnPress(
                     enabled = servers.isNotEmpty() || isConnected || isBusy,
                     onClick = {
                         if (isConnected || isBusy) onDisconnectClick() else onConnectClick()
@@ -458,7 +494,9 @@ Column(
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = footerColor
+                                color = footerColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         } else {
                             Icon(
@@ -472,7 +510,9 @@ Column(
                                 text = if (isConnected) stringResource(R.string.disconnect) else stringResource(R.string.connect),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = footerColor
+                                color = footerColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -502,6 +542,7 @@ Column(
             val modeSwitchPress = remember { mutableStateOf(false) }
             Surface(
                 modifier = Modifier
+                    .align(Alignment.CenterVertically)
                     .pressScale(modeSwitchPress, 0.9f)
                     .pressObserver(modeSwitchPress),
                 shape = RoundedCornerShape(10.dp),
@@ -527,36 +568,89 @@ Column(
         }
     }
 
-    // Prompt if user has not configured any server yet (no default server ships with Unbar)
+    // Prompt if user has not configured any server yet (no default
+    // server ships with Unbar). Same surface card as the rest of
+    // Home; the warning is carried by the two-tone warning icon
+    // (no background disc) and the filled orange action, not by a
+    // brown/orange-tinted card.
     if (servers.isEmpty()) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(OuterCardRadius),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = stringResource(R.string.no_server_configured),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = onNavigateToServers,
-                    interactionSource = addServerSource,
-                    modifier = Modifier.pressScale(addServerSource, 0.95f)
+            val addServerCta: @Composable () -> Unit = {
+                Box(
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(stringResource(R.string.add_server_cta))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = UnbarOrange,
+                        contentColor = Color.White,
+                        modifier = Modifier.scaleOnPress(onClick = onNavigateToServers)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.add_server_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+            BoxWithConstraints {
+                // At narrow width / large font the CTA starved the
+                // warning text into a tall thin column: stack it
+                // under the text instead. Normal size unchanged.
+                val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.15f
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.ic_warning),
+                            contentDescription = null,
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.no_server_configured),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!stacked) addServerCta()
+                    }
+                    if (stacked) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd
+                        ) { addServerCta() }
+                    }
                 }
             }
         }
@@ -568,6 +662,7 @@ Column(
         isConnected = isConnected,
         scanStatus = scanStatus,
         onScanResolvers = onScanResolvers,
+        onStopScan = onStopScan,
         dailyUsageBytesFlow = dailyUsageBytesFlow
     )
 
@@ -590,13 +685,14 @@ private fun HomeStatsGrid(
     isConnected: Boolean,
     scanStatus: ResolverScanStatus,
     onScanResolvers: () -> Unit,
+    onStopScan: () -> Unit,
     dailyUsageBytesFlow: StateFlow<Long>
 ) {
     val full = snapshotState.value
     val stats = full.stats
     val connectedSinceMs = full.connectedSinceMs
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         StatCard(
@@ -616,7 +712,7 @@ private fun HomeStatsGrid(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         StatCard(
@@ -634,7 +730,7 @@ private fun HomeStatsGrid(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         StatCard(
@@ -651,12 +747,13 @@ private fun HomeStatsGrid(
         ScanResolversCard(
             modifier = Modifier.weight(1f),
             scanStatus = scanStatus,
-            onScanResolvers = onScanResolvers
+            onScanResolvers = onScanResolvers,
+            onStopScan = onStopScan
         )
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         DailyUsageStatCard(
@@ -683,7 +780,7 @@ private fun HomeStatsGrid(
     // totals and stream count answer it at a glance. The totals
     // are accumulated across watchdog reconnects (TunnelManager).
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Connection time replaces the monthly-usage card: how long
@@ -712,13 +809,22 @@ private fun HomeStatsGrid(
     }
 }
 
-// All ten Home stat cards share one fixed compact height —
-// the simple cards' natural height — so every row stays even.
-// The richer Quality and Test cards tighten their inner spacing
-// (12dp vertical padding, 4dp gaps, 4dp bar, compact pill) to
-// fit the same height with nothing clipped; simpler cards keep
-// their content top-aligned in it.
-private val StatCardHeight = 78.dp
+// All ten Home stat cards share ONE fixed height (1.0.6-beta11,
+// compact Home), so every card in the grid is the same size and
+// all five rows fit above the capsule menu. 74dp at default font
+// size. When the system font is enlarged the height grows with
+// the tallest content any card can hold, so nothing clips (the
+// Redmi 15C value-digit clipping, 2026-12-10):
+//   simple card: 10+10 padding + 16sp label + 8 gap + 24sp value
+//   scan card:   10+10 padding + pill row (16sp + 6) + 6 gap + 18 nodes
+//   quality:     at most the simple card
+@Composable
+private fun statCardHeight(): Dp {
+    val f = LocalDensity.current.fontScale
+    val simple = 28f + 40f * f
+    val scan = 50f + 16f * f
+    return maxOf(74f, simple + 2f, scan + 2f).dp
+}
 
 @Composable
 private fun DailyUsageStatCard(
@@ -767,14 +873,15 @@ private fun StatCard(
     value: String
 ) {
     Card(
-        modifier = modifier.height(StatCardHeight),
+        modifier = modifier.height(statCardHeight()),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            // (1.0.6-beta11) 8dp: the value sits 4dp lower under its label.
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -795,18 +902,19 @@ private fun StatCard(
             // (1.0.5-beta48) Style B: the number large and bold, its unit
             // small and grey beside it, so the eye lands on the value.
             val (number, unit) = splitStatValue(value)
+            val valueSp = if (LocalDensity.current.fontScale > 1.15f) 17.sp else 20.sp
             val unitColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             Text(
                 text = buildAnnotatedString {
                     append("\u200E")
-                    withStyle(SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold)) { append(number) }
+                    withStyle(SpanStyle(fontSize = valueSp, fontWeight = FontWeight.Bold)) { append(number) }
                     if (unit.isNotEmpty()) {
                         withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = unitColor)) {
                             append(" $unit")
                         }
                     }
                 },
-                style = MaterialTheme.typography.titleMedium.copy(lineHeight = 26.sp),
+                style = MaterialTheme.typography.titleMedium.copy(lineHeight = 24.sp),
                 maxLines = 1
             )
         }
@@ -842,14 +950,15 @@ private fun QualityStatCard(
     qualityScore: Int
 ) {
     Card(
-        modifier = modifier.height(StatCardHeight),
+        modifier = modifier.height(statCardHeight()),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -867,11 +976,27 @@ private fun QualityStatCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (!isConnected || qualityScore < 0) {
+            // (1.0.6-beta11, model B) The bars sit centred in the space
+            // under the title, level with the Resolvers steps. The "—"
+            // placeholder stays top-aligned like every other card's dash.
+            val showDash = !isConnected || qualityScore < 0
+            if (showDash) {
+                Spacer(modifier = Modifier.height(8.dp))
+            } else {
+                Spacer(modifier = Modifier.weight(1f).heightIn(min = 6.dp))
+            }
+            if (showDash) {
+                // Same size/line height as the "—" placeholder in
+                // StatCard (20sp bold, 26sp line), so the dash is
+                // identical across every Home card when disconnected.
                 Text(
                     text = "—",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 20.sp,
+                        lineHeight = 26.sp
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
                 )
             } else {
                 // Five-segment quality bar (design 3): lit segments =
@@ -896,6 +1021,7 @@ private fun QualityStatCard(
                     }
                 }
             }
+            if (!showDash) Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
@@ -910,11 +1036,13 @@ private fun qualityBars(score: Int): Int = when {
 }
 
 // Scan-resolvers card (1.0.53, item 39): same card shell as
-// StatCard. Top row: magnifier icon + label + the Scan pill
-// (greyed/disabled while a scan runs). Below it a horizontal
-// 3-stage stepper (variant C): blue hollow circle = pending,
-// orange spinning ring = active, orange filled circle with a
-// white check = done (checks always sit inside the circle).
+// StatCard. Top row: magnifier icon + label + the Scan pill,
+// which becomes Stop while a scan runs so the scan can be
+// stopped completely from Home. Below it a horizontal
+// 3-stage stepper (1.0.6-beta13, design 1 "filling line"): grey
+// hollow ring = pending, orange ring + dot on a soft halo =
+// active, orange filled circle with a white check = done; the
+// lines between them fill orange as the scan moves on.
 // NO text under the bar — just the button and the stepper.
 // Compact inside to fit the shared 78dp height.
 private enum class ScanStepState { PENDING, ACTIVE, DONE }
@@ -923,7 +1051,8 @@ private enum class ScanStepState { PENDING, ACTIVE, DONE }
 private fun ScanResolversCard(
     modifier: Modifier = Modifier,
     scanStatus: ResolverScanStatus,
-    onScanResolvers: () -> Unit
+    onScanResolvers: () -> Unit,
+    onStopScan: () -> Unit
 ) {
     val running = scanStatus.scanRunning
     // Stage states mirror the Settings stepper (1.0.36): stage 1
@@ -950,81 +1079,129 @@ private fun ScanResolversCard(
         else -> ScanStepState.PENDING
     }
     val stage3State = if (scanCompleted) ScanStepState.DONE else ScanStepState.PENDING
+    // (1.0.6-beta13, design 1 "filling line") The first line fills
+    // with stage 1's real progress (tested / total); the second
+    // shows a moving segment while stage 2 runs (it has no total)
+    // and fills once the scan completes.
+    val connector1Target = when {
+        stage1Done -> 1f
+        running && scanStatus.totalResolvers > 0 ->
+            (scanStatus.testedResolvers.toFloat() / scanStatus.totalResolvers).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val connector1Fill by animateFloatAsState(
+        targetValue = connector1Target,
+        animationSpec = tween(300),
+        label = "scanConnector1"
+    )
     Card(
-        modifier = modifier.height(StatCardHeight),
+        modifier = modifier.height(statCardHeight()),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_stat_magnifier_check),
-                    contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = stringResource(R.string.home_resolvers_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
+            val scanPill: @Composable () -> Unit = {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (running) {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    } else {
-                        UnbarOrange
-                    },
+                    color = UnbarOrange,
                     modifier = Modifier.scaleOnPress(
-                        enabled = !running,
-                        onClick = onScanResolvers
+                        onClick = if (running) onStopScan else onScanResolvers
                     )
                 ) {
                     Text(
-                        text = stringResource(R.string.test_resolvers_button),
+                        text = stringResource(
+                            if (running) R.string.stop_scan else R.string.test_resolvers_button
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (running) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            Color.White
-                        },
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
             }
+            // At large font / on a narrow phone the label and pill
+            // no longer share one line ("Resolvers" broke mid-word
+            // in the 1.3 render): stack the pill under the label
+            // instead of squeezing either. Normal size unchanged.
+            //
+            // Do NOT use BoxWithConstraints here: this card sits in
+            // an IntrinsicSize.Max stats row, and Compose throws
+            // IllegalStateException when an intrinsic measurement
+            // reaches a SubcomposeLayout (the beta3 startup crash:
+            // splash, then exit before Home). Derive the same card
+            // inner width from the window instead: Home has 16dp
+            // padding on each side, the row gap is 12dp, this card
+            // is half the remaining width, and its own horizontal
+            // padding is 14dp on each side.
+            val cardInnerWidth =
+                ((LocalConfiguration.current.screenWidthDp - 32 - 12) / 2f - 28).dp
+            // (1.0.6-beta11) The pill stays on the title row even at
+            // enlarged font; the label ellipsizes instead. Stack only
+            // on a truly narrow card.
+            val stacked = cardInnerWidth < 120.dp
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = ImageVector.vectorResource(R.drawable.ic_stat_magnifier_check),
+                        contentDescription = null,
+                        tint = Color.Unspecified,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.home_resolvers_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!stacked) scanPill()
+                }
+                if (stacked) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        scanPill()
+                    }
+                }
+            }
+            // (1.0.6-beta11, model B) The step row sits centred in the
+            // space left under the title row instead of hugging it.
+            Spacer(modifier = Modifier.weight(1f).heightIn(min = 6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ScanStepNode(stage1State)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(2.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ScanStepConnector(
+                    modifier = Modifier.weight(1f),
+                    fill = connector1Fill,
+                    indeterminate = false
                 )
                 ScanStepNode(stage2State)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(2.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ScanStepConnector(
+                    modifier = Modifier.weight(1f),
+                    fill = if (stage3State == ScanStepState.DONE) 1f else 0f,
+                    indeterminate = stage2State == ScanStepState.ACTIVE
                 )
                 ScanStepNode(stage3State)
             }
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
 
+// (1.0.6-beta13, design 1) Step nodes: pending = hollow grey
+// ring, active = orange ring with an orange centre dot on a soft
+// orange halo, done = filled orange with a white check.
 @Composable
 private fun ScanStepNode(state: ScanStepState) {
     Box(
@@ -1034,7 +1211,7 @@ private fun ScanStepNode(state: ScanStepState) {
         when (state) {
             ScanStepState.DONE -> Box(
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(16.dp)
                     .clip(CircleShape)
                     .background(UnbarOrange),
                 contentAlignment = Alignment.Center
@@ -1043,21 +1220,97 @@ private fun ScanStepNode(state: ScanStepState) {
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(11.dp)
+                    modifier = Modifier.size(10.dp)
                 )
             }
-            ScanStepState.ACTIVE -> CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = UnbarOrange
-            )
-            ScanStepState.PENDING -> Box(
+            ScanStepState.ACTIVE -> Box(
                 modifier = Modifier
                     .size(18.dp)
-                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    .clip(CircleShape)
+                    .background(UnbarOrange.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(2.5.dp, UnbarOrange, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(UnbarOrange)
+                    )
+                }
+            }
+            ScanStepState.PENDING -> Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(2.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
             )
         }
     }
+}
+
+// (1.0.6-beta13, design 1) The line between two nodes: a grey
+// track with an orange fill from the start side (mirrored in RTL),
+// or, while the step has no measurable progress, a soft orange
+// segment sliding along it. Drawn with drawBehind, not
+// BoxWithConstraints: this card sits in an IntrinsicSize.Max row
+// (see the beta3 crash note above).
+@Composable
+private fun ScanStepConnector(
+    modifier: Modifier,
+    fill: Float,
+    indeterminate: Boolean
+) {
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val slide = if (indeterminate) {
+        val transition = rememberInfiniteTransition(label = "scanConnectorSlide")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "scanConnectorSlideValue"
+        ).value
+    } else 0f
+    Box(
+        modifier = modifier
+            .padding(horizontal = 2.dp)
+            .height(3.dp)
+            .drawBehind {
+                val r = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = track, cornerRadius = r)
+                val w = size.width
+                fun seg(from: Float, to: Float, color: Color) {
+                    val a = from.coerceIn(0f, w)
+                    val b = to.coerceIn(0f, w)
+                    if (b <= a) return
+                    val left = if (rtl) w - b else a
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(left, 0f),
+                        size = Size(b - a, size.height),
+                        cornerRadius = r
+                    )
+                }
+                if (fill > 0f) seg(0f, w * fill, UnbarOrange)
+                if (indeterminate) {
+                    val len = w * 0.35f
+                    val start = -len + (w + len) * slide
+                    seg(start, start + len, UnbarOrange.copy(alpha = 0.45f))
+                }
+            }
+    )
 }
 
 // (1.0.52): one half of the status-card mode switcher. The active
@@ -1117,14 +1370,16 @@ private fun ModeSegment(
             .clip(RoundedCornerShape(8.dp))
             // (1.0.5-beta52): the switch around it springs on press,
             // so the segment itself is a plain tap target.
-            .clickable(
+            .semantics { selected = active }
+            .selectable(
+                selected = active,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                enabled = !active,
+                role = Role.RadioButton,
                 onClick = onClick
             )
             .background(fillColor)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .size(width = 48.dp, height = 24.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

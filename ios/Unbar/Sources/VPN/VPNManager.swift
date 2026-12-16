@@ -162,40 +162,15 @@ public final class VPNManager: ObservableObject {
         // (1.0.5) "Fastest" on the Servers screen: test the saved
         // servers first and make the fastest the active one. When none
         // answers, connect to the user's server as before.
-        // (Android 1.0.5-beta8 shouldAutoSelectFastest) With the setting
-        // off, still test first when the stored results say it is worth
-        // it: a wide spread of fresh round trips, or the user's server
-        // failed its last test. A one-connect decision; nothing saved.
-        let worthIt = !settings.autoSelectOnConnect && settings.servers.count > 1
-            && Self.shouldAutoSelectFastest(settings.servers, active: settings.activeServer)
-        if worthIt {
-            SharedLog.append("Connect: auto-testing servers (setting off: wide stored RTT spread or active server unhealthy)",
-                             level: .info, tag: "VPNManager")
-        }
-        if (settings.autoSelectOnConnect || worthIt) && settings.servers.count > 1 {
+        // OFF means off: stored RTTs or an unhealthy active server
+        // must never override the user's selected server.
+        if settings.autoSelectOnConnect && settings.servers.count > 1 {
             autoSelectFastest { [weak self] _ in
                 self?.connectActive(completion: completion)
             }
             return
         }
         connectActive(completion: completion)
-    }
-
-    /// Android UnbarVpnService.shouldAutoSelectFastest: fresh (< 7 days)
-    /// round trips of two or more servers where the best is under half
-    /// the worst or 500+ ms apart, or the active server is unhealthy.
-    static func shouldAutoSelectFastest(_ servers: [Server], active: Server?) -> Bool {
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let fresh: [Int] = servers.compactMap { s in
-            guard let rtt = s.lastLatencyMs, rtt > 0, let at = s.lastTestedAtMs,
-                  nowMs - at < ResolverHealthStore.staleAfterMs else { return nil }
-            return rtt
-        }
-        if fresh.count >= 2, let best = fresh.min(), let worst = fresh.max(),
-           best * 2 < worst || worst - best > 500 {
-            return true
-        }
-        return active?.lastTestFailed == true
     }
 
     private func connectActive(completion: @escaping (String?) -> Void) {
@@ -578,6 +553,10 @@ public final class VPNManager: ObservableObject {
             var best: (server: Server, latency: Int)?
             // Test sequentially: parallel tunnels fight over resolvers.
             for server in servers {
+                if !AppSettings.shared.autoSelectOnConnect {
+                    DispatchQueue.main.async { completion(nil) }
+                    return
+                }
                 var result = ServerTestResult()
                 self.workQueue.sync {
                     result = Self.runServerTest(server)
@@ -589,8 +568,13 @@ public final class VPNManager: ObservableObject {
                     }
                 }
             }
-            if let winner = best {
+            if let winner = best, AppSettings.shared.autoSelectOnConnect {
                 DispatchQueue.main.async {
+                    // Turning Fastest off during tests cancels selection.
+                    guard AppSettings.shared.autoSelectOnConnect else {
+                        completion(nil)
+                        return
+                    }
                     AppSettings.shared.selectServer(winner.server)
                     completion(winner.server)
                 }

@@ -39,13 +39,22 @@ type Config struct {
 	MaxInflight int
 	// MaxPathWindow caps one path's queries outstanding. Default 32.
 	MaxPathWindow int
-	// MaxAnswer caps the DNS answer size (bytes) paths may probe up to. Every path starts at 512,
-	// which every network delivers, and grows only while larger answers keep arriving: some
-	// networks silently drop large DNS responses (they look like amplification). Default 1232.
-	MaxAnswer    int
-	StreamWindow uint64 // per-stream receive window. Default 256 KiB.
-	SendBuffer   int    // per-stream send buffer. Default 64 KiB.
-	MaxStreams   int    // Default 64; at most 256, so stream control frames fit the session's queue.
+	// MaxAnswer caps the DNS answer size (bytes) paths may probe up to. By default every path
+	// starts at 512, which every network delivers, and grows only while larger answers keep
+	// arriving: some networks silently drop large DNS responses (they look like amplification).
+	// Default 1232.
+	MaxAnswer int
+	// StartAtMaxAnswer makes every path begin at the MaxAnswer class instead of probing up
+	// from 512 (manual 1232: a good network stays at the highest cap from the first query).
+	// It is not a hard pin: the usual 512-byte canary guard still compares large answers
+	// against small ones and steps the path down if large answers are being dropped, so a
+	// bad network falls back instead of never connecting. A stepped-down path retries the
+	// failed class after a bounded, growing cooldown, so a transient failure does not
+	// pin it below the chosen size for the whole session.
+	StartAtMaxAnswer bool
+	StreamWindow     uint64 // per-stream receive window. Default 256 KiB.
+	SendBuffer       int    // per-stream send buffer. Default 64 KiB.
+	MaxStreams       int    // Default 64; at most 256, so stream control frames fit the session's queue.
 	// UpBudgetMin/UpBudgetMax (1.0.5-beta35) bound the session-wide budget
 	// for unacked upstream bytes across all streams: ~3 s of the measured
 	// ack rate, clamped to [UpBudgetMin, UpBudgetMax]. 0 (the default)
@@ -492,15 +501,20 @@ type path struct {
 	// Answer size (class: 512+48*class bytes). sizeOK is the largest class shown to arrive and
 	// sizeCeil the smallest shown not to (or one past maxClass). While probing, test is the class
 	// under trial; queries alternate between it and sizeOK so the two are judged side by side.
-	sizeOK      int
-	sizeCeil    int
-	maxClass    int
-	test        int       // class on trial (0: none)
-	sizeBlocked time.Time // no probing until then
-	sizeSince   int       // successes at sizeOK since the last change
-	sizeFails   int       // consecutive failed trials, for backoff
-	testWin     outcomes  // outcomes at the class on trial (or at sizeOK, when guarding it)
-	baseWin     outcomes  // outcomes of the comparison queries sent alongside
+	sizeOK         int
+	sizeAssumed    bool // sizeOK was assumed at start (StartAtMaxAnswer), not yet proven by an answer
+	sizeCeil       int
+	maxClass       int
+	test           int       // class on trial (0: none); == sizeCeil only for a ceiling retest
+	sizeBlocked    time.Time // no probing until then
+	sizeRetest     time.Time // earliest a settled ceiling (sizeOK+1 == sizeCeil) may be retried
+	sizeSince      int       // successes at sizeOK since the last change
+	sizeFails      int       // consecutive failed trials, for backoff
+	sizeFailedEver bool      // some class has failed on this path (stats; survives a retest pass)
+	testProven     int       // actually-large successes in the current trial
+	sizeEpoch      uint64    // bumped whenever the size windows reset; invalidates late-loss refs
+	testWin        outcomes  // outcomes at the class on trial (or at sizeOK, when guarding it)
+	baseWin        outcomes  // outcomes of the comparison queries sent alongside
 	alt         int
 	lastHello   time.Time
 
@@ -554,6 +568,12 @@ type pendingQuery struct {
 	lossSeq      uint64
 	lossEpoch    uint64
 	lossRecorded bool
+	// sizeLoss locates the answer-size fate slot failLocked recorded for this
+	// query, so a late answer can flip that loss to a success in place
+	// instead of appending a second outcome. sizeLateCounted makes that
+	// late size accounting run at most once per query.
+	sizeLoss        sizeFateRef
+	sizeLateCounted bool
 }
 
 type clientSession struct {
@@ -717,6 +737,10 @@ func (c *Client) addPathLocked(r string) error {
 func (c *Client) newPath(ua *net.UDPAddr, tcp bool) *path {
 	p := &path{addr: ua, cwnd: 4, ssthresh: float64(c.cfg.MaxPathWindow), winCap: pathWindowStart, capWin: float64(c.cfg.MaxPathWindow), created: time.Now(),
 		nameLen: c.cfg.SafeQName, sizeCeil: c.cfg.maxLimitClass() + 1, maxClass: c.cfg.maxLimitClass(), qtype: typeTXT}
+	if c.cfg.StartAtMaxAnswer {
+		p.sizeOK = p.maxClass
+		p.sizeAssumed = p.sizeOK > 0
+	}
 	if tcp {
 		p.tcp = c.startTCP(ua.String())
 	}
@@ -1074,8 +1098,10 @@ func (p *path) onSuccess(now time.Time, rtt time.Duration) {
 // already expired, for liveness only: it unfreezes lastSuccess/successes and resets
 // the consecutive-loss run, so the path is not suspended again for a loss that has
 // already been answered. It must not grow cwnd or move srtt — the query was already
-// counted lost (failLocked ran onLoss) and its RTT is stale — and it runs no size
-// verdict for the same reason. The query's inflight slot was already given back by
+// counted lost (failLocked ran onLoss) and its RTT is stale. Answer-size
+// accounting for the late answer is separate (sizeLateOutcome, at the call
+// sites): it flips the recorded size loss in place rather than appending.
+// The query's inflight slot was already given back by
 // failLocked, so this touches no inflight bookkeeping. The outcome window does NOT
 // get a new success appended: record() is append-only, so appending here would leave
 // the original loss slot in the window and the loss rate would keep counting an
@@ -1298,9 +1324,34 @@ func (c *Client) anyUsableLocked(now time.Time) bool {
 // loses about as much as sizeOK did meanwhile, and fails if it loses clearly more.
 // Guard: at a proven size above 512, every 4th query is a 512-byte canary; if the proven size
 // starts losing clearly more than the canaries, it fails the same way.
+//
+// Both verdicts compare query fates, and every fate counts on both sides. That symmetry is
+// load-bearing: an idle answer is small whatever cap was requested, so filtering small
+// successes out of the large side while still counting its losses (whose would-be size is
+// unknown) and counting every canary success manufactures excess large-side loss out of
+// ordinary size-blind loss, and steps a proven or manual size down without cause. Counting
+// the small success as a fate does not prove the cap, though: promotion and clearing an
+// assumed size still require answers that actually crossed larger than the previous cap
+// (testProven / proven below). Under load the server fills the cap, so real large-answer
+// policing still shows up as excess fate loss against the canaries and steps the path down.
+//
+// A failed ceiling is not permanent: once the path has settled one class below it, the
+// ceiling class is retried as an ordinary trial after a long, growing cooldown
+// (sizeRetest), so a transient policing episode — or a manual 1232 that stepped down —
+// can recover within the session without oscillating.
 const (
 	trialSamples = 16 // outcomes per side before a trial can pass
 	earnTrial    = 8  // successes at sizeOK before a trial
+
+	// sizeRetestBase is the first cooldown before a settled ceiling is
+	// retried; it doubles per consecutive size failure, capped at
+	// sizeRetestMax. Long on purpose: the gain is one 48-byte class, and
+	// whatever polices large answers may penalise repeat offenders.
+	sizeRetestBase = 15 * time.Minute
+	sizeRetestMax  = 2 * time.Hour
+	// sizeLateRetestDelay bounds how soon a late actually-large answer
+	// that contradicts a failed ceiling may bring its retest forward.
+	sizeLateRetestDelay = 5 * time.Minute
 )
 
 // worse reports whether a loses significantly more than b: by over a quarter of queries and by
@@ -1334,79 +1385,259 @@ func (p *path) nextClass() int {
 	return p.sizeOK
 }
 
-func (p *path) sizeOutcome(class int, lost bool, now time.Time) {
+// sizeFateRef locates one recorded answer-size fate, so a late answer can
+// flip its own loss slot to a success instead of appending a second outcome
+// for the same query. epoch/seq guard against the windows having reset or
+// the ring slot having been reused in the meantime.
+type sizeFateRef struct {
+	win, idx   int
+	seq, epoch uint64
+}
+
+const (
+	sizeWinNone = iota
+	sizeWinTest
+	sizeWinBase
+)
+
+// sizeProven reports whether an answer of answerLen bytes actually proves
+// its class: it crossed the network larger than the previous class's cap.
+// An idle answer is small whatever cap was requested, so its arrival alone
+// proves nothing about the cap (trial/assumed queries ask the server to
+// pad, so proof still arrives idle when the server supports it).
+func sizeProven(class, answerLen int) bool {
+	return class == 0 || answerLen > 512+48*(class-1)
+}
+
+// resetSizeWindows clears both fate windows and invalidates every
+// outstanding sizeFateRef into them.
+func (p *path) resetSizeWindows() {
+	p.testWin, p.baseWin = outcomes{}, outcomes{}
+	p.testProven = 0
+	p.sizeEpoch++
+}
+
+func (p *path) recordSizeFate(win int, lost bool) sizeFateRef {
+	o := &p.testWin
+	if win == sizeWinBase {
+		o = &p.baseWin
+	}
+	idx, seq := o.record(lost)
+	return sizeFateRef{win: win, idx: idx, seq: seq, epoch: p.sizeEpoch}
+}
+
+// sizeOutcome records one query fate. answerLen is the actual DNS answer
+// length (0 when lost). Every fate is recorded on its side, small idle
+// successes included, so step-down verdicts only ever compare like with
+// like (see the accounting note above); proven is tracked separately and
+// is the only thing that can promote a size or clear an assumed one. The
+// returned ref locates a recorded loss for sizeLateOutcome.
+func (p *path) sizeOutcome(class int, lost bool, answerLen int, now time.Time) sizeFateRef {
+	proven := sizeProven(class, answerLen)
+	var ref sizeFateRef
 	switch {
 	case p.test > 0: // a trial
 		switch class {
 		case p.test:
-			p.testWin.record(lost)
+			ref = p.recordSizeFate(sizeWinTest, lost)
+			if !lost && proven {
+				p.testProven++
+			}
 		case p.sizeOK:
-			p.baseWin.record(lost)
+			ref = p.recordSizeFate(sizeWinBase, lost)
 		default:
-			return
+			return sizeFateRef{}
 		}
-		full := p.testWin.n >= 2*trialSamples && p.baseWin.n >= 2*trialSamples
-		switch {
-		case blatant(&p.testWin, &p.baseWin) || full && worse(&p.testWin, &p.baseWin):
-			p.sizeFailed(p.test, p.sizeOK, now)
-		case full: // not measurably worse: keep the larger size
-			p.sizeOK, p.test, p.sizeSince, p.sizeFails = p.test, 0, 0, 0
-			p.testWin, p.baseWin = outcomes{}, outcomes{}
-		}
+		p.sizeTrialVerdict(now)
 	case p.sizeOK > 0 && (class == p.sizeOK || class == 0): // guarding a proven size
 		if class == 0 {
-			p.baseWin.record(lost)
+			ref = p.recordSizeFate(sizeWinBase, lost)
 		} else {
-			p.testWin.record(lost)
+			ref = p.recordSizeFate(sizeWinTest, lost)
 		}
-		full := p.testWin.n >= len(p.testWin.lost) && p.baseWin.n >= 8
-		if blatant(&p.testWin, &p.baseWin) || full && worse(&p.testWin, &p.baseWin) {
-			// (1.0.5-beta5, claim 23): a failed guard steps down ONE
-			// class, not to 512 — sizeFailed's back argument is the
-			// new sizeOK, and the failed class becomes the ceiling.
-			p.sizeFailed(p.sizeOK, p.sizeOK-1, now)
-			return
-		}
-		if full {
-			p.testWin, p.baseWin = outcomes{}, outcomes{}
+		if p.sizeGuardVerdict(now) {
+			return ref
 		}
 		fallthrough
 	default:
 		if class == p.sizeOK && !lost {
 			p.sizeSince++
+			if proven {
+				p.sizeAssumed = false
+			}
 		}
-		if p.test == 0 && p.sizeSince >= earnTrial && now.After(p.sizeBlocked) && p.sizeOK+1 < p.sizeCeil {
-			if p.sizeCeil > p.maxClass { // nothing has failed yet: try the largest
-				p.test = p.maxClass
-			} else {
-				p.test = (p.sizeOK + p.sizeCeil) / 2
+		p.maybeStartSizeTrial(now)
+	}
+	return ref
+}
+
+// sizeTrialVerdict judges the current trial from its fate windows. Passing
+// additionally requires trialSamples actually-large answers: a window full
+// of small idle successes is comparable evidence against failing the trial,
+// but it is no proof the larger size crosses, so the trial simply continues
+// (windows rolling) until large answers arrive or excess loss fails it.
+func (p *path) sizeTrialVerdict(now time.Time) {
+	full := p.testWin.n >= 2*trialSamples && p.baseWin.n >= 2*trialSamples
+	switch {
+	case blatant(&p.testWin, &p.baseWin) || full && worse(&p.testWin, &p.baseWin):
+		p.sizeFailed(p.test, p.sizeOK, now)
+	case full && p.testWin.lostCount()*2 <= p.testWin.n && p.testProven >= trialSamples:
+		// Not measurably worse, and large answers really arrived: keep
+		// the larger size. A retest pass (the trial class was the
+		// settled ceiling) proves the ceiling evidence stale, so the
+		// ceiling reopens and ordinary binary probing resumes above;
+		// if higher classes still fail, they fail as ordinary trials
+		// with their own backoff and retest cooldown.
+		retest := p.sizeCeil == p.test
+		p.sizeOK, p.test, p.sizeSince, p.sizeFails = p.test, 0, 0, 0
+		p.sizeAssumed = false
+		if retest {
+			p.sizeCeil = p.maxClass + 1
+		}
+		p.resetSizeWindows()
+	}
+}
+
+// sizeGuardVerdict judges a proven/assumed size against its 512-byte
+// canaries, reporting whether it failed. A full window that is not worse
+// resets, so idle fate evidence never accumulates across windows.
+func (p *path) sizeGuardVerdict(now time.Time) bool {
+	full := p.testWin.n >= len(p.testWin.lost) && p.baseWin.n >= 8
+	if blatant(&p.testWin, &p.baseWin) || full && worse(&p.testWin, &p.baseWin) {
+		// (1.0.5-beta5, claim 23): a failed guard steps down ONE
+		// class, not to 512 — sizeFailed's back argument is the
+		// new sizeOK, and the failed class becomes the ceiling.
+		p.sizeFailed(p.sizeOK, p.sizeOK-1, now)
+		return true
+	}
+	if full {
+		p.resetSizeWindows()
+	}
+	return false
+}
+
+// maybeStartSizeTrial starts the next answer-size trial once sizeOK has
+// earned it: ordinary binary probing while there is room below the
+// ceiling, or — once settled one class below a failed ceiling — a bounded
+// retest of that ceiling after its cooldown. The retest is an ordinary
+// trial (padded, side-by-side, proven-gated), and failing it pushes the
+// next retest out by the growing sizeRetestBackoff, so recovery cannot
+// oscillate faster than that cooldown.
+func (p *path) maybeStartSizeTrial(now time.Time) {
+	if p.test > 0 || p.sizeSince < earnTrial || !now.After(p.sizeBlocked) {
+		return
+	}
+	switch {
+	case p.sizeOK+1 < p.sizeCeil:
+		if p.sizeCeil > p.maxClass { // nothing has failed yet: try the largest
+			p.test = p.maxClass
+		} else {
+			p.test = (p.sizeOK + p.sizeCeil) / 2
+		}
+	case p.sizeOK+1 == p.sizeCeil && p.sizeCeil <= p.maxClass &&
+		!p.sizeRetest.IsZero() && !now.Before(p.sizeRetest):
+		p.test = p.sizeCeil
+	default:
+		return
+	}
+	if p.test <= p.sizeOK {
+		p.test = 0
+		return
+	}
+	p.resetSizeWindows()
+}
+
+// sizeLateOutcome folds an authenticated answer that arrived after its
+// query had already expired (and been recorded lost) into the size
+// accounting, exactly once. If its loss slot is still in the current
+// windows it flips to a success in place — no second outcome is appended —
+// and an actually-large answer counts toward trial proof / clears an
+// assumed size, with the verdict re-judged on the corrected window. If the
+// loss already drove a verdict (windows reset, ceiling set), one late
+// sample does not instantly restore the size; it only brings the bounded
+// ceiling retest forward, since a large answer demonstrably crossed.
+func (p *path) sizeLateOutcome(q *pendingQuery, answerLen int, now time.Time) {
+	if q == nil || q.sizeLateCounted {
+		return
+	}
+	q.sizeLateCounted = true
+	ref := q.sizeLoss
+	q.sizeLoss = sizeFateRef{}
+	proven := sizeProven(q.class, answerLen)
+	if ref.win != sizeWinNone && ref.epoch == p.sizeEpoch {
+		win := &p.testWin
+		if ref.win == sizeWinBase {
+			win = &p.baseWin
+		}
+		// The slot is still this query's only if the ring has not
+		// wrapped back onto it since the loss was recorded.
+		if ref.idx >= 0 && ref.idx < len(win.lost) &&
+			win.seq-ref.seq <= uint64(len(win.lost)) && win.lost[ref.idx] {
+			win.lost[ref.idx] = false
+			switch {
+			case p.test > 0:
+				if ref.win == sizeWinTest && proven {
+					p.testProven++
+				}
+				p.sizeTrialVerdict(now)
+			case p.sizeOK > 0 && (q.class == p.sizeOK || q.class == 0):
+				p.sizeGuardVerdict(now)
 			}
-			if p.test <= p.sizeOK {
-				p.test = 0
-				return
-			}
-			p.testWin, p.baseWin = outcomes{}, outcomes{}
 		}
 	}
+	// An answer larger than the previous cap proves the current sizeOK
+	// too, whatever class was asked for (e.g. a late top-class answer
+	// after a step-down proves the class stepped down to).
+	if p.sizeOK == 0 || answerLen > 512+48*(p.sizeOK-1) {
+		p.sizeAssumed = false
+	}
+	if proven && q.class > 0 && q.class >= p.sizeCeil && p.test == 0 {
+		deadline := now.Add(sizeLateRetestDelay)
+		if p.sizeRetest.IsZero() || p.sizeRetest.After(deadline) {
+			p.sizeRetest = deadline
+		}
+		if p.sizeBlocked.After(deadline) {
+			p.sizeBlocked = deadline
+		}
+	}
+	if p.test == 0 && q.class == p.sizeOK {
+		p.sizeSince++
+		p.maybeStartSizeTrial(now)
+	}
+}
+
+// sizeRetestBackoff is the cooldown before a settled ceiling may be
+// retried, doubling per consecutive size failure.
+func sizeRetestBackoff(fails int) time.Duration {
+	return min(sizeRetestBase<<min(max(fails, 0), 3), sizeRetestMax)
 }
 
 // sizeFailed records that answers of class don't arrive: it becomes the ceiling and the path
 // falls back to class back. Trials back off exponentially, since whatever polices large answers
-// may penalise repeat offenders and a bigger size isn't worth provoking it.
+// may penalise repeat offenders and a bigger size isn't worth provoking it. The ceiling itself
+// is retried after the longer sizeRetestBackoff once the path has settled below it.
 func (p *path) sizeFailed(class, back int, now time.Time) {
 	p.sizeCeil = min(p.sizeCeil, max(class, 1))
 	p.sizeOK = min(back, p.sizeCeil-1)
+	p.sizeFailedEver = true
+	// sizeAssumed is deliberately left alone: an assumed start that steps
+	// down is still assumed until an answer at the new size arrives, and a
+	// proven size falling back to a proven size was never assumed.
 	p.test, p.sizeSince = 0, 0
-	p.testWin, p.baseWin = outcomes{}, outcomes{}
+	p.resetSizeWindows()
 	backoff := min(10*time.Second*time.Duration(1<<(2*min(p.sizeFails, 4))), 30*time.Minute)
 	p.sizeBlocked = now.Add(backoff)
+	p.sizeRetest = now.Add(sizeRetestBackoff(p.sizeFails))
 	p.sizeFails++
 }
 
-// outcomes is a small sliding window of query fates.
+// outcomes is a small sliding window of query fates. seq counts every
+// record ever written into the window, so a late answer can tell whether
+// its loss slot has since been reused by the ring.
 type outcomes struct {
 	lost [32]bool
 	i, n int
+	seq  uint64
 }
 
 func (o *outcomes) lostCount() int {
@@ -1419,10 +1650,14 @@ func (o *outcomes) lostCount() int {
 	return k
 }
 
-func (o *outcomes) record(lost bool) {
-	o.lost[o.i] = lost
+// record appends one fate, returning its ring slot and sequence number.
+func (o *outcomes) record(lost bool) (int, uint64) {
+	idx, seq := o.i, o.seq
+	o.lost[idx] = lost
 	o.i = (o.i + 1) % len(o.lost)
 	o.n = min(o.n+1, len(o.lost))
+	o.seq++
+	return idx, seq
 }
 
 func (o *outcomes) rate() float64 {
@@ -1562,7 +1797,7 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 		// answer can overwrite that slot instead of appending a new outcome.
 		q.lossIdx, q.lossSeq, q.lossEpoch, q.lossRecorded = p.outIdx, p.outSeq, p.outEpoch, true
 		p.onLoss(now)
-		p.sizeOutcome(q.class, true, now)
+		q.sizeLoss = p.sizeOutcome(q.class, true, 0, now)
 		// Never suspend every path: with nothing in flight nothing can recover, and the
 		// session would be presumed lost. The last usable one keeps probing at a window of 1.
 		if p.suspended.After(now) && !c.anyUsableLocked(now) {
@@ -2322,9 +2557,19 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 	holdClass := holdClassOf(hold)
 	class := p.nextClass()
 	hdr := byte(holdClass<<4 | class)
+	// During an answer-size trial (or while a manual top size is still
+	// assumed) ask the server to pad its answer to the requested cap, via
+	// PING: an old server ignores it and the trial then only completes
+	// under real download, never on small idle answers.
+	pad := class > 0 && (p.test > 0 || p.sizeAssumed)
+	prefix := []byte{hdr}
+	if pad {
+		prefix = append(prefix, frPing)
+		budget--
+	}
 
 	cs.mu.Lock()
-	pn, plain, data, pkt := cs.build([]byte{hdr}, budget, now, 0)
+	pn, plain, data, pkt := cs.build(prefix, budget, now, 0)
 	if pkt != nil {
 		// Floor for session-level loss declaration (see onAck): this packet may not be
 		// declared lost before its own path's RTO has passed, whatever the global ACK
@@ -2472,7 +2717,7 @@ func (c *Client) onAnswer(msg []byte) {
 		return
 	}
 	if q.hello {
-		c.onHelloLocked(q, a.txt, now)
+		c.onHelloLocked(q, a.txt, a.size, now)
 		return
 	}
 	cs := q.sess
@@ -2522,7 +2767,7 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	if data {
 		c.ansData++
-		c.downBytes += uint64(len(plain) - 2)
+		c.downBytes += uint64(max(len(plain)-2-cs.rxPad, 0))
 		// 1.0.44 ack-clocking: a data-carrying answer earns the next query
 		// (fillLocked reads this count); it also restarts the idle poll gap,
 		// so a session that goes quiet after data starts its slow poll at
@@ -2557,6 +2802,11 @@ func (c *Client) onAnswer(msg []byte) {
 		// path did answer — but the query was already counted lost, and failLocked
 		// already gave its inflight slot back, so this updates liveness only.
 		p.onLateSuccess(now, q, held)
+		// For answer size, the late answer's actual length is real
+		// evidence: it flips its recorded size loss in place (or, if
+		// that loss already drove a verdict, brings the ceiling
+		// retest forward) instead of leaving the loss standing.
+		p.sizeLateOutcome(q, a.size, now)
 		return
 	}
 	p.inflight--
@@ -2572,10 +2822,10 @@ func (c *Client) onAnswer(msg []byte) {
 		p.probeFails = 0
 	}
 	p.onSuccess(now, now.Sub(q.sent)-held)
-	p.sizeOutcome(q.class, false, now)
+	p.sizeOutcome(q.class, false, a.size, now)
 }
 
-func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, now time.Time) {
+func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now time.Time) {
 	cs := q.sess
 	p := q.p
 	sid, up, down, err := clientFinish(c.cfg.ServerKey, cs.eph, reply)
@@ -2595,6 +2845,7 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, now time.Time) {
 		// Same late-answer liveness treatment as onAnswer: the hello authenticated,
 		// but failLocked already counted the loss and gave the slot back.
 		p.onLateSuccess(now, q, 0)
+		p.sizeLateOutcome(q, answerLen, now)
 	}
 	if cs.established {
 		return

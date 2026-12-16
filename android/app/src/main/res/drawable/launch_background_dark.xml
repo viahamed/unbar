@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/unbar_dark_bg" />
+    <item android:width="148dp" android:height="64dp" android:gravity="center"
+        android:bottom="60dp" android:drawable="@drawable/unbar_logo_dark" />
+</layer-list>
