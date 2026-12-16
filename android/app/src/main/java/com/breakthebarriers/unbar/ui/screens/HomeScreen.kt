@@ -1064,8 +1064,9 @@ private fun ScanResolversCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             val scanPill: @Composable () -> Unit = {
                 Surface(
@@ -1135,6 +1136,9 @@ private fun ScanResolversCard(
                     }
                 }
             }
+            // (1.0.6-beta11, model B) The step row sits centred in the
+            // space left under the title row instead of hugging it.
+            Spacer(modifier = Modifier.weight(1f).heightIn(min = 6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -1155,6 +1159,7 @@ private fun ScanResolversCard(
                 )
                 ScanStepNode(stage3State)
             }
+            Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
