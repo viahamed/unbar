@@ -270,7 +270,7 @@
     <string name="tutorial_settings_test_title">Scan resolvers</string>
     <string name="tutorial_settings_test_body">Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP in blue, TCP in orange, or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and lists the saved ones after a scan. Copy all copies the saved resolvers, one per line.</string>
     <string name="tutorial_settings_proxy_title">Local proxy</string>
-    <string name="tutorial_settings_proxy_body">In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.</string>
+    <string name="tutorial_settings_proxy_body">In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Require password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.</string>
     <string name="tutorial_settings_bandwidth_title">Speed limit</string>
     <string name="tutorial_settings_bandwidth_body">Caps upload and download speed through the tunnel, in KB/s, for example to save data. 0 means no limit.</string>
     <string name="tutorial_settings_bypass_title">Open Iranian sites directly</string>
@@ -503,7 +503,7 @@
     <string name="cd_btb_logo">Break The Barriers</string>
     <string name="cd_config_qr">Config QR code</string>
     <string name="socks_port_label">Port (default 1080)</string>
-    <string name="socks_auth_label">Password</string>
+    <string name="socks_auth_label">Require password</string>
     <string name="socks_auth_subtitle">Apps must sign in to use the proxy</string>
     <string name="socks_username_label">Username (optional)</string>
     <string name="socks_password_label">Password (optional, stored in Android Keystore)</string>

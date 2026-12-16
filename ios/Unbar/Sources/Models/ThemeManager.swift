@@ -45,8 +45,10 @@ public final class ThemeManager: ObservableObject {
 
 /// The navigation bar is translucent like Android's (and Telegram's):
 /// the screens scroll behind it. Edge fade Model 3: the bar itself is
-/// the surface colour at a flat 82%, then a 96pt tail below the bar
-/// fades from 82% to clear (drawn as the bar's shadow image, so it
+/// the surface colour at a flat 82%, then only a short 28pt smooth
+/// tail below the bar fades from 82% to clear, ending just under the
+/// logo/title instead of covering the first card (drawn as the bar's
+/// shadow image, so it
 /// adds nothing to its height). No blur, no hairline. Both images are
 /// dynamic (light and dark variants in one image asset), so a
 /// light/dark switch repaints the bar at once.
@@ -59,7 +61,7 @@ public enum UnbarTopBar {
         appearance.shadowColor = .clear
         appearance.backgroundImage = dynamicGradient(from: 0.82, to: 0.82, height: 96)
         appearance.backgroundImageContentMode = .scaleToFill
-        appearance.shadowImage = dynamicGradient(from: 0.82, to: 0, height: 96)
+        appearance.shadowImage = dynamicGradient(from: 0.82, to: 0, height: 28)
         let bar = UINavigationBar.appearance()
         bar.standardAppearance = appearance
         bar.compactAppearance = appearance
@@ -84,9 +86,14 @@ public enum UnbarTopBar {
         let size = CGSize(width: 1, height: height)
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { context in
-            let colors = [color.withAlphaComponent(top).cgColor, color.withAlphaComponent(bottom).cgColor] as CFArray
+            // Smoothstep stops: zero slope at both ends, no seam.
+            let fractions: [CGFloat] = [0, 0.25, 0.5, 0.75, 1]
+            let colors = fractions.map { f -> CGColor in
+                let smooth = f * f * (3 - 2 * f)
+                return color.withAlphaComponent(top + (bottom - top) * smooth).cgColor
+            } as CFArray
             guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
-                                            locations: [0, 1]) else { return }
+                                            locations: fractions) else { return }
             context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: height), options: [])
         }
     }

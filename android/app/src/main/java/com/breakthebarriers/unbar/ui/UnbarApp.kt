@@ -219,20 +219,24 @@ UnbarTheme(
                 // flips instantly too; the TopAppBar itself is
                 // transparent, so its internal animation has nothing
                 // visible to animate.
-                // Edge fade Model 3: translucent, like Telegram —
-                // the screens scroll behind it. The bar is surface
-                // at a flat 82%, then a 96dp tail below the bar
-                // fades from 82% to clear (drawn outside its bounds,
-                // so it adds nothing to the bar's height). No blur.
+                // Edge fade: translucent, like Telegram — the
+                // screens scroll behind it. The bar is surface at a
+                // flat 82%; only a short 28dp smooth tail starts at
+                // this Box's bottom (the actual header bottom), so
+                // it ends just under the logo/title and does not
+                // cover the Tutorial card. No blur.
                 val barColor = MaterialTheme.colorScheme.surface
                 Box(
                     modifier = Modifier.drawBehind {
                         drawRect(barColor.copy(alpha = EdgeFade.BAR_ALPHA))
-                        val fade = EdgeFade.TAIL.toPx()
+                        val fade = EdgeFade.TOP_TAIL.toPx()
                         drawRect(
                             Brush.verticalGradient(
-                                0f to barColor.copy(alpha = EdgeFade.tailAlpha(0f)),
-                                1f to barColor.copy(alpha = EdgeFade.tailAlpha(1f)),
+                                0f to barColor.copy(alpha = EdgeFade.topTailAlpha(0f)),
+                                0.25f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.25f)),
+                                0.5f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.5f)),
+                                0.75f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.75f)),
+                                1f to barColor.copy(alpha = EdgeFade.topTailAlpha(1f)),
                                 startY = size.height,
                                 endY = size.height + fade
                             ),
@@ -676,9 +680,10 @@ UnbarTheme(
             }
 
             if (showChrome) {
-                // Edge fade Model 3, bottom edge: a 96dp tail above
-                // the navigation-bar area fading from clear to 82%,
-                // then a flat 82% through the navigation-bar area.
+                // Edge fade, bottom edge: one smoothstep gradient
+                // over the whole fade + navigation-bar height. Its
+                // slope is zero where it starts and where it reaches
+                // the flat 82%, so there is no seam line.
                 // Drawn above the scrolling content but below the
                 // capsule and the Servers FAB, so both keep their
                 // own colours. Draw only: no pointer input, so
@@ -690,27 +695,23 @@ UnbarTheme(
                         .fillMaxWidth()
                         .windowInsetsBottomHeight(
                             LayoutWindowInsets.navigationBars
-                                .add(LayoutWindowInsets(bottom = EdgeFade.TAIL))
+                                .add(LayoutWindowInsets(bottom = EdgeFade.BOTTOM_TAIL))
                         )
                         .drawBehind {
-                            val tail = EdgeFade.TAIL.toPx()
+                            val tailFraction =
+                                (EdgeFade.BOTTOM_TAIL.toPx() / size.height).coerceIn(0f, 1f)
+                            fun stop(fraction: Float) =
+                                (tailFraction * fraction) to
+                                    fadeColor.copy(alpha = EdgeFade.bottomTailAlpha(fraction))
                             drawRect(
                                 Brush.verticalGradient(
-                                    0f to fadeColor.copy(alpha = EdgeFade.tailAlpha(1f)),
-                                    1f to fadeColor.copy(alpha = EdgeFade.tailAlpha(0f)),
+                                    stop(0f), stop(0.25f), stop(0.5f),
+                                    stop(0.75f), stop(1f),
+                                    1f to fadeColor.copy(alpha = EdgeFade.BAR_ALPHA),
                                     startY = 0f,
-                                    endY = tail
-                                ),
-                                topLeft = Offset.Zero,
-                                size = Size(size.width, tail)
-                            )
-                            if (size.height > tail) {
-                                drawRect(
-                                    fadeColor.copy(alpha = EdgeFade.BAR_ALPHA),
-                                    topLeft = Offset(0f, tail),
-                                    size = Size(size.width, size.height - tail)
+                                    endY = size.height
                                 )
-                            }
+                            )
                         }
                 )
                 FloatingCapsuleMenu(

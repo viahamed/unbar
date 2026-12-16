@@ -225,7 +225,7 @@
 "tutorial.settings.test_resolvers.title" = "Scan resolvers";
 "tutorial.settings.test_resolvers.body" = "Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP in blue, TCP in orange, or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and lists the saved ones after a scan. Copy all copies the saved resolvers, one per line.";
 "tutorial.settings.proxy.title" = "Local proxy";
-"tutorial.settings.proxy.body" = "In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.";
+"tutorial.settings.proxy.body" = "In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Require password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.";
 "tutorial.settings.bandwidth.title" = "Speed limit";
 "tutorial.settings.bandwidth.body" = "Caps upload and download speed through the tunnel, in KB/s, for example to save data. 0 means no limit.";
 "tutorial.settings.geo_bypass.title" = "Open Iranian sites directly";
@@ -418,7 +418,7 @@
 "servers.subscription_qr_note" = "Scanning this adds the whole subscription and keeps its servers up to date. Share it only with people you trust.";
 
 /* 1.0.5-beta53 iOS: SOCKS username & password switch */
-"settings.socks_auth_label" = "Password";
+"settings.socks_auth_label" = "Require password";
 "settings.socks_auth_subtitle" = "Apps must sign in to use the proxy";
 
 /* 1.0.5-beta53 iOS: guide rewritten in plain words (Android beta48/52) */

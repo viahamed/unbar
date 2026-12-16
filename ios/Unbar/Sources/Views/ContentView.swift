@@ -41,9 +41,10 @@ public var body: some View {
             .navigationViewStyle(StackNavigationViewStyle())
             .accentColor(Color("AccentColor"))
 
-            // Edge fade Model 3, bottom edge: app background at a
-            // flat 82% through the home-indicator area, with a 96pt
-            // tail above it fading from clear to 82%. Drawn below
+            // Edge fade, bottom edge: app background at a flat 82%
+            // through the home-indicator area, with a 96pt smoothstep
+            // tail above it (zero slope at both ends, so no seam
+            // line where the fade starts). Drawn below
             // the capsule, draw only: it takes no touches. The top
             // edge is the navigation bar itself (flat 82% plus its
             // 96pt shadow tail, see UnbarTopBar), so no second layer
@@ -158,9 +159,10 @@ public var body: some View {
     }
 }
 
-/// Edge fade Model 3 behind the bottom system area, as on Android:
-/// a 96pt tail fading from clear (top) to 82%, then a flat 82%
-/// through the bottom safe area (home indicator) to the screen edge.
+/// Edge fade behind the bottom system area, as on Android: a 96pt
+/// smoothstep tail from clear (top) to 82%, then a flat 82% through
+/// the bottom safe area (home indicator) to the screen edge. The
+/// smoothstep slope is zero at both ends, so no seam line shows.
 /// The capsule is drawn after this view, so it stays at its own 92%
 /// over the fade. AppBackground is a dynamic colour, so it follows
 /// the light/dark theme at once.
@@ -174,18 +176,25 @@ private struct SystemBarFade: View {
             let totalHeight = tailHeight + safeBottom
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                LinearGradient(gradient: Gradient(stops: [
-                    .init(color: Color("AppBackground").opacity(0), location: 0),
-                    .init(color: Color("AppBackground").opacity(barAlpha),
-                          location: totalHeight > 0 ? tailHeight / totalHeight : 1),
-                    .init(color: Color("AppBackground").opacity(barAlpha), location: 1)
-                ]), startPoint: .top, endPoint: .bottom)
+                LinearGradient(gradient: Gradient(stops: fadeStops(totalHeight: totalHeight)),
+                               startPoint: .top, endPoint: .bottom)
                 .frame(height: totalHeight)
             }
             .edgesIgnoringSafeArea(.bottom)
         }
         .allowsHitTesting(false)
         .accessibility(hidden: true)
+    }
+
+    private func fadeStops(totalHeight: CGFloat) -> [Gradient.Stop] {
+        let tailFraction = totalHeight > 0 ? tailHeight / totalHeight : 1
+        func smooth(_ f: CGFloat) -> CGFloat { f * f * (3 - 2 * f) }
+        var stops: [Gradient.Stop] = [0, 0.25, 0.5, 0.75, 1].map { f in
+            .init(color: Color("AppBackground").opacity(barAlpha * Double(smooth(f))),
+                  location: tailFraction * f)
+        }
+        stops.append(.init(color: Color("AppBackground").opacity(barAlpha), location: 1))
+        return stops
     }
 }
 
