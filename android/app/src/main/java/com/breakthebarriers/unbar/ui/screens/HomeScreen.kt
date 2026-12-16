@@ -806,13 +806,13 @@ private fun HomeStatsGrid(
 // size. When the system font is enlarged the height grows with
 // the tallest content any card can hold, so nothing clips (the
 // Redmi 15C value-digit clipping, 2026-12-10):
-//   simple card: 10+10 padding + 16sp label + 4 gap + 24sp value
+//   simple card: 10+10 padding + 16sp label + 8 gap + 24sp value
 //   scan card:   10+10 padding + pill row (16sp + 6) + 6 gap + 18 nodes
 //   quality:     at most the simple card
 @Composable
 private fun statCardHeight(): Dp {
     val f = LocalDensity.current.fontScale
-    val simple = 24f + 40f * f
+    val simple = 28f + 40f * f
     val scan = 50f + 16f * f
     return maxOf(74f, simple + 2f, scan + 2f).dp
 }
@@ -871,7 +871,8 @@ private fun StatCard(
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            // (1.0.6-beta11) 8dp: the value sits 4dp lower under its label.
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -971,7 +972,7 @@ private fun QualityStatCard(
             // placeholder stays top-aligned like every other card's dash.
             val showDash = !isConnected || qualityScore < 0
             if (showDash) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(8.dp))
             } else {
                 Spacer(modifier = Modifier.weight(1f).heightIn(min = 6.dp))
             }
