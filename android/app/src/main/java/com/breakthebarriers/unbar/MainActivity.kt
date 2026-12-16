@@ -28,6 +28,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -131,26 +132,30 @@ class MainActivity : AppCompatActivity() {
                 if (forcedDark) R.style.Theme_Unbar_SplashDark
                 else R.style.Theme_Unbar_SplashLight
             )
-            splashScreen.setKeepOnScreenCondition { keepSystemSplash }
         }
         super.onCreate(savedInstanceState)
-        // Release the system splash in the same frame Compose
-        // first draws (its splash is underneath), never earlier.
+        // Hold the first window draw until Compose has composed
+        // its splash (SideEffect below flips the flag). The system
+        // splash stays up while no frame has drawn, so the launcher
+        // can never show between it and the Compose splash. (The
+        // framework SplashScreen has no keep-on-screen condition;
+        // that API is AndroidX core-splashscreen only.)
         window.decorView.viewTreeObserver.addOnPreDrawListener(
             object : ViewTreeObserver.OnPreDrawListener {
                 override fun onPreDraw(): Boolean {
-                    if (keepSystemSplash) {
-                        keepSystemSplash = false
-                        window.decorView.viewTreeObserver
-                            .removeOnPreDrawListener(this)
-                    }
+                    if (keepSystemSplash) return false
+                    window.decorView.viewTreeObserver
+                        .removeOnPreDrawListener(this)
                     return true
                 }
             }
         )
-        // Safety net: never hold the system splash indefinitely.
+        // Safety net: never hold the first frame indefinitely.
         Handler(Looper.getMainLooper()).postDelayed(
-            { keepSystemSplash = false }, 3000
+            {
+                keepSystemSplash = false
+                window.decorView.invalidate()
+            }, 3000
         )
         // (1.0.6) No system-splash exit animation: the OEM fade/scale
         // drew a second, offset copy of the lockup over the Compose
@@ -174,6 +179,15 @@ class MainActivity : AppCompatActivity() {
         applySystemBars(dark = forcedDark)
 
         setContent {
+            // First composition done: allow the held first frame to
+            // draw (it is the Compose splash, identical to the
+            // system splash it replaces).
+            SideEffect {
+                if (keepSystemSplash) {
+                    keepSystemSplash = false
+                    window.decorView.invalidate()
+                }
+            }
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             val appDark = when (themeMode) {
