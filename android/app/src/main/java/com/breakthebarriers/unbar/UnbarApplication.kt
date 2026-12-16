@@ -49,6 +49,10 @@ class UnbarApplication : MultiDexApplication() {
 
     override fun onCreate() {
         super.onCreate()
+        // Register/migrate the stored Light/Dark/System choice with
+        // Android itself, so the next cold-start system splash is
+        // already in the app theme from its first frame.
+        SettingsRepository.applyStoredThemeModeToSystem(this)
         ForegroundTracker.register(this)
         container = AppContainer(this)
         // (1.0.5-beta4, battery) The connected stats loop ticks every

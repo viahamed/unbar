@@ -76,6 +76,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -137,7 +140,8 @@ private object Routes {
 @Composable
 fun UnbarApp(
     viewModel: MainViewModel,
-    onRequestConnect: () -> Unit
+    onRequestConnect: () -> Unit,
+    splashTransition: SplashTransitionState = SplashTransitionState(active = false)
 ) {
     // (1.0.21, lag fix): the root subscribes ONLY to the theme. The
     // full settings used to be collected here, so EVERY settings change
@@ -160,8 +164,10 @@ fun UnbarApp(
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     val importError by viewModel.importError.collectAsStateWithLifecycle()
     // No Compose splash: MainActivity holds the system splash
-    // until viewModel.showHome, so the first frame drawn here is
-    // Home with real data — one splash draw, no logo redraw.
+    // until viewModel.showHome, then animates its logo onto the
+    // Home header logo (model 2) while this content fades in.
+    // The header logo stays invisible until the splash logo lands
+    // on it, so the lockup is never drawn twice.
     var capsuleExpanded by rememberSaveable { mutableStateOf(false) }
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -188,6 +194,7 @@ UnbarTheme(
     // the X at the right of the items closes it.
 
     Scaffold(
+        modifier = Modifier.graphicsLayer { alpha = splashTransition.contentAlpha },
         // (1.0.5-beta51): no bottom inset — the top-level screens run
         // behind the transparent navigation bar (the TopAppBar keeps
         // its own content below the status bar). Drill-down screens have
@@ -260,6 +267,20 @@ UnbarTheme(
                                 // Splash and About — Hamed chose option B
                                 // (2026-12-02) over the tagline beside it.
                                 Routes.HOME -> UnbarLogo(
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            alpha = splashTransition.headerLogoAlpha
+                                        }
+                                        .onGloballyPositioned { coordinates ->
+                                            val pos = coordinates.positionInWindow()
+                                            splashTransition.headerLogoBounds =
+                                                androidx.compose.ui.geometry.Rect(
+                                                    pos.x,
+                                                    pos.y,
+                                                    pos.x + coordinates.size.width,
+                                                    pos.y + coordinates.size.height
+                                                )
+                                        },
                                     isDark = isDark,
                                     showTagline = true,
                                     iconSize = 42.dp

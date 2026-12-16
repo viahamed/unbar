@@ -18,16 +18,27 @@ public final class ThemeManager: ObservableObject {
 
     private init() {}
 
-    public func apply() {
-        let style: UIUserInterfaceStyle
+    public var interfaceStyle: UIUserInterfaceStyle {
         switch appearance {
         case .system:
-            style = .unspecified
+            return .unspecified
         case .light:
-            style = .light
+            return .light
         case .dark:
-            style = .dark
+            return .dark
         }
+    }
+
+    /// Synchronous, for a window that is about to become visible:
+    /// the forced Light/Dark choice must already be on the window
+    /// before its first frame (the in-app splash), not one runloop
+    /// turn later.
+    public func apply(to window: UIWindow) {
+        window.overrideUserInterfaceStyle = interfaceStyle
+    }
+
+    public func apply() {
+        let style = interfaceStyle
         DispatchQueue.main.async {
             // connectedScenes (iOS 13+) instead of the deprecated
             // UIApplication.shared.windows.

@@ -1,6 +1,10 @@
 package com.breakthebarriers.unbar.data.datastore
 
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
@@ -38,6 +42,7 @@ class SettingsRepository(
         private const val LANGUAGE_PREFS_KEY = "language"
         private const val THEME_PREFS_NAME = "unbar_theme"
         private const val THEME_PREFS_KEY = "theme_mode"
+        private const val THEME_APPLIED_KEY = "theme_mode_applied_to_system"
 
         /**
          * Synchronous best-effort read of the stored app language, for
@@ -102,14 +107,98 @@ class SettingsRepository(
                     }
                 } ?: AppThemeMode.SYSTEM
             }.getOrDefault(AppThemeMode.SYSTEM)
-            prefs.edit().putString(THEME_PREFS_KEY, fromDataStore.name).apply()
+            prefs.edit().putString(THEME_PREFS_KEY, fromDataStore.name).commit()
+            applyThemeModeToSystem(context, fromDataStore)
             return fromDataStore
         }
 
-        /** Mirrors a theme change into SharedPreferences (see above). */
+        /**
+         * Persists a theme change synchronously and tells Android
+         * itself which night mode this app uses. This is the part
+         * that makes the NEXT cold-start splash correct from its
+         * first frame: on Android 12+ the system draws that splash
+         * before app code runs, resolving the starting theme with
+         * the per-application night mode persisted by
+         * UiModeManager.setApplicationNightMode. Merely calling
+         * setTheme() in MainActivity.onCreate is too late for that
+         * first frame when the forced app theme differs from the
+         * phone theme. Below Android 12, AppCompatDelegate is the
+         * equivalent local night-mode switch and is re-applied in
+         * Application.onCreate on every process start.
+         */
         fun mirrorThemeMode(context: Context, themeMode: AppThemeMode) {
             context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(THEME_PREFS_KEY, themeMode.name).commit()
+            applyThemeModeToSystem(context, themeMode)
+        }
+
+        internal fun applicationNightModeFor(themeMode: AppThemeMode): Int =
+            when (themeMode) {
+                AppThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+                AppThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                AppThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
+            }
+
+        internal fun appCompatNightModeFor(themeMode: AppThemeMode): Int =
+            when (themeMode) {
+                AppThemeMode.SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                AppThemeMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+                AppThemeMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
+            }
+
+        /**
+         * Migration/startup hook: users who chose Light/Dark before
+         * this existed only have the DataStore/SharedPreferences
+         * value, so register it with Android once. The applied
+         * marker avoids re-issuing the same mode (and a needless
+         * configuration change) on every cold start; a forced mode
+         * whose current configuration disagrees is always repaired.
+         */
+        fun applyStoredThemeModeToSystem(context: Context) {
+            val themeMode = readThemeModeSync(context)
+            val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+            val configDark = (context.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val forcedMismatch = when (themeMode) {
+                AppThemeMode.LIGHT -> configDark
+                AppThemeMode.DARK -> !configDark
+                AppThemeMode.SYSTEM -> false
+            }
+            if (forcedMismatch || prefs.getString(THEME_APPLIED_KEY, null) != themeMode.name) {
+                applyThemeModeToSystem(context, themeMode)
+            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                // AppCompat's default is process-local, unlike the
+                // system-persisted Android 12+ mode above.
+                AppCompatDelegate.setDefaultNightMode(appCompatNightModeFor(themeMode))
+            }
+        }
+
+        private fun applyThemeModeToSystem(context: Context, themeMode: AppThemeMode) {
+            // Idempotent: re-issuing the same mode can trigger a
+            // needless configuration change (setThemeMode mirrors
+            // twice: synchronously in the ViewModel, then here).
+            val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+            val configDark = (context.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            val forcedMismatch = when (themeMode) {
+                AppThemeMode.LIGHT -> configDark
+                AppThemeMode.DARK -> !configDark
+                AppThemeMode.SYSTEM -> false
+            }
+            if (!forcedMismatch &&
+                prefs.getString(THEME_APPLIED_KEY, null) == themeMode.name &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ) return
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val uiModeManager = context.getSystemService(UiModeManager::class.java)
+                    uiModeManager?.setApplicationNightMode(applicationNightModeFor(themeMode))
+                } else {
+                    AppCompatDelegate.setDefaultNightMode(appCompatNightModeFor(themeMode))
+                }
+                context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putString(THEME_APPLIED_KEY, themeMode.name).commit()
+            }
         }
 
         /** Mirrors a language change into SharedPreferences (see above). */

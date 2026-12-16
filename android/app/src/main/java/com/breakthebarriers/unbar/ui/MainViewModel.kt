@@ -1373,6 +1373,11 @@ fun setLanguage(language: AppLanguage) {
 }
 
 fun setThemeMode(themeMode: AppThemeMode) {
+    // Synchronous first: SharedPreferences commit + registering
+    // the per-app night mode with Android, so even an immediate
+    // force-stop/reopen gets a splash in the newly chosen theme.
+    // DataStore (the settingsFlow source) follows in the launch.
+    SettingsRepository.mirrorThemeMode(getApplication(), themeMode)
     viewModelScope.launch { settingsRepo.setThemeMode(themeMode) }
 }
 

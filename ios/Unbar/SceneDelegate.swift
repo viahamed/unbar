@@ -21,6 +21,13 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // (1.0.5-beta53 iOS) Translucent top bar, before any bar exists.
         UnbarTopBar.apply()
         let window = UIWindow(windowScene: windowScene)
+        // Saved Light/Dark/System on the window BEFORE it is
+        // visible, so the first (splash) frame is already in the
+        // app theme even when it differs from the phone theme.
+        // (The static LaunchScreen storyboard before this is drawn
+        // by iOS from the phone appearance only; it cannot read
+        // the in-app choice.)
+        ThemeManager.shared.apply(to: window)
         window.rootViewController = UIHostingController(rootView: contentView)
         self.window = window
         window.makeKeyAndVisible()
@@ -33,7 +40,6 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // the system grouped colours.)
         UITableView.appearance().backgroundColor = UIColor(named: "AppBackground") ?? UIColor.systemGroupedBackground
         UITableViewCell.appearance().backgroundColor = UIColor(named: "Surface") ?? UIColor.secondarySystemGroupedBackground
-        ThemeManager.shared.apply()
         for context in connectionOptions.urlContexts {
             openURL(context.url)
         }

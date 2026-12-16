@@ -11,6 +11,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.animation.ValueAnimator
+import android.graphics.drawable.ColorDrawable
+import android.provider.Settings
+import android.view.animation.PathInterpolator
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -40,6 +44,8 @@ import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.ui.MainViewModel
+import com.breakthebarriers.unbar.ui.SplashTransitionGeometry
+import com.breakthebarriers.unbar.ui.SplashTransitionState
 import com.breakthebarriers.unbar.ui.UnbarApp
 import java.util.Locale
 
@@ -141,9 +147,22 @@ class MainActivity : AppCompatActivity() {
             !viewModel.showHome.value &&
                 SystemClock.uptimeMillis() - splashStartMs < 3000L
         }
-        // No exit animation: remove the splash in the same frame
-        // Home first draws, no fade/scale ghost of the lockup.
-        splashScreen.setOnExitAnimationListener { it.remove() }
+        // Model 2 exit: the splash logo shrinks/moves onto the
+        // exact Home header logo (~550ms) while Home fades in.
+        // Only on a fresh launch; a recreated activity (language
+        // change) shows Home directly with no transition.
+        val splashTransition = SplashTransitionState(active = savedInstanceState == null)
+        if (savedInstanceState == null) {
+            splashScreen.setOnExitAnimationListener { provider ->
+                runSplashExit(provider, splashTransition, forcedDark)
+            }
+            // Safety: if the exit listener never fires, reveal Home.
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!splashTransition.finished) splashTransition.finish()
+            }, 4000)
+        } else {
+            splashScreen.setOnExitAnimationListener { it.remove() }
+        }
         super.onCreate(savedInstanceState)
         // Wake a frame at the safety cap so the condition is
         // re-evaluated even if nothing recomposes.
@@ -216,10 +235,83 @@ class MainActivity : AppCompatActivity() {
                     // drawn here — it would darken the bars twice.
                     UnbarApp(
                         viewModel = viewModel,
-                        onRequestConnect = { startConnectionFlow() }
+                        onRequestConnect = { startConnectionFlow() },
+                        splashTransition = splashTransition
                     )
                 }
             }
+        }
+    }
+
+    private fun runSplashExit(
+        provider: androidx.core.splashscreen.SplashScreenViewProvider,
+        transition: SplashTransitionState,
+        dark: Boolean
+    ) {
+        val splashView = provider.view
+        val iconView = provider.iconView
+        val header = transition.headerLogoBounds
+        val reducedMotion = try {
+            Settings.Global.getFloat(
+                contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+            ) == 0f
+        } catch (e: Exception) {
+            false
+        }
+        val iconLocation = IntArray(2)
+        iconView?.getLocationInWindow(iconLocation)
+        val landing = if (!reducedMotion && iconView != null && header != null) {
+            SplashTransitionGeometry.landing(
+                iconLeft = iconLocation[0].toFloat(),
+                iconTop = iconLocation[1].toFloat(),
+                iconWidth = iconView.width.toFloat(),
+                iconHeight = iconView.height.toFloat(),
+                header = header
+            )
+        } else null
+        // Fade only the splash background; the icon keeps travelling.
+        val bgColor = if (dark) 0xFF101722.toInt() else 0xFFF6F9FD.toInt()
+        val background = ColorDrawable(bgColor)
+        splashView.background = background
+        if (landing != null && iconView != null) {
+            iconView.pivotX = landing.pivotX
+            iconView.pivotY = landing.pivotY
+        }
+        var removed = false
+        fun finish() {
+            if (removed) return
+            removed = true
+            // Swap in the same frame: header logo appears exactly
+            // where the splash logo landed, then splash is removed.
+            transition.finish()
+            provider.remove()
+        }
+        val duration = if (landing != null) {
+            SplashTransitionGeometry.DURATION_MS
+        } else {
+            SplashTransitionGeometry.REDUCED_MOTION_DURATION_MS
+        }
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            this.duration = duration
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener { animator ->
+                val f = animator.animatedValue as Float
+                background.alpha = ((1f - f) * 255).toInt().coerceIn(0, 255)
+                transition.contentAlpha =
+                    if (landing != null) SplashTransitionGeometry.contentAlpha(f) else f
+                if (landing != null && iconView != null) {
+                    val scale = 1f + (landing.scale - 1f) * f
+                    iconView.scaleX = scale
+                    iconView.scaleY = scale
+                    iconView.translationX = landing.translationX * f
+                    iconView.translationY = landing.translationY * f
+                }
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = finish()
+                override fun onAnimationCancel(animation: android.animation.Animator) = finish()
+            })
+            start()
         }
     }
 

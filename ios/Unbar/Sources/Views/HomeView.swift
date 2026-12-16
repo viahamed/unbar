@@ -4,6 +4,8 @@
 import SwiftUI
 
 public struct HomeView: View {
+    var splashLogoNamespace: Namespace.ID? = nil
+    var headerLogoVisible: Bool = true
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var vpn: VPNManager
     @EnvironmentObject private var stats: StatsStore
@@ -17,7 +19,11 @@ public struct HomeView: View {
 /// (1.0.5-beta53 iOS) The status-card mode switch is held down.
 @State private var modeSwitchPressed = false
 
-public init() {}
+public init(splashLogoNamespace: Namespace.ID? = nil,
+                headerLogoVisible: Bool = true) {
+        self.splashLogoNamespace = splashLogoNamespace
+        self.headerLogoVisible = headerLogoVisible
+    }
 
 public var body: some View {
     NavigationView {
@@ -180,16 +186,31 @@ private var themeToggleButton: some View {
 /// The Barriers" under it — the same "Logo" image as Splash and About
 /// (light/dark variants in the asset). Hamed chose this (option B,
 /// 2026-12-02) over the tagline beside a text title.
+@ViewBuilder
 private var brandHeader: some View {
     // (1.0.5-beta53 iOS) In the top bar like Android (UnbarLogo with
     // the tagline): the lockup's height fits the 44pt inline bar.
-    Image("Logo")
-        .resizable()
-        .scaledToFit()
-        .frame(height: 38)
-        .accessibilityLabel(Text("Unbar"))
-        // (1.0.31): the brand header (logo) stays LTR in every language.
-        .environment(\.layoutDirection, .leftToRight)
+    // During the splash transition the header logo is a same-size
+    // placeholder; the splash logo lands exactly here via matched
+    // geometry, so the lockup is never drawn twice.
+    if headerLogoVisible {
+        let logo = Image("Logo")
+            .resizable()
+            .scaledToFit()
+            .frame(height: 38)
+            .accessibilityLabel(Text("Unbar"))
+            .environment(\.layoutDirection, .leftToRight)
+        if let splashLogoNamespace {
+            logo.matchedGeometryEffect(id: "splashLogo",
+                                       in: splashLogoNamespace)
+        } else {
+            logo
+        }
+    } else {
+        Color.clear
+            .frame(width: 38 * 2.32, height: 38)
+            .accessibility(hidden: true)
+    }
 }
 
 // MARK: - Home tutorial (1.0.53, item 45)

@@ -16,6 +16,8 @@ public struct ContentView: View {
 /// time, e.g. the server is already there.
 @State private var importError: String?
 @State private var showSplash = true
+@Namespace private var splashLogoNamespace
+@Environment(\.accessibilityReduceMotion) private var reduceMotion
 @State private var didAutoUpdate = false
 
 public init() {}
@@ -34,7 +36,8 @@ public var body: some View {
                         AboutView()
                     }
                 default:
-                    HomeView()
+                    HomeView(splashLogoNamespace: splashLogoNamespace,
+                             headerLogoVisible: !showSplash)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,8 +63,16 @@ public var body: some View {
                      loc.isRTL ? .rightToLeft : .leftToRight)
 
         if showSplash {
-            SplashView {
-                showSplash = false
+            SplashView(appearance: settings.appearance,
+                       logoNamespace: splashLogoNamespace,
+                       reduceMotion: reduceMotion) {
+                // Model 2: logo shrinks/moves to the Home header
+                // while the splash background fades, revealing Home.
+                withAnimation(reduceMotion
+                              ? .easeOut(duration: 0.18)
+                              : .timingCurve(0.2, 0, 0, 1, duration: 0.55)) {
+                    showSplash = false
+                }
             }
         }
     }
@@ -345,14 +356,32 @@ private struct CapsuleMenuItem: View {
 }
 
 /// The launch splash: the Unbar logo, static and centred (it never rotates), with a small loading circle spinning below it. Stays visible for at least 2000ms measured from the first drawn frame: the timer starts in onAppear, which fires when the splash is first presented for drawing.
-private struct SplashView: View { var onDone: () -> Void
+private struct SplashView: View {
+    var appearance: AppearanceChoice
+    var logoNamespace: Namespace.ID
+    var reduceMotion: Bool
+    var onDone: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Forced Light/Dark wins over the phone theme; System
+    /// follows it. Explicit colours (not only the dynamic asset)
+    /// so the splash is correct on its very first frame.
+    private var isDark: Bool {
+        switch appearance {
+        case .light: return false
+        case .dark: return true
+        case .system: return colorScheme == .dark
+        }
+    }
 
 var body: some View {
     ZStack {
         // (1.0.2) Cloud theme splash background (light #F6F9FD,
         // dark #101722), like Android's UnbarLightSplashBg.
-        Color("SplashBackground")
+        (isDark ? Color(red: 0.063, green: 0.090, blue: 0.133)
+                : Color(red: 0.965, green: 0.976, blue: 0.992))
             .edgesIgnoringSafeArea(.all)
+            .transition(.opacity)
         VStack(spacing: 28) {
             // Brand kit wordmark S1 + tagline: wide and transparent,
             // sized by width.
@@ -360,7 +389,12 @@ var body: some View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 220)
+                .matchedGeometryEffect(id: "splashLogo",
+                                       in: logoNamespace,
+                                       isSource: !reduceMotion)
+                .transition(.opacity)
             ActivityIndicator()
+                .transition(.opacity)
         }
     }
     .onAppear {
