@@ -946,8 +946,9 @@ private fun QualityStatCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -965,7 +966,16 @@ private fun QualityStatCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (!isConnected || qualityScore < 0) {
+            // (1.0.6-beta11, model B) The bars sit centred in the space
+            // under the title, level with the Resolvers steps. The "—"
+            // placeholder stays top-aligned like every other card's dash.
+            val showDash = !isConnected || qualityScore < 0
+            if (showDash) {
+                Spacer(modifier = Modifier.height(4.dp))
+            } else {
+                Spacer(modifier = Modifier.weight(1f).heightIn(min = 6.dp))
+            }
+            if (showDash) {
                 // Same size/line height as the "—" placeholder in
                 // StatCard (20sp bold, 26sp line), so the dash is
                 // identical across every Home card when disconnected.
@@ -1001,6 +1011,7 @@ private fun QualityStatCard(
                     }
                 }
             }
+            if (!showDash) Spacer(modifier = Modifier.weight(1f))
         }
     }
 }
