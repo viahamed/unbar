@@ -14,6 +14,16 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
@@ -73,6 +83,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -306,10 +318,7 @@ fun ServersScreen(
             // light / 6.10:1 dark); unselected and shape (8dp) are the
             // 1.0.4 UnbarFilterChip defaults.
             item(key = "server_actions") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                val fastestChip: @Composable (Modifier) -> Unit = { chipModifier ->
                     UnbarFilterChip(
                         selected = autoSelectOnConnect,
                         onClick = { onSetAutoSelectOnConnect(!autoSelectOnConnect) },
@@ -321,9 +330,12 @@ fun ServersScreen(
                                 text = stringResource(R.string.auto_select_short)
                             )
                         },
-                        modifier = Modifier.weight(1f),
-                        selectedColor = MaterialTheme.colorScheme.primary
+                        modifier = chipModifier,
+                        selectedColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                     )
+                }
+                val autoSwitchChip: @Composable (Modifier) -> Unit = { chipModifier ->
                     UnbarFilterChip(
                         selected = autoFailover,
                         onClick = { onSetAutoFailover(!autoFailover) },
@@ -335,9 +347,32 @@ fun ServersScreen(
                                 text = stringResource(R.string.auto_failover_short)
                             )
                         },
-                        modifier = Modifier.weight(1f),
-                        selectedColor = MaterialTheme.colorScheme.primary
+                        modifier = chipModifier,
+                        selectedColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
                     )
+                }
+                BoxWithConstraints {
+                    // Equal halves ellipsize the Persian labels at
+                    // large font / narrow width: stack full-width
+                    // instead. Normal size keeps the approved row.
+                    if (maxWidth < 340.dp || LocalDensity.current.fontScale > 1.15f) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            fastestChip(Modifier.fillMaxWidth())
+                            autoSwitchChip(Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            fastestChip(Modifier.weight(1f))
+                            autoSwitchChip(Modifier.weight(1f))
+                        }
+                    }
                 }
             }
 
@@ -374,7 +409,10 @@ fun ServersScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItemPlacement(tween(250))
-                            .clickable { onSelectServer(server.id) },
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton
+                            ) { onSelectServer(server.id) },
                         shape = RoundedCornerShape(OuterCardRadius),
                         border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -431,7 +469,7 @@ fun ServersScreen(
                                         }
                                     }
                                     Text(
-                                        text = server.zone,
+                                        text = "\u2066${server.zone}\u2069",
                                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.padding(start = 16.dp)
@@ -729,7 +767,11 @@ private fun AddSheet(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .heightIn(max = 640.dp)
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
@@ -816,7 +858,7 @@ private fun AddSheetBackButton(onClick: () -> Unit) {
         interactionSource = backSource,
         modifier = Modifier.pressScale(backSource, 0.95f)
     ) {
-        Text(text = "‹ " + stringResource(R.string.back))
+        Text(text = (if (LocalLayoutDirection.current == LayoutDirection.Rtl) "› " else "‹ ") + stringResource(R.string.back), maxLines = 1, softWrap = false)
     }
 }
 
@@ -845,7 +887,7 @@ private fun AddSheetCard(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleSmall,
@@ -893,7 +935,7 @@ private fun SubscriptionAddForm(
         OutlinedTextField(
             value = url,
             onValueChange = onUrlChange,
-            label = { Text(stringResource(R.string.subscription_url_label)) },
+            label = { Text(stringResource(R.string.subscription_url_label), maxLines = 1, softWrap = false) },
             placeholder = { Text("https://...") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(
@@ -954,7 +996,7 @@ private fun SubscriptionAddForm(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = Color.White
+                        color = LocalContentColor.current
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
@@ -1049,12 +1091,12 @@ private fun SubscriptionCard(
                     text = stringResource(R.string.subscription_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                SubscriptionStatusTrailing(status = status)
             }
+            // Status on its own row: beside the title it starved it
+            // to "Subscrip…" at 320dp / large font.
+            SubscriptionStatusTrailing(status = status)
 
             if (status is SubscriptionStatus.Error) {
                 Text(
@@ -1065,7 +1107,17 @@ private fun SubscriptionCard(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .toggleable(
+                        value = autoUpdateSubscriptions,
+                        onValueChange = onSetAutoUpdate,
+                        role = Role.Switch,
+                        interactionSource = autoUpdateSource,
+                        indication = null
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -1081,9 +1133,10 @@ private fun SubscriptionCard(
                 // grey by design.
                 UnbarSwitch(
                     checked = autoUpdateSubscriptions,
-                    onCheckedChange = onSetAutoUpdate,
+                    onCheckedChange = null,
                     modifier = Modifier.pressScale(autoUpdateSource, 0.95f),
-                    interactionSource = autoUpdateSource
+                    interactionSource = autoUpdateSource,
+                    interactive = false
                 )
             }
 
@@ -1268,7 +1321,7 @@ private fun SubscriptionRowCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = subscription.url,
+                    text = "\u2066${subscription.url}\u2069",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1281,16 +1334,13 @@ private fun SubscriptionRowCard(
                         text = updatedText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Text(
                         text = stringResource(R.string.subscription_server_count, subscription.serverCount),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -1392,21 +1442,21 @@ private fun ServerEditorForm(
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text(stringResource(R.string.server_name)) },
+            label = { Text(stringResource(R.string.server_name), maxLines = 1, softWrap = false) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = zone,
             onValueChange = { zone = it; errorText = null },
-            label = { Text(stringResource(R.string.server_zone)) },
+            label = { Text(stringResource(R.string.server_zone), maxLines = 1, softWrap = false) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = pubKey,
             onValueChange = { pubKey = it; errorText = null },
-            label = { Text(stringResource(R.string.server_pubkey)) },
+            label = { Text(stringResource(R.string.server_pubkey), maxLines = 1, softWrap = false) },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier.fillMaxWidth()
@@ -1475,6 +1525,6 @@ private fun ChipLabel(
             else -> Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
         }
         Spacer(modifier = Modifier.width(6.dp))
-        Text(text = text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text = text, maxLines = 1, softWrap = false)
     }
 }

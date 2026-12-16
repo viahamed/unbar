@@ -19,6 +19,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -55,7 +58,10 @@ fun UnbarSwitch(
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    interactionSource: MutableInteractionSource? = null
+    interactionSource: MutableInteractionSource? = null,
+    // False when an ancestor row owns the toggle (SwitchRow): the
+    // switch is then purely visual and adds no second semantics node.
+    interactive: Boolean = true
 ) {
     val fallbackSource = remember { MutableInteractionSource() }
     val source = interactionSource ?: fallbackSource
@@ -72,39 +78,58 @@ fun UnbarSwitch(
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val offTrack = if (dark) SwitchOffTrackDark else SwitchOffTrack
     val offBorder = if (dark) SwitchOffBorderDark else SwitchOffBorder
+    val effectiveEnabled = enabled && (onCheckedChange != null || !interactive)
     val trackColor = lerp(offTrack, blue, onFraction)
     val borderColor = lerp(offBorder, blue, onFraction)
     // Thumb inset is 2dp on both sides: off at x=2dp, on at
     // 46-2-21=23dp. Same spring length as the preview (~200ms).
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val thumbX by animateDpAsState(
-        targetValue = if (checked) 23.dp else 2.dp,
+        // ON sits at the end side, like platform switches: right in
+        // LTR, left in RTL.
+        targetValue = if (checked != isRtl) 23.dp else 2.dp,
         animationSpec = spring(
             stiffness = Spring.StiffnessMedium,
             dampingRatio = Spring.DampingRatioNoBouncy
         ),
         label = "switchThumb"
     )
+    // The visible track stays exactly 46x28dp; the outer box is the
+    // 48dp touch target, so the approved drawing does not grow.
     Box(
         modifier = modifier
-            .size(width = 46.dp, height = 28.dp)
-            .toggleable(
-                value = checked,
-                onValueChange = { onCheckedChange?.invoke(it) },
-                enabled = enabled,
-                role = Role.Switch,
-                interactionSource = source,
-                indication = null
+            .size(48.dp)
+            .then(
+                if (interactive) {
+                    Modifier.toggleable(
+                        value = checked,
+                        onValueChange = { onCheckedChange?.invoke(it) },
+                        enabled = effectiveEnabled,
+                        role = Role.Switch,
+                        interactionSource = source,
+                        indication = null
+                    )
+                } else {
+                    Modifier
+                }
             )
-            .background(trackColor, CircleShape)
-            .border(1.5.dp, borderColor, CircleShape),
-        contentAlignment = Alignment.CenterStart
+            .alpha(if (effectiveEnabled) 1f else 0.45f),
+        contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .offset(x = thumbX)
-                .size(21.dp)
-                .shadow(2.dp, CircleShape)
-                .background(Color.White, CircleShape)
-        )
+                .size(width = 46.dp, height = 28.dp)
+                .background(trackColor, CircleShape)
+                .border(1.5.dp, borderColor, CircleShape),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbX)
+                    .size(21.dp)
+                    .shadow(2.dp, CircleShape)
+                    .background(Color.White, CircleShape)
+            )
+        }
     }
 }

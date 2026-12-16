@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ system splash (dark): without these attributes
+         the system enlarges the launcher "Ub" icon. Show the approved
+         Unbar logo lockup on the same background as the Compose
+         splash instead. -->
+    <style name="Theme.Unbar" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">#101722</item>
+        <item name="android:navigationBarColor">#101722</item>
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/unbar_dark_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon_dark</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    </style>
+</resources>

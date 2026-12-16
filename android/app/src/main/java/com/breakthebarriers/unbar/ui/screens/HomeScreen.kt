@@ -17,10 +17,19 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -112,6 +121,7 @@ import kotlinx.coroutines.flow.StateFlow
 import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     snapshotFlow: StateFlow<TunnelUiSnapshot>,
@@ -318,13 +328,16 @@ Column(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 // IP stays left-to-right in Persian too.
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        text = snapshot.connectedServerIp,
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
+                                Box(modifier = Modifier.weight(1f, fill = false)) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = snapshot.connectedServerIp,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                                 if (country.length == 2) {
                                     Surface(
@@ -388,8 +401,7 @@ Column(
                             Text(
                                 text = reason,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -427,15 +439,19 @@ Column(
             thickness = 1.dp,
             modifier = Modifier.padding(top = 10.dp)
         )
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
-                modifier = Modifier.scaleOnPress(
+                modifier = Modifier
+                    .align(Alignment.CenterVertically)
+                    .heightIn(min = 48.dp)
+                    .alpha(if (servers.isNotEmpty() || isConnected || isBusy) 1f else 0.4f)
+                    .scaleOnPress(
                     enabled = servers.isNotEmpty() || isConnected || isBusy,
                     onClick = {
                         if (isConnected || isBusy) onDisconnectClick() else onConnectClick()
@@ -467,7 +483,9 @@ Column(
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = footerColor
+                                color = footerColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         } else {
                             Icon(
@@ -481,7 +499,9 @@ Column(
                                 text = if (isConnected) stringResource(R.string.disconnect) else stringResource(R.string.connect),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = footerColor
+                                color = footerColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -511,6 +531,7 @@ Column(
             val modeSwitchPress = remember { mutableStateOf(false) }
             Surface(
                 modifier = Modifier
+                    .align(Alignment.CenterVertically)
                     .pressScale(modeSwitchPress, 0.9f)
                     .pressObserver(modeSwitchPress),
                 shape = RoundedCornerShape(10.dp),
@@ -551,48 +572,73 @@ Column(
             ),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_warning),
-                    contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(24.dp)
-                )
-                Text(
-                    text = stringResource(R.string.no_server_configured),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = UnbarOrange,
-                    contentColor = Color.White,
-                    modifier = Modifier.scaleOnPress(onClick = onNavigateToServers)
+            val addServerCta: @Composable () -> Unit = {
+                Box(
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = UnbarOrange,
+                        contentColor = Color.White,
+                        modifier = Modifier.scaleOnPress(onClick = onNavigateToServers)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.add_server_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+            BoxWithConstraints {
+                // At narrow width / large font the CTA starved the
+                // warning text into a tall thin column: stack it
+                // under the text instead. Normal size unchanged.
+                val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.15f
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            Icons.Rounded.Add,
+                            imageVector = ImageVector.vectorResource(R.drawable.ic_warning),
                             contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(24.dp)
                         )
                         Text(
-                            text = stringResource(R.string.add_server_cta),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
+                            text = stringResource(R.string.no_server_configured),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (!stacked) addServerCta()
+                    }
+                    if (stacked) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd
+                        ) { addServerCta() }
                     }
                 }
             }
@@ -840,11 +886,12 @@ private fun StatCard(
             // (1.0.5-beta48) Style B: the number large and bold, its unit
             // small and grey beside it, so the eye lands on the value.
             val (number, unit) = splitStatValue(value)
+            val valueSp = if (LocalDensity.current.fontScale > 1.15f) 17.sp else 20.sp
             val unitColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             Text(
                 text = buildAnnotatedString {
                     append("\u200E")
-                    withStyle(SpanStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold)) { append(number) }
+                    withStyle(SpanStyle(fontSize = valueSp, fontWeight = FontWeight.Bold)) { append(number) }
                     if (unit.isNotEmpty()) {
                         withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = unitColor)) {
                             append(" $unit")
@@ -1014,22 +1061,7 @@ private fun ScanResolversCard(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_stat_magnifier_check),
-                    contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = stringResource(R.string.home_resolvers_label),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
+            val scanPill: @Composable () -> Unit = {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = UnbarOrange,
@@ -1044,8 +1076,44 @@ private fun ScanResolversCard(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                     )
+                }
+            }
+            BoxWithConstraints {
+                // At large font / on a narrow phone the label and pill
+                // no longer share one line ("Resolvers" broke mid-word
+                // in the 1.3 render): stack the pill under the label
+                // instead of squeezing either. Normal size unchanged.
+                val stacked = maxWidth < 150.dp || LocalDensity.current.fontScale > 1.15f
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(R.drawable.ic_stat_magnifier_check),
+                            contentDescription = null,
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.home_resolvers_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!stacked) scanPill()
+                    }
+                    if (stacked) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                            scanPill()
+                        }
+                    }
                 }
             }
             Row(
@@ -1164,10 +1232,12 @@ private fun ModeSegment(
             .clip(RoundedCornerShape(8.dp))
             // (1.0.5-beta52): the switch around it springs on press,
             // so the segment itself is a plain tap target.
-            .clickable(
+            .semantics { selected = active }
+            .selectable(
+                selected = active,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                enabled = !active,
+                role = Role.RadioButton,
                 onClick = onClick
             )
             .background(fillColor)

@@ -77,6 +77,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -921,7 +923,7 @@ private fun FloatingCapsuleMenu(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         orderedItems.forEach { (route, labelRes, icon) ->
-                            val selected = currentRoute == route
+                            val isSelected = currentRoute == route
                             Box(
                                 modifier = Modifier
                                     .weight(
@@ -932,10 +934,11 @@ private fun FloatingCapsuleMenu(
                                         }
                                     )
                                     .fillMaxHeight()
-                                    .clickable { onNavigate(route) },
+                                    .semantics { selected = isSelected }
+                                    .clickable(role = Role.Tab) { onNavigate(route) },
                                 contentAlignment = Alignment.Center
                             ) {
-                                CapsuleMenuItem(icon, labelRes, selected)
+                                CapsuleMenuItem(icon, labelRes, isSelected)
                             }
                         }
                     }
@@ -945,7 +948,7 @@ private fun FloatingCapsuleMenu(
                         .size(56.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .semantics { contentDescription = toggleDescription }
-                        .clickable { onExpandedChange(!expanded) },
+                        .clickable(role = Role.Button) { onExpandedChange(!expanded) },
                     contentAlignment = Alignment.Center
                 ) {
                     CapsuleMenuIcon(expanded = expanded)

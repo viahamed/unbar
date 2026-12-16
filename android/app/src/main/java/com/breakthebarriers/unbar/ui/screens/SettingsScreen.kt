@@ -31,12 +31,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -48,7 +54,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -423,18 +429,18 @@ private fun ConnectionSection(
     val vpnSource = remember { MutableInteractionSource() }
     val socksSource = remember { MutableInteractionSource() }
     SettingsCard(title = stringResource(R.string.section_connection)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = connectionMode == ConnectionMode.VPN,
                 onClick = { onSetConnectionMode(ConnectionMode.VPN) },
-                label = { Text(stringResource(R.string.mode_vpn)) },
+                label = { Text(stringResource(R.string.mode_vpn), maxLines = 1, softWrap = false) },
                 interactionSource = vpnSource,
                 modifier = Modifier.pressScale(vpnSource, 0.95f)
             )
             UnbarFilterChip(
                 selected = connectionMode == ConnectionMode.SOCKS,
                 onClick = { onSetConnectionMode(ConnectionMode.SOCKS) },
-                label = { Text(stringResource(R.string.mode_socks)) },
+                label = { Text(stringResource(R.string.mode_socks), maxLines = 1, softWrap = false) },
                 interactionSource = socksSource,
                 modifier = Modifier.pressScale(socksSource, 0.95f)
             )
@@ -465,7 +471,7 @@ private fun ConnectionSection(
             UnbarFilterChip(
                 selected = mtu == 0,
                 onClick = { onSetMtu(0) },
-                label = { Text(stringResource(R.string.mtu_auto)) }
+                label = { Text(stringResource(R.string.mtu_auto), maxLines = 1, softWrap = false) }
             )
             listOf(1280, 1400, 1500).forEach { value ->
                 UnbarFilterChip(
@@ -513,7 +519,7 @@ private fun ConnectionSection(
             UnbarFilterChip(
                 selected = maxAnswer == 0,
                 onClick = { onSetMaxAnswer(0) },
-                label = { Text(stringResource(R.string.dns_answer_size_auto)) }
+                label = { Text(stringResource(R.string.dns_answer_size_auto), maxLines = 1, softWrap = false) }
             )
             // Selectable chips: Auto / 512 / 1232. A stored size that
             // is not one of them (legacy 752/992, or a network-test
@@ -555,6 +561,7 @@ private fun ConnectionSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResolversSection(
     discoveryMode: DiscoveryMode,
@@ -629,7 +636,7 @@ private fun ResolversSection(
     }
 
     SettingsCard(title = stringResource(R.string.section_resolvers)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = discoveryMode == DiscoveryMode.BUILTIN,
                 onClick = {
@@ -640,7 +647,7 @@ private fun ResolversSection(
                         "IR"
                     )
                 },
-                label = { Text(stringResource(R.string.discovery_builtin)) }
+                label = { Text(stringResource(R.string.discovery_builtin), maxLines = 1, softWrap = false) }
             )
             UnbarFilterChip(
                 selected = discoveryMode == DiscoveryMode.CUSTOM,
@@ -652,7 +659,7 @@ private fun ResolversSection(
                         "IR"
                     )
                 },
-                label = { Text(stringResource(R.string.discovery_custom)) }
+                label = { Text(stringResource(R.string.discovery_custom), maxLines = 1, softWrap = false) }
             )
             // (1.0.2): Import — a resolver list loaded from a .txt
             // file, kept separately from the Custom field.
@@ -666,7 +673,7 @@ private fun ResolversSection(
                         "IR"
                     )
                 },
-                label = { Text(stringResource(R.string.discovery_import)) }
+                label = { Text(stringResource(R.string.discovery_import), maxLines = 1, softWrap = false) }
             )
         }
 
@@ -674,7 +681,7 @@ private fun ResolversSection(
             OutlinedTextField(
                 value = customText,
                 onValueChange = { customText = it },
-                label = { Text(stringResource(R.string.custom_resolvers_label)) },
+                label = { Text(stringResource(R.string.custom_resolvers_label), maxLines = 1, softWrap = false) },
                 supportingText = {
                     // (1.0.33): the count is the EXPANDED number of
                     // addresses the scan will probe — a /24 shows
@@ -826,7 +833,7 @@ private fun ProxySection(
         OutlinedTextField(
             value = socksPortText,
             onValueChange = { socksPortText = it.filter(Char::isDigit) },
-            label = { Text(stringResource(R.string.socks_port_label)) }, // (1.0.5-beta48)
+            label = { Text(stringResource(R.string.socks_port_label), maxLines = 1, softWrap = false) }, // (1.0.5-beta48)
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier
@@ -869,7 +876,7 @@ private fun ProxySection(
                 OutlinedTextField(
                     value = socksUserText,
                     onValueChange = { socksUserText = it },
-                    label = { Text(stringResource(R.string.socks_username_label)) }, // (1.0.5-beta48)
+                    label = { Text(stringResource(R.string.socks_username_label), maxLines = 1, softWrap = false) }, // (1.0.5-beta48)
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -878,7 +885,7 @@ private fun ProxySection(
                 OutlinedTextField(
                     value = socksPassText,
                     onValueChange = { socksPassText = it },
-                    label = { Text(stringResource(R.string.socks_password_label)) }, // (1.0.5-beta48)
+                    label = { Text(stringResource(R.string.socks_password_label), maxLines = 1, softWrap = false) }, // (1.0.5-beta48)
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier
@@ -928,7 +935,8 @@ private fun BandwidthSection(
         OutlinedTextField(
             value = upLimitText,
             onValueChange = { upLimitText = it.filter(Char::isDigit) },
-            label = { Text(stringResource(R.string.bandwidth_upload_kbps)) },
+            label = { Text(stringResource(R.string.bandwidth_upload_kbps), maxLines = 1, softWrap = false) },
+            supportingText = { Text(stringResource(R.string.bandwidth_zero_unlimited)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -936,7 +944,8 @@ private fun BandwidthSection(
         OutlinedTextField(
             value = downLimitText,
             onValueChange = { downLimitText = it.filter(Char::isDigit) },
-            label = { Text(stringResource(R.string.bandwidth_download_kbps)) },
+            label = { Text(stringResource(R.string.bandwidth_download_kbps), maxLines = 1, softWrap = false) },
+            supportingText = { Text(stringResource(R.string.bandwidth_zero_unlimited)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -998,7 +1007,8 @@ private fun RoutingSection(
         OutlinedTextField(
             value = customBypassText,
             onValueChange = { customBypassText = it },
-            label = { Text(stringResource(R.string.custom_bypass_list_label, stringResource(R.string.custom_bypass_list))) }, // (1.0.5-beta48)
+            label = { Text(stringResource(R.string.custom_bypass_list), maxLines = 1, softWrap = false) },
+            supportingText = { Text(stringResource(R.string.custom_bypass_list_hint)) },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier
@@ -1102,6 +1112,7 @@ private fun ProtectionStatusLine(label: String, on: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppearanceSection(
     language: AppLanguage,
@@ -1111,45 +1122,139 @@ private fun AppearanceSection(
 ) {
     SettingsCard(title = stringResource(R.string.section_appearance)) {
         Text("Language / زبان", style = MaterialTheme.typography.labelMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = language == AppLanguage.SYSTEM,
                 onClick = { onSetLanguage(AppLanguage.SYSTEM) },
-                label = { Text(stringResource(R.string.option_system)) } // (1.0.5-beta48)
+                label = { Text(stringResource(R.string.option_system), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = language == AppLanguage.ENGLISH,
                 onClick = { onSetLanguage(AppLanguage.ENGLISH) },
-                label = { Text("English") }
+                label = { Text("English", maxLines = 1, softWrap = false) }
             )
             UnbarFilterChip(
                 selected = language == AppLanguage.PERSIAN,
                 onClick = { onSetLanguage(AppLanguage.PERSIAN) },
-                label = { Text("فارسی") }
+                label = { Text("فارسی", maxLines = 1, softWrap = false) }
             )
         }
 
         Text(stringResource(R.string.theme_label), style = MaterialTheme.typography.labelMedium) // (1.0.5-beta48)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.SYSTEM,
                 onClick = { onSetThemeMode(AppThemeMode.SYSTEM) },
-                label = { Text(stringResource(R.string.option_system)) } // (1.0.5-beta48)
+                label = { Text(stringResource(R.string.option_system), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.LIGHT,
                 onClick = { onSetThemeMode(AppThemeMode.LIGHT) },
-                label = { Text(stringResource(R.string.theme_light)) } // (1.0.5-beta48)
+                label = { Text(stringResource(R.string.theme_light), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.DARK,
                 onClick = { onSetThemeMode(AppThemeMode.DARK) },
-                label = { Text(stringResource(R.string.theme_dark)) } // (1.0.5-beta48)
+                label = { Text(stringResource(R.string.theme_dark), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
             )
         }
     }
 }
 
+// Scan action buttons (see ResolversHealthSection). Internal so
+// the layout regression test can render this row on its own.
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ResolverScanActions(
+    testing: Boolean,
+    scanPaused: Boolean,
+    onTestResolvers: () -> Unit,
+    onStopScan: () -> Unit,
+    onPauseScan: () -> Unit,
+    onResumeScan: () -> Unit
+) {
+    val testSource = remember { MutableInteractionSource() }
+    val stopSource = remember { MutableInteractionSource() }
+    val resumeSource = remember { MutableInteractionSource() }
+    val pauseSource = remember { MutableInteractionSource() }
+    // (1.0.32): Stop / Pause / Resume sit next to Test while a scan
+    // runs. Test is disabled while testing; Stop cancels the scan
+    // (partial results kept); Pause holds it and Resume continues
+    // it — the button flips between Pause and Resume from the
+    // scanPaused flag, so only one of the two is ever shown.
+    // (1.0.6) FlowRow, one-line labels and a shared minimum height:
+    // in a plain Row the three intrinsic widths overflow a narrow
+    // card and Compose squeezes the last button, wrapping "Pause"
+    // into a tall narrow oval ("Pau / se"). Here a button that does
+    // not fit wraps whole to the next row at its natural width —
+    // text is never shrunk or wrapped — in FA/EN, light/dark and
+    // large-font alike.
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = onTestResolvers,
+            enabled = !testing,
+            interactionSource = testSource,
+            modifier = Modifier
+                .pressScale(testSource, 0.95f, enabled = !testing)
+                .heightIn(min = 48.dp)
+        ) {
+            Text(
+                stringResource(R.string.test_resolvers),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        if (testing) {
+            OutlinedButton(
+                onClick = onStopScan,
+                interactionSource = stopSource,
+                modifier = Modifier
+                    .pressScale(stopSource, 0.95f)
+                    .heightIn(min = 48.dp)
+            ) {
+                Text(
+                    stringResource(R.string.stop_scan),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            if (scanPaused) {
+                OutlinedButton(
+                    onClick = onResumeScan,
+                    interactionSource = resumeSource,
+                    modifier = Modifier
+                        .pressScale(resumeSource, 0.95f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.resume_scan),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onPauseScan,
+                    interactionSource = pauseSource,
+                    modifier = Modifier
+                        .pressScale(pauseSource, 0.95f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        stringResource(R.string.pause_scan),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResolversHealthSection(
     discoveryMode: DiscoveryMode,
@@ -1181,10 +1286,6 @@ private fun ResolversHealthSection(
     var isTesting by remember { mutableStateOf(false) }
     val udpSource = remember { MutableInteractionSource() }
     val udpTcpSource = remember { MutableInteractionSource() }
-    val testSource = remember { MutableInteractionSource() }
-    val stopSource = remember { MutableInteractionSource() }
-    val resumeSource = remember { MutableInteractionSource() }
-    val pauseSource = remember { MutableInteractionSource() }
     val copyAllSource = remember { MutableInteractionSource() }
     LaunchedEffect(scanStatus.scanRunning) {
         if (!scanStatus.scanRunning) isTesting = false
@@ -1213,20 +1314,22 @@ private fun ResolversHealthSection(
         style = MaterialTheme.typography.bodyMedium,
         fontWeight = FontWeight.SemiBold
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         UnbarFilterChip(
             selected = !scanUdpTcp,
-            onClick = { if (!testing) onSetScanUdpTcp(false) },
-            label = { Text(stringResource(R.string.scan_over_udp)) },
+            onClick = { onSetScanUdpTcp(false) },
+            enabled = !testing,
+            label = { Text(stringResource(R.string.scan_over_udp), maxLines = 1, softWrap = false) },
             interactionSource = udpSource,
-            modifier = Modifier.pressScale(udpSource, 0.95f)
+            modifier = Modifier.pressScale(udpSource, 0.95f, enabled = !testing)
         )
         UnbarFilterChip(
             selected = scanUdpTcp,
-            onClick = { if (!testing) onSetScanUdpTcp(true) },
-            label = { Text(stringResource(R.string.scan_over_udp_tcp)) },
+            onClick = { onSetScanUdpTcp(true) },
+            enabled = !testing,
+            label = { Text(stringResource(R.string.scan_over_udp_tcp), maxLines = 1, softWrap = false) },
             interactionSource = udpTcpSource,
-            modifier = Modifier.pressScale(udpTcpSource, 0.95f)
+            modifier = Modifier.pressScale(udpTcpSource, 0.95f, enabled = !testing)
         )
     }
     Text(
@@ -1235,53 +1338,17 @@ private fun ResolversHealthSection(
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
-    // (1.0.32): Stop / Pause / Resume sit next to Test while a scan
-    // runs. Test is disabled while testing; Stop cancels the scan
-    // (partial results kept); Pause holds it and Resume continues
-    // it — the button flips between Pause and Resume from the
-    // scanPaused flag, so only one of the two is ever shown.
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        OutlinedButton(
-            onClick = {
-                isTesting = true
-                onTestResolvers()
-            },
-            enabled = !testing,
-            interactionSource = testSource,
-            modifier = Modifier.pressScale(testSource, 0.95f, enabled = !testing)
-        ) {
-            Text(stringResource(R.string.test_resolvers))
-        }
-        if (testing) {
-            OutlinedButton(
-                onClick = onStopScan,
-                interactionSource = stopSource,
-                modifier = Modifier.pressScale(stopSource, 0.95f)
-            ) {
-                Text(stringResource(R.string.stop_scan))
-            }
-            if (scanStatus.scanPaused) {
-                OutlinedButton(
-                    onClick = onResumeScan,
-                    interactionSource = resumeSource,
-                    modifier = Modifier.pressScale(resumeSource, 0.95f)
-                ) {
-                    Text(stringResource(R.string.resume_scan))
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onPauseScan,
-                    interactionSource = pauseSource,
-                    modifier = Modifier.pressScale(pauseSource, 0.95f)
-                ) {
-                    Text(stringResource(R.string.pause_scan))
-                }
-            }
-        }
-    }
+    ResolverScanActions(
+        testing = testing,
+        scanPaused = scanStatus.scanPaused,
+        onTestResolvers = {
+            isTesting = true
+            onTestResolvers()
+        },
+        onStopScan = onStopScan,
+        onPauseScan = onPauseScan,
+        onResumeScan = onResumeScan
+    )
 
     // B1 scan stepper (replaces the old spinner + "testing"
     // text and the responding/verified count rows — the stepper
@@ -1366,7 +1433,8 @@ if (sortedRemembered.isNotEmpty()) {
         Text(
             text = stringResource(R.string.remembered_resolvers_title),
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
         )
         OutlinedButton(
             onClick = {
@@ -1377,7 +1445,7 @@ if (sortedRemembered.isNotEmpty()) {
             interactionSource = copyAllSource,
             modifier = Modifier.pressScale(copyAllSource, 0.95f)
         ) {
-            Text(stringResource(R.string.copy_all_resolvers, sortedRemembered.size))
+            Text(stringResource(R.string.copy_all_resolvers, sortedRemembered.size), maxLines = 1, softWrap = false)
         }
     }
     val verifiedN = if (scanStatus.verifiedCount > 0) scanStatus.verifiedCount else sortedRemembered.size
@@ -1514,10 +1582,10 @@ private fun ScanStageRow(
     // Minimal timeline: a 1dp line and tiny markers centred in a
     // 13dp column (the largest marker, the check, is 13dp). No
     // card behind the stepper — it floats on the section surface.
-    Row(modifier = Modifier.fillMaxWidth()) {
+    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max)) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.width(13.dp)
+            modifier = Modifier.width(13.dp).fillMaxHeight()
         ) {
             Box(
                 modifier = Modifier.size(13.dp),
@@ -1546,7 +1614,8 @@ private fun ScanStageRow(
                 Box(
                     modifier = Modifier
                         .width(1.dp)
-                        .height(24.dp)
+                        .weight(1f)
+                        .heightIn(min = 24.dp)
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
                 )
             }
@@ -1794,6 +1863,7 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .plainClickable(enabled = !updateChecking, interactionSource = updateRowSource, pressState = updatePress) { startUpdateCheck() }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1810,7 +1880,7 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
             )
         } else {
             Icon(
-                Icons.Rounded.ChevronRight,
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 modifier = Modifier.pressScale(updatePress, 0.85f)
             )
@@ -1964,6 +2034,7 @@ private fun PathDiagnosticsPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .plainClickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.
@@ -2054,12 +2125,14 @@ private fun PathDiagnosticsRow(p: CoreTunnelBridge.SoarPathStat) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(modifier = Modifier.weight(1f)) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Text(
                         text = p.resolver.ifBlank { "—" },
                         style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                         fontWeight = FontWeight.SemiBold
                     )
+                }
                 }
                 Text(
                     text = stringResource(pathStateRes(p)),
@@ -2146,7 +2219,17 @@ private fun SettingsCard(
 ) {
     val switchSource = remember { MutableInteractionSource() }
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {}
+            .toggleable(
+                value = checked,
+                onValueChange = onCheckedChange,
+                role = Role.Switch,
+                interactionSource = switchSource,
+                indication = null
+            ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2170,9 +2253,10 @@ private fun SettingsCard(
         // its thumb when off, which read as a bug.
         UnbarSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             modifier = Modifier.pressScale(switchSource, 0.95f),
-            interactionSource = switchSource
+            interactionSource = switchSource,
+            interactive = false
         )
     }
 }
@@ -2188,6 +2272,7 @@ private fun NavigationRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .plainClickable(onClick = onClick, interactionSource = navSource, pressState = rowPress)
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2204,7 +2289,7 @@ private fun NavigationRow(
             }
         }
         Icon(
-            Icons.Rounded.ChevronRight,
+            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
             modifier = Modifier.pressScale(rowPress, 0.85f)
         )
@@ -2226,7 +2311,10 @@ private fun NavigationRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 Text(
                     text = ip,
                     style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
@@ -2247,20 +2335,25 @@ private fun NavigationRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.ContentCopy,
-                contentDescription = stringResource(R.string.copy),
-                tint = if (copied) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.onSurfaceVariant,
+            Box(
                 modifier = Modifier
+                    .size(48.dp)
                     .plainClickable(interactionSource = copySource) {
                         clipboard.setText(AnnotatedString(addr))
                         copied = true
-                    }
-                    .padding(6.dp)
-                    .size(20.dp)
-                    .pressScale(copySource, 0.85f)
-            )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = stringResource(R.string.copy),
+                    tint = if (copied) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .pressScale(copySource, 0.85f)
+                )
+            }
         }
     }
 }
@@ -2484,7 +2577,7 @@ private fun ShareSection(
                 OutlinedTextField(
                     value = userText,
                     onValueChange = { userText = it.trim().take(ShareCredentials.MAX_LEN) },
-                    label = { Text(stringResource(R.string.share_username)) },
+                    label = { Text(stringResource(R.string.share_username), maxLines = 1, softWrap = false) },
                     isError = !userOk,
                     supportingText = if (!userOk) {
                         { Text(stringResource(R.string.share_username_invalid)) }
@@ -2502,7 +2595,7 @@ private fun ShareSection(
                 OutlinedTextField(
                     value = passText,
                     onValueChange = { passText = it.filterNot(Char::isWhitespace).take(ShareCredentials.MAX_LEN) },
-                    label = { Text(stringResource(R.string.share_password)) },
+                    label = { Text(stringResource(R.string.share_password), maxLines = 1, softWrap = false) },
                     isError = !passOk,
                     supportingText = if (!passOk) {
                         { Text(stringResource(R.string.share_password_invalid, ShareCredentials.MIN_PASSWORD)) }
@@ -2515,19 +2608,23 @@ private fun ShareSection(
                     // Same copy affordance as the 1.0.4 remembered-resolver
                     // rows: ContentCopy icon, blue once copied.
                     trailingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = stringResource(R.string.copy),
-                            tint = if (passCopied) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        Box(
                             modifier = Modifier
+                                .size(48.dp)
                                 .plainClickable {
                                     clipboard.setText(AnnotatedString(passText))
                                     passCopied = true
-                                }
-                                .padding(6.dp)
-                                .size(20.dp)
-                        )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = stringResource(R.string.copy),
+                                tint = if (passCopied) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -2536,7 +2633,7 @@ private fun ShareSection(
             OutlinedTextField(
                 value = portText,
                 onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                label = { Text(stringResource(R.string.share_port)) },
+                label = { Text(stringResource(R.string.share_port), maxLines = 1, softWrap = false) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier
@@ -2630,7 +2727,7 @@ private fun GeoFilesRow(
                 kick++
             },
             interactionSource = geoUpdateSource,
-            modifier = Modifier.pressScale(geoUpdateSource, 0.95f)
+            modifier = Modifier.pressScale(geoUpdateSource, 0.95f, enabled = i?.updating != true)
         ) {
             Text(stringResource(R.string.geo_files_update))
         }

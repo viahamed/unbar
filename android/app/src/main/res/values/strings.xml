@@ -127,8 +127,9 @@
     <string name="section_resolvers">Resolvers</string>
     <string name="section_proxy">Local SOCKS proxy</string>
     <string name="section_bandwidth">Bandwidth limit</string>
-    <string name="bandwidth_upload_kbps">Upload limit (KB/s, 0 = unlimited)</string>
-    <string name="bandwidth_download_kbps">Download limit (KB/s, 0 = unlimited)</string>
+    <string name="bandwidth_upload_kbps">Upload limit (KB/s)</string>
+    <string name="bandwidth_zero_unlimited">0 = unlimited</string>
+    <string name="bandwidth_download_kbps">Download limit (KB/s)</string>
     <string name="section_routing">Routing</string>
     <string name="section_appearance">Appearance &amp; language</string>
     <string name="section_diagnostics">System &amp; diagnostics</string>
@@ -505,6 +506,7 @@
     <string name="socks_username_label">Username (optional)</string>
     <string name="socks_password_label">Password (optional, stored in Android Keystore)</string>
     <string name="custom_bypass_list_label">%1$s (one domain/IP per line)</string>
+    <string name="custom_bypass_list_hint">One domain or IP per line.</string>
     <string name="option_system">System</string>
     <string name="theme_label">Theme</string>
     <string name="theme_light">Light</string>
@@ -521,4 +523,6 @@
     <string name="qr_mode_config">Config</string>
     <string name="cd_subscription_qr">Subscription link QR code</string>
     <string name="subscription_qr_note">Scanning this adds the whole subscription and keeps its servers up to date. Share it only with people you trust.</string>
+    <string name="state_expanded">Expanded</string>
+    <string name="state_collapsed">Collapsed</string>
 </resources>

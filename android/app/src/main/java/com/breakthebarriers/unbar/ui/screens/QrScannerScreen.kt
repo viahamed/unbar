@@ -15,12 +15,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,7 +114,7 @@ fun QrScannerScreen(
                         interactionSource = backSource,
                         modifier = Modifier.pressScale(backSource, 0.85f)
                     ) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = stringResource(R.string.cancel))
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -139,11 +142,13 @@ fun QrScannerScreen(
                 )
                 // Framing guide: a dashed orange rounded rect in the
                 // centre of the screen.
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(260.dp)) {
+                    val frameSize = minOf(260.dp, maxWidth - 48.dp, maxHeight - 160.dp)
+                        .coerceAtLeast(120.dp)
+                    Canvas(modifier = Modifier.size(frameSize)) {
                         val stroke = Stroke(
                             width = 6f,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(24f, 16f), 0f)
@@ -159,9 +164,12 @@ fun QrScannerScreen(
                     text = stringResource(R.string.scan_qr_hint),
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 48.dp)
+                        .padding(horizontal = 24.dp, vertical = 48.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             } else if (permissionDenied) {
                 Column(
@@ -181,7 +189,7 @@ fun QrScannerScreen(
                         modifier = Modifier.padding(top = 16.dp).pressScale(cancelSource, 0.95f),
                         interactionSource = cancelSource
                     ) {
-                        Text(stringResource(R.string.cancel))
+                        Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false)
                     }
                 }
             }

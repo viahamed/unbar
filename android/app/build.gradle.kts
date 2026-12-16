@@ -19,8 +19,8 @@ android {
         applicationId = "com.breakthebarriers.unbar"
         minSdk = 21
         targetSdk = 35
-        versionCode = 64
-        versionName = "1.0.6-beta2"
+        versionCode = 65
+        versionName = "1.0.6-beta3"
 
         multiDexEnabled = true
 
@@ -129,6 +129,14 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests {
+            // Robolectric layout/render regression tests read the
+            // real resources (strings, fonts, themes).
+            isIncludeAndroidResources = true
+        }
+    }
+
     // Native build for the tunnel bridge (the VPN data plane, see
     // src/main/cpp/Android.mk). ndk-build compiles the vendored C
     // library and the JNI wrapper into the APK's lib/ folder.
@@ -188,4 +196,9 @@ dependencies {
     implementation(libs.androidx.glance.material3)
 
     debugImplementation(libs.androidx.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }

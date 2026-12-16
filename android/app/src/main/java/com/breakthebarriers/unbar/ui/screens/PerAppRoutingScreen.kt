@@ -1,12 +1,17 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressScale
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,7 +47,7 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.model.InstalledAppInfo
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PerAppRoutingScreen(
     mode: PerAppRoutingMode,
@@ -91,28 +96,28 @@ fun PerAppRoutingScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 UnbarFilterChip(
                     selected = mode == PerAppRoutingMode.ALLOW_ALL_EXCEPT,
                     onClick = { onUpdate(PerAppRoutingMode.ALLOW_ALL_EXCEPT, selectedPackages) },
-                    label = { Text(stringResource(R.string.per_app_bypass_selected)) } // (1.0.5-beta48)
+                    label = { Text(stringResource(R.string.per_app_bypass_selected), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
                 )
                 UnbarFilterChip(
                     selected = mode == PerAppRoutingMode.ONLY_SELECTED,
                     onClick = { onUpdate(PerAppRoutingMode.ONLY_SELECTED, selectedPackages) },
-                    label = { Text(stringResource(R.string.per_app_only_selected)) } // (1.0.5-beta48)
+                    label = { Text(stringResource(R.string.per_app_only_selected), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
                 )
                 UnbarFilterChip(
                     selected = showSystemApps,
                     onClick = { showSystemApps = !showSystemApps },
-                    label = { Text(stringResource(R.string.per_app_system_apps)) } // (1.0.5-beta48)
+                    label = { Text(stringResource(R.string.per_app_system_apps), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
                 )
             }
 
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                label = { Text(stringResource(R.string.per_app_search)) }, // (1.0.5-beta48)
+                label = { Text(stringResource(R.string.per_app_search), maxLines = 1, softWrap = false) }, // (1.0.5-beta48)
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -128,28 +133,29 @@ fun PerAppRoutingScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .animateItemPlacement(tween(250))
-                                .plainClickable {
-                                    val next = if (checked) {
-                                        selectedPackages - app.packageName
-                                    } else {
-                                        selectedPackages + app.packageName
-                                    }
-                                    onUpdate(mode, next)
-                                }
+                                .semantics(mergeDescendants = true) {}
+                                .toggleable(
+                                    value = checked,
+                                    onValueChange = { isChecked ->
+                                        val next = if (isChecked) {
+                                            selectedPackages + app.packageName
+                                        } else {
+                                            selectedPackages - app.packageName
+                                        }
+                                        onUpdate(mode, next)
+                                    },
+                                    role = Role.Checkbox,
+                                    indication = null,
+                                    interactionSource = remember { MutableInteractionSource() }
+                                )
                                 .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Checkbox(
                                 checked = checked,
-                                onCheckedChange = { isChecked ->
-                                    val next = if (isChecked) {
-                                        selectedPackages + app.packageName
-                                    } else {
-                                        selectedPackages - app.packageName
-                                    }
-                                    onUpdate(mode, next)
-                                }
+                                onCheckedChange = null
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = app.label, style = MaterialTheme.typography.bodyMedium)

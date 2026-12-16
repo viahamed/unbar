@@ -3,6 +3,9 @@ package com.breakthebarriers.unbar.ui.components
 import androidx.annotation.StringRes
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,9 +70,14 @@ fun TutorialAccordion(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
+            val headerState = stringResource(
+                if (expanded) R.string.state_expanded else R.string.state_collapsed
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { stateDescription = headerState }
                     .plainClickable(
                         // (1.0.5) No grey press box on expand headers;
                         // the chevron turning is the feedback.
@@ -127,9 +135,14 @@ private fun TutorialTopicRow(topic: TutorialTopic) {
     val headerSource = remember { MutableInteractionSource() }
     val headerPress = remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
+        val topicState = stringResource(
+            if (expanded) R.string.state_expanded else R.string.state_collapsed
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { stateDescription = topicState }
                 .plainClickable(
                     // (1.0.5) No grey press box on expand headers;
                     // the chevron turning is the feedback.

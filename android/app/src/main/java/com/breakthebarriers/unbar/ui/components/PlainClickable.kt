@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.composed
 
 // (1.0.5) Clickable with no grey press box (no ripple). Used on list rows
@@ -24,6 +25,7 @@ fun Modifier.plainClickable(
     enabled: Boolean = true,
     interactionSource: MutableInteractionSource? = null,
     pressState: MutableState<Boolean>? = null,
+    role: Role? = Role.Button,
     onClick: () -> Unit
 ): Modifier = composed {
     val remembered = remember { MutableInteractionSource() }
@@ -33,6 +35,7 @@ fun Modifier.plainClickable(
             interactionSource = interactionSource ?: remembered,
             indication = null,
             enabled = enabled,
+            role = role,
             onClick = onClick
         )
 }

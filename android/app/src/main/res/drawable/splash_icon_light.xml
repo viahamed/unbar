@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ system splash icon (light): the approved Unbar logo
+     lockup itself (vector, same asset as Home/About/Compose splash),
+     not the launcher "Ub" glyph. The transparent 288dp square is the
+     system splash-icon canvas; the 152x65dp logo sits inside the
+     192dp visible circle and 22dp above centre (44dp bottom inset),
+     matching the Compose splash that follows it. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:drawable="@android:color/transparent" />
+    <item
+        android:width="152dp"
+        android:height="65dp"
+        android:gravity="center"
+        android:bottom="44dp"
+        android:drawable="@drawable/unbar_logo_light" />
+</layer-list>

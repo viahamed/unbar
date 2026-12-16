@@ -677,6 +677,21 @@ class CoreTunnelBridge {
         }
     }
 
+    // Owners of Go tunnel objects older than [boundExclusive]:
+    // the current object plus every retired one. The VPN service
+    // uses this during teardown so a session orphaned by a service
+    // restart (its per-instance owner fields reset, while this
+    // application-singleton bridge kept the object) is still
+    // stopped before a fresh connect claims the pipeline. Owners
+    // at or after the bound belong to a fresher session and are
+    // never returned.
+    fun staleOwnersBefore(boundExclusive: Long): List<Long> = synchronized(this) {
+        buildList {
+            if (tunnelOwner in 1 until boundExclusive) add(tunnelOwner)
+            retiredTunnels.keys.filterTo(this) { it in 1 until boundExclusive }
+        }.distinct()
+    }
+
     // (1.0.38, a): capture the tunnel under the monitor, null
     // the field, then stop the captured instance OUTSIDE the
     // lock. Verified against core/tunnel.go: Go Stop() is safe

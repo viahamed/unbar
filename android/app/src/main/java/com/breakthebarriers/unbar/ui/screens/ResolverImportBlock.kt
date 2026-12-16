@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,9 +39,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.components.pressScale
@@ -159,9 +164,9 @@ internal fun ResolverImportBlock(
             onClick = pick,
             enabled = !reading,
             interactionSource = chooseSource,
-            modifier = Modifier.pressScale(chooseSource, 0.95f)
+            modifier = Modifier.pressScale(chooseSource, 0.95f, enabled = !reading)
         ) {
-            Text(stringResource(R.string.import_choose_file))
+            Text(stringResource(R.string.import_choose_file), maxLines = 1, softWrap = false)
         }
     } else {
         val addresses = resolverAddressCount(importedResolvers)
@@ -180,11 +185,13 @@ internal fun ResolverImportBlock(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(28.dp)
                 )
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = importFileName.ifBlank { "resolvers.txt" },
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     val date = if (importedAtMs > 0L) {
                         DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(importedAtMs))
@@ -198,21 +205,22 @@ internal fun ResolverImportBlock(
                 }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
                 onClick = pick,
                 enabled = !reading,
                 interactionSource = replaceSource,
-                modifier = Modifier.pressScale(replaceSource, 0.95f)
+                modifier = Modifier.pressScale(replaceSource, 0.95f, enabled = !reading)
             ) {
-                Text(stringResource(R.string.import_replace_file))
+                Text(stringResource(R.string.import_replace_file), maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 onClick = { showList = !showList },
+                enabled = !reading,
                 interactionSource = listSource,
-                modifier = Modifier.pressScale(listSource, 0.95f)
+                modifier = Modifier.pressScale(listSource, 0.95f, enabled = !reading)
             ) {
-                Text(stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list))
+                Text(stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list), maxLines = 1, softWrap = false)
             }
             OutlinedButton(
                 onClick = {
@@ -220,10 +228,12 @@ internal fun ResolverImportBlock(
                     showList = false
                     onClear()
                 },
+                enabled = !reading,
                 interactionSource = clearSource,
-                modifier = Modifier.pressScale(clearSource, 0.95f)
+                modifier = Modifier.pressScale(clearSource, 0.95f, enabled = !reading),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
             ) {
-                Text(stringResource(R.string.import_clear), color = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.import_clear), maxLines = 1, softWrap = false)
             }
         }
         if (showList) {
@@ -235,6 +245,7 @@ internal fun ResolverImportBlock(
             ) {
                 // Only the first 200 entries are composed; the count
                 // of the rest is shown below them.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -252,6 +263,7 @@ internal fun ResolverImportBlock(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
                 }
             }
         }

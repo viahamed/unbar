@@ -1088,13 +1088,28 @@ class UnbarVpnService : VpnService() {
     private suspend fun teardownPipeline(
         owner: Long,
         engageGeneration: Long?,
-        settings: AppSettings?
+        settings: AppSettings?,
+        staleBeforeGeneration: Long? = null
     ): TeardownResult {
+        // Every resource owned by a generation older than this
+        // bound is stale and must be stopped before teardown can
+        // complete; resources at or after it belong to a fresher
+        // session and are never touched. The bound matters when
+        // [owner] is 0 (clean start / service restart): the old
+        // completion test `tunOwnerGeneration != owner` compared
+        // 0 != 0 and reported a clean pipeline as "still stopping"
+        // forever, so every VPN and SOCKS connect aborted. It also
+        // covers orphans whose owner differs from [owner] (a wedged
+        // hev/Go from an earlier generation, or state left behind
+        // by a destroyed service instance in the same process).
+        val bound = PipelineTeardown.bound(owner, engageGeneration, staleBeforeGeneration)
         var holding = false
         if (engageGeneration != null) {
             val required = killSwitchRequired(settings)
             holding = engageKillSwitch(engageGeneration, settings)
-            if (required && !holding && hasTunInterface()) {
+            val staleTunUp = hasTunInterface() &&
+                (tunOwnerGeneration == 0L || tunOwnerGeneration < bound)
+            if (required && !holding && staleTunUp) {
                 container.logStore.warn(
                     TAG,
                     "Kill switch: blackhole could not be established; keeping the existing TUN up instead of leaking"
@@ -1102,43 +1117,86 @@ class UnbarVpnService : VpnService() {
                 return TeardownResult(complete = false, holding = false)
             }
         }
-        // Only stop resources still owned by this generation. If a
-        // fresh session already claimed hev/Go/TUN, they are not
-        // ours to stop.
-        val hevTarget = tunOwnerGeneration.takeIf { it != 0L && it == owner }
-        val goTarget = goOwnerGeneration.takeIf { it != 0L && it == owner }
-        // (1.0.38, k): the two stops run in parallel on their
-        // dedicated threads within one shared 5s budget. Safe: Go
-        // Stop() closes only its own SOCKS listener/client — its TUN
+        val tunTarget = tunOwnerGeneration.takeIf { PipelineTeardown.isStale(it, bound) }
+        val hevOwner = synchronized(hevLock) { hevOwnerGeneration }
+        val hevTarget = hevOwner.takeIf { PipelineTeardown.isStale(it, bound) }
+        // An unowned but still-running bridge is a stale stop that
+        // never finished (its owner flag is cleared before the
+        // native stop runs). It must be stopped again, not ridden
+        // over; submitHevStop re-checks ownership under hevLock at
+        // execution time, so a fresh session's bridge is safe.
+        val hevUnownedRunning = hevOwner == 0L && HevSocks5Tunnel.isRunning()
+        val goTargets = buildSet {
+            goOwnerGeneration.takeIf { PipelineTeardown.isStale(it, bound) }?.let(::add)
+            addAll(container.tunnelManager.bridge.staleOwnersBefore(bound))
+        }
+        // (1.0.38, k): the stops run in parallel on their dedicated
+        // threads within one shared 5s budget. Safe: Go Stop()
+        // closes only its own SOCKS listener/client — its TUN
         // handle is nil on Android — and never touches the Android
         // TUN fd the bridge owns.
-        val hevFuture = hevTarget?.let { submitHevStop(it) }
-        val goFuture = goTarget?.let { submitGoStop(it) }
+        val hevFuture = when {
+            hevTarget != null -> submitHevStop(hevTarget)
+            hevUnownedRunning -> submitHevStop(0L, forceUnownedRunning = true)
+            else -> null
+        }
+        val goFutures = goTargets.map { submitGoStop(it) }
         val deadlineMs = System.currentTimeMillis() + 5_000L
         val hevStoppedInTime = awaitStopFuture(
             hevFuture, (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L), "Bridge"
         )
-        val goStopped = awaitStopFuture(
-            goFuture, (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L), "Go bridge"
-        )
+        var goStoppedInTime = true
+        for (future in goFutures) {
+            if (!awaitStopFuture(
+                    future, (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L), "Go bridge"
+                )
+            ) {
+                goStoppedInTime = false
+            }
+        }
+        // A stale hev owner flag with the bridge already stopped is
+        // just a leftover marker; clear it so it cannot block the
+        // next start. A stale owner with the bridge still running
+        // (or an unowned running bridge) is genuinely wedged.
+        synchronized(hevLock) {
+            if (PipelineTeardown.isStale(hevOwnerGeneration, bound) && !HevSocks5Tunnel.isRunning()) {
+                hevOwnerGeneration = 0L
+            }
+        }
+        val hevStopped = hevStoppedInTime && !staleHevRunning(bound)
         // The TUN fd is closed only once the bridge that owns it has
         // actually stopped (fd-reuse risk otherwise); a wedged
         // bridge keeps its TUN and teardown reports incomplete so
         // the next attempt retries instead of starting on top.
-        val hevStopped = hevTarget == null || (hevStoppedInTime && !hevStillRunningFor(hevTarget))
         if (hevStopped) {
-            closeTunOwned(owner)
-        } else {
+            tunTarget?.let { closeTunOwned(it) }
+        } else if (tunTarget != null) {
             container.logStore.warn(TAG, "Bridge still running; keeping its TUN fd open (fd-reuse risk)")
         }
-        if (goStopped && goOwnerGeneration == owner) {
+        val goStopped = goStoppedInTime &&
+            container.tunnelManager.bridge.staleOwnersBefore(bound).isEmpty()
+        if (goStopped && PipelineTeardown.isStale(goOwnerGeneration, bound)) {
             goOwnerGeneration = 0L
         }
-        val complete = hevStopped && goStopped && tunOwnerGeneration != owner
-        if (complete && pipelineOwnerGeneration == owner) {
+        val complete = PipelineTeardown.isComplete(
+            hevStopped, goStopped, tunOwnerGeneration, bound
+        )
+        if (complete && PipelineTeardown.isStale(pipelineOwnerGeneration, bound)) {
             pipelineOwnerGeneration = 0L
         }
         return TeardownResult(complete = complete, holding = holding || hasBlackhole())
+    }
+
+    // True while a bridge owned by a generation older than [bound]
+    // (or an unowned bridge left running by a stale stop) may
+    // still be running. A bridge owned at or after [bound] is a
+    // fresh session's; the stale instance is gone (singleton).
+    private fun staleHevRunning(bound: Long): Boolean = synchronized(hevLock) {
+        when {
+            hevOwnerGeneration >= bound && hevOwnerGeneration != 0L -> false
+            PipelineTeardown.isStale(hevOwnerGeneration, bound) -> HevSocks5Tunnel.isRunning()
+            else -> HevSocks5Tunnel.isRunning()
+        }
     }
 
     // True when the kill switch must hold traffic for a teardown of
@@ -1917,7 +1975,16 @@ class UnbarVpnService : VpnService() {
                 // No blackhole engage: the user asked to stop.
                 // Owner-tagged teardown: resources a fresh session
                 // already claimed are not touched.
-                teardownPipeline(owner = targetOwner, engageGeneration = null, settings = null)
+                teardownPipeline(
+                    owner = targetOwner,
+                    engageGeneration = null,
+                    settings = null,
+                    // Only generations older than this disconnect
+                    // are stale; a reconnect that already claimed
+                    // resources (newer generation) is never stopped
+                    // by this teardown, even if it runs late.
+                    staleBeforeGeneration = generation
+                )
                 closeBlackholeUpTo(targetBlackholeOwner)
                 if (isLatest(generation)) {
                     runCatching { setUnderlyingNetworks(null) }
@@ -2389,12 +2456,23 @@ class UnbarVpnService : VpnService() {
     // Submit the bridge stop for [owner] to its dedicated thread
     // without waiting. The ownership re-check happens under hevLock
     // at execution time, not submit time.
-    private fun submitHevStop(owner: Long): Future<*>? {
-        if (owner == 0L) return null
+    private fun submitHevStop(owner: Long, forceUnownedRunning: Boolean = false): Future<*>? {
+        if (owner == 0L && !forceUnownedRunning) return null
         return try {
             hevStopExecutor.submit {
                 synchronized(hevLock) {
-                    if (hevOwnerGeneration == owner) {
+                    // Re-checked under hevLock at execution time:
+                    // stop only this owner's bridge, or — when
+                    // forced — an unowned bridge still running
+                    // after a stale stop. A fresh session's bridge
+                    // always has its owner set by the time this
+                    // lock is free (start holds hevLock across the
+                    // native start and the owner assignment), so it
+                    // can never be stopped here.
+                    if (hevOwnerGeneration == owner && owner != 0L ||
+                        forceUnownedRunning && hevOwnerGeneration == 0L &&
+                        HevSocks5Tunnel.isRunning()
+                    ) {
                         hevOwnerGeneration = 0L
                         runCatching { HevSocks5Tunnel.stop() }
                     }
