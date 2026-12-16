@@ -7,11 +7,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +48,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
@@ -160,13 +163,23 @@ internal fun ResolverImportBlock(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Button(
-            onClick = pick,
-            enabled = !reading,
-            interactionSource = chooseSource,
-            modifier = Modifier.pressScale(chooseSource, 0.95f, enabled = !reading)
-        ) {
-            Text(stringResource(R.string.import_choose_file), maxLines = 1, softWrap = false)
+        Box(modifier = Modifier.height(48.dp), contentAlignment = Alignment.Center) {
+            Button(
+                onClick = pick,
+                enabled = !reading,
+                interactionSource = chooseSource,
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(32.dp).pressScale(chooseSource, 0.95f, enabled = !reading)
+            ) {
+                Text(
+                    stringResource(R.string.import_choose_file),
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     } else {
         val addresses = resolverAddressCount(importedResolvers)

@@ -44,12 +44,12 @@ public final class ThemeManager: ObservableObject {
 // MARK: - Translucent top bar (1.0.5-beta53 iOS, ports Android beta51)
 
 /// The navigation bar is translucent like Android's (and Telegram's):
-/// the screens scroll behind it. It is filled with the surface colour
-/// at 95% at the top edge fading to 80% at the bar's bottom, then a
-/// 16pt fade from 80% to clear below the bar (drawn as the bar's
-/// shadow image, so it adds nothing to its height). No blur, no
-/// hairline. Both images are dynamic (light and dark variants in one
-/// image asset), so a light/dark switch repaints the bar at once.
+/// the screens scroll behind it. Edge fade Model 3: the bar itself is
+/// the surface colour at a flat 82%, then a 96pt tail below the bar
+/// fades from 82% to clear (drawn as the bar's shadow image, so it
+/// adds nothing to its height). No blur, no hairline. Both images are
+/// dynamic (light and dark variants in one image asset), so a
+/// light/dark switch repaints the bar at once.
 public enum UnbarTopBar {
     public static func apply() {
         let appearance = UINavigationBarAppearance()
@@ -57,9 +57,9 @@ public enum UnbarTopBar {
         appearance.backgroundEffect = nil
         appearance.backgroundColor = .clear
         appearance.shadowColor = .clear
-        appearance.backgroundImage = dynamicGradient(from: 0.95, to: 0.80, height: 96)
+        appearance.backgroundImage = dynamicGradient(from: 0.82, to: 0.82, height: 96)
         appearance.backgroundImageContentMode = .scaleToFill
-        appearance.shadowImage = dynamicGradient(from: 0.80, to: 0, height: 16)
+        appearance.shadowImage = dynamicGradient(from: 0.82, to: 0, height: 96)
         let bar = UINavigationBar.appearance()
         bar.standardAppearance = appearance
         bar.compactAppearance = appearance

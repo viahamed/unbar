@@ -307,6 +307,9 @@ val displayStatus: StateFlow<DisplayStatus> = tunnelManager.displayStatus
 val killSwitchHolding: StateFlow<Boolean> = tunnelManager.killSwitchHolding
 // (1.0.5) The MTU Auto is using now (0: none), shown under MTU Auto.
 val autoMtu: StateFlow<Int> = tunnelManager.autoMtu
+// The MTU Auto measured for the next VPN connection (0: no network).
+val measuredAutoMtu: StateFlow<Int> = tunnelManager.measuredAutoMtu
+fun refreshMeasuredAutoMtu() = tunnelManager.refreshMeasuredAutoMtu()
 val killSwitchReason: StateFlow<String?> = tunnelManager.killSwitchReason
 val systemVpnProtection: StateFlow<SystemVpnProtection?> = tunnelManager.systemVpnProtection
 

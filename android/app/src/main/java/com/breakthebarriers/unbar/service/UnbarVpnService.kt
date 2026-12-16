@@ -528,6 +528,7 @@ class UnbarVpnService : VpnService() {
         synchronized(lifecycleLock) {
             if (userRequestedStop) return 0L
             generation = nextGenerationLocked()
+            container.tunnelManager.beginAutoMtuGeneration(generation)
             lifecycleState = LifecycleState.CONNECTING
             killSwitchWaiting = false
             if (switchToServerId != null) sessionServerId = switchToServerId
@@ -650,6 +651,7 @@ class UnbarVpnService : VpnService() {
             // clamped to [1280, 1500]; manual values pass through.
             val effectiveMtu = resolveMtu(applicationContext, loadedSettings.mtu, network)
             if (loadedSettings.mtu == 0) {
+                container.tunnelManager.setMeasuredAutoMtu(effectiveMtu)
                 container.logStore.info(TAG, "MTU Auto resolved to $effectiveMtu")
             }
             val settings = loadedSettings.copy(mtu = effectiveMtu)
@@ -792,7 +794,10 @@ class UnbarVpnService : VpnService() {
                     val pfd = establishTunOwned(generation, settings)
                         ?: throw IllegalStateException("VpnService.Builder.establish() returned null — check VPN permission")
                     // (1.0.5) Settings shows the size Auto picked.
-                    container.tunnelManager.setAutoMtu(if (loadedSettings.mtu == 0) settings.mtu else 0)
+                    container.tunnelManager.setAutoMtu(
+                        if (loadedSettings.mtu == 0) settings.mtu else 0,
+                        generation
+                    )
                     // VPN mode: the tunnel bridge (lwIP) owns the TUN fd
                     // and forwards traffic to the Go SOCKS5 proxy on
                     // loopback. The Go tunstack is NOT used here — it
@@ -1934,6 +1939,7 @@ class UnbarVpnService : VpnService() {
         synchronized(lifecycleLock) {
             lastStartId = startId
             generation = nextGenerationLocked()
+            container.tunnelManager.beginAutoMtuGeneration(generation)
             userRequestedStop = true
             lifecycleState = LifecycleState.DISCONNECTING
             // The session is over: a stale pause must not survive
@@ -2153,6 +2159,14 @@ class UnbarVpnService : VpnService() {
             linkChangedOnly = selected != null && selected == previous &&
                 underlyingLinkSnapshot != null && snapshot != underlyingLinkSnapshot
             underlyingLinkSnapshot = snapshot
+            // Publish the measured Auto MTU for this selection on
+            // every recompute (available/lost/capabilities/link
+            // change), inside the lock so rapid callbacks cannot
+            // publish out of order. This is the next-connection
+            // value; the applied value only changes at connect.
+            container.tunnelManager.setMeasuredAutoMtu(
+                selected?.let { resolveMtu(applicationContext, 0, it) } ?: 0
+            )
         }
         if (notify && !initial && (selected != previous || linkChangedOnly)) {
             onUnderlyingNetworkChanged(previous, selected, linkChangedOnly)

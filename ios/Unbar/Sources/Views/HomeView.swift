@@ -194,7 +194,7 @@ private var brandHeader: some View {
 
 // MARK: - Home tutorial (1.0.53, item 45)
 //
-// The 15 Home topics, in one ungrouped section like the Servers
+// The 16 Home topics, in one ungrouped section like the Servers
 // tutorial. Text via loc.tr — keys tutorial.home.<topic>.title/body.
 
 private var tutorialSection: some View {
@@ -209,6 +209,8 @@ private var homeTutorialTopics: [TutorialTopic] {
         // (1.0.5) DNS-tunnel detectability: content is hidden, use is not.
         TutorialTopic(titleKey: "tutorial.home.detectability.title",
                       bodyKey: "tutorial.home.detectability.body"),
+        TutorialTopic(titleKey: "tutorial.home.menu.title",
+                      bodyKey: "tutorial.home.menu.body"),
         TutorialTopic(titleKey: "tutorial.home.status.title",
                       bodyKey: "tutorial.home.status.body"),
         // (1.0.5) Kill switch notice: blocked / not protected.

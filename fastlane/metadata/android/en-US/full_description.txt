@@ -17,7 +17,7 @@ Features:
 * Latency test, "Fastest" (test the servers and use the fastest on every connect) and "Auto switch" (on by default: moves to another healthy server when the connected one stops answering)
 * Kill switch (on by default): if the tunnel drops, traffic is blocked until Unbar reconnects; works with Android's Always-on VPN and Block connections without VPN
 * Share the tunnel with devices on your hotspot or Wi-Fi: SOCKS5 and HTTP on one port, password always required, QR code, no root
-* Optional Iran geo bypass (off by default): Iranian sites and IPs go direct and see your real IP. The lists are not bundled; they download through the tunnel after the first connect and update on request
+* Iran geo bypass (on for a fresh install; your previous choice is kept): Iranian sites and IPs go direct and see your real IP. The lists are not bundled; they download through the tunnel while connected, refresh daily, and can be updated manually
 * Custom bypass list and per-app routing
 * TCP mode, bandwidth limits, auto MTU and DNS answer size (Auto, 512 or manual 1232; on Auto the size in use is shown while connected)
 * Shared DNS cache for VPN and SOCKS mode: if the tunnel drops for a moment, names resolved in the last day still answer

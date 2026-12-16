@@ -90,7 +90,7 @@ public struct AppSettingsSnapshot: Codable {
         socksUsername: "",
         bandwidthUpKBps: 0,
         bandwidthDownKBps: 0,
-        geoBypass: false,
+        geoBypass: true,
         bypassDomains: "",
         onDemandEnabled: true,
         killSwitch: true,
@@ -155,6 +155,10 @@ public struct AppSettingsSnapshot: Codable {
         socksUsername = try c.decodeIfPresent(String.self, forKey: .socksUsername) ?? ""
         bandwidthUpKBps = try c.decodeIfPresent(Int.self, forKey: .bandwidthUpKBps) ?? 0
         bandwidthDownKBps = try c.decodeIfPresent(Int.self, forKey: .bandwidthDownKBps) ?? 0
+        // An existing settings blob without this key predates the
+        // fresh-install default, so it keeps the old implicit off.
+        // No blob at all uses AppSettingsSnapshot.default / the
+        // @Published initial value (on).
         geoBypass = try c.decodeIfPresent(Bool.self, forKey: .geoBypass) ?? false
         bypassDomains = try c.decodeIfPresent(String.self, forKey: .bypassDomains) ?? ""
         // A stored blob always carries onDemandEnabled, so an
@@ -207,11 +211,10 @@ public final class AppSettings: ObservableObject {
     @Published public var socksUsername: String = "" { didSet { save() } }
     @Published public var bandwidthUpKBps: Int = 0 { didSet { save() } }
     @Published public var bandwidthDownKBps: Int = 0 { didSet { save() } }
-    // (1.0.4, M6) Off by default: when on, .ir traffic goes direct
-    // with the real IP visible (see the warning under the toggle in
-    // SettingsView). A stored true from an earlier version is kept —
-    // only the default for fresh installs changed.
-    @Published public var geoBypass: Bool = false { didSet { save() } }
+    // On for fresh installs: Iranian traffic goes direct with the
+    // real IP visible (see the note under the toggle in
+    // SettingsView). A stored value from an earlier version is kept.
+    @Published public var geoBypass: Bool = true { didSet { save() } }
     @Published public var bypassDomains: String = "" { didSet { save() } }
     // (1.0.5, H5) "Always-on": on for new installs (no stored
     // settings); a stored value from an earlier version is kept.

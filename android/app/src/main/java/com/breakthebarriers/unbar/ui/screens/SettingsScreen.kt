@@ -106,10 +106,12 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -197,12 +199,26 @@ fun SettingsScreen(
     pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
     // (1.0.5) The MTU Auto is using in the running VPN session (0: none).
     autoMtuFlow: StateFlow<Int> = MutableStateFlow(0),
+    // The MTU Auto measured for the next VPN connection (0: none).
+    measuredAutoMtuFlow: StateFlow<Int> = MutableStateFlow(0),
+    onRefreshAutoMtuMeasurement: () -> Unit = {},
     // Event-driven tunnel state; gates the live DNS-size note so it
     // never polls while disconnected.
     connectedFlow: StateFlow<Boolean> = MutableStateFlow(false)
 ) {
     val context = LocalContext.current
     val autoMtuInUse by autoMtuFlow.collectAsStateWithLifecycle()
+    val measuredAutoMtu by measuredAutoMtuFlow.collectAsStateWithLifecycle()
+    // Refresh the measured Auto MTU when Settings opens/resumes.
+    // Event-driven only: no polling, no background wakeups.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, onRefreshAutoMtuMeasurement) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) onRefreshAutoMtuMeasurement()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val connected by connectedFlow.collectAsStateWithLifecycle()
     val initialSocksPassword by socksPasswordFlow.collectAsStateWithLifecycle()
 
@@ -293,6 +309,7 @@ fun SettingsScreen(
                 onOpenNetworkTest = onOpenNetworkTest,
                 pathStatsProvider = pathStatsProvider,
                 autoMtuInUse = autoMtuInUse,
+                measuredAutoMtu = measuredAutoMtu,
                 connected = connected
             )
         }
@@ -431,6 +448,7 @@ private fun ConnectionSection(
     onOpenNetworkTest: () -> Unit,
     pathStatsProvider: () -> List<CoreTunnelBridge.SoarPathStat> = { emptyList() },
     autoMtuInUse: Int = 0,
+    measuredAutoMtu: Int = 0,
     connected: Boolean = false
 ) {
     val vpnSource = remember { MutableInteractionSource() }
@@ -488,14 +506,28 @@ private fun ConnectionSection(
                 )
             }
         }
-        // (1.0.5) Live MTU under Auto, like the DNS answer size: the size
-        // Auto picked for the running VPN session.
-        if (mtu == 0 && autoMtuInUse > 0) {
-            Text(
-                text = stringResource(R.string.mtu_live, autoMtuInUse),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
-            )
+        // Live MTU under Auto, like the DNS answer size: the value
+        // actually applied to the running VPN session, and — when it
+        // differs, or while disconnected/in Proxy mode — the value
+        // measured for the next connection. Never a stale/static
+        // number presented as the one in use.
+        if (mtu == 0) {
+            val (appliedToShow, nextToShow) =
+                autoMtuDisplayValues(autoMtuInUse, measuredAutoMtu)
+            if (appliedToShow > 0) {
+                Text(
+                    text = stringResource(R.string.mtu_live, appliedToShow),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (nextToShow > 0) {
+                Text(
+                    text = stringResource(R.string.mtu_next, nextToShow),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
         Text(
             text = stringResource(R.string.mtu_explanation),
@@ -1001,7 +1033,7 @@ private fun RoutingSection(
             checked = iranGeoBypass,
             onCheckedChange = onSetIranGeoBypass
         )
-        // (1.0.4, M6): the cost of turning this on, in plain words,
+        // The cost of this being on, in plain words,
         // shown with the switch — not buried in a doc.
         Text(
             text = stringResource(R.string.iran_geo_bypass_warning),
@@ -1170,7 +1202,6 @@ private fun AppearanceSection(
 
 // Scan action buttons (see ResolversHealthSection). Internal so
 // the layout regression test can render this row on its own.
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ResolverScanActions(
     testing: Boolean,
@@ -1180,83 +1211,98 @@ internal fun ResolverScanActions(
     onPauseScan: () -> Unit,
     onResumeScan: () -> Unit
 ) {
-    val testSource = remember { MutableInteractionSource() }
-    val stopSource = remember { MutableInteractionSource() }
-    val resumeSource = remember { MutableInteractionSource() }
-    val pauseSource = remember { MutableInteractionSource() }
     // (1.0.32): Stop / Pause / Resume sit next to Test while a scan
     // runs. Test is disabled while testing; Stop cancels the scan
     // (partial results kept); Pause holds it and Resume continues
     // it — the button flips between Pause and Resume from the
     // scanPaused flag, so only one of the two is ever shown.
-    // (1.0.6) FlowRow, one-line labels and a shared minimum height:
-    // in a plain Row the three intrinsic widths overflow a narrow
-    // card and Compose squeezes the last button, wrapping "Pause"
-    // into a tall narrow oval ("Pau / se"). Here a button that does
-    // not fit wraps whole to the next row at its natural width —
-    // text is never shrunk or wrapped — in FA/EN, light/dark and
-    // large-font alike.
-    FlowRow(
+    // (1.0.6-beta6, approved tight preview): content-fit buttons,
+    // 32dp high visually, 13sp semibold, 10dp horizontal padding,
+    // 16dp radius and 8dp gaps, centred in 48dp touch targets.
+    // Labels stay one line and ellipsize only when a narrow width
+    // and very large font leave no room.
+    Row(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        OutlinedButton(
+        CompactScanButton(
+            text = stringResource(R.string.test_resolvers),
             onClick = onTestResolvers,
-            enabled = !testing,
-            interactionSource = testSource,
-            modifier = Modifier
-                .pressScale(testSource, 0.95f, enabled = !testing)
-                .heightIn(min = 48.dp)
-        ) {
-            Text(
-                stringResource(R.string.test_resolvers),
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+            enabled = !testing
+        )
         if (testing) {
-            OutlinedButton(
-                onClick = onStopScan,
-                interactionSource = stopSource,
-                modifier = Modifier
-                    .pressScale(stopSource, 0.95f)
-                    .heightIn(min = 48.dp)
-            ) {
-                Text(
-                    stringResource(R.string.stop_scan),
-                    maxLines = 1,
-                    softWrap = false
+            CompactScanButton(
+                text = stringResource(R.string.stop_scan),
+                onClick = onStopScan
+            )
+            if (scanPaused) {
+                CompactScanButton(
+                    text = stringResource(R.string.resume_scan),
+                    onClick = onResumeScan
+                )
+            } else {
+                CompactScanButton(
+                    text = stringResource(R.string.pause_scan),
+                    onClick = onPauseScan
                 )
             }
-            if (scanPaused) {
-                OutlinedButton(
-                    onClick = onResumeScan,
-                    interactionSource = resumeSource,
-                    modifier = Modifier
-                        .pressScale(resumeSource, 0.95f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text(
-                        stringResource(R.string.resume_scan),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onPauseScan,
-                    interactionSource = pauseSource,
-                    modifier = Modifier
-                        .pressScale(pauseSource, 0.95f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Text(
-                        stringResource(R.string.pause_scan),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+        }
+    }
+}
+
+// Outlined-button drawing at the approved compact 32dp height,
+// centred in a 48dp touch target. A plain Material OutlinedButton
+// reports only its 32dp visual bounds to accessibility/touch, so
+// the outer box owns the click and merged button semantics while
+// the inner box keeps the exact outline, colours and press scale.
+@Composable
+private fun CompactScanButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val pressed = remember { mutableStateOf(false) }
+    val contentColor = if (enabled) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    }
+    val borderColor = if (enabled) {
+        MaterialTheme.colorScheme.outline
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
+    }
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .semantics(mergeDescendants = true) {}
+            .plainClickable(
+                enabled = enabled,
+                pressState = pressed,
+                role = Role.Button,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .height(32.dp)
+                .pressScale(pressed, 0.95f, enabled = enabled)
+                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                color = contentColor,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1293,7 +1339,6 @@ private fun ResolversHealthSection(
     var isTesting by remember { mutableStateOf(false) }
     val udpSource = remember { MutableInteractionSource() }
     val udpTcpSource = remember { MutableInteractionSource() }
-    val copyAllSource = remember { MutableInteractionSource() }
     LaunchedEffect(scanStatus.scanRunning) {
         if (!scanStatus.scanRunning) isTesting = false
     }
@@ -1443,17 +1488,14 @@ if (sortedRemembered.isNotEmpty()) {
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f)
         )
-        OutlinedButton(
+        CompactScanButton(
+            text = stringResource(R.string.copy_all_resolvers, sortedRemembered.size),
             onClick = {
                 clipboard.setText(
                     AnnotatedString(sortedRemembered.joinToString(", ") { it.addr })
                 )
-            },
-            interactionSource = copyAllSource,
-            modifier = Modifier.pressScale(copyAllSource, 0.95f)
-        ) {
-            Text(stringResource(R.string.copy_all_resolvers, sortedRemembered.size), maxLines = 1, softWrap = false)
-        }
+            }
+        )
     }
     val verifiedN = if (scanStatus.verifiedCount > 0) scanStatus.verifiedCount else sortedRemembered.size
     Text(
@@ -2758,4 +2800,13 @@ private fun GeoFilesRow(
             Text(stringResource(R.string.geo_files_update))
         }
     }
+}
+
+// Which Auto MTU values Settings shows: the applied value (running
+// VPN session) and the measured next-connection value, the latter
+// only when there is no applied value or it differs from it.
+internal fun autoMtuDisplayValues(applied: Int, measured: Int): Pair<Int, Int> {
+    val appliedToShow = if (applied > 0) applied else 0
+    val nextToShow = if (measured > 0 && measured != appliedToShow) measured else 0
+    return appliedToShow to nextToShow
 }

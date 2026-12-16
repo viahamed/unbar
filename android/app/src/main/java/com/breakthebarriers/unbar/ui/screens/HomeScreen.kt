@@ -1253,7 +1253,7 @@ private fun ModeSegment(
                 onClick = onClick
             )
             .background(fillColor)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .size(width = 48.dp, height = 24.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

@@ -202,11 +202,18 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
                                             in: Self.sharedServers())
             failover?.setPreferred(currentServerId)
         }
-        let effectiveMtu = resolveMTU(config.mtu, interfaceName: activeInterface)
+        let effectiveMtu = AutoMtu.resolve(setting: config.mtu, interfaceName: activeInterface)
+        // Measured next-connection value, whatever the setting:
+        // Settings shows it under Auto while disconnected, in
+        // Proxy mode, or when the network changed before reconnect.
+        AppGroup.defaults?.set(AutoMtu.measured(interfaceName: activeInterface),
+                               forKey: SharedFlags.measuredAutoMtu)
         if config.mtu == 0 {
             SharedLog.append("MTU Auto resolved to \(effectiveMtu)", level: .info, tag: "PacketTunnel")
             config.mtu = effectiveMtu
             // (Android mtu_live) Settings shows "Auto is using N now."
+            // This is the value handed to the Go tunstack and the
+            // TUN network settings below.
             AppGroup.defaults?.set(effectiveMtu, forKey: SharedFlags.autoMtuInUse)
         } else {
             AppGroup.defaults?.set(0, forKey: SharedFlags.autoMtuInUse)
@@ -517,6 +524,12 @@ public class PacketTunnelProvider: NEPacketTunnelProvider {
         // core.
         if path.status == .satisfied {
             let name = activeInterfaceName(path)
+            // Network/interface changed: refresh the measured
+            // next-connection MTU at once. The applied MTU stays
+            // the running session's until reconnect, and Settings
+            // shows both when they differ.
+            AppGroup.defaults?.set(AutoMtu.measured(interfaceName: name),
+                                   forKey: SharedFlags.measuredAutoMtu)
             ResolverHealthStore.shared.interfaceNameOverride = name
             // (1.0.5-beta53 iOS) the session's own pool (Built-in or
             // this Custom / Import list's).
@@ -1499,53 +1512,6 @@ private final class PacketBridge {
 }
 
 // MARK: - MTU Auto
-
-/// MTU Auto: resolve the MTU setting to the effective value used
-/// for the Go tunstack (via SetMTU) and the TUN interface (via the
-/// network settings). A manual value (1280/1400/1500) is used
-/// as-is. Auto (0) mirrors the active physical interface MTU
-/// (the interface NWPathMonitor reports as active), clamped to
-/// [1280, 1500]: 1280 is the IPv6 minimum and 1500 the usual
-/// Wi-Fi/Ethernet ceiling. No encapsulation overhead is
-/// subtracted: inner IP packets are terminated by the local
-/// stack and their TCP streams are carried through the DNS
-/// tunnel, so an inner packet is never wrapped in an outer
-/// IP/UDP/DNS packet. The outer DNS answer size is a separate
-/// setting, probed per resolver path. Auto falls back to 1280
-/// when the interface MTU cannot be read. This is the local
-/// interface MTU, not a measured end-to-end path MTU.
-private let mtuAutoFallback = 1280
-
-private func resolveMTU(_ mtuSetting: Int, interfaceName: String? = nil) -> Int {
-    if mtuSetting != 0 { return mtuSetting }
-    let ifaceMtu = readInterfaceMTU(preferred: interfaceName)
-    return min(max(ifaceMtu ?? mtuAutoFallback, 1280), 1500)
-}
-
-/// Read an interface MTU via getifaddrs: the AF_LINK entry's
-/// if_data carries ifi_mtu. When `preferred` (the active physical
-/// interface from NWPathMonitor currentPath.availableInterfaces)
-/// is given, only that interface's MTU is used — never an
-/// arbitrary first interface, which could be our own utun on a
-/// reconnect. With no name, only a physical-looking interface
-/// (en* Wi-Fi/wired, pdp_ip* cellular) is accepted.
-private func readInterfaceMTU(preferred: String? = nil) -> Int? {
-    var ifaddr: UnsafeMutablePointer<ifaddrs>?
-    guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
-    defer { freeifaddrs(ifaddr) }
-    var cursor: UnsafeMutablePointer<ifaddrs>? = first
-    while let ptr = cursor {
-        let ifa = ptr.pointee
-        if let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_LINK) {
-            let name = String(cString: ifa.ifa_name)
-            let wanted = preferred.map { name == $0 }
-                ?? (name.hasPrefix("en") || name.hasPrefix("pdp_ip"))
-            if wanted, let data = ifa.ifa_data {
-                let mtu = Int(data.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu)
-                if mtu > 0 { return mtu }
-            }
-        }
-        cursor = ifa.ifa_next
-    }
-    return nil
-}
+//
+// Measurement lives in SharedSettings.swift (AutoMtu), shared with
+// the app's Settings display so both measure the same way.

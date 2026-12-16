@@ -292,7 +292,9 @@ data class AppSettings(
     val hasSocksPassword: Boolean = false,
     val uploadLimitBps: Long = 0L,
     val downloadLimitBps: Long = 0L,
-    val iranGeoBypass: Boolean = false,
+    // On for a fresh install; SettingsRepository preserves an
+    // existing install's stored/implicit choice during migration.
+    val iranGeoBypass: Boolean = true,
     val customBypassList: List<String> = emptyList(),
     val perAppMode: PerAppRoutingMode = PerAppRoutingMode.ALLOW_ALL_EXCEPT,
     val perAppPackages: Set<String> = emptySet(),

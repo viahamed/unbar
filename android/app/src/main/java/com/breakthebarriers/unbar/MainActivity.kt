@@ -11,27 +11,14 @@ import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.windowInsetsBottomHeight
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.unit.dp
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
@@ -50,8 +37,6 @@ import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.ui.MainViewModel
 import com.breakthebarriers.unbar.ui.UnbarApp
-import com.breakthebarriers.unbar.ui.theme.UnbarDarkBg
-import com.breakthebarriers.unbar.ui.theme.UnbarLightBg
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -194,56 +179,19 @@ class MainActivity : AppCompatActivity() {
                 // the status bar. The ime padding keeps text fields
                 // above the keyboard (edge to edge turns off the
                 // window's own resize).
-                var splashFinished by rememberSaveable { mutableStateOf(false) }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(WindowInsets.ime)
                 ) {
+                    // Edge fade Model 3 lives in UnbarApp (top bar
+                    // flat 82% + 96dp tail; bottom tail below the
+                    // capsule), so no second system-bar fade is
+                    // drawn here — it would darken the bars twice.
                     UnbarApp(
                         viewModel = viewModel,
-                        onRequestConnect = { startConnectionFlow() },
-                        onSplashFinished = { splashFinished = true }
+                        onRequestConnect = { startConnectionFlow() }
                     )
-                    // The bar fades use the main-screen background, which
-                    // differs slightly from the splash background; drawing
-                    // them over the splash made pale bands at the top and
-                    // bottom during the handoff.
-                    if (splashFinished) {
-                    // A soft fade behind the navigation bar, from the
-                    // app background (bottom) to clear (top), so the
-                    // buttons stay readable over content. Draw only:
-                    // it takes no touches, so taps reach the app.
-                    val fadeColor = if (appDark) UnbarDarkBg else UnbarLightBg
-                    // The same fade at the top, behind the status bar:
-                    // app background at the top edge to clear below it.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 16.dp)))
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to fadeColor.copy(alpha = 0.92f),
-                                    0.55f to fadeColor.copy(alpha = 0.55f),
-                                    1f to fadeColor.copy(alpha = 0f)
-                                )
-                            )
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .windowInsetsBottomHeight(WindowInsets.navigationBars.add(WindowInsets(bottom = 16.dp)))
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to fadeColor.copy(alpha = 0f),
-                                    0.45f to fadeColor.copy(alpha = 0.55f),
-                                    1f to fadeColor.copy(alpha = 0.92f)
-                                )
-                            )
-                    )
-                    }
                 }
             }
         }

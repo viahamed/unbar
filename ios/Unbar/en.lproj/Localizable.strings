@@ -137,6 +137,7 @@
 "servers.add_card_server_subtitle" = "Type the server name, zone and public key.";
 "servers.add_card_subscription_subtitle" = "Add a subscription link to keep servers updated.";
 "servers.add_sheet_title" = "Add";
+"servers.add_server" = "Add server";
 "servers.scan_qr" = "Scan QR code";
 "servers.scan_qr_hint" = "Point the camera at a config QR code";
 "servers.scan_qr_no_permission" = "Camera permission is needed to scan a QR code";
@@ -152,7 +153,7 @@
 "settings.dns_answer_size_live" = "Auto is using %d bytes now.";
 "settings.dns_answer_size_explanation" = "Auto finds the best size, up to 1232. Use 512 on a lossy network and 1232 on a good one.";
 "settings.dns_answer_size_label" = "DNS answer size";
-"settings.mtu_explanation" = "Inner packet size for VPN mode. Keep Auto; it matches your network interface. This is separate from DNS answer size.";
+"settings.mtu_explanation" = "Inner VPN packet size. Keep Auto to match your network.";
 "settings.mtu_label" = "MTU (VPN mode only)";
 "settings.mtu_auto" = "Auto";
 "settings.remembered_resolvers_title" = "Saved working resolvers";
@@ -202,13 +203,13 @@
 "tutorial.settings.group_routing" = "What goes through the tunnel";
 "tutorial.settings.group_system" = "System and troubleshooting";
 "tutorial.servers.add.title" = "Add server";
-"tutorial.servers.add.body" = "Tap + and enter the server's name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.";
+"tutorial.servers.add.body" = "Tap the orange + beside Fastest and Auto switch, under Tutorial and above Subscription, and enter the server's name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.";
 "tutorial.servers.import.title" = "Import a link or QR code";
 "tutorial.servers.import.body" = "Easier than typing: import an unbar:// link or scan its QR code. Unbar shows the server name, zone and key fingerprint first; check them and confirm. The server is added but not connected; pick it and tap Connect yourself.";
 "tutorial.servers.subscription.title" = "Subscription";
-"tutorial.servers.subscription.body" = "Add a subscription link and Unbar keeps its servers up to date from that link; those servers carry a Subscription label. Scanning a QR code of a subscription link opens the Subscription page with the link already filled in. Servers you added yourself are never touched.";
+"tutorial.servers.subscription.body" = "Add a subscription link and Unbar keeps its servers up to date from that link. Only HTTPS links are accepted. those servers carry a Subscription label. Scanning a QR code of a subscription link opens the Subscription page with the link already filled in. Servers you added yourself are never touched.";
 "tutorial.servers.latency.title" = "Latency test and Fastest";
-"tutorial.servers.latency.body" = "The latency test shows how fast each server answers. With Fastest on (it is off by default), every connect first tests your servers and uses the quickest one; connecting takes a little longer. Turning it on while disconnected also picks the fastest server once, right away.";
+"tutorial.servers.latency.body" = "The latency test shows how fast each server answers, without changing your choice. With Fastest on (it is off by default), every connect first tests your servers and uses the quickest one; connecting takes a little longer. Turning it on while disconnected also picks the fastest server once, right away. With Fastest off, Unbar uses the server you chose; turning it off during a test cancels the automatic choice. Fastest and Auto switch sit side by side under Tutorial, above Subscription, with the orange + beside them, and work independently.";
 "tutorial.servers.edit.title" = "Edit, delete and share";
 "tutorial.servers.edit.body" = "Use a server's pencil to edit it and the bin to delete it. The QR button shares it as a link or a QR code, so a friend can add it in one step. For a server from a subscription, you can also show the subscription link as a QR code, so the other phone gets the whole subscription. Share it only with people you trust.";
 "tutorial.settings.vpn.title" = "VPN mode or SOCKS mode";
@@ -216,25 +217,27 @@
 "tutorial.settings.tcp.title" = "TCP mode";
 "tutorial.settings.tcp.body" = "Normally Unbar talks to resolvers over UDP. TCP mode adds a second, TCP path to each one, which helps on networks that block or slow down UDP, but uses more battery and data. Even when it is off, Unbar uses TCP for resolvers where UDP fails. Turn it on if connecting is slow or keeps failing. It applies on the next connect.";
 "tutorial.settings.mtu.title" = "MTU";
-"tutorial.settings.mtu.body" = "The largest inner IP packet the VPN interface accepts (VPN mode only). Auto matches your network interface, between 1280 and 1500, and is right for most people. It is separate from DNS answer size, which controls the outer DNS packets. It applies on the next connect.";
+"tutorial.settings.mtu.body" = "The largest inner IP packet the VPN interface accepts (VPN mode only). Auto matches your network interface, between 1280 and 1500, and is right for most people. It is separate from DNS answer size, which controls the outer DNS packets. Under Auto, Settings shows the value in use while VPN is connected and the measured value for the next connection while disconnected, in Proxy mode, or after the network changes before reconnecting. The measured value refreshes when Settings opens, on connect or reconnect, and when the underlying network changes; it does not poll in the background. A change applies on the next connect.";
 "tutorial.settings.answer_size.title" = "DNS answer size";
-"tutorial.settings.answer_size.body" = "Bigger is faster; smaller holds up better on weak or filtered networks. Auto finds the best size, up to 1232, and suits most people. Use 512 on a lossy network and 1232 on a good one; 1232 steps down by itself if large answers are dropped. It applies on the next connect.";
+"tutorial.settings.answer_size.body" = "Bigger is faster; smaller holds up better on weak or filtered networks. Auto starts safely, checks the sizes in between, and stays on the largest size that really gets through, up to 1232. Use 512 on a lossy network. On a good network, 1232 starts at the top and steps down by itself if large answers are dropped. Under Auto, Settings shows only the size that has really got through and stayed in use, never a size still being tested; it refreshes while Settings is open and connected. It applies on the next connect.";
 "tutorial.settings.resolvers.title" = "Resolvers";
-"tutorial.settings.resolvers.body" = "Resolvers are the DNS servers your traffic passes through. Built-in uses Unbar's own list and is right for most people; it remembers which resolvers worked on each network (your SIM or Wi-Fi), so reconnecting there is quicker. Custom uses only the resolvers you type in, and Import loads them from a .txt file of IPs and ranges, cleaned up for you. Custom and Import each keep their own saved resolvers after a scan and connect with the best of them first, like Built-in.";
+"tutorial.settings.resolvers.body" = "Resolvers are the DNS servers your traffic passes through. Built-in uses Unbar's own list and is right for most people; it remembers which resolvers worked on each network (your SIM or Wi-Fi), so reconnecting there is quicker. Custom uses only the resolvers you type in, and Import loads them with the Choose .txt file button from a .txt file of IPs and ranges, cleaned up for you. Custom and Import each keep their own saved resolvers after a scan and connect with the best of them first, like Built-in.";
 "tutorial.settings.test_resolvers.title" = "Scan resolvers";
-"tutorial.settings.test_resolvers.body" = "Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP, TCP or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and lists the saved ones after a scan.";
+"tutorial.settings.test_resolvers.body" = "Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP in blue, TCP in orange, or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and lists the saved ones after a scan. Copy all copies the saved resolvers, one per line.";
 "tutorial.settings.proxy.title" = "Local proxy";
-"tutorial.settings.proxy.body" = "In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Username & password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.";
+"tutorial.settings.proxy.body" = "In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.";
 "tutorial.settings.bandwidth.title" = "Speed limit";
 "tutorial.settings.bandwidth.body" = "Caps upload and download speed through the tunnel, in KB/s, for example to save data. 0 means no limit.";
 "tutorial.settings.geo_bypass.title" = "Open Iranian sites directly";
-"tutorial.settings.geo_bypass.body" = "Off by default. When on, Iranian sites and IPs skip the tunnel and open directly, so they are faster and do not use the tunnel. Those sites see your real IP. If a direct connection fails, it goes through the tunnel instead. The site lists download by themselves while you are connected with this on and refresh automatically once a day; you can also tap Update geo files at any time.";
+"tutorial.settings.geo_bypass.body" = "It is on for a fresh install, and your previous choice is not changed. When it is on, .ir domains, listed Iranian sites and Iranian IPs connect directly in both VPN and Proxy modes instead of going through the tunnel, so banking and other domestic sites usually open faster and the tunnel carries less traffic. In return, those sites and your network can see the direct connection and your real IP. Outside Iran, some Iranian sites may not open directly; if a direct connection does not answer within 5 seconds, Unbar uses the tunnel instead. Turn it off if you want everything to go through the tunnel or do not want Iranian sites to see your real IP. Unbar recognises Iranian sites by .ir domains, a domain list and Iranian IP ranges, and temporarily remembers IPs that Iranian domains resolve to. The lists are not bundled with the app; while this option is on and you are connected, they download through the tunnel, refresh automatically when they are a day old, and can also be refreshed manually with Update geo files. Until the first download, only .ir domains go direct. Changing this switch takes effect on the next connection.";
 "tutorial.settings.bypass_list.title" = "Your own bypass list";
 "tutorial.settings.bypass_list.body" = "Domains or IPs you want to open directly, outside the tunnel, one per line.";
 "tutorial.settings.update.title" = "Check for update";
 "tutorial.settings.update.body" = "Checks for a newer version. If there is one, you see what is new; tap Open release page to get it in Safari. The release page also lists each file's SHA-256 fingerprint, so you can check the download before installing it.";
 "tutorial.settings.logs.title" = "Logs";
 "tutorial.settings.logs.body" = "If something goes wrong, the log helps the developer find out why. View logs shows connections, errors and what you did; Show details adds the technical lines. To report a problem: turn on Diagnostic logs, reproduce the problem, tap Copy and send the text. While Diagnostic logs are on, a logs button also appears at the top of Home. The log keeps the latest 500 lines. Turn Diagnostic logs off afterwards to save battery.";
+"tutorial.home.menu.title" = "Bottom menu";
+"tutorial.home.menu.body" = "Tap the menu at the bottom to open Home, Servers, Settings and About. It stays open while you move between pages; tap × on the right to close it.";
 "tutorial.home.status.title" = "Status card and connection";
 "tutorial.home.status.body" = "The big card at the top shows the server you use. Tap Connect at the bottom of the card to start; while it works it says Establishing DNS tunnel…. When the button reads Disconnect, you are connected; tap it to stop. If connecting fails, the card turns light orange. If you have no server yet, the card offers Add server instead.";
 "tutorial.home.server.title" = "Server and IP";
@@ -250,7 +253,7 @@
 "tutorial.home.active.title" = "Active resolvers";
 "tutorial.home.active.body" = "How many resolvers are carrying your traffic right now. More is usually steadier. When one stops working, Unbar replaces it by itself, so you do not need to scan again.";
 "tutorial.home.scan.title" = "Resolvers card and Scan";
-"tutorial.home.scan.body" = "The Resolvers card has a Scan button that looks for resolvers that work on your network. Three dots show its steps: it finds resolvers that answer, checks each one can really reach your server, then ranks the good ones and saves them for next time. It works connected or not. Scan when connecting is slow or after you change network; otherwise there is no need.";
+"tutorial.home.scan.body" = "The Resolvers card has a Scan button that looks for resolvers that work on your network. Three dots show its steps: it finds resolvers that answer, checks each one can really reach your server, then ranks the good ones and saves them for next time. It works connected or not. While a scan runs, the button becomes Stop and stops the scan completely. Scan when connecting is slow or after you change network; otherwise there is no need.";
 "tutorial.home.today.title" = "Today";
 "tutorial.home.today.body" = "How much data the tunnel has carried today. It resets at midnight.";
 "tutorial.home.session.title" = "Session total";
@@ -321,7 +324,7 @@
 
 /* (1.0.5) Automatic server failover */
 "tutorial.servers.failover.title" = "Auto switch";
-"tutorial.servers.failover.body" = "On by default, and useful once you have two or more servers. If your server stops answering for about 45 seconds while the internet is still there, Unbar first tries reconnecting, then moves to another working server, and lets the failed one rest for a while before trying it again. Your chosen server is always tried first.";
+"tutorial.servers.failover.body" = "On by default, and useful once you have two or more servers. If your server stops answering for about 45 seconds while the internet is still there, Unbar first tries reconnecting, then moves to another working server, and lets the failed one rest for a while before trying it again. Your chosen server is always tried first and is not overwritten.";
 
 "servers.auto_select_short" = "Fastest";
 "servers.auto_failover_short" = "Auto switch";
@@ -415,7 +418,7 @@
 "servers.subscription_qr_note" = "Scanning this adds the whole subscription and keeps its servers up to date. Share it only with people you trust.";
 
 /* 1.0.5-beta53 iOS: SOCKS username & password switch */
-"settings.socks_auth_label" = "Username & password";
+"settings.socks_auth_label" = "Password";
 "settings.socks_auth_subtitle" = "Apps must sign in to use the proxy";
 
 /* 1.0.5-beta53 iOS: guide rewritten in plain words (Android beta48/52) */
@@ -494,10 +497,11 @@
 "home.failover_switched" = "Server not answering. Switched to %1$@.";
 
 /* (1.0.5-beta53 iOS parity) Settings, import dialog */
-"settings.geo_bypass_warning" = "If you turn this on, Iranian sites and IPs connect directly, bypassing the tunnel — your real IP is visible to those sites.";
+"settings.geo_bypass_warning" = "Iranian sites open directly and faster; they can see your real IP.";
 "settings.custom_resolvers_cidr_note" = "CIDR ranges are supported too — e.g. 0.0.0.0/24 scans the whole range.";
 "settings.remembered_resolvers_more" = "and %1$d more saved";
 "settings.mtu_live" = "Auto is using %1$d now.";
+"settings.mtu_next" = "Auto measured %1$d for the next connection.";
 "settings.socks_password_needs_username" = "A password only works with a username — enter a username above, or clear the password. A password saved without a username is ignored and the proxy runs without authentication.";
 "settings.appearance_section" = "Appearance & language";
 "servers.import_confirm_server" = "Server: %1$@";

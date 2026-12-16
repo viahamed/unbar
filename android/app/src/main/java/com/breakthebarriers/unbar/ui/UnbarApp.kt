@@ -24,9 +24,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.WindowInsets as LayoutWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
@@ -214,27 +219,20 @@ UnbarTheme(
                 // flips instantly too; the TopAppBar itself is
                 // transparent, so its internal animation has nothing
                 // visible to animate.
-                // (1.0.5-beta51): translucent, like Telegram: the
-                // screens scroll behind it. Surface at 95% at the top
-                // edge to 80% at the bar's bottom, then a 16dp fade to
-                // clear below the bar (drawn outside its bounds, so it
-                // adds nothing to the bar's height).
+                // Edge fade Model 3: translucent, like Telegram —
+                // the screens scroll behind it. The bar is surface
+                // at a flat 82%, then a 96dp tail below the bar
+                // fades from 82% to clear (drawn outside its bounds,
+                // so it adds nothing to the bar's height). No blur.
                 val barColor = MaterialTheme.colorScheme.surface
                 Box(
                     modifier = Modifier.drawBehind {
+                        drawRect(barColor.copy(alpha = EdgeFade.BAR_ALPHA))
+                        val fade = EdgeFade.TAIL.toPx()
                         drawRect(
                             Brush.verticalGradient(
-                                0f to barColor.copy(alpha = 0.95f),
-                                1f to barColor.copy(alpha = 0.80f),
-                                startY = 0f,
-                                endY = size.height
-                            )
-                        )
-                        val fade = 16.dp.toPx()
-                        drawRect(
-                            Brush.verticalGradient(
-                                0f to barColor.copy(alpha = 0.80f),
-                                1f to barColor.copy(alpha = 0f),
+                                0f to barColor.copy(alpha = EdgeFade.tailAlpha(0f)),
+                                1f to barColor.copy(alpha = EdgeFade.tailAlpha(1f)),
                                 startY = size.height,
                                 endY = size.height + fade
                             ),
@@ -546,6 +544,8 @@ UnbarTheme(
                         onOpenHistory = { navController.navigate(Routes.HISTORY) },
                         pathStatsProvider = viewModel::currentPathStats,
                         autoMtuFlow = viewModel.autoMtu,
+                        measuredAutoMtuFlow = viewModel.measuredAutoMtu,
+                        onRefreshAutoMtuMeasurement = viewModel::refreshMeasuredAutoMtu,
                         connectedFlow = viewModel.isTunnelConnected
                     )
                 }
@@ -676,6 +676,43 @@ UnbarTheme(
             }
 
             if (showChrome) {
+                // Edge fade Model 3, bottom edge: a 96dp tail above
+                // the navigation-bar area fading from clear to 82%,
+                // then a flat 82% through the navigation-bar area.
+                // Drawn above the scrolling content but below the
+                // capsule and the Servers FAB, so both keep their
+                // own colours. Draw only: no pointer input, so
+                // touches reach the content and controls.
+                val fadeColor = MaterialTheme.colorScheme.background
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .windowInsetsBottomHeight(
+                            LayoutWindowInsets.navigationBars
+                                .add(LayoutWindowInsets(bottom = EdgeFade.TAIL))
+                        )
+                        .drawBehind {
+                            val tail = EdgeFade.TAIL.toPx()
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to fadeColor.copy(alpha = EdgeFade.tailAlpha(1f)),
+                                    1f to fadeColor.copy(alpha = EdgeFade.tailAlpha(0f)),
+                                    startY = 0f,
+                                    endY = tail
+                                ),
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, tail)
+                            )
+                            if (size.height > tail) {
+                                drawRect(
+                                    fadeColor.copy(alpha = EdgeFade.BAR_ALPHA),
+                                    topLeft = Offset(0f, tail),
+                                    size = Size(size.width, size.height - tail)
+                                )
+                            }
+                        }
+                )
                 FloatingCapsuleMenu(
                     currentRoute = currentRoute,
                     expanded = capsuleExpanded,

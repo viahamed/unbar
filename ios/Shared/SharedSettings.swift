@@ -10,6 +10,7 @@
 // import/export never includes it either.
 
 import Foundation
+import Darwin
 
 /// The App Group shared by the app and the Network Extension.
 public enum AppGroup {
@@ -89,8 +90,14 @@ public enum SharedFlags {
     public static let failoverNoticeAt = "failoverNoticeAt"
 
     /// (Android mtu_live) The MTU Auto picked for this session; 0 when
-    /// the MTU is set by hand or no session ran.
+    /// the MTU is set by hand or no session ran. This is the value
+    /// actually applied to the TUN interface and Go tunstack.
     public static let autoMtuInUse = "autoMtuInUse"
+    /// The MTU Auto measured on the current physical interface for
+    /// the next connection. Written by the extension on start and
+    /// on every path change, and by the app on Settings
+    /// open/resume while disconnected. Event-driven only.
+    public static let measuredAutoMtu = "measuredAutoMtu"
 }
 
 /// Resolver selection: the bundled list, or the user's own resolvers.
@@ -248,7 +255,7 @@ public struct TunnelConfig: Codable {
             socksPassword: dict["socksPassword"] as? String ?? "",
             bandwidthUp: (dict["bandwidthUp"] as? NSNumber)?.int64Value ?? 0,
             bandwidthDown: (dict["bandwidthDown"] as? NSNumber)?.int64Value ?? 0,
-            geoBypass: dict["geoBypass"] as? Bool ?? false,
+            geoBypass: dict["geoBypass"] as? Bool ?? false, // old config: keep implicit off
             bypassDomains: dict["bypassDomains"] as? String ?? "",
             candidates: dict["candidates"] as? String ?? "",
             probeResolvers: dict["probeResolvers"] as? String ?? "",
@@ -754,4 +761,54 @@ public enum NetTestMessage {
 
     public static let stop = "nettest.stop"
     public static let result = "nettest.result"
+}
+
+/// MTU Auto measurement shared by the app (Settings display while
+/// disconnected) and the extension (the value applied at tunnel
+/// start), so both measure the same way: mirror the active physical
+/// interface MTU, clamped to [1280, 1500], 1280 fallback. No
+/// encapsulation overhead is subtracted: inner IP packets are
+/// terminated by the local stack and their TCP streams cross the
+/// DNS tunnel, so an inner packet is never wrapped in an outer
+/// packet. This is the local interface MTU, not a measured
+/// end-to-end path MTU.
+public enum AutoMtu {
+    public static let fallback = 1280
+
+    public static func resolve(setting: Int, interfaceName: String? = nil) -> Int {
+        if setting != 0 { return setting }
+        return measured(interfaceName: interfaceName)
+    }
+
+    public static func measured(interfaceName: String? = nil) -> Int {
+        let ifaceMtu = readInterfaceMtu(preferred: interfaceName)
+        return min(max(ifaceMtu ?? fallback, 1280), 1500)
+    }
+
+    /// Read an interface MTU via getifaddrs: the AF_LINK entry's
+    /// if_data carries ifi_mtu. When `preferred` (the active
+    /// physical interface from NWPathMonitor) is given, only that
+    /// interface is used — never our own utun. With no name, only a
+    /// physical-looking interface (en* Wi-Fi/wired, pdp_ip*
+    /// cellular) is accepted.
+    public static func readInterfaceMtu(preferred: String? = nil) -> Int? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let ptr = cursor {
+            let ifa = ptr.pointee
+            if let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_LINK) {
+                let name = String(cString: ifa.ifa_name)
+                let wanted = preferred.map { name == $0 }
+                    ?? (name.hasPrefix("en") || name.hasPrefix("pdp_ip"))
+                if wanted, let data = ifa.ifa_data {
+                    let mtu = Int(data.assumingMemoryBound(to: if_data.self).pointee.ifi_mtu)
+                    if mtu > 0 { return mtu }
+                }
+            }
+            cursor = ifa.ifa_next
+        }
+        return nil
+    }
 }

@@ -41,13 +41,13 @@ public var body: some View {
             .navigationViewStyle(StackNavigationViewStyle())
             .accentColor(Color("AccentColor"))
 
-            // (1.0.5-beta53 iOS, Android beta51) A soft fade behind
-            // the home indicator, from the app background (bottom,
-            // 92%) to clear (top), ending under the capsule. Draw
-            // only: it takes no touches. The top edge needs no extra
-            // fade: the translucent navigation bar already starts
-            // behind the status bar (surface 95%), so a second layer
-            // there would darken it twice.
+            // Edge fade Model 3, bottom edge: app background at a
+            // flat 82% through the home-indicator area, with a 96pt
+            // tail above it fading from clear to 82%. Drawn below
+            // the capsule, draw only: it takes no touches. The top
+            // edge is the navigation bar itself (flat 82% plus its
+            // 96pt shadow tail, see UnbarTopBar), so no second layer
+            // is added here.
             SystemBarFade()
 
             FloatingCapsuleMenu(selectedTab: $router.selectedTab,
@@ -158,23 +158,29 @@ public var body: some View {
     }
 }
 
-/// (1.0.5-beta53 iOS, Android beta51 MainActivity) The fade behind the
-/// bottom system area: height = the bottom safe area (home indicator)
-/// + 16pt, so it ends exactly under the capsule (which sits 16pt above
-/// the safe area). Stops as on Android: clear at the top, 55% at 0.45,
-/// 92% at the bottom edge. AppBackground is a dynamic colour, so it
-/// follows the light/dark theme at once.
+/// Edge fade Model 3 behind the bottom system area, as on Android:
+/// a 96pt tail fading from clear (top) to 82%, then a flat 82%
+/// through the bottom safe area (home indicator) to the screen edge.
+/// The capsule is drawn after this view, so it stays at its own 92%
+/// over the fade. AppBackground is a dynamic colour, so it follows
+/// the light/dark theme at once.
 private struct SystemBarFade: View {
+    private let tailHeight: CGFloat = 96
+    private let barAlpha: Double = 0.82
+
     var body: some View {
         GeometryReader { geo in
+            let safeBottom = geo.safeAreaInsets.bottom
+            let totalHeight = tailHeight + safeBottom
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
                 LinearGradient(gradient: Gradient(stops: [
                     .init(color: Color("AppBackground").opacity(0), location: 0),
-                    .init(color: Color("AppBackground").opacity(0.55), location: 0.45),
-                    .init(color: Color("AppBackground").opacity(0.92), location: 1)
+                    .init(color: Color("AppBackground").opacity(barAlpha),
+                          location: totalHeight > 0 ? tailHeight / totalHeight : 1),
+                    .init(color: Color("AppBackground").opacity(barAlpha), location: 1)
                 ]), startPoint: .top, endPoint: .bottom)
-                .frame(height: geo.safeAreaInsets.bottom + 16)
+                .frame(height: totalHeight)
             }
             .edgesIgnoringSafeArea(.bottom)
         }

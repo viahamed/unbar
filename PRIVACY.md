@@ -35,8 +35,9 @@ traffic.
 
 ## Iran geo bypass
 
-Iran geo bypass is **off by default**, so `.ir` domains, other listed Iranian sites and Iranian IPs go
-through the tunnel. If you turn it on, those sites connect directly instead:
+Iran geo bypass is **on for a fresh install**; an existing install's previous choice is not changed.
+When it is on, `.ir` domains, other listed Iranian sites and Iranian IPs connect directly instead of
+going through the tunnel:
 the network sees the destination, timing and (for non-HTTPS traffic) content
 of those connections, and your real IP is visible to those sites.
 
@@ -44,8 +45,8 @@ of those connections, and your real IP is visible to those sites.
 
 While the tunnel is connected, the update check, subscription refreshes and
 geo list downloads (the Iranian site and IP lists for Iran geo bypass,
-fetched from GitHub once after the first connect and then only when you tap
-"Update geo files") go **through the tunnel**: the network sees only DNS
+fetched from GitHub through the tunnel while connected with geo bypass on,
+refreshed automatically when a day old, or manually with "Update geo files") go **through the tunnel**: the network sees only DNS
 queries to your server's zone, and GitHub and the subscription host see your server's IP,
 not yours. If such a fetch fails while connected, it is not retried outside
 the tunnel. While disconnected there is no tunnel, so these requests go out

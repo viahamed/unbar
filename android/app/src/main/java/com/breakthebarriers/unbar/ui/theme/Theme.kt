@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -168,7 +170,22 @@ private val CenteredLine = LineHeightStyle(
     trim = LineHeightStyle.Trim.None
 )
 
+// Control labels use the visible glyph box, not the font's full
+// ascent/descent box: Inter/Vazirmatn metrics otherwise make text
+// in small buttons, chips, badges and segmented controls look
+// off-centre. Body/title text keeps the centred line box above.
+private val ControlLine = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.Both
+)
+
 private fun TextStyle.centred(): TextStyle = copy(lineHeightStyle = CenteredLine)
+
+private fun TextStyle.controlLabel(): TextStyle = copy(
+    lineHeight = (fontSize.value * 1.15f).sp,
+    lineHeightStyle = ControlLine,
+    platformStyle = PlatformTextStyle(includeFontPadding = false)
+)
 
 // (1.0.6) Embedded brand fonts: Vazirmatn for the Persian UI,
 // Inter for the English UI (same pairing as Unbar for Windows).
@@ -205,9 +222,9 @@ private fun unbarTypography(family: FontFamily): Typography = Typography().let {
         bodyLarge = t.bodyLarge.centred().copy(fontFamily = family),
         bodyMedium = t.bodyMedium.centred().copy(fontFamily = family),
         bodySmall = t.bodySmall.centred().copy(fontFamily = family),
-        labelLarge = t.labelLarge.centred().copy(fontFamily = family),
-        labelMedium = t.labelMedium.centred().copy(fontFamily = family),
-        labelSmall = t.labelSmall.centred().copy(fontFamily = family)
+        labelLarge = t.labelLarge.controlLabel().copy(fontFamily = family),
+        labelMedium = t.labelMedium.controlLabel().copy(fontFamily = family),
+        labelSmall = t.labelSmall.controlLabel().copy(fontFamily = family)
     )
 }
 

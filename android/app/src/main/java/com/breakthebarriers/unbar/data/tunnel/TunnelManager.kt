@@ -3,6 +3,9 @@ package com.breakthebarriers.unbar.data.tunnel
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import com.breakthebarriers.unbar.ForegroundTracker
@@ -31,6 +34,7 @@ import com.breakthebarriers.unbar.model.TunnelUiSnapshot
 import com.breakthebarriers.unbar.model.VerifiedResolver
 import com.breakthebarriers.unbar.service.UnbarTileService
 import com.breakthebarriers.unbar.service.UnbarVpnService
+import com.breakthebarriers.unbar.service.resolveMtu
 import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -145,12 +149,99 @@ private fun refreshDisplayStatus(
 // "Traffic blocked until reconnected" line. Cleared by a connect,
 // a disconnect or an error that ends the session.
 // (1.0.5) The MTU Auto resolved to for the running VPN session
-// (0: not connected, not VPN mode, or a manual MTU). Settings shows it
-// under the MTU Auto chip, like the live DNS answer size.
+// (0: not connected, not VPN mode, or a manual MTU). This is the
+// value actually applied to the TUN interface and hev bridge.
+// Settings shows it under the MTU Auto chip, like the live DNS
+// answer size. The measured value is separate: it is what Auto
+// measured on the current underlying network for the next VPN
+// connection, refreshed only on Settings resume, connect/reconnect
+// and underlying-network/link changes (never by polling).
 private val _autoMtu = MutableStateFlow(0)
 val autoMtu: StateFlow<Int> = _autoMtu.asStateFlow()
-fun setAutoMtu(mtu: Int) {
+private val _measuredAutoMtu = MutableStateFlow(0)
+val measuredAutoMtu: StateFlow<Int> = _measuredAutoMtu.asStateFlow()
+private var autoMtuGeneration = 0L
+
+// A new connect/disconnect generation invalidates the previously
+// applied value at once, so a stale attempt finishing late cannot
+// publish its MTU over the fresh session's.
+@Synchronized
+fun beginAutoMtuGeneration(generation: Long) {
+    if (generation > autoMtuGeneration) {
+        autoMtuGeneration = generation
+        _autoMtu.value = 0
+    }
+}
+
+@Synchronized
+fun setAutoMtu(mtu: Int, generation: Long = 0L) {
+    if (generation != 0L) {
+        if (generation < autoMtuGeneration) return
+        autoMtuGeneration = generation
+    }
     _autoMtu.value = mtu
+    if (mtu > 0) _measuredAutoMtu.value = mtu
+}
+
+fun setMeasuredAutoMtu(mtu: Int) {
+    _measuredAutoMtu.value = if (mtu > 0) mtu.coerceIn(1280, 1500) else 0
+}
+
+// Event-driven measurement for Settings open/resume while no VPN
+// session is running. While a VPN session is connecting/connected
+// the service owns the underlying-network selection (with its
+// hysteresis) and publishes the measured value from its network
+// callback, so this must not second-guess it from the app process.
+fun refreshMeasuredAutoMtu() {
+    val snap = _snapshot.value
+    if (snap.mode == ConnectionMode.VPN &&
+        (snap.status == TunnelStatus.CONNECTED || snap.status == TunnelStatus.CONNECTING)
+    ) return
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return
+    data class Candidate(
+        val network: Network,
+        val validated: Boolean,
+        val transportRank: Int,
+        val metered: Boolean
+    )
+    val candidates = runCatching { cm.allNetworks.toList() }.getOrDefault(emptyList())
+        .mapNotNull { network ->
+            val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                ?: return@mapNotNull null
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return@mapNotNull null
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return@mapNotNull null
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)) return@mapNotNull null
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)) return@mapNotNull null
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@mapNotNull null
+            val rank = when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 4
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 3
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 2
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE) -> 2
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> 1
+                else -> 0
+            }
+            if (rank == 0) return@mapNotNull null
+            Candidate(
+                network = network,
+                validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                transportRank = rank,
+                metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            )
+        }
+    val active = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        runCatching { cm.activeNetwork }.getOrNull()
+    } else {
+        null
+    }
+    val selected = candidates.firstOrNull { it.network == active }?.network
+        ?: candidates.maxWithOrNull(
+            compareBy<Candidate> { it.validated }
+                .thenBy { it.transportRank }
+                .thenBy { !it.metered }
+        )?.network
+    setMeasuredAutoMtu(selected?.let { resolveMtu(context, 0, it) } ?: 0)
 }
 
 private val _killSwitchHolding = MutableStateFlow(false)

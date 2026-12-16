@@ -220,7 +220,10 @@ class SettingsRepository(
             hasSocksPassword = passwordStore.hasPassword(),
             uploadLimitBps = (prefs[Keys.UPLOAD_LIMIT_BPS] ?: 0L).coerceAtLeast(0L),
             downloadLimitBps = (prefs[Keys.DOWNLOAD_LIMIT_BPS] ?: 0L).coerceAtLeast(0L),
-            iranGeoBypass = prefs[Keys.IRAN_GEO_BYPASS] ?: false,
+            iranGeoBypass = resolveIranGeoBypass(
+                prefs[Keys.IRAN_GEO_BYPASS],
+                hasExistingSettings(prefs.asMap().keys)
+            ),
             customBypassList = parseLineList(prefs[Keys.CUSTOM_BYPASS_LIST]),
             perAppMode = parseEnum(prefs[Keys.PER_APP_MODE], PerAppRoutingMode.ALLOW_ALL_EXCEPT),
             perAppPackages = prefs[Keys.PER_APP_PACKAGES] ?: emptySet(),
@@ -533,6 +536,24 @@ class SettingsRepository(
             val stored = prefs[Keys.MAX_ANSWER] ?: return@edit
             val normalized = normalizeMaxAnswer(stored)
             if (normalized != stored) prefs[Keys.MAX_ANSWER] = normalized
+        }
+    }
+
+    /**
+     * One-time default migration for Iran geo bypass. A fresh install
+     * starts with it on; an install that already has settings keeps
+     * the old implicit off choice unless it explicitly stored a
+     * value. Writing the resolved value makes later reads stable
+     * even after the user changes another setting first.
+     */
+    suspend fun migrateIranGeoBypassDefault() {
+        context.unbarDataStore.edit { prefs ->
+            if (prefs[Keys.IRAN_GEO_BYPASS] == null) {
+                prefs[Keys.IRAN_GEO_BYPASS] = resolveIranGeoBypass(
+                    null,
+                    hasExistingSettings(prefs.asMap().keys)
+                )
+            }
         }
     }
 
@@ -952,3 +973,22 @@ object ShareCredentials {
     fun validUsername(s: String) = USER_RE.matches(s)
     fun validPassword(s: String) = PASS_RE.matches(s)
 }
+
+
+/**
+ * Iran geo bypass is on only when there is no stored choice and no
+ * sign of an existing install's settings. An explicit stored true
+ * or false always wins.
+ */
+internal fun resolveIranGeoBypass(
+    stored: Boolean?,
+    hasExistingSettings: Boolean
+): Boolean = stored ?: !hasExistingSettings
+
+/**
+ * The share-password revision is written automatically on first
+ * start, so it alone does not prove an existing install. Any other
+ * stored setting does.
+ */
+internal fun hasExistingSettings(keys: Set<Preferences.Key<*>>): Boolean =
+    keys.any { it.name != "share_password_rev" }

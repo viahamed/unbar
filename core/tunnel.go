@@ -600,7 +600,7 @@ type Tunnel struct {
 }
 
 // NewTunnel creates a Tunnel. It is not started; call Start.
-// (1.0.4, M6): geo bypass defaults OFF — .ir traffic goes
+// (1.0.4, M6): the core starts with geo bypass off until the app applies the stored/fresh-install choice — .ir traffic goes
 // through the tunnel unless the user explicitly opts in.
 func NewTunnel() *Tunnel {
 	t := &Tunnel{geoOn: false, mtu: 1400, stopCh: make(chan struct{}), startupSem: make(chan struct{}, maxStartupStreams), ipv6Kick: make(chan struct{}, 1)}

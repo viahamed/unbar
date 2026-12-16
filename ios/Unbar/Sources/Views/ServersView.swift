@@ -73,18 +73,15 @@ public struct ServersView: View {
             ScrollView {
                 VStack(spacing: 14) {
                     TutorialAccordion(sections: serversTutorialSections, asCard: true)
-                    // (1.0.5-beta53 iOS, Android ServersScreen order):
-                    // tutorial, subscriptions, the two chips, then the
-                    // servers (or the empty-state card).
-                    subscriptionSection
-                    // (1.0.5-beta53 iOS, Android) Adding is the floating
-                    // + button now (overlay below), not a row.
-                    // (1.0.5) Two toggle chips, side by side, in the app's
-                    // own chip style (like the MTU chips in Settings).
-                    // "Fastest" picks the fastest server on every connect
-                    // (and once right away when turned on); "Auto switch"
-                    // is the automatic server switch. Explanations live in
-                    // the tutorial.
+                    // Fastest | Auto switch | + directly under the
+                    // Tutorial, above the Subscription card (Android
+                    // ServersScreen order). The orange + opens the
+                    // same Add sheet the old bottom FAB opened.
+                    // "Fastest" picks the fastest server on every
+                    // connect (and once right away when turned on);
+                    // "Auto switch" is the automatic server switch.
+                    // Explanations live in the tutorial. The row
+                    // mirrors in Persian (RTL).
                     HStack(spacing: 10) {
                         toggleChip(selected: settings.autoSelectOnConnect,
                                    busy: autoSelecting,
@@ -101,7 +98,22 @@ public struct ServersView: View {
                                    title: loc.tr("servers.auto_failover_short")) {
                             settings.autoFailover.toggle()
                         }
+                        // Orange +: 40pt wide, 32pt high, 8pt
+                        // corners; 48pt touch height.
+                        Button(action: openAddSheet) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 40, height: 32, alignment: .center)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color("BrandOrange")))
+                                .contentShape(Rectangle())
+                                .frame(width: 40, height: 48, alignment: .center)
+                        }
+                        .buttonStyle(ScaleOnPressStyle())
+                        .accessibility(label: Text(loc.tr("servers.add_server")))
                     }
+                    subscriptionSection
                     if let message = autoSelectMessage {
                         Text(message)
                             .font(.footnote)
@@ -118,15 +130,7 @@ public struct ServersView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                // Room for the floating + button over the last row.
-                .padding(.bottom, 72)
             }
-            // (1.0.5-beta53 iOS, Android ServersScreen FAB) The floating
-            // + button: orange, white plus, 56pt, 16pt corners, bottom
-            // end 16pt in, on the capsule's row; scales on press. Hidden
-            // while the capsule is open (the see-through capsule would
-            // show it behind, Android beta52).
-            .overlay(addFab, alignment: .bottomTrailing)
             // (1.0.2) Cloud theme: page background behind the cards.
             .background(Color("AppBackground").edgesIgnoringSafeArea(.all))
             .navigationBarTitle(loc.tr("servers.title"), displayMode: .large)
@@ -153,28 +157,6 @@ public struct ServersView: View {
         }
     }
 
-    private var addFab: some View {
-        Group {
-            if !router.capsuleExpanded {
-                Button(action: openAddSheet) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 56, height: 56, alignment: .center)
-                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color("BrandOrange")))
-                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-                .buttonStyle(ScaleOnPressStyle())
-                .accessibility(label: Text(loc.tr("servers.add_sheet_title")))
-                .padding(.trailing, 16)
-                .padding(.bottom, 16)
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.2), value: router.capsuleExpanded)
-    }
-
     // MARK: - Tutorial (1.0.30)
 
     /// Servers Tutorial (top of the Servers screen): the 6
@@ -199,7 +181,7 @@ public struct ServersView: View {
     // MARK: - Rows
 
     // V1 compact server card: status dot + name + badge + latency
-    // pill on the top row, mono zone below, a divider, then the four
+    // pill on the top row, a divider, then the four
     // action icons spread across one row. Selected = filled blue dot
     // + blue border; unselected = hollow grey dot + grey border.
     private func toggleChip(selected: Bool, busy: Bool, icon: String, title: String,
@@ -211,15 +193,15 @@ public struct ServersView: View {
                 } else {
                     Image(systemName: selected ? "checkmark" : icon)
                 }
-                Text(title).lineLimit(1)
+                Text(title).lineLimit(1).minimumScaleFactor(0.8)
             }
             .font(.system(size: 15, weight: selected ? .semibold : .regular))
             .frame(maxWidth: .infinity)
-            .frame(height: 34)
+            .frame(height: 32)
             .background(selected ? Color("BrandBlue") : Color("SurfaceVariant"))
             .foregroundColor(selected ? .white : Color("BrandBlue"))
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color("BrandBlue"), lineWidth: selected ? 0 : 1))
         }
         .buttonStyle(ScaleOnPressStyle())
     }
@@ -252,15 +234,11 @@ public struct ServersView: View {
                         Spacer()
                         latencyPill(server)
                     }
-                    Text(server.zone)
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .padding(.leading, 16)
                 }
             }
             .buttonStyle(ScaleOnPressStyle())
             Divider()
-                .padding(.top, 10)
+                .padding(.top, 8)
             HStack(alignment: .center, spacing: 0) {
                 Button(action: { test(server) }) {
                     if testingId == server.id {
@@ -430,7 +408,7 @@ public struct ServersView: View {
 
     /// The V1 subscription banner: orange-bordered card with a book
     /// icon + "Subscription" + the status on the right, the
-    /// auto-update toggle row, and the HTTPS note.
+    /// auto-update toggle row.
     private var subscriptionCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
@@ -448,7 +426,6 @@ public struct ServersView: View {
             }
             TCPModeSwitchRow(label: loc.tr("subscription.auto_update"),
                              isOn: $settings.autoUpdateSubscriptions)
-            NoteText(loc.tr("subscription.https_note"))
         }
         .padding(UnbarRadius.cardPadding)
         .background(Color("Surface"))
@@ -805,8 +782,7 @@ public struct ServersView: View {
                     .autocapitalization(.none)
                     .disableAutocorrection(true)
                     .keyboardType(.URL)
-                NoteText(loc.tr("subscription.https_note"))
-            }
+                }
             Section {
                 Button(action: pasteSubscription) {
                     HStack {
