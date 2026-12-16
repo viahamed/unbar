@@ -161,14 +161,13 @@
     <string name="scan_tested">Scanned: %1$d / %2$d</string>
     <string name="scan_saved">Saved: %1$d</string>
     <string name="custom_resolvers_cidr_note">CIDR ranges are supported too — e.g. 0.0.0.0/24 scans the whole range.</string>
-    <string name="tcp_mode_explanation">Adds a TCP path next to UDP for every resolver. Turn it on if UDP is blocked; it uses more battery.</string>
+    <string name="tcp_mode_explanation">Adds a TCP path next to UDP for every resolver.</string>
     <string name="mtu_label">MTU (VPN mode only)</string>
     <string name="mtu_auto">Auto</string>
     <string name="mtu_explanation">Inner VPN packet size. Keep Auto to match your network.</string>
     <string name="mtu_live">Auto is using %1$d now.</string>
-    <string name="mtu_next">Auto measured %1$d for the next connection.</string>
     <string name="dns_answer_size_label">DNS answer size</string>
-    <string name="dns_answer_size_explanation">Auto finds the best size, up to 1232. Use 512 on a lossy network and 1232 on a good one.</string>
+    <string name="dns_answer_size_explanation">Auto finds the best size. Use 512 on a lossy network and 1232 on a good one.</string>
     <string name="dns_answer_size_auto">Auto</string>
     <string name="dns_answer_size_live">Auto is using %1$d bytes now.</string>
     <string name="applies_on_reconnect">Connection changes apply on the next connect.</string>

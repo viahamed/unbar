@@ -161,14 +161,13 @@
     <string name="scan_tested">اسکن‌شده: %1$d از %2$d</string>
     <string name="scan_saved">ذخیره‌شده: %1$d</string>
     <string name="custom_resolvers_cidr_note">بازه‌های CIDR هم پشتیبانی می‌شوند — مثلاً 0.0.0.0/24 کل بازه را اسکن می‌کند.</string>
-    <string name="tcp_mode_explanation">کنار UDP برای هر ریزالور یک مسیر TCP هم اضافه می‌کند. اگر UDP مسدود است روشنش کنید؛ باتری بیشتری مصرف می‌کند.</string>
+    <string name="tcp_mode_explanation">کنار UDP برای هر ریزالور یک مسیر TCP هم اضافه می‌کند.</string>
     <string name="mtu_label">MTU (فقط حالت VPN)</string>
     <string name="mtu_auto">خودکار</string>
     <string name="mtu_explanation">اندازهٔ بستهٔ داخلی VPN است. روی خودکار بماند تا با شبکهٔ شما هماهنگ شود.</string>
     <string name="mtu_live">خودکار الآن از %1$d استفاده می‌کند.</string>
-    <string name="mtu_next">خودکار برای اتصال بعدی %1$d را اندازه گرفته است.</string>
     <string name="dns_answer_size_label">سایز جواب DNS</string>
-    <string name="dns_answer_size_explanation">خودکار بهترین اندازه را تا ۱۲۳۲ پیدا می‌کند. ۵۱۲ برای شبکهٔ پرخطا و ۱۲۳۲ برای شبکهٔ خوب است.</string>
+    <string name="dns_answer_size_explanation">خودکار بهترین اندازه را پیدا می‌کند. ۵۱۲ برای شبکهٔ پرخطا و ۱۲۳۲ برای شبکهٔ خوب است.</string>
     <string name="dns_answer_size_auto">خودکار</string>
     <string name="dns_answer_size_live">خودکار الآن از %1$d بایت استفاده می‌کند.</string>
     <string name="applies_on_reconnect">تغییرات اتصال با اتصال بعدی اعمال می‌شوند.</string>

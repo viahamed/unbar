@@ -514,19 +514,14 @@ private fun ConnectionSection(
         // differs, or while disconnected/in Proxy mode — the value
         // measured for the next connection. Never a stale/static
         // number presented as the one in use.
+        // (1.0.6-beta13) Only the value in use on a live VPN session;
+        // the "measured for the next connection" line is gone.
         if (mtu == 0) {
-            val (appliedToShow, nextToShow) =
+            val (appliedToShow, _) =
                 autoMtuDisplayValues(autoMtuInUse, measuredAutoMtu)
             if (appliedToShow > 0) {
                 Text(
                     text = stringResource(R.string.mtu_live, appliedToShow),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            if (nextToShow > 0) {
-                Text(
-                    text = stringResource(R.string.mtu_next, nextToShow),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
