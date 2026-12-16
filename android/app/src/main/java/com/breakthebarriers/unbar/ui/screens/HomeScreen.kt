@@ -8,6 +8,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -78,6 +83,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
@@ -1030,9 +1039,10 @@ private fun qualityBars(score: Int): Int = when {
 // StatCard. Top row: magnifier icon + label + the Scan pill,
 // which becomes Stop while a scan runs so the scan can be
 // stopped completely from Home. Below it a horizontal
-// 3-stage stepper (variant C): blue hollow circle = pending,
-// orange spinning ring = active, orange filled circle with a
-// white check = done (checks always sit inside the circle).
+// 3-stage stepper (1.0.6-beta13, design 1 "filling line"): grey
+// hollow ring = pending, orange ring + dot on a soft halo =
+// active, orange filled circle with a white check = done; the
+// lines between them fill orange as the scan moves on.
 // NO text under the bar — just the button and the stepper.
 // Compact inside to fit the shared 78dp height.
 private enum class ScanStepState { PENDING, ACTIVE, DONE }
@@ -1069,6 +1079,21 @@ private fun ScanResolversCard(
         else -> ScanStepState.PENDING
     }
     val stage3State = if (scanCompleted) ScanStepState.DONE else ScanStepState.PENDING
+    // (1.0.6-beta13, design 1 "filling line") The first line fills
+    // with stage 1's real progress (tested / total); the second
+    // shows a moving segment while stage 2 runs (it has no total)
+    // and fills once the scan completes.
+    val connector1Target = when {
+        stage1Done -> 1f
+        running && scanStatus.totalResolvers > 0 ->
+            (scanStatus.testedResolvers.toFloat() / scanStatus.totalResolvers).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val connector1Fill by animateFloatAsState(
+        targetValue = connector1Target,
+        animationSpec = tween(300),
+        label = "scanConnector1"
+    )
     Card(
         modifier = modifier.height(statCardHeight()),
         shape = RoundedCornerShape(OuterCardRadius),
@@ -1156,18 +1181,16 @@ private fun ScanResolversCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ScanStepNode(stage1State)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(2.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ScanStepConnector(
+                    modifier = Modifier.weight(1f),
+                    fill = connector1Fill,
+                    indeterminate = false
                 )
                 ScanStepNode(stage2State)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(2.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                ScanStepConnector(
+                    modifier = Modifier.weight(1f),
+                    fill = if (stage3State == ScanStepState.DONE) 1f else 0f,
+                    indeterminate = stage2State == ScanStepState.ACTIVE
                 )
                 ScanStepNode(stage3State)
             }
@@ -1176,6 +1199,9 @@ private fun ScanResolversCard(
     }
 }
 
+// (1.0.6-beta13, design 1) Step nodes: pending = hollow grey
+// ring, active = orange ring with an orange centre dot on a soft
+// orange halo, done = filled orange with a white check.
 @Composable
 private fun ScanStepNode(state: ScanStepState) {
     Box(
@@ -1185,7 +1211,7 @@ private fun ScanStepNode(state: ScanStepState) {
         when (state) {
             ScanStepState.DONE -> Box(
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(16.dp)
                     .clip(CircleShape)
                     .background(UnbarOrange),
                 contentAlignment = Alignment.Center
@@ -1194,21 +1220,97 @@ private fun ScanStepNode(state: ScanStepState) {
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(11.dp)
+                    modifier = Modifier.size(10.dp)
                 )
             }
-            ScanStepState.ACTIVE -> CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                strokeWidth = 2.dp,
-                color = UnbarOrange
-            )
-            ScanStepState.PENDING -> Box(
+            ScanStepState.ACTIVE -> Box(
                 modifier = Modifier
                     .size(18.dp)
-                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    .clip(CircleShape)
+                    .background(UnbarOrange.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(13.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(2.5.dp, UnbarOrange, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(5.dp)
+                            .clip(CircleShape)
+                            .background(UnbarOrange)
+                    )
+                }
+            }
+            ScanStepState.PENDING -> Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(2.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
             )
         }
     }
+}
+
+// (1.0.6-beta13, design 1) The line between two nodes: a grey
+// track with an orange fill from the start side (mirrored in RTL),
+// or, while the step has no measurable progress, a soft orange
+// segment sliding along it. Drawn with drawBehind, not
+// BoxWithConstraints: this card sits in an IntrinsicSize.Max row
+// (see the beta3 crash note above).
+@Composable
+private fun ScanStepConnector(
+    modifier: Modifier,
+    fill: Float,
+    indeterminate: Boolean
+) {
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val slide = if (indeterminate) {
+        val transition = rememberInfiniteTransition(label = "scanConnectorSlide")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "scanConnectorSlideValue"
+        ).value
+    } else 0f
+    Box(
+        modifier = modifier
+            .padding(horizontal = 2.dp)
+            .height(3.dp)
+            .drawBehind {
+                val r = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = track, cornerRadius = r)
+                val w = size.width
+                fun seg(from: Float, to: Float, color: Color) {
+                    val a = from.coerceIn(0f, w)
+                    val b = to.coerceIn(0f, w)
+                    if (b <= a) return
+                    val left = if (rtl) w - b else a
+                    drawRoundRect(
+                        color = color,
+                        topLeft = Offset(left, 0f),
+                        size = Size(b - a, size.height),
+                        cornerRadius = r
+                    )
+                }
+                if (fill > 0f) seg(0f, w * fill, UnbarOrange)
+                if (indeterminate) {
+                    val len = w * 0.35f
+                    val start = -len + (w + len) * slide
+                    seg(start, start + len, UnbarOrange.copy(alpha = 0.45f))
+                }
+            }
+    )
 }
 
 // (1.0.52): one half of the status-card mode switcher. The active
