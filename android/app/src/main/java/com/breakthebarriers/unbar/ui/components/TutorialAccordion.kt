@@ -69,14 +69,15 @@ fun TutorialAccordion(
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        // (1.0.6-beta11) Slimmer collapsed header: ~52dp instead of 80dp.
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             val headerState = stringResource(
                 if (expanded) R.string.state_expanded else R.string.state_collapsed
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 44.dp)
                     .semantics { stateDescription = headerState }
                     .plainClickable(
                         // (1.0.5) No grey press box on expand headers;
@@ -108,7 +109,7 @@ fun TutorialAccordion(
                 )
             }
             if (expanded) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 for (group in groups) {
                     val groupTitleRes = group.titleRes
                     if (groupTitleRes != null) {
@@ -124,6 +125,7 @@ fun TutorialAccordion(
                         TutorialTopicRow(topic = topic)
                     }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }

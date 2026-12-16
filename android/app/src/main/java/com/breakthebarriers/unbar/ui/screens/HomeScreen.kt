@@ -87,6 +87,7 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -177,8 +178,8 @@ Column(
         .verticalScroll(rememberScrollState())
         // (1.0.5-beta51): starts below the translucent top bar.
         .padding(top = LocalTopBarInset.current)
-        .padding(horizontal = 16.dp, vertical = 14.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp)
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp)
 ) {
     // (1.0.53, item 45): Home tutorial — two-level accordion at
     // the top of Home, same pattern as Settings/Servers: only
@@ -799,18 +800,22 @@ private fun HomeStatsGrid(
     }
 }
 
-// All ten Home stat cards share one compact height — 78dp at
-// default font size, the simple cards' natural height — so every
-// row stays even. It is a MINIMUM, not fixed: each stats row
-// sizes to its tallest card (IntrinsicSize.Max), so when the
-// system font is enlarged the cards grow instead of clipping
-// the value text (seen on a Redmi 15C, 2026-12-10: labels fine,
-// value digits cut at the card's bottom edge). At default font
-// size nothing changes. The richer Quality and Test cards keep
-// their tightened inner spacing (12dp vertical padding, 4dp
-// gaps, 4dp bar, compact pill); simpler cards keep their
-// content top-aligned in it.
-private val StatCardHeight = 78.dp
+// All ten Home stat cards share ONE fixed height (1.0.6-beta11,
+// compact Home), so every card in the grid is the same size and
+// all five rows fit above the capsule menu. 74dp at default font
+// size. When the system font is enlarged the height grows with
+// the tallest content any card can hold, so nothing clips (the
+// Redmi 15C value-digit clipping, 2026-12-10):
+//   simple card: 10+10 padding + 16sp label + 4 gap + 24sp value
+//   scan card:   10+10 padding + pill row (16sp + 6) + 6 gap + 18 nodes
+//   quality:     at most the simple card
+@Composable
+private fun statCardHeight(): Dp {
+    val f = LocalDensity.current.fontScale
+    val simple = 24f + 40f * f
+    val scan = 50f + 16f * f
+    return maxOf(74f, simple + 2f, scan + 2f).dp
+}
 
 @Composable
 private fun DailyUsageStatCard(
@@ -859,14 +864,14 @@ private fun StatCard(
     value: String
 ) {
     Card(
-        modifier = modifier.heightIn(min = StatCardHeight).fillMaxHeight(),
+        modifier = modifier.height(statCardHeight()),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -899,7 +904,7 @@ private fun StatCard(
                         }
                     }
                 },
-                style = MaterialTheme.typography.titleMedium.copy(lineHeight = 26.sp),
+                style = MaterialTheme.typography.titleMedium.copy(lineHeight = 24.sp),
                 maxLines = 1
             )
         }
@@ -935,14 +940,14 @@ private fun QualityStatCard(
     qualityScore: Int
 ) {
     Card(
-        modifier = modifier.heightIn(min = StatCardHeight).fillMaxHeight(),
+        modifier = modifier.height(statCardHeight()),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1053,14 +1058,14 @@ private fun ScanResolversCard(
     }
     val stage3State = if (scanCompleted) ScanStepState.DONE else ScanStepState.PENDING
     Card(
-        modifier = modifier.heightIn(min = StatCardHeight).fillMaxHeight(),
+        modifier = modifier.height(statCardHeight()),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             val scanPill: @Composable () -> Unit = {
                 Surface(
@@ -1099,8 +1104,10 @@ private fun ScanResolversCard(
             // padding is 14dp on each side.
             val cardInnerWidth =
                 ((LocalConfiguration.current.screenWidthDp - 32 - 12) / 2f - 28).dp
-            val stacked = cardInnerWidth < 150.dp ||
-                LocalDensity.current.fontScale > 1.15f
+            // (1.0.6-beta11) The pill stays on the title row even at
+            // enlarged font; the label ellipsizes instead. Stack only
+            // on a truly narrow card.
+            val stacked = cardInnerWidth < 120.dp
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1117,7 +1124,7 @@ private fun ScanResolversCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     if (!stacked) scanPill()
