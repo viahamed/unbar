@@ -187,15 +187,17 @@ public struct ServersView: View {
     private func toggleChip(selected: Bool, busy: Bool, icon: String, title: String,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 if busy {
                     ActivityIndicator(color: selected ? .white : UIColor(named: "BrandBlue"))
                 } else {
                     Image(systemName: selected ? "checkmark" : icon)
                 }
-                Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).lineLimit(1).minimumScaleFactor(0.75)
+                    .allowsTightening(true)
             }
             .font(.system(size: 15, weight: selected ? .semibold : .regular))
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
             .frame(height: 32)
             .background(selected ? Color("BrandBlue") : Color("SurfaceVariant"))

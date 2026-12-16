@@ -34,8 +34,9 @@ import org.robolectric.annotation.GraphicsMode
  * Layout regression (1.0.6): Fastest | Auto switch | orange +
  * always side by side — equal chip halves, 10dp gaps, 32dp
  * visual height (48dp touch target), + 40dp wide — even at
- * narrow width and large font. Labels stay on one line,
- * ellipsizing if necessary, in FA/EN (mirrored) and light/dark.
+ * narrow width and large font. Labels stay on one line with
+ * no ellipsis (check/icon included) in FA/EN (mirrored) and
+ * light/dark, selected and unselected.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -50,7 +51,9 @@ class ServerAutoToggleChipsTest {
         persian: Boolean,
         onSetAutoSelectOnConnect: (Boolean) -> Unit = {},
         onSetAutoFailover: (Boolean) -> Unit = {},
-        onAddServer: () -> Unit = {}
+        onAddServer: () -> Unit = {},
+        autoSelectOnConnect: Boolean = false,
+        autoFailover: Boolean = true
     ) {
         RuntimeEnvironment.setQualifiers(if (persian) "+fa" else "+en")
         composeRule.setContent {
@@ -62,10 +65,10 @@ class ServerAutoToggleChipsTest {
                 UnbarTheme(themeMode = themeMode, persian = persian) {
                     Box(Modifier.width(320.dp)) {
                         ServerAutoToggleChips(
-                            autoSelectOnConnect = false,
+                            autoSelectOnConnect = autoSelectOnConnect,
                             isAutoSelecting = false,
                             onSetAutoSelectOnConnect = onSetAutoSelectOnConnect,
-                            autoFailover = true,
+                            autoFailover = autoFailover,
                             onSetAutoFailover = onSetAutoFailover,
                             onAddServer = onAddServer
                         )
@@ -90,6 +93,12 @@ class ServerAutoToggleChipsTest {
                     "${layoutResults.firstOrNull()?.lineCount}",
                 layoutResults.isNotEmpty() &&
                     layoutResults.all { it.lineCount == 1 }
+            )
+            assertTrue(
+                "$label label ellipsized/overflowed",
+                layoutResults.all {
+                    !it.didOverflowWidth && !it.didOverflowHeight
+                }
             )
             composeRule.onNodeWithText(label)
                 .fetchSemanticsNode().boundsInRoot
@@ -148,19 +157,25 @@ class ServerAutoToggleChipsTest {
 
     @Test
     fun englishDarkNarrowLargeFont() {
-        renderChips(themeMode = AppThemeMode.DARK, persian = false)
+        renderChips(
+            themeMode = AppThemeMode.DARK, persian = false,
+            autoSelectOnConnect = true, autoFailover = true
+        )
         assertEqualHalvesOneRow(listOf("Fastest", "Auto switch"), "Add server", persian = false)
     }
 
     @Test
     fun persianLightNarrowLargeFont() {
         renderChips(themeMode = AppThemeMode.LIGHT, persian = true)
-        assertEqualHalvesOneRow(listOf("انتخاب سریع‌ترین", "تعویض خودکار"), "افزودن سرور", persian = true)
+        assertEqualHalvesOneRow(listOf("سریع‌ترین", "تعویض خودکار"), "افزودن سرور", persian = true)
     }
 
     @Test
     fun persianDarkNarrowLargeFont() {
-        renderChips(themeMode = AppThemeMode.DARK, persian = true)
-        assertEqualHalvesOneRow(listOf("انتخاب سریع‌ترین", "تعویض خودکار"), "افزودن سرور", persian = true)
+        renderChips(
+            themeMode = AppThemeMode.DARK, persian = true,
+            autoSelectOnConnect = true, autoFailover = true
+        )
+        assertEqualHalvesOneRow(listOf("سریع‌ترین", "تعویض خودکار"), "افزودن سرور", persian = true)
     }
 }

@@ -19,8 +19,8 @@ android {
         applicationId = "com.breakthebarriers.unbar"
         minSdk = 21
         targetSdk = 35
-        versionCode = 69
-        versionName = "1.0.6-beta7"
+        versionCode = 70
+        versionName = "1.0.6-beta8"
 
         multiDexEnabled = true
 
@@ -161,6 +161,7 @@ dependencies {
     implementation(libs.androidx.multidex)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

@@ -11,4 +11,28 @@
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>
+    <!-- The ONLY splash: AndroidX core-splashscreen holds this
+         system splash until the first Home frame is ready. There
+         is no second Compose splash/logo/spinner to redraw. -->
+    <style name="Theme.Unbar.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/unbar_light_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_light</item>
+        <item name="postSplashScreenTheme">@style/Theme.Unbar</item>
+        <item name="android:windowBackground">@drawable/launch_background_light</item>
+        <item name="android:statusBarColor">@color/unbar_light_bg</item>
+        <item name="android:navigationBarColor">@color/unbar_light_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="Theme.Unbar.StartingLight" parent="Theme.Unbar.Starting" />
+    <style name="Theme.Unbar.StartingDark" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/unbar_dark_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_dark</item>
+        <item name="postSplashScreenTheme">@style/Theme.Unbar</item>
+        <item name="android:windowBackground">@drawable/launch_background_dark</item>
+        <item name="android:statusBarColor">@color/unbar_dark_bg</item>
+        <item name="android:navigationBarColor">@color/unbar_dark_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 </resources>

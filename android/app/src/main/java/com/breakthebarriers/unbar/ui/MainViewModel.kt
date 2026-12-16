@@ -163,12 +163,10 @@ val isReady: StateFlow<Boolean> = combine(
 ) { _, _ -> true }
     .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-// Splash gate: Home appears when the data is ready; the 5s
-// timeout dismisses the splash on its own if the data never
-// arrives. (1.0.16: the Compose splash in SplashScreen stays
-// until showHome is true AND 2000ms have elapsed since the
-// splash was first drawn — the minimum is measured from the
-// first drawn frame, inside SplashScreen, not here.)
+// Splash gate: the system splash (held in MainActivity via
+// core-splashscreen) dismisses when the data is ready; the 5s
+// timeout dismisses it on its own if the data never arrives.
+// There is no Compose splash and no minimum display time.
 // On the normal path Home never shows with empty/default data
 // (isReady is still required); the timeout only fires when the
 // data can never load.

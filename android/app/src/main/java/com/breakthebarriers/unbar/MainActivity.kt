@@ -10,7 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.ViewTreeObserver
+import android.os.SystemClock
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,12 +28,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.model.AppLanguage
@@ -57,12 +57,6 @@ class MainActivity : AppCompatActivity() {
     // the ~0.5s solid black flash.
     private var appliedLanguage: AppLanguage? = null
 
-    // Held true until the first Compose frame is about to draw.
-    // Beta6 video showed the launcher for one frame between the
-    // system splash exiting and Compose painting; keeping the
-    // system splash on screen until that first pre-draw removes
-    // the gap structurally instead of relying on timing.
-    @Volatile private var keepSystemSplash = true
 
     // Apply the stored app language BEFORE the activity is created.
     // The LaunchedEffect in onCreate applies the language via
@@ -120,57 +114,42 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Match the system splash to a forced app theme, not only
-        // the system night mode, before the splash theme is read.
+        // The ONLY splash is the system splash, held by AndroidX
+        // core-splashscreen until the first Home frame is ready
+        // (viewModel.showHome: settings + servers loaded). There
+        // is no Compose splash/logo/spinner underneath to redraw:
+        // beta7 video frames showed system splash -> launcher for
+        // one frame -> black -> Compose splash, because the
+        // framework splash exited before Compose painted and a
+        // pre-draw hold cannot keep it up. The keep-on-screen
+        // condition is the structural fix. Safety cap 3s so the
+        // splash can never hang; showHome itself also times out.
+        // Forced light/dark picks the matching starting theme
+        // before install, so background/logo never flip.
         val forcedDark = when (SettingsRepository.readThemeModeSync(this)) {
             AppThemeMode.SYSTEM -> isSystemDarkNow()
             AppThemeMode.LIGHT -> false
             AppThemeMode.DARK -> true
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            splashScreen.setSplashScreenTheme(
-                if (forcedDark) R.style.Theme_Unbar_SplashDark
-                else R.style.Theme_Unbar_SplashLight
-            )
+        setTheme(
+            if (forcedDark) R.style.Theme_Unbar_StartingDark
+            else R.style.Theme_Unbar_StartingLight
+        )
+        val splashScreen = installSplashScreen()
+        val splashStartMs = SystemClock.uptimeMillis()
+        splashScreen.setKeepOnScreenCondition {
+            !viewModel.showHome.value &&
+                SystemClock.uptimeMillis() - splashStartMs < 3000L
         }
+        // No exit animation: remove the splash in the same frame
+        // Home first draws, no fade/scale ghost of the lockup.
+        splashScreen.setOnExitAnimationListener { it.remove() }
         super.onCreate(savedInstanceState)
-        // Hold the first window draw until Compose has composed
-        // its splash (SideEffect below flips the flag). The system
-        // splash stays up while no frame has drawn, so the launcher
-        // can never show between it and the Compose splash. (The
-        // framework SplashScreen has no keep-on-screen condition;
-        // that API is AndroidX core-splashscreen only.)
-        window.decorView.viewTreeObserver.addOnPreDrawListener(
-            object : ViewTreeObserver.OnPreDrawListener {
-                override fun onPreDraw(): Boolean {
-                    if (keepSystemSplash) return false
-                    window.decorView.viewTreeObserver
-                        .removeOnPreDrawListener(this)
-                    return true
-                }
-            }
-        )
-        // Safety net: never hold the first frame indefinitely.
+        // Wake a frame at the safety cap so the condition is
+        // re-evaluated even if nothing recomposes.
         Handler(Looper.getMainLooper()).postDelayed(
-            {
-                keepSystemSplash = false
-                window.decorView.invalidate()
-            }, 3000
+            { window.decorView.invalidate() }, 3050
         )
-        // (1.0.6) No system-splash exit animation: the OEM fade/scale
-        // drew a second, offset copy of the lockup over the Compose
-        // splash (the visible flicker/ghost in beta4). Removing the
-        // system splash the moment it would exit leaves only the
-        // identical Compose splash underneath.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            splashScreen.setOnExitAnimationListener { it.remove() }
-        }
-        // The Compose splash (SplashScreen, shown by UnbarApp)
-        // stays until the app data is ready (showHome); the 5s
-        // timeout inside showHome is the safety net, so the splash
-        // can never hang. The branded windowBackground (see
-        // themes.xml) covers the window before the first frame, so
-        // there is no white flash.
         handleIncomingUri(intent)
         // (1.0.5-beta51): edge to edge. The navigation bar (Android's
         // home / back buttons) is transparent, like Telegram: the app
@@ -179,15 +158,6 @@ class MainActivity : AppCompatActivity() {
         applySystemBars(dark = forcedDark)
 
         setContent {
-            // First composition done: allow the held first frame to
-            // draw (it is the Compose splash, identical to the
-            // system splash it replaces).
-            SideEffect {
-                if (keepSystemSplash) {
-                    keepSystemSplash = false
-                    window.decorView.invalidate()
-                }
-            }
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             val appDark = when (themeMode) {

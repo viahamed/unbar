@@ -248,23 +248,29 @@ public struct TCPModeSwitchRow: View {
 
 // MARK: - Android Button / OutlinedButton (1.0.5-beta53 iOS)
 
-/// Android's filled Button: brand-blue capsule, white text, 40pt high,
-/// text centred. Wrap in a Button with ScaleOnPressStyle.
+/// Approved compact filled button (1.0.6): content-fit width,
+/// 32pt visual height, 13pt semibold, 10pt horizontal padding,
+/// 16pt radius, centred in a 48pt touch target. Wrap in a
+/// Button with ScaleOnPressStyle.
 public struct FilledPillLabel: View {
     public var title: String
     public init(_ title: String) { self.title = title }
     public var body: some View {
         Text(title)
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
             .lineLimit(1)
             .foregroundColor(.white)
-            .padding(.horizontal, 20)
-            .frame(height: 40, alignment: .center)
-            .background(Capsule().fill(Color("BrandBlue")))
+            .padding(.horizontal, 10)
+            .frame(height: 32, alignment: .center)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color("BrandBlue")))
+            .frame(height: 48, alignment: .center)
+            .contentShape(Rectangle())
     }
 }
 
-/// Android's OutlinedButton: brand-blue outline and text, 40pt high.
+/// Approved compact outlined button (1.0.6): same metrics as
+/// FilledPillLabel, brand-blue outline and text.
 public struct OutlinedPillLabel: View {
     public var title: String
     public var systemImage: String?
@@ -273,21 +279,23 @@ public struct OutlinedPillLabel: View {
         self.systemImage = systemImage
     }
     public var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             if let name = systemImage {
                 Image(systemName: name)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
             }
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
         .foregroundColor(Color("BrandBlue"))
-        .padding(.horizontal, 18)
-        .frame(height: 40, alignment: .center)
-        .overlay(Capsule().stroke(Color("BrandBlue"), lineWidth: 1))
-        .contentShape(Capsule())
+        .padding(.horizontal, 10)
+        .frame(height: 32, alignment: .center)
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(Color("BrandBlue"), lineWidth: 1))
+        .frame(height: 48, alignment: .center)
+        .contentShape(Rectangle())
     }
 }
 

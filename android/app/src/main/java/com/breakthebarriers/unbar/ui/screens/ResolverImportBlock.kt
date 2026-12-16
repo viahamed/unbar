@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.CompactFilledButton
+import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_IMPORT_MAX_BYTES
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_SCAN_CAP
@@ -115,10 +117,6 @@ internal fun ResolverImportBlock(
     var report by remember { mutableStateOf<ResolverImportResult?>(null) }
     var errorRes by remember { mutableStateOf<Int?>(null) }
     var showList by remember { mutableStateOf(false) }
-    val chooseSource = remember { MutableInteractionSource() }
-    val replaceSource = remember { MutableInteractionSource() }
-    val listSource = remember { MutableInteractionSource() }
-    val clearSource = remember { MutableInteractionSource() }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -163,24 +161,11 @@ internal fun ResolverImportBlock(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Box(modifier = Modifier.height(48.dp), contentAlignment = Alignment.Center) {
-            Button(
-                onClick = pick,
-                enabled = !reading,
-                interactionSource = chooseSource,
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                modifier = Modifier.height(32.dp).pressScale(chooseSource, 0.95f, enabled = !reading)
-            ) {
-                Text(
-                    stringResource(R.string.import_choose_file),
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
+        CompactFilledButton(
+            text = stringResource(R.string.import_choose_file),
+            onClick = pick,
+            enabled = !reading
+        )
     } else {
         val addresses = resolverAddressCount(importedResolvers)
         Card(
@@ -219,35 +204,26 @@ internal fun ResolverImportBlock(
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
+            CompactOutlinedButton(
+                text = stringResource(R.string.import_replace_file),
                 onClick = pick,
-                enabled = !reading,
-                interactionSource = replaceSource,
-                modifier = Modifier.pressScale(replaceSource, 0.95f, enabled = !reading)
-            ) {
-                Text(stringResource(R.string.import_replace_file), maxLines = 1, softWrap = false)
-            }
-            OutlinedButton(
+                enabled = !reading
+            )
+            CompactOutlinedButton(
+                text = stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list),
                 onClick = { showList = !showList },
-                enabled = !reading,
-                interactionSource = listSource,
-                modifier = Modifier.pressScale(listSource, 0.95f, enabled = !reading)
-            ) {
-                Text(stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list), maxLines = 1, softWrap = false)
-            }
-            OutlinedButton(
+                enabled = !reading
+            )
+            CompactOutlinedButton(
+                text = stringResource(R.string.import_clear),
                 onClick = {
                     report = null
                     showList = false
                     onClear()
                 },
                 enabled = !reading,
-                interactionSource = clearSource,
-                modifier = Modifier.pressScale(clearSource, 0.95f, enabled = !reading),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-            ) {
-                Text(stringResource(R.string.import_clear), maxLines = 1, softWrap = false)
-            }
+                contentColor = MaterialTheme.colorScheme.error
+            )
         }
         if (showList) {
             Card(

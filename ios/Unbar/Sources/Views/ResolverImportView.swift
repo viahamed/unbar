@@ -42,14 +42,9 @@ struct ResolverImportView: View {
                 NoteText(loc.tr("import.note"))
                 NoteText(loc.tr("import.note_custom_kept"))
                 Button(action: { showPicker = true }) {
-                    Text(loc.tr("import.choose_file"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .frame(height: 40, alignment: .center)
-                        .background(Capsule().fill(Color("BrandBlue")))
+                    FilledPillLabel(loc.tr("import.choose_file"))
                 }
-                .buttonStyle(ScaleOnPressStyle(tinted: true))
+                .buttonStyle(ScaleOnPressStyle())
                 .disabled(reading)
             } else {
                 fileCard
@@ -163,14 +158,17 @@ struct ResolverImportView: View {
                                 action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14, weight: .medium))
+                .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
                 .foregroundColor(color)
-                .padding(.horizontal, 12)
-                .frame(height: 34, alignment: .center)
+                .padding(.horizontal, 10)
+                .frame(height: 32, alignment: .center)
                 .overlay(
-                    Capsule().stroke(Color("BrandBlue").opacity(0.4), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color("BrandBlue").opacity(0.4), lineWidth: 1)
                 )
+                .frame(height: 48, alignment: .center)
+                .contentShape(Rectangle())
         }
         .buttonStyle(ScaleOnPressStyle(tinted: true))
     }

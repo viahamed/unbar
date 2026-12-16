@@ -242,11 +242,11 @@ private struct FloatingCapsuleMenu: View {
     @Binding var isExpanded: Bool
     @ObservedObject var loc: LocalizationManager
 
-    private let items: [(tag: Int, titleKey: String, icon: String, width: CGFloat)] = [
-        (0, "tab.home", "house.fill", 43),
-        (1, "tab.servers", "server.rack", 53),
-        (2, "tab.settings", "gearshape.fill", 65),
-        (3, "settings.about", "info.circle.fill", 43)
+    private let items: [(tag: Int, titleKey: String, icon: String)] = [
+        (0, "tab.home", "house.fill"),
+        (1, "tab.servers", "server.rack"),
+        (2, "tab.settings", "gearshape.fill"),
+        (3, "settings.about", "info.circle.fill")
     ]
 
     // (1.0.2) Cloud theme: the capsule colour follows the theme
@@ -254,18 +254,18 @@ private struct FloatingCapsuleMenu: View {
     // UnbarCapsuleBlue.
     private let capsuleBlue = Color("CapsuleBlue")
 
-    // (1.0.6) Original behaviour restored, with the current size
-    // and transparency unchanged: open is still 268pt wide and 56pt
-    // tall at 92% opacity, closed is still 56 x 56. The X close
-    // button sits at the physical right of the items inside that
-    // same 268pt (8pt inset + 204pt items + 56pt X); item widths
-    // are weighted so the longest labels still fit. In Persian the
+    // (1.0.6) Original behaviour restored, with the current shape,
+    // height and transparency unchanged: open is 260pt wide
+    // (slightly narrower) and 56pt tall at 92% opacity, closed is
+    // still 56 x 56. The X close button sits at the physical right
+    // of the items (4pt inset + four equal 53pt items + 44pt X).
+    // In Persian the
     // item order stays right-to-left (Home nearest the X); in
     // English it is left-to-right. The row itself is laid out LTR
     // so the X is on the physical right in both languages.
-    private let openWidth: CGFloat = 268
+    private let openWidth: CGFloat = 260
     private let height: CGFloat = 56
-    private let itemsInset: CGFloat = 8
+    private let itemsInset: CGFloat = 4
 
     var body: some View {
         let orderedItems = loc.isRTL ? Array(items.reversed()) : items
@@ -279,7 +279,7 @@ private struct FloatingCapsuleMenu: View {
                             CapsuleMenuItem(icon: item.icon,
                                             title: loc.tr(item.titleKey),
                                             selected: selectedTab == item.tag)
-                                .frame(width: item.width, height: height, alignment: .center)
+                                .frame(width: 53, height: height, alignment: .center)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(PlainButtonStyle())
@@ -294,7 +294,7 @@ private struct FloatingCapsuleMenu: View {
                 }
             }) {
                 CapsuleMenuIcon(expanded: isExpanded)
-                    .frame(width: height, height: height, alignment: .center)
+                    .frame(width: isExpanded ? 44 : height, height: height, alignment: .center)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PlainButtonStyle())
@@ -310,9 +310,9 @@ private struct FloatingCapsuleMenu: View {
     }
 }
 
-/// (1.0.2) One capsule menu item. Every item, selected or not, has
-/// the same box — the pill's 5pt horizontal / 4pt vertical insets,
-/// a 22pt icon, a 2pt gap and one 14pt label line (12pt text) — so
+/// One capsule menu item. Every item, selected or not, has the
+/// same fixed 53x46pt square — a 22pt icon, a 2pt gap and one 14pt
+/// label line (12pt text) centred in it — so
 /// the icons sit on one line, the block (46pt) is centred in the
 /// 56pt capsule with 5pt above and below, and nothing moves when the
 /// selection moves. The selected item's pill is orange with an 11pt
@@ -336,8 +336,7 @@ private struct CapsuleMenuItem: View {
                 .frame(height: 14, alignment: .center)
         }
         .foregroundColor(.white)
-        .padding(.horizontal, 3)
-        .padding(.vertical, 4)
+        .frame(width: 53, height: 46, alignment: .center)
         .background(
             RoundedRectangle(cornerRadius: UnbarRadius.capsulePill, style: .continuous)
                 .fill(selected ? Color("BrandOrange") : Color.clear)

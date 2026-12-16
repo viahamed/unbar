@@ -661,11 +661,11 @@ private enum class AddSheetPage { Cards, Import, Manual, Subscription }
 //
 // (1.0.6, approved compact preview): restore the exact 1.0.5
 // always-side-by-side row — equal halves, 10dp gap, 32dp visual
-// height, 8dp corners, 16dp icon and 6dp icon-to-label gap.
+// height, 8dp corners, 16dp icon and 4dp icon-to-label gap.
+// The short Persian label («سریع‌ترین») plus the tighter gap
+// keep check/icon + label inside the half without ellipsis.
 // Material's minimum interactive size keeps the touch target at
-// least 48dp high. At narrow width / very large font the label
-// ellipsizes on one line, as in 1.0.5, instead of stacking; the
-// full label remains available to accessibility services.
+// least 48dp high. The row never stacks.
 @Composable
 internal fun ServerAutoToggleChips(
     autoSelectOnConnect: Boolean,
@@ -1528,7 +1528,7 @@ private fun ChipLabel(
             selected -> Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
             else -> Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
         }
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = text,
             maxLines = 1,

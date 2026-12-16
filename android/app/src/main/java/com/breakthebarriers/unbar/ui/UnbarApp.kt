@@ -117,7 +117,6 @@ import com.breakthebarriers.unbar.ui.screens.NetworkTestScreen
 import com.breakthebarriers.unbar.ui.screens.QrScannerScreen
 import com.breakthebarriers.unbar.ui.screens.ServersScreen
 import com.breakthebarriers.unbar.ui.screens.SettingsScreen
-import com.breakthebarriers.unbar.ui.screens.SplashScreen
 import com.breakthebarriers.unbar.ui.theme.UnbarCapsuleBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarTheme
@@ -138,8 +137,7 @@ private object Routes {
 @Composable
 fun UnbarApp(
     viewModel: MainViewModel,
-    onRequestConnect: () -> Unit,
-    onSplashFinished: () -> Unit = {}
+    onRequestConnect: () -> Unit
 ) {
     // (1.0.21, lag fix): the root subscribes ONLY to the theme. The
     // full settings used to be collected here, so EVERY settings change
@@ -161,14 +159,9 @@ fun UnbarApp(
     // taps Add, and the server is never auto-activated.
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
     val importError by viewModel.importError.collectAsStateWithLifecycle()
-    // (1.0.16): the Compose splash (SplashScreen) is shown until the app data is ready (showHome) AND 1000ms have elapsed since the splash was first drawn — the minimum is measured from the first drawn frame, inside SplashScreen. The 5s timeout inside showHome is the safety net. splashFinished is one-way: once the main UI appears the splash never comes back (e.g. on a later recomposition).
-    val showHome by viewModel.showHome.collectAsStateWithLifecycle()
-    // rememberSaveable: a rotation (or other configuration change)
-    // must neither replay the splash nor close an open capsule menu.
-    var splashFinished by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(splashFinished) {
-        if (splashFinished) onSplashFinished()
-    }
+    // No Compose splash: MainActivity holds the system splash
+    // until viewModel.showHome, so the first frame drawn here is
+    // Home with real data — one splash draw, no logo redraw.
     var capsuleExpanded by rememberSaveable { mutableStateOf(false) }
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -184,14 +177,6 @@ UnbarTheme(
         AppLanguage.SYSTEM -> java.util.Locale.getDefault().language == "fa"
     }
 ) {
-    if (!splashFinished) {
-        SplashScreen(
-            isDark = isDark,
-            showHome = showHome,
-            onSplashFinished = { splashFinished = true }
-        )
-        return@UnbarTheme
-    }
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: Routes.HOME
@@ -844,12 +829,14 @@ private fun CapsuleMenuIcon(expanded: Boolean) {
 private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean) {
     Column(
         modifier = Modifier
+            // Equal fixed square for every item, selected or not, so
+            // the orange background never changes size with the label.
+            .size(width = 53.dp, height = 46.dp)
             .background(
                 if (selected) UnbarOrange else Color.Transparent,
                 // Nested radius: capsule 16dp - 5dp inset = 11dp.
                 RoundedCornerShape(11.dp)
-            )
-            .padding(horizontal = 3.dp, vertical = 4.dp),
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -875,7 +862,7 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
             fontWeight = FontWeight.Normal,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.Visible,
             color = Color.White
         )
     }
@@ -890,20 +877,24 @@ private fun FloatingCapsuleMenu(
     onNavigate: (String) -> Unit
 ) {
     // (1.0.6) Original capsule behaviour restored, with the current
-    // size and transparency unchanged: open is still 268dp wide and
-    // 56dp tall at 92% opacity, closed is still 56dp. The X close
-    // button sits at the physical right of the items inside that
-    // same 268dp (8dp start inset + 204dp items + 56dp X); item
-    // widths are weighted so the longest labels still fit.
+    // shape, height and transparency unchanged: open is 260dp wide
+    // (slightly narrower) and 56dp tall at 92% opacity, closed is
+    // still 56dp. The X close button sits at the physical right of
+    // the items (4dp start inset + four equal 53dp items + 44dp X).
     // Picking an item, tapping outside, Back and screen changes do
     // not close it; only the X does. In Persian the item order stays
     // right-to-left (Home nearest the X); in English it is
     // left-to-right. The row itself is laid out LTR so the X is on
     // the physical right in both languages.
     val capsuleWidth by animateDpAsState(
-        targetValue = if (expanded) 268.dp else 56.dp,
+        targetValue = if (expanded) 260.dp else 56.dp,
         animationSpec = tween(220),
         label = "capsuleMenuWidth"
+    )
+    val toggleWidth by animateDpAsState(
+        targetValue = if (expanded) 44.dp else 56.dp,
+        animationSpec = tween(220),
+        label = "capsuleToggleWidth"
     )
     val items = remember {
         listOf(
@@ -915,15 +906,14 @@ private fun FloatingCapsuleMenu(
     }
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val orderedItems = if (isRtl) items.reversed() else items
-    // The capsule keeps its fixed size (268x56dp open), so its labels
-    // cannot grow without bound: at a very large system font the
-    // longest label ("Settings") ellipsized inside its weighted slot.
-    // Cap the effective font scale for the capsule content only
-    // (dp sizes are untouched); labels still grow with the system
-    // font up to the cap, and fit on one line past it.
+    // The capsule keeps its fixed size (260x56dp open), so its labels
+    // cannot grow without bound: cap the effective font scale for
+    // the capsule content only (dp sizes are untouched) so the
+    // longest labels ("Settings" / "تنظیمات") always fit their
+    // equal 53dp square on one line, with no ellipsis.
     val density = LocalDensity.current
     val capsuleDensity = remember(density) {
-        Density(density.density, density.fontScale.coerceAtMost(1.15f))
+        Density(density.density, density.fontScale.coerceAtMost(1.1f))
     }
     val toggleDescription = stringResource(
         if (expanded) R.string.cd_close_menu else R.string.cd_open_menu
@@ -961,22 +951,16 @@ private fun FloatingCapsuleMenu(
                 ) {
                     Row(
                         modifier = Modifier
-                            .requiredWidth(212.dp)
+                            .requiredWidth(216.dp)
                             .fillMaxHeight()
-                            .padding(start = 8.dp),
+                            .padding(start = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         orderedItems.forEach { (route, labelRes, icon) ->
                             val isSelected = currentRoute == route
                             Box(
                                 modifier = Modifier
-                                    .weight(
-                                        when (route) {
-                                            Routes.SETTINGS -> 1.24f
-                                            Routes.SERVERS -> 1.02f
-                                            else -> 0.82f
-                                        }
-                                    )
+                                    .width(53.dp)
                                     .fillMaxHeight()
                                     .semantics { selected = isSelected }
                                     .clickable(role = Role.Tab) { onNavigate(route) },
@@ -989,7 +973,8 @@ private fun FloatingCapsuleMenu(
                 }
                 Box(
                     modifier = Modifier
-                        .size(56.dp)
+                        .width(toggleWidth)
+                        .height(56.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .semantics { contentDescription = toggleDescription }
                         .clickable(role = Role.Button) { onExpandedChange(!expanded) },

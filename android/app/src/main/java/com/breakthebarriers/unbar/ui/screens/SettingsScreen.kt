@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.UnbarSwitch
+import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -1081,7 +1082,6 @@ private fun ProtectionSection(
 ) {
     val context = LocalContext.current
     val systemVpn by systemVpnProtectionFlow.collectAsStateWithLifecycle()
-    val vpnSettingsSource = remember { MutableInteractionSource() }
 
     SettingsCard(title = stringResource(R.string.section_protection)) {
         // Title + subtitle stacked with no gap, exactly like SwitchRow's
@@ -1108,13 +1108,10 @@ private fun ProtectionSection(
                 on = status.lockdown
             )
         }
-        OutlinedButton(
-            onClick = { openVpnSettings(context) },
-            interactionSource = vpnSettingsSource,
-            modifier = Modifier.pressScale(vpnSettingsSource, 0.95f)
-        ) {
-            Text(stringResource(R.string.always_on_open_settings))
-        }
+        CompactOutlinedButton(
+            text = stringResource(R.string.always_on_open_settings),
+            onClick = { openVpnSettings(context) }
+        )
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
@@ -1226,83 +1223,27 @@ internal fun ResolverScanActions(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CompactScanButton(
+        CompactOutlinedButton(
             text = stringResource(R.string.test_resolvers),
             onClick = onTestResolvers,
             enabled = !testing
         )
         if (testing) {
-            CompactScanButton(
+            CompactOutlinedButton(
                 text = stringResource(R.string.stop_scan),
                 onClick = onStopScan
             )
             if (scanPaused) {
-                CompactScanButton(
+                CompactOutlinedButton(
                     text = stringResource(R.string.resume_scan),
                     onClick = onResumeScan
                 )
             } else {
-                CompactScanButton(
+                CompactOutlinedButton(
                     text = stringResource(R.string.pause_scan),
                     onClick = onPauseScan
                 )
             }
-        }
-    }
-}
-
-// Outlined-button drawing at the approved compact 32dp height,
-// centred in a 48dp touch target. A plain Material OutlinedButton
-// reports only its 32dp visual bounds to accessibility/touch, so
-// the outer box owns the click and merged button semantics while
-// the inner box keeps the exact outline, colours and press scale.
-@Composable
-private fun CompactScanButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    val pressed = remember { mutableStateOf(false) }
-    val contentColor = if (enabled) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-    }
-    val borderColor = if (enabled) {
-        MaterialTheme.colorScheme.outline
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
-    }
-    Box(
-        modifier = modifier
-            .height(48.dp)
-            .semantics(mergeDescendants = true) {}
-            .plainClickable(
-                enabled = enabled,
-                pressState = pressed,
-                role = Role.Button,
-                onClick = onClick
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .height(32.dp)
-                .pressScale(pressed, 0.95f, enabled = enabled)
-                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = text,
-                color = contentColor,
-                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -1488,7 +1429,7 @@ if (sortedRemembered.isNotEmpty()) {
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f)
         )
-        CompactScanButton(
+        CompactOutlinedButton(
             text = stringResource(R.string.copy_all_resolvers, sortedRemembered.size),
             onClick = {
                 clipboard.setText(
@@ -2089,7 +2030,6 @@ private fun PathDiagnosticsPanel(
     var paths by remember { mutableStateOf<List<CoreTunnelBridge.SoarPathStat>>(emptyList()) }
     val headerSource = remember { MutableInteractionSource() }
     val headerPress = remember { mutableStateOf(false) }
-    val copySource = remember { MutableInteractionSource() }
     LaunchedEffect(expanded) {
         while (expanded) {
             paths = withContext(Dispatchers.IO) {
@@ -2146,22 +2086,14 @@ private fun PathDiagnosticsPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(
+                CompactOutlinedButton(
+                    text = stringResource(R.string.copy),
+                    icon = Icons.Rounded.ContentCopy,
                     onClick = {
                         clipboard.setText(AnnotatedString(pathDiagnosticsReport(paths)))
                         Toast.makeText(context, context.getString(R.string.path_diag_copied), Toast.LENGTH_SHORT).show()
-                    },
-                    interactionSource = copySource,
-                    modifier = Modifier.pressScale(copySource, 0.95f)
-                ) {
-                    Icon(
-                        Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.copy))
-                }
+                    }
+                )
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 paths.forEach { p -> PathDiagnosticsRow(p) }
@@ -2574,7 +2506,6 @@ private fun ShareSection(
             )
             if (state.running) {
                 state.addresses.forEach { a ->
-                    val qrSource = remember(a) { MutableInteractionSource() }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2591,13 +2522,10 @@ private fun ShareSection(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
                             )
                         }
-                        OutlinedButton(
-                            onClick = { qrFor = a },
-                            interactionSource = qrSource,
-                            modifier = Modifier.pressScale(qrSource, 0.95f)
-                        ) {
-                            Text(stringResource(R.string.share_show_qr))
-                        }
+                        CompactOutlinedButton(
+                            text = stringResource(R.string.share_show_qr),
+                            onClick = { qrFor = a }
+                        )
                     }
                 }
             }
@@ -2752,7 +2680,6 @@ private fun GeoFilesRow(
         }
     }
     val i = info
-    val geoUpdateSource = remember { MutableInteractionSource() }
     // One block: version and date of the lists on their own lines, then
     // the button. Before the first download, one line says why it's empty.
     val lines: List<String> = when {
@@ -2788,17 +2715,14 @@ private fun GeoFilesRow(
                 )
             }
         }
-        OutlinedButton(
+        CompactOutlinedButton(
+            text = stringResource(R.string.geo_files_update),
             enabled = i?.updating != true,
             onClick = {
                 onUpdateGeoFiles()
                 kick++
-            },
-            interactionSource = geoUpdateSource,
-            modifier = Modifier.pressScale(geoUpdateSource, 0.95f, enabled = i?.updating != true)
-        ) {
-            Text(stringResource(R.string.geo_files_update))
-        }
+            }
+        )
     }
 }
 

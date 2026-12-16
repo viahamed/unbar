@@ -537,29 +537,25 @@ private var testResolversRow: some View {
         // Resume from vpn.scanPaused, so only one is ever shown.
         HStack(spacing: 8) {
             Button(action: testResolvers) {
-                Text(loc.tr("settings.test_resolvers"))
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
+                OutlinedPillLabel(loc.tr("settings.test_resolvers"))
             }
-            .buttonStyle(ScaleOnPressStyle(tinted: true))
+            .buttonStyle(ScaleOnPressStyle())
             .disabled(isTestingResolvers || vpn.testScanRunning)
             if scanInProgress {
                 Button(action: { vpn.stopScan() }) {
-                    Text(loc.tr("settings.stop_scan"))
+                    OutlinedPillLabel(loc.tr("settings.stop_scan"))
                 }
-                .buttonStyle(ScaleOnPressStyle(tinted: true))
+                .buttonStyle(ScaleOnPressStyle())
                 if vpn.scanPaused {
                     Button(action: { vpn.resumeScan() }) {
-                        Text(loc.tr("settings.resume_scan"))
+                        OutlinedPillLabel(loc.tr("settings.resume_scan"))
                     }
-                    .buttonStyle(ScaleOnPressStyle(tinted: true))
+                    .buttonStyle(ScaleOnPressStyle())
                 } else {
                     Button(action: { vpn.pauseScan() }) {
-                        Text(loc.tr("settings.pause_scan"))
+                        OutlinedPillLabel(loc.tr("settings.pause_scan"))
                     }
-                    .buttonStyle(ScaleOnPressStyle(tinted: true))
+                    .buttonStyle(ScaleOnPressStyle())
                 }
             }
         }
@@ -771,13 +767,7 @@ private var rememberedSection: some View {
                         .font(.headline)
                     Spacer()
                     Button(action: copyAllRemembered) {
-                        Text(loc.tr("settings.copy_all_resolvers", remembered.count))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color("BrandBlue"))
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .frame(height: 32)
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color("BrandBlue"), lineWidth: 1))
+                        OutlinedPillLabel(loc.tr("settings.copy_all_resolvers", remembered.count))
                     }
                     .buttonStyle(ScaleOnPressStyle())
                 }
@@ -1435,10 +1425,10 @@ private struct GeoFilesRow: View {
                     .foregroundColor(Color("BrandOrange"))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button(loc.tr("settings.geo_files_update")) {
-                vpn.updateGeoFiles { info = $0 ?? info }
+            Button(action: { vpn.updateGeoFiles { info = $0 ?? info } }) {
+                OutlinedPillLabel(loc.tr("settings.geo_files_update"))
             }
-            .buttonStyle(ScaleOnPressStyle(tinted: true))
+            .buttonStyle(ScaleOnPressStyle())
             .disabled(info?.updating == true)
         }
         .onAppear { vpn.geoFilesInfo(reload: true) { info = $0 } }
@@ -1548,9 +1538,11 @@ struct NetworkTestView: View {
                             saved = nil
                         }) {
                             Text(loc.tr("nettest.forget"))
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                                 .foregroundColor(Color("BrandBlue"))
-                                .frame(minHeight: 40)
+                                .padding(.horizontal, 10)
+                                .frame(height: 48, alignment: .center)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(ScaleOnPressStyle())
                     }
