@@ -166,7 +166,7 @@ class MainActivity : AppCompatActivity() {
                 if (!splashTransition.finished) splashTransition.finish()
             }, 4000)
         } else {
-            splashScreen.setOnExitAnimationListener { it.remove() }
+            splashScreen.setOnExitAnimationListener { removeSplash(it) }
         }
         super.onCreate(savedInstanceState)
         // Wake a frame at the safety cap so the condition is
@@ -260,7 +260,7 @@ class MainActivity : AppCompatActivity() {
             runSplashExit(provider, transition, dark, attempt)
         } catch (e: Exception) {
             android.util.Log.w("UnbarSplash", "exit animation failed", e)
-            runCatching { provider.remove() }
+            runCatching { removeSplash(provider) }
             runCatching { if (!transition.finished) transition.finish() }
         }
     }
@@ -341,7 +341,7 @@ class MainActivity : AppCompatActivity() {
             // Swap in the same frame: header logo appears exactly
             // where the splash logo landed, then splash is removed.
             transition.finish()
-            provider.remove()
+            removeSplash(provider)
         }
         val duration = if (landing != null) {
             SplashTransitionGeometry.DURATION_MS
@@ -441,7 +441,28 @@ class MainActivity : AppCompatActivity() {
     // dark, so the bar icons are light. Android 10+ would otherwise
     // lay a grey contrast scrim over the 3-button navigation bar, so
     // that is turned off too.
+    // (1.0.7) The theme the bars were last set for, so they can be set
+    // again once the splash is gone.
+    private var barsDark = false
+
+    // (1.0.7) Removing the splash makes Android restore the system bar
+    // colours of the window theme (#F6F9FD / #101722, opaque), which
+    // overwrote the transparent bars set in onCreate: on a cold start
+    // the top and bottom bars stayed solid until the theme was switched
+    // (that re-runs applySystemBars). Set them again right after the
+    // removal, and once more on the next frame in case the platform
+    // applies its restore late.
+    private fun removeSplash(provider: androidx.core.splashscreen.SplashScreenViewProvider) {
+        try {
+            provider.remove()
+        } finally {
+            applySystemBars(barsDark)
+            window.decorView.post { applySystemBars(barsDark) }
+        }
+    }
+
     private fun applySystemBars(dark: Boolean) {
+        barsDark = dark
         val t = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(
             statusBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),

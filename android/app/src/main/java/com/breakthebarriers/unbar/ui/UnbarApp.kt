@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,6 +40,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
@@ -194,6 +203,38 @@ UnbarTheme(
 
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
     val showChrome = currentRoute in topLevelRoutes
+    // (1.0.7) The closed capsule slides away while the page scrolls
+    // down, so the whole screen is free for reading, and comes back on
+    // any scroll up or ~0.6 s after the scroll stops (finger lifted and
+    // any fling over). It never hides while open, and every screen
+    // change brings it back.
+    val capsuleScope = rememberCoroutineScope()
+    var capsuleHidden by remember { mutableStateOf(false) }
+    val capsuleScroll = remember {
+        object : NestedScrollConnection {
+            var showJob: Job? = null
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                showJob?.cancel()
+                if (available.y < -4f) capsuleHidden = true
+                else if (available.y > 4f) capsuleHidden = false
+                return Offset.Zero
+            }
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                showJob?.cancel()
+                showJob = capsuleScope.launch {
+                    delay(600)
+                    capsuleHidden = false
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+    LaunchedEffect(currentRoute) { capsuleHidden = false }
+    val capsuleShift by animateFloatAsState(
+        targetValue = if (capsuleHidden && !capsuleExpanded) 1f else 0f,
+        animationSpec = tween(220),
+        label = "capsuleHide"
+    )
     // (1.0.6) Original capsule behaviour: tapping the menu opens it
     // and it stays open across item picks and screen changes. Only
     // the X at the right of the items closes it.
@@ -378,6 +419,7 @@ UnbarTheme(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .nestedScroll(capsuleScroll)
                 // (1.0.6-beta10) Splash exit: the body rises a little
                 // and settles from 97% while it fades in. Only the
                 // body moves, never the top bar, so the header logo
@@ -750,6 +792,11 @@ UnbarTheme(
                     onExpandedChange = { capsuleExpanded = it },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        // (1.0.7) slide below the screen edge while hidden
+                        // (the layer covers the nav-bar padding below it).
+                        .graphicsLayer {
+                            translationY = capsuleShift * (size.height + 8.dp.toPx())
+                        }
                         // (1.0.5-beta51): the app runs behind the
                         // transparent navigation bar; the capsule
                         // stays 16dp above it.
