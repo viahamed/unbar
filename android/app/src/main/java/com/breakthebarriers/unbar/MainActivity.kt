@@ -159,7 +159,7 @@ class MainActivity : AppCompatActivity() {
         val splashTransition = SplashTransitionState(active = savedInstanceState == null)
         if (savedInstanceState == null) {
             splashScreen.setOnExitAnimationListener { provider ->
-                runSplashExit(provider, splashTransition, forcedDark)
+                runSplashExitSafe(provider, splashTransition, forcedDark)
             }
             // Safety: if the exit listener never fires, reveal Home.
             Handler(Looper.getMainLooper()).postDelayed({
@@ -248,6 +248,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // (1.0.7) Any failure in the custom exit animation must never
+    // close the app: drop the splash and show Home instead.
+    private fun runSplashExitSafe(
+        provider: androidx.core.splashscreen.SplashScreenViewProvider,
+        transition: SplashTransitionState,
+        dark: Boolean,
+        attempt: Int = 0
+    ) {
+        try {
+            runSplashExit(provider, transition, dark, attempt)
+        } catch (e: Exception) {
+            android.util.Log.w("UnbarSplash", "exit animation failed", e)
+            runCatching { provider.remove() }
+            runCatching { if (!transition.finished) transition.finish() }
+        }
+    }
+
     private fun runSplashExit(
         provider: androidx.core.splashscreen.SplashScreenViewProvider,
         transition: SplashTransitionState,
@@ -255,14 +272,19 @@ class MainActivity : AppCompatActivity() {
         attempt: Int = 0
     ) {
         val splashView = provider.view
-        val iconView = provider.iconView
+        // (1.0.7) core-splashscreen 1.0.1 reads the platform icon view
+        // with a non-null check: on Android 12+ phones whose system
+        // splash has no icon view (some OEM launchers, launches from a
+        // notification or a shortcut) the getter threw a
+        // NullPointerException and the app closed on launch.
+        val iconView: android.view.View? = runCatching { provider.iconView }.getOrNull()
         val header = transition.headerLogoBounds
         // The exit can fire before Home's header has been laid out
         // (bounds still null) -> it used to fall back to a plain
         // fade with no logo travel. Wait a few frames for it.
         if (header == null && iconView != null && attempt < MAX_HEADER_WAIT_FRAMES) {
             splashView.postOnAnimation {
-                runSplashExit(provider, transition, dark, attempt + 1)
+                runSplashExitSafe(provider, transition, dark, attempt + 1)
             }
             return
         }

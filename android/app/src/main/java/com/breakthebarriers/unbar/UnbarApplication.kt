@@ -84,7 +84,7 @@ class UnbarApplication : MultiDexApplication() {
         // Apply the saved diagnostic-logging switch before anything logs.
         CoroutineScope(Dispatchers.IO).launch {
             runCatching { container.settingsRepository.migrateIranGeoBypassDefault() }
-            container.settingsRepository.settingsFlow.first().let {
+            runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
                 // (1.0.4, H7): the Go core follows the same switch.
                 container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)

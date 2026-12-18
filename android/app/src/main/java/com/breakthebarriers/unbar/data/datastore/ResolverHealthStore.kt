@@ -28,7 +28,15 @@ import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-private val Context.resolverHealthDataStore: DataStore<Preferences> by preferencesDataStore(name = "resolver_health")
+private val Context.resolverHealthDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "resolver_health",
+    // (1.0.7) A damaged file (power loss mid-write) threw
+    // CorruptionException on every read and closed the app at launch;
+    // start from defaults instead.
+    corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+        androidx.datastore.preferences.core.emptyPreferences()
+    }
+)
 
 /**
  * One remembered healthy resolver (1.0.16, item 4, Model A): an

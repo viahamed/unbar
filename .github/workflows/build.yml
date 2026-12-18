@@ -83,7 +83,13 @@ jobs:
           # root has no go.mod (Go 1.27 reports GOMOD=/dev/null there,
           # so the check runs and fails instead of being skipped).
           cd core
-          gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
+          # (1.0.7) 16 KB page alignment for libgojni.so, like the other
+          # native libs: on 16 KB-page phones a 4 KB-aligned library can
+          # fail to load and the app closes when the core starts.
+          # android/386: the universal APK already carries x86 AndroidX
+          # libs, so an x86 phone picked x86 and then found no Go core.
+          gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64,android/386 \
+            -ldflags="-extldflags=-Wl,-z,max-page-size=16384" \
             -o ../android/app/libs/unbar-core.aar .
 
       # The fixed debug keystore lives in secrets, never in the repo —
@@ -203,7 +209,9 @@ jobs:
           export PATH="$PATH:$(go env GOPATH)/bin"
           gomobile init
           cd core
-          gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
+          # (1.0.7) 16 KB page alignment for libgojni.so (see the debug job).
+          gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64,android/386 \
+            -ldflags="-extldflags=-Wl,-z,max-page-size=16384" \
             -o ../android/app/libs/unbar-core.aar .
 
       - name: Restore release keystore

@@ -7,7 +7,9 @@
 # and needs no C++ runtime. 16 KB page sizes are supported (modern
 # Android devices), matching upstream's Application.mk.
 
-APP_ABI := arm64-v8a armeabi-v7a x86_64
+# (1.0.7) + x86: the universal APK carries x86 AndroidX libraries, so an
+# x86 device chose x86 and then had no tunnel bridge or Go core.
+APP_ABI := arm64-v8a armeabi-v7a x86_64 x86
 APP_PLATFORM := android-21
 APP_OPTIM := release
 APP_STL := none

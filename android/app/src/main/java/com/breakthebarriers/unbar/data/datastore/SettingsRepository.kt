@@ -31,7 +31,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-private val Context.unbarDataStore: DataStore<Preferences> by preferencesDataStore(name = "unbar_settings")
+private val Context.unbarDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "unbar_settings",
+    // (1.0.7) A damaged file (power loss mid-write) threw
+    // CorruptionException on every read and closed the app at launch;
+    // start from defaults instead.
+    corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+        androidx.datastore.preferences.core.emptyPreferences()
+    }
+)
 
 class SettingsRepository(
     private val context: Context,

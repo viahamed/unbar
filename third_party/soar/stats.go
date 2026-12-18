@@ -180,10 +180,15 @@ func (c *Client) Liveness() Liveness {
 // because the bounded buffer overflowed. Diagnostics only.
 func (c *Client) DrainStreamCloses() (records []string, dropped int) {
 	c.mu.Lock()
-	cs := c.sess
+	var s *session
+	if cs := c.sess; cs != nil {
+		s = cs.session
+	}
 	c.mu.Unlock()
-	if cs == nil {
+	// The session is nil until the handshake completes (no resolver
+	// answered yet, or the network is down): nothing to drain then.
+	if s == nil {
 		return nil, 0
 	}
-	return cs.drainCloseLog()
+	return s.drainCloseLog()
 }
