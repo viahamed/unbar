@@ -130,7 +130,7 @@
 
 آنبار در [F-Droid](https://f-droid.org/packages/com.breakthebarriers.unbar/) منتشر شده است. می‌توانید از آنجا نصب کنید و به‌روزرسانی‌ها را خودکار بگیرید، یا APK را از گیت‌هاب بگیرید:
 
-1. از صفحهٔ [Releases](https://github.com/viahamed/unbar/releases) آخرین فایل APK را دانلود کنید. فایل مناسب گوشی‌تان را بگیرید: `arm64-v8a` برای بیشتر گوشی‌های جدید، `armeabi-v7a` برای گوشی‌های قدیمی‌تر ۳۲ بیتی، `x86_64` برای دستگاه‌های اینتلی، یا `universal` که روی همه کار می‌کند ولی بزرگ‌تر است.
+1. از صفحهٔ [Releases](https://github.com/viahamed/unbar/releases) آخرین فایل APK را دانلود کنید. فایل مناسب گوشی‌تان را بگیرید: `arm64-v8a` برای بیشتر گوشی‌های جدید، `armeabi-v7a` برای گوشی‌های قدیمی‌تر ۳۲ بیتی، یا `universal` که روی همهٔ گوشی‌های ARM کار می‌کند ولی بزرگ‌تر است.
 2. آن را روی گوشی نصب کنید. آنبار به اندروید ۵٫۰ یا جدیدتر نیاز دارد.
 3. یک سرور اضافه کنید (بخش بعد) و وصل شوید.
 
@@ -246,7 +246,7 @@ cd unbar
 cd core
 go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 gomobile init
-gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
+gomobile bind -androidapi 21 -target android/arm64,android/arm \
   -o ../android/app/libs/unbar-core.aar .
 
 # ساخت APK
@@ -419,7 +419,7 @@ The iOS version uses the same shared Go core and Soar tunnel, and most features 
 
 Unbar is available on [F-Droid](https://f-droid.org/packages/com.breakthebarriers.unbar/). Install it from there to get updates automatically, or download the APK from GitHub:
 
-1. Download the latest APK from the [Releases](https://github.com/viahamed/unbar/releases) page. Pick the APK for your device: `arm64-v8a` for most modern phones, `armeabi-v7a` for older 32-bit phones, `x86_64` for Intel-based devices, or `universal`, which works everywhere but is larger.
+1. Download the latest APK from the [Releases](https://github.com/viahamed/unbar/releases) page. Pick the APK for your device: `arm64-v8a` for most modern phones, `armeabi-v7a` for older 32-bit phones, or `universal`, which works on every ARM phone but is larger.
 2. Install it on your phone. Unbar requires Android 5.0 or newer.
 3. Add a server (next section) and connect.
 
@@ -535,7 +535,7 @@ cd unbar
 cd core
 go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 gomobile init
-gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
+gomobile bind -androidapi 21 -target android/arm64,android/arm \
   -o ../android/app/libs/unbar-core.aar .
 
 # Build the APK

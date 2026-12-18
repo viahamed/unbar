@@ -42,12 +42,12 @@ android {
     // so each device downloads only its own native libraries (Go core +
     // hev bridge) instead of all of them. The release job renames them
     // Unbar-<version>-<abi>.apk. The debug job uploads the universal
-    // debug APK. No plain 32-bit x86: practically no such devices left.
+    // debug APK. (1.0.7) ARM only: no x86 or x86_64 APK.
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include("arm64-v8a", "armeabi-v7a")
             isUniversalApk = true
         }
     }
@@ -149,6 +149,13 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        // (1.0.7) ARM only. AndroidX ships its own x86/x86_64 libraries;
+        // with them in the APK an x86 device picked x86 and then had no
+        // Go core or tunnel bridge, so the app closed. Without them the
+        // install is refused up front instead.
+        jniLibs {
+            excludes += listOf("lib/x86/**", "lib/x86_64/**")
         }
     }
 }
