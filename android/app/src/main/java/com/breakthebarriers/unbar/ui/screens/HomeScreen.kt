@@ -1173,9 +1173,11 @@ private fun ScanResolversCard(
                     }
                 }
             }
-            // (1.0.6-beta11, model B) The step row sits centred in the
-            // space left under the title row instead of hugging it.
-            Spacer(modifier = Modifier.weight(1f).heightIn(min = 6.dp))
+            // (1.0.6-beta11, model B) The step row sits in the space
+            // left under the title row instead of hugging it.
+            // (1.0.7) a little lower than centred: 3/4 of the free
+            // space above the row, 1/4 below.
+            Spacer(modifier = Modifier.weight(1.5f).heightIn(min = 6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -1194,7 +1196,7 @@ private fun ScanResolversCard(
                 )
                 ScanStepNode(stage3State)
             }
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.weight(0.5f))
         }
     }
 }

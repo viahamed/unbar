@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -71,6 +72,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import com.breakthebarriers.unbar.data.logs.CrashReporter
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
@@ -217,23 +222,22 @@ UnbarTheme(
                 // this Box's bottom (the actual header bottom), so
                 // it ends just under the logo/title and does not
                 // cover the Tutorial card. No blur.
+                // (1.0.7) see-through top: no flat band any more. The
+                // logo/title and the actions sit in their own opaque
+                // capsules (like Hark), so behind them one smoothstep
+                // fade runs from 55% at the screen top to clear 40dp
+                // below the header; the content stays visible, washed out.
                 val barColor = MaterialTheme.colorScheme.surface
                 Box(
                     modifier = Modifier.drawBehind {
-                        drawRect(barColor.copy(alpha = EdgeFade.BAR_ALPHA))
-                        val fade = EdgeFade.TOP_TAIL.toPx()
+                        val total = size.height + EdgeFade.TOP_TAIL.toPx()
                         drawRect(
                             Brush.verticalGradient(
-                                0f to barColor.copy(alpha = EdgeFade.topTailAlpha(0f)),
-                                0.25f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.25f)),
-                                0.5f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.5f)),
-                                0.75f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.75f)),
-                                1f to barColor.copy(alpha = EdgeFade.topTailAlpha(1f)),
-                                startY = size.height,
-                                endY = size.height + fade
+                                *EdgeFade.stops(barColor, EdgeFade::topAlpha),
+                                startY = 0f,
+                                endY = total
                             ),
-                            topLeft = Offset(0f, size.height),
-                            size = Size(size.width, fade)
+                            size = Size(size.width, total)
                         )
                     }
                 ) {
@@ -260,6 +264,19 @@ UnbarTheme(
                             },
                             label = "topBarTitle"
                         ) { route ->
+                            // (1.0.7) the title sits in its own opaque
+                            // capsule, so it stays readable over the
+                            // see-through top. It fades in with the
+                            // header logo after the splash.
+                            Box(
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        alpha = if (route == Routes.HOME) splashTransition.headerLogoAlpha else 1f
+                                    }
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
                             when (route) {
                                 // (1.0.5): Home shows the approved logo
                                 // lockup (wordmark with "by Break The
@@ -268,9 +285,6 @@ UnbarTheme(
                                 // (2026-12-02) over the tagline beside it.
                                 Routes.HOME -> UnbarLogo(
                                     modifier = Modifier
-                                        .graphicsLayer {
-                                            alpha = splashTransition.headerLogoAlpha
-                                        }
                                         .onGloballyPositioned { coordinates ->
                                             val pos = coordinates.positionInWindow()
                                             splashTransition.headerLogoBounds =
@@ -289,6 +303,7 @@ UnbarTheme(
                                 Routes.SETTINGS -> Text(stringResource(R.string.settings_title))
                                 Routes.ABOUT -> Text(stringResource(R.string.about_title))
                             }
+                            } // title capsule
                         }
                     },
                     actions = {
@@ -303,7 +318,13 @@ UnbarTheme(
                             if (onHome) {
                                 // Debug shortcut (1.0.38): opens the logs
                                 // screen, next to the theme toggle.
+                                // (1.0.7) the actions sit in their own
+                                // opaque capsule over the see-through top.
                                 Row(
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surface),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     // (1.0.5-beta51): only while logs are on in Settings.
@@ -336,9 +357,6 @@ UnbarTheme(
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                    // (1.0.5-beta51): the theme toggle sits a little
-                                    // in from the right edge.
-                                    Spacer(modifier = Modifier.width(8.dp))
                                 }
                             }
                         }
@@ -713,16 +731,13 @@ UnbarTheme(
                                 .add(LayoutWindowInsets(bottom = EdgeFade.BOTTOM_TAIL))
                         )
                         .drawBehind {
-                            val tailFraction =
-                                (EdgeFade.BOTTOM_TAIL.toPx() / size.height).coerceIn(0f, 1f)
-                            fun stop(fraction: Float) =
-                                (tailFraction * fraction) to
-                                    fadeColor.copy(alpha = EdgeFade.bottomTailAlpha(fraction))
+                            // (1.0.7) One smoothstep fade over the whole
+                            // height (tail + navigation bar), with no flat
+                            // band: the content stays visible, washed
+                            // out, behind the capsule and the nav bar.
                             drawRect(
                                 Brush.verticalGradient(
-                                    stop(0f), stop(0.25f), stop(0.5f),
-                                    stop(0.75f), stop(1f),
-                                    1f to fadeColor.copy(alpha = EdgeFade.BAR_ALPHA),
+                                    *EdgeFade.stops(fadeColor, EdgeFade::bottomTailAlpha),
                                     startY = 0f,
                                     endY = size.height
                                 )
@@ -801,6 +816,50 @@ UnbarTheme(
                     dismissButton = {
                         TextButton(onClick = { viewModel.dismissPendingImport() }) {
                             Text(stringResource(R.string.cancel))
+                        }
+                    }
+                )
+            }
+
+            // (1.0.7) Local crash report from the last run, shown once.
+            // Copy or Share hand it to the user; nothing is sent
+            // automatically. Any button (or dismiss) deletes it.
+            val crashContext = LocalContext.current
+            val crashClipboard = LocalClipboardManager.current
+            var crashReport by remember { mutableStateOf(CrashReporter.pending(crashContext)) }
+            crashReport?.let { report ->
+                val done = {
+                    CrashReporter.clear(crashContext)
+                    crashReport = null
+                }
+                AlertDialog(
+                    onDismissRequest = done,
+                    title = { Text(stringResource(R.string.crash_report_title)) },
+                    text = { Text(stringResource(R.string.crash_report_body)) },
+                    confirmButton = {
+                        Button(onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Unbar crash report")
+                                putExtra(Intent.EXTRA_TEXT, report)
+                            }
+                            runCatching { crashContext.startActivity(Intent.createChooser(send, null)) }
+                            done()
+                        }) {
+                            Text(stringResource(R.string.share_logs))
+                        }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(onClick = {
+                                crashClipboard.setText(AnnotatedString(report))
+                                done()
+                            }) {
+                                Text(stringResource(R.string.copy))
+                            }
+                            TextButton(onClick = done) {
+                                Text(stringResource(R.string.close))
+                            }
                         }
                     }
                 )

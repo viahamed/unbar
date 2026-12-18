@@ -45,6 +45,10 @@
     <string name="clear_logs_message">همهٔ لاگ‌ها حذف می‌شوند. اگر هنوز لازمشان دارید، اول خروجی بگیرید.</string>
     <string name="copy">کپی</string>
     <string name="close">بستن</string>
+    <!-- (1.0.7) local crash report (shown once after a crash) and log sharing -->
+    <string name="crash_report_title">آنبار ناگهان بسته شد</string>
+    <string name="crash_report_body">یک گزارش خطا روی همین گوشی ذخیره شد. هیچ چیزی خودکار ارسال نمی‌شود. برای کمک به رفع مشکل، گزارش را کپی یا به اشتراک بگذارید و برای ما بفرستید.</string>
+    <string name="share_logs">اشتراک</string>
 
     <!-- Delete confirmation (1.0.5-beta5, H5) -->
     <string name="delete_server_title">این سرور حذف شود؟</string>
@@ -82,6 +86,9 @@
     <string name="tile_label">آنبار</string>
     <string name="widget_label">آنبار</string>
     <string name="widget_description">اتصال یا قطع تونل آنبار از صفحهٔ اصلی.</string>
+    <!-- (1.0.7) widget model B: subtitle under the status. -->
+    <string name="widget_tap_to_connect">برای اتصال بزنید</string>
+    <string name="widget_since">از %1$s</string>
 
     <!-- Brand tagline on the Home top bar — always English, in both languages -->
 

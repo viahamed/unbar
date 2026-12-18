@@ -18,6 +18,7 @@ type PathStat struct {
 	NameLen     int           `json:"name_len"`     // current query-name cap
 	AnswerLimit int           `json:"answer_limit"` // answer size cap sizing has proven for this path; 0 until verified at that size
 	SizeFailed  bool          `json:"size_failed"`  // a bigger answer size failed on this path, so its ceiling is real (1.0.5-beta5)
+	SizeSettled bool          `json:"size_settled"` // no size trial open and the size search is done: top class proven, or one class below a failed ceiling (Unbar 1.0.7)
 	RecordType  string        `json:"record_type"`
 	Successes   int           `json:"successes"`
 	LastSuccess time.Time     `json:"last_success,omitzero"`
@@ -114,6 +115,12 @@ func (c *Client) PathStats() []PathStat {
 		// "the vet ended before any size trial ran" (1.0.5-beta5,
 		// 512 bug).
 		s.SizeFailed = p.sizeFailedEver
+		// (Unbar 1.0.7) The network test keeps its vet running until the
+		// size search has finished on each path (with a padding server
+		// the trials prove themselves within seconds), instead of
+		// stopping mid binary search with a too-low ceiling.
+		s.SizeSettled = p.verified && p.test == 0 &&
+			((p.sizeOK >= p.maxClass && !p.sizeAssumed) || p.sizeOK+1 == p.sizeCeil)
 		if p.qtype == typeAAAA {
 			s.RecordType = "AAAA"
 		}

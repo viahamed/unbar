@@ -34,6 +34,8 @@ fun update(context: Context) {
     val connectedServerName = snapshot.connectedServerName
     val serverIp = snapshot.connectedServerIp
     val country = snapshot.stats.serverCountry
+    // (1.0.7) when the session started, for "Unbar · since HH:mm".
+    val sinceMs = snapshot.connectedSinceMs?.toString().orEmpty()
     scope.launch {
         runCatching {
             val serverName = connectedServerName.ifBlank {
@@ -54,7 +56,8 @@ fun update(context: Context) {
                         WIDGET_DISPLAY_STATUS_KEY to displayStatus,
                         WIDGET_SERVER_NAME_KEY to serverName,
                         WIDGET_SERVER_IP_KEY to serverIp,
-                        WIDGET_COUNTRY_KEY to country
+                        WIDGET_COUNTRY_KEY to country,
+                        WIDGET_SINCE_MS_KEY to sinceMs
                     )
                 }
                 UnbarWidget().update(appContext, id)

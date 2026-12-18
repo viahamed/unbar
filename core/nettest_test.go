@@ -4,6 +4,9 @@ import (
 	"encoding/binary"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/getlantern/soar"
 )
 
 // fakeResponse builds a reply to query with rcode and, when ansType is
@@ -195,5 +198,29 @@ func TestNetTestReportHidesSecrets(t *testing.T) {
 	}
 	if !strings.Contains(rep, "1.1.1.1:53 (network DNS)") || !strings.Contains(rep, "Verdict: ok") {
 		t.Errorf("report:\n%s", rep)
+	}
+}
+
+func TestNetTestSizeDone(t *testing.T) {
+	settled := soar.PathStat{Verified: true, AnswerLimit: 1232, SizeSettled: true}
+	open := soar.PathStat{Verified: true, AnswerLimit: 800, SizeFailed: true}
+	idle := soar.PathStat{Verified: true, AnswerLimit: 512}
+	cases := []struct {
+		name    string
+		paths   map[string]soar.PathStat
+		elapsed time.Duration
+		want    bool
+	}{
+		{"all settled stops at once", map[string]soar.PathStat{"a": settled}, 0, true},
+		{"open search keeps going", map[string]soar.PathStat{"a": settled, "b": open}, 10 * time.Second, false},
+		{"open search stops at the cap", map[string]soar.PathStat{"b": open}, netTestSizeWait, true},
+		{"no padding evidence waits a little", map[string]soar.PathStat{"c": idle}, 2 * time.Second, false},
+		{"no padding evidence stops", map[string]soar.PathStat{"c": idle}, netTestNoPadWait, true},
+		{"evidence on one path keeps going", map[string]soar.PathStat{"b": open, "c": idle}, netTestNoPadWait, false},
+	}
+	for _, c := range cases {
+		if got := netTestSizeDone(c.paths, c.elapsed); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
 	}
 }

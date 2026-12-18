@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.multidex.MultiDexApplication
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.data.db.UnbarDatabase
+import com.breakthebarriers.unbar.data.logs.CrashReporter
 import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.data.security.SocksPasswordStore
 import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
@@ -49,12 +50,19 @@ class UnbarApplication : MultiDexApplication() {
 
     override fun onCreate() {
         super.onCreate()
+        // (1.0.7) Local crash report: installed first, so a crash in
+        // the rest of start-up is caught too. Nothing is ever sent.
+        CrashReporter.install(this)
         // Register/migrate the stored Light/Dark/System choice with
         // Android itself, so the next cold-start system splash is
         // already in the app theme from its first frame.
         SettingsRepository.applyStoredThemeModeToSystem(this)
         ForegroundTracker.register(this)
         container = AppContainer(this)
+        CrashReporter.recentLogs = { container.logStore.formatForExport() }
+        // A Go crash from the last run becomes the pending report now
+        // (a tiny file), so the UI sees it on its first frame.
+        CrashReporter.collectGoCrash(this)
         // (1.0.5-beta4, battery) The connected stats loop ticks every
         // 10s while nobody watches; the app coming to the foreground
         // wakes it so the UI gets fresh numbers at once.
@@ -83,6 +91,12 @@ class UnbarApplication : MultiDexApplication() {
         }
         // Apply the saved diagnostic-logging switch before anything logs.
         CoroutineScope(Dispatchers.IO).launch {
+            // (1.0.7) Point the Go runtime's crash output at the file
+            // again (this truncates it; the last run's Go crash was
+            // already collected above, before this coroutine).
+            runCatching {
+                core.Core.setCrashFile(CrashReporter.goCrashFile(this@UnbarApplication).absolutePath)
+            }
             runCatching { container.settingsRepository.migrateIranGeoBypassDefault() }
             runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
