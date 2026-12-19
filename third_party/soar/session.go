@@ -69,8 +69,8 @@ type session struct {
 	// 0 while unknown; onPeerCap hands it to the Client for later sessions.
 	peerCap   int
 	onPeerCap func(int)
-	seal   *packetCipher
-	open   *packetCipher
+	seal      *packetCipher
+	open      *packetCipher
 
 	nextPN uint64
 	sent   map[uint64]*sentPkt
@@ -748,6 +748,13 @@ func (s *session) acked(p *sentPkt) {
 			st.onAcked(r.lo, r.hi, r.fin)
 			if r.hi > r.lo {
 				s.noteProgress(r.id, r.hi-r.lo, now)
+				// (1.0.7-beta15) The bulk uplink rate is goodput: bytes the
+				// server acked, not bytes built, which also counted
+				// retransmits and tail copies and so overstated what a part
+				// can get before tgnet's timer.
+				if s.client && !s.isLightLocked(r.id) {
+					s.noteUpBytesLocked(int(r.hi-r.lo), now)
+				}
 			}
 		}
 	}
@@ -1070,7 +1077,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 			win := float64(max(st0(c.st.smax, c.st.sbase), 64<<10))
 			t = max(t, float64(c.rem)/(win/s.ackRTT.Seconds()))
 		}
-		if len(feasible) < urgentMax && !now.Add(time.Duration(t*float64(time.Second))).After(c.deadline) {
+		if len(feasible) < s.urgentCapLocked(part, slack) && !now.Add(time.Duration(t*float64(time.Second))).After(c.deadline) {
 			feasible = append(feasible, c)
 			ahead += float64(c.rem)
 		} else {
@@ -1105,6 +1112,22 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 	}
 	return order
 }
+
+// urgentCapLocked (1.0.7-beta15) is how many bulk streams are served as urgent
+// at once: as many parts as the measured rate can carry before tgnet's timer
+// (tgRecvTimeout less the reply slack and urgentMargin), at least 1 and at
+// most urgentMax. At ~50 KB/s and a 6-10 s round trip a 512 KiB part takes
+// most of that window, so a second urgent part only made both late.
+func (s *session) urgentCapLocked(part uint64, slack time.Duration) int {
+	if s.upRate <= 0 || part == 0 {
+		return urgentMax
+	}
+	window := (tgRecvTimeout - slack - urgentMargin).Seconds()
+	n := int(s.upRate * max(window, 0) / float64(part))
+	return min(max(n, 1), urgentMax)
+}
+
+const urgentMargin = 2 * time.Second
 
 // st0 is hi-lo, or 0 when lo is past hi.
 func st0(hi, lo uint64) uint64 {
@@ -1220,9 +1243,6 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 			p.streams = append(p.streams, sentRange{id: id, lo: r.lo, hi: hi, fin: fin})
 			data = true
 			st.upSentHi = max(st.upSentHi, hi)
-			if s.client && !s.isLightLocked(id) {
-				s.noteUpBytesLocked(int(hi-r.lo), now)
-			}
 		}
 	}
 	for len(b)-start < minPlain {
