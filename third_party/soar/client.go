@@ -163,6 +163,29 @@ const (
 	// on a clean network), and falls back at once when the median loss
 	// spikes. (1.0.5-beta10)
 	adaptedMaxInflightHigh = 512
+	// (1.0.7-beta6) Upload boost. During a bulk upload the session-wide cap,
+	// not the per-path windows, is what binds: in the beta5 field log
+	// (Telegram video upload, 55-56 healthy paths) liveQ sat at 511 of 512
+	// for minutes and the wire moved ~59 KB/s, i.e. 512 queries over a ~1 s
+	// RTT carrying ~127 B each. Upstream bytes only ride in query names, so
+	// the only way to move more is more queries in flight. The boost adds
+	// upBoostStep above 512, at most once per upBoostEvery, up to
+	// upBoostPerCarrier x carriers (so each resolver still sees about as
+	// many queries as at 512 over ~20 paths, far below the ~240/s per
+	// resolver the 1.0.49 note warns about) and never past maxInflightCap.
+	// It needs the same clean-carrier signal as the 256 -> 512 rise plus at
+	// least upBoostMinCarriers carriers and a live bulk upload, and it is
+	// dropped at once when the carrier median crosses adaptFallLoss (the
+	// existing fall to the base cap), when suspensions mount, or when the
+	// upload ends.
+	upBoostStep        = 128
+	upBoostEvery       = 3 * time.Second
+	upBoostPerCarrier  = 24
+	upBoostMinCarriers = 24
+	// upBoostMaxSuspended drops the boost when this many paths are
+	// suspended at once: the rate-limit signature (mass consecutive losses)
+	// shows there before the carrier median moves.
+	upBoostMaxSuspended = 8
 	// adaptRiseLoss / adaptFallLoss are the median-loss thresholds for the
 	// adaptive MaxInflight cap and the want bonus: rise only below 0.15,
 	// fall at once above 0.30. The median is over CARRIER paths (see
@@ -360,6 +383,10 @@ type Client struct {
 	// updateAdaptedMaxInflightLocked). Guarded by Client.mu.
 	// (1.0.5-beta10)
 	adaptedMaxInflight int
+	// upBoost (1.0.7-beta6) is the upload boost above adaptedMaxInflightHigh;
+	// upBoostAt is when it last rose. Guarded by Client.mu.
+	upBoost   int
+	upBoostAt time.Time
 	// winCapActive is whether the stage-2 adaptive per-path window is
 	// governing right now: set by updateWinCapLocked once per fill pass.
 	// Since 1.0.5-beta30 it is always true — the ≥3-carrier freeze is
@@ -2033,6 +2060,8 @@ func (c *Client) fillLocked(now time.Time) {
 		// (1.0.5-beta10) Adapt the MaxInflight cap, before any send
 		// decision reads it below.
 		c.updateAdaptedMaxInflightLocked()
+		// (1.0.7-beta6) The upload boost above 512, right after it.
+		c.updateUpBoostLocked(now)
 		// (1.0.5-beta26) Adapt the per-path window caps on the same cadence.
 		c.updateWinCapLocked(now)
 		// (1.0.5-beta11) Adapt the saturated-backlog want bonus on the same
@@ -2247,7 +2276,68 @@ func (c *Client) effectiveMaxInflightLocked() int {
 	if c.cfg.MaxInflight >= adaptedMaxInflightHigh {
 		return c.cfg.MaxInflight
 	}
-	return min(max(c.adaptedMaxInflight, c.cfg.MaxInflight), adaptedMaxInflightHigh)
+	eff := min(max(c.adaptedMaxInflight, c.cfg.MaxInflight), adaptedMaxInflightHigh)
+	if eff == adaptedMaxInflightHigh && c.upBoost > 0 {
+		eff = min(eff+c.upBoost, maxInflightCap)
+	}
+	return eff
+}
+
+// uploadingLocked reports whether the session has a bulk upload stream with
+// bytes still to send. Caller holds Client.mu (the session lock is taken
+// inside, the same order as sendDataLocked). (1.0.7-beta6)
+func (c *Client) uploadingLocked() bool {
+	cs := c.sess
+	if cs == nil || cs.session == nil {
+		return false
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	for _, st := range cs.streams {
+		if st.send() >= bulkStreamBytes && len(st.spending) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// suspendedPathsLocked counts paths suspended right now. Caller holds Client.mu.
+func (c *Client) suspendedPathsLocked(now time.Time) int {
+	n := 0
+	for _, p := range c.paths {
+		if p.verified && !p.dead && p.suspended.After(now) {
+			n++
+		}
+	}
+	return n
+}
+
+// updateUpBoostLocked moves the upload boost (see upBoostStep). Called after
+// updateAdaptedMaxInflightLocked, under Client.mu. (1.0.7-beta6)
+func (c *Client) updateUpBoostLocked(now time.Time) {
+	if c.cfg.MaxInflight >= adaptedMaxInflightHigh || c.adaptedMaxInflight < adaptedMaxInflightHigh {
+		c.upBoost = 0
+		return
+	}
+	median, n := c.medianCarrierLossRateLocked()
+	if (n >= 3 && median > adaptFallLoss) || c.suspendedPathsLocked(now) >= upBoostMaxSuspended || !c.uploadingLocked() {
+		c.upBoost = 0
+		return
+	}
+	ceiling := min(max(upBoostPerCarrier*n, adaptedMaxInflightHigh), maxInflightCap) - adaptedMaxInflightHigh
+	if c.upBoost > ceiling {
+		c.upBoost = ceiling
+	}
+	if n < upBoostMinCarriers || median >= adaptRiseLoss || now.Sub(c.upBoostAt) < upBoostEvery {
+		return
+	}
+	if float64(c.liveQueriesLocked()) < adaptRiseFrac*float64(c.effectiveMaxInflightLocked()) {
+		return
+	}
+	if c.upBoost < ceiling {
+		c.upBoost = min(c.upBoost+upBoostStep, ceiling)
+		c.upBoostAt = now
+	}
 }
 
 // updateAdaptedMaxInflightLocked moves the adapted cap once per fill pass
