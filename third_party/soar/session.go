@@ -915,6 +915,19 @@ const (
 	upRateSampleTime = 2 * time.Second
 )
 
+// upDeadlineSlackLocked (1.0.7-beta10) is how long before tgnet's timer a
+// part's last bytes must be sent: the reply still has to come back. A fixed
+// 3 s assumed a fast path; at the 7-9 s round trips of the beta9 field test
+// (latency 7.7-8.6 s) a part sent "in time" was answered after tgnet had
+// closed the connection. It is the measured ack RTT plus a second, at least
+// upDeadlineSlack, and leaves the deadline at least upDeadlineMinWindow.
+func (s *session) upDeadlineSlackLocked() time.Duration {
+	slack := max(upDeadlineSlack, s.ackRTT+time.Second)
+	return min(slack, tgRecvTimeout-upDeadlineMinWindow)
+}
+
+const upDeadlineMinWindow = 8 * time.Second
+
 // noteUpBytesLocked feeds the bulk uplink rate estimate.
 func (s *session) noteUpBytesLocked(n int, now time.Time) {
 	if s.upWinStart.IsZero() {
@@ -977,6 +990,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 	}
 	var urgent, rest []cand
 	part := s.partEstLocked()
+	slack := s.upDeadlineSlackLocked()
 	for _, id := range s.rr {
 		if s.isLightLocked(id) {
 			order = append(order, id)
@@ -991,7 +1005,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		if !st.wantsSend() && !blocked {
 			continue
 		}
-		c := cand{st: st, deadline: st.upLastDown.Add(tgRecvTimeout - upDeadlineSlack)}
+		c := cand{st: st, deadline: st.upLastDown.Add(tgRecvTimeout - slack)}
 		// Bytes left to the end of the part being sent. Past one part
 		// with no reply yet, the part is bigger than estimated, or the next
 		// one is going: either way the stream still needs its reply in time.

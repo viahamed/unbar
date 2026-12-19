@@ -84,6 +84,7 @@ func runTGSim(t *testing.T, fileSize, part, conns int, rate float64, reply time.
 	}
 	var res simResult
 	answered := 0
+	s.ackRTT = reply // the measured round trip
 	// The main (generic) connection: long-lived, so bulk by its lifetime
 	// bytes, with a small ping every 5 s that must be answered within 12 s
 	// (tgnet's generic timeout); two such timeouts (>= 20 s) make tgnet
@@ -233,6 +234,8 @@ func runTGSim(t *testing.T, fileSize, part, conns int, rate float64, reply time.
 	return res
 }
 
+var simReply = 2 * time.Second
+
 func TestTelegramUploadSim(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
@@ -246,7 +249,7 @@ func TestTelegramUploadSim(t *testing.T) {
 		{"20MB 512K x4 @120KB/s", 20 << 20, 512 << 10, 4, 120 << 10},
 	} {
 		for _, g := range []bool{false, true} {
-			r := runTGSim(t, tc.file, tc.part, tc.conns, tc.rate, 2*time.Second, g)
+			r := runTGSim(t, tc.file, tc.part, tc.conns, tc.rate, simReply, g)
 			t.Logf("%-24s main=%-5v finished=%v time=%5.0fs sent=%5.1f MB (x%.2f) kills=%d mainTO=%d dcReset=%d pingWait=%.1fs",
 				tc.name, g, r.finished, r.done.Seconds(), float64(r.sent)/(1<<20), float64(r.sent)/float64(tc.file), r.kills, r.genTOs, r.dcResets, r.pingWait.Seconds())
 			if !r.finished || r.dcResets > 0 || float64(r.sent) > 1.06*float64(tc.file) {
