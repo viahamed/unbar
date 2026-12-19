@@ -837,7 +837,7 @@ func (s *session) hasData() bool {
 		return true
 	}
 	for _, id := range s.rr {
-		if st := s.streams[id]; st != nil && st.wantsSend() {
+		if st := s.streams[id]; st != nil && st.wantsSend() && !st.upHeld {
 			return true
 		}
 	}
@@ -1025,12 +1025,16 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		st       *stream
 		deadline time.Time
 		rem      uint64
+		late     bool // its part can't arrive in time (not just over the urgent cap)
 	}
 	var urgent, rest []cand
 	part := s.partEstLocked()
 	slack := s.upDeadlineSlackLocked()
 	for _, id := range s.rr {
 		if s.isLightLocked(id) {
+			if st := s.streams[id]; st != nil {
+				st.upHeld = false
+			}
 			order = append(order, id)
 			continue
 		}
@@ -1038,7 +1042,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		if st == nil {
 			continue
 		}
-		st.upDeferred, st.upUrgent = false, false
+		st.upDeferred, st.upUrgent, st.upHeld = false, false, false
 		_, blocked := s.budgetWaiters[st]
 		if !st.wantsSend() && !blocked {
 			continue
@@ -1077,10 +1081,12 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 			win := float64(max(st0(c.st.smax, c.st.sbase), 64<<10))
 			t = max(t, float64(c.rem)/(win/s.ackRTT.Seconds()))
 		}
-		if len(feasible) < s.urgentCapLocked(part, slack) && !now.Add(time.Duration(t*float64(time.Second))).After(c.deadline) {
+		inTime := !now.Add(time.Duration(t*float64(time.Second))).After(c.deadline)
+		if len(feasible) < s.urgentCapLocked(part, slack) && inTime {
 			feasible = append(feasible, c)
 			ahead += float64(c.rem)
 		} else {
+			c.late = !inTime
 			rest = append(rest, c)
 		}
 	}
@@ -1105,9 +1111,23 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		}
 		return cmp.Compare(a.st.id, b.st.id)
 	})
+	shared := 0
 	for _, c := range rest {
 		c.st.upDeferred = true
 		c.st.upFull = false
+		// (1.0.7-beta16) Only the first restPrefetch deferred streams take
+		// what the urgent ones leave; the others get nothing until they are
+		// urgent. tgnet closes an upload connection 25 s after its last
+		// reply, so a part fed in scraps while it waits dies half sent: the
+		// beta15 field capture (01:45-01:49) had 4-6 connections per batch
+		// with 16-105 KB up and nothing back, all wasted, for a 2.6x volume.
+		// A stream left out only by the urgent cap (a fast link) still
+		// shares, as it can make its deadline.
+		if c.late && shared >= restPrefetch && len(feasible) > 0 {
+			c.st.upHeld = true
+			continue
+		}
+		shared++
 		order = append(order, c.st.id)
 	}
 	return order
@@ -1128,6 +1148,10 @@ func (s *session) urgentCapLocked(part uint64, slack time.Duration) int {
 }
 
 const urgentMargin = 2 * time.Second
+
+// restPrefetch (1.0.7-beta16) is how many deferred bulk streams may use the
+// room the urgent ones leave: the next in line starts early, the rest wait.
+const restPrefetch = 1
 
 // st0 is hi-lo, or 0 when lo is past hi.
 func st0(hi, lo uint64) uint64 {

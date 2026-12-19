@@ -29,6 +29,7 @@ type stream struct {
 	upSentHi        uint64    // highest offset put in a packet
 	upWrittenAtDown uint64    // (1.0.7-beta9) send() at the last reply: what the app wrote since is its current request
 	upDeferred      bool      // left out of this packet's urgent set
+	upHeld          bool      // (1.0.7-beta16) deferred past restPrefetch: gets no bulk bytes
 	upFull          bool      // (1.0.5-beta50) granted the full send buffer: last placed in the urgent set; sticky until placed outside it (see deferredSendCap)
 	upUrgent        bool      // in the urgent set: writes past the session budget
 	spending        rangeSet  // ranges to send or retransmit
