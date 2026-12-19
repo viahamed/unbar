@@ -65,6 +65,10 @@ type session struct {
 	mu     sync.Mutex
 	cfg    streamConfig
 	client bool
+	// peerCap (1.0.7-beta12, client) is the server's stream cap when a refusal taught it,
+	// 0 while unknown; onPeerCap hands it to the Client for later sessions.
+	peerCap   int
+	onPeerCap func(int)
 	seal   *packetCipher
 	open   *packetCipher
 
@@ -294,6 +298,29 @@ const (
 	idleStreamTimeout = 120 * time.Second
 )
 
+// notePeerCapLocked (1.0.7-beta12) learns the server's stream cap. The client may run above a
+// stock server's 128 (Unbar's servers run 256): a server at its cap resets a new stream with
+// value 0 before OPENED, while a refused dial resets with value 1. Such a reset of a young stream
+// that got nothing back, with more than minPeerCap streams open, puts the cap just below the
+// count, so later dials wait for a slot (DialContext) instead of being refused. Caller holds s.mu.
+func (s *session) notePeerCapLocked(st *stream, val uint64) {
+	if !s.client || val != 0 || st.openedClosed || st.rcontig() > 0 || time.Since(st.born) > 20*time.Second {
+		return
+	}
+	n := len(s.streams) - 1
+	if n < minPeerCap || s.peerCap > 0 && s.peerCap <= n {
+		return
+	}
+	s.peerCap = n
+	if s.onPeerCap != nil {
+		s.onPeerCap(n)
+	}
+}
+
+// minPeerCap is the lowest server cap a refusal is read as: below it a reset means something
+// else (the stock server's floor is 128, the library's client default 64).
+const minPeerCap = 64
+
 // errTooManyStreams is openStream's answer at the MaxStreams cap.
 var errTooManyStreams = errors.New("soar: too many streams")
 
@@ -302,7 +329,7 @@ func (s *session) openStream() (*stream, error) {
 	if s.closed {
 		return nil, s.closeErr
 	}
-	if len(s.streams) >= s.cfg.MaxStreams {
+	if len(s.streams) >= s.cfg.MaxStreams || s.peerCap > 0 && len(s.streams) >= s.peerCap {
 		return nil, errTooManyStreams
 	}
 	st := newStream(s, s.nextStreamID)
@@ -517,6 +544,7 @@ func (s *session) receive(pn uint64, frames []byte, now time.Time) (bool, error)
 			}
 		case f.typ == frReset:
 			if st := s.streams[f.id]; st != nil {
+				s.notePeerCapLocked(st, f.val)
 				// The peer stopped: abort our sending; keep data it already delivered readable.
 				if st.rfin && st.rcontig() == st.rfinOff {
 					st.sbuf, st.spending, st.sacked = nil, nil, nil

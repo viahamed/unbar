@@ -2797,7 +2797,11 @@ const soarMaxInflight = 256
 // (1.0.5-beta48) 128 again, the stock server's default: field uploads peak
 // near 50 streams, so 256 bought no speed, and a client above a stock
 // server's cap only gets its extra streams reset.
-const soarMaxStreams = 128
+// (1.0.7-beta12) 256 again, matching Unbar's servers (-max-streams 256). A
+// stock server at 128 no longer costs resets: the tunnel client reads a
+// server's cap off its first over-cap refusal and holds new dials for a
+// free slot from then on (soar notePeerCapLocked / DialContext).
+const soarMaxStreams = 256
 
 // Stage-2 vetting (1.0.33): after stage 1, the scan Soar-vets
 // the responders so the scan itself produces a verified list —

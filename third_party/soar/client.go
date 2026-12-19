@@ -416,6 +416,7 @@ type Client struct {
 	// ack hook runs under the session lock, outside Client.mu.
 	// (1.0.51)
 	upBytes atomic.Uint64
+	peerCap atomic.Int64 // (1.0.7-beta12) server stream cap learned from a refusal, 0 unknown
 
 	// Server liveness for the app's server failover (unbar 1.0.5), guarded by Client.mu.
 	// lastServerAuth is the last answer the server authenticated (data, poll or hello) on any
@@ -2973,6 +2974,9 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	}
 	cfg := streamConfig{StreamWindow: c.cfg.StreamWindow, SendBuffer: c.cfg.SendBuffer, MaxStreams: c.cfg.MaxStreams, UpBudgetMin: c.cfg.UpBudgetMin, UpBudgetMax: c.cfg.UpBudgetMax}
 	cs.session = newSession(true, cfg, up, down)
+	// (1.0.7-beta12) A server's stream cap learned on an earlier session holds for this one.
+	cs.session.peerCap = int(c.peerCap.Load())
+	cs.session.onPeerCap = func(n int) { c.peerCap.Store(int64(n)) }
 	// (1.0.51) True upstream wire counter: acked bytes, each once.
 	cs.session.onAckedBytes = func(n uint64) { c.upBytes.Add(n) }
 	cs.wakeFn = c.wake
