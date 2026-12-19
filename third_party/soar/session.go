@@ -157,6 +157,27 @@ func (s *session) upBudgetLocked() int {
 	return max(s.cfg.UpBudgetMin, min(b, s.cfg.UpBudgetMax))
 }
 
+// upUrgentSeconds (1.0.7-beta8) is how much of the measured ack rate the
+// urgent bulk streams may hold buffered between them, on top of the
+// session budget (upBudgetSeconds): together about 13 s of queue, well
+// inside Telegram's 25 s receive timer (tgRecvTimeout). upUrgentFloor
+// keeps a very slow or just-starting link able to fill one part's worth.
+const (
+	upUrgentSeconds = 10.0
+	upUrgentFloor   = 128 << 10
+)
+
+// upUrgentCapLocked is the most the urgent bulk streams may hold buffered
+// together (beyond the budget): urgentMax full send buffers, cut to
+// upUrgentSeconds of the ack rate once a rate is measured. Caller holds s.mu.
+func (s *session) upUrgentCapLocked(scap int) int {
+	c := urgentMax * scap
+	if s.ackRate > 0 {
+		c = min(c, max(int(s.ackRate*upUrgentSeconds), upUrgentFloor))
+	}
+	return c
+}
+
 // upBufferedLocked is the unacked upstream bytes buffered across all
 // streams. At most MaxStreams entries, so a sum per Write is cheap.
 // Caller holds s.mu.

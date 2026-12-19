@@ -454,7 +454,12 @@ func (c *Conn) Write(p []byte) (int, error) {
 			// bound the whole session: at most urgentMax full send buffers plus
 			// the budget, however often the set turns over (beta5/6 field logs:
 			// ~5 MB taken from the app in 20 s while ~0.14 MB went out).
-			left := urgentMax*st.scap + budget - s.upBufferedLocked()
+			// (1.0.7-beta8) and the urgent share is itself capped at
+			// upUrgentSeconds of the measured ack rate: at ~70 KB/s the
+			// beta7 bound (2 x 512 KiB + budget) was 20-35 s of queue, past
+			// Telegram's 25 s timer, so every part went up about twice
+			// (beta7 field test: 3.7 MB file, 9.2 MB to Telegram over v4).
+			left := s.upUrgentCapLocked(st.scap) + budget - s.upBufferedLocked()
 			if left <= 0 {
 				if s.budgetWaiters == nil {
 					s.budgetWaiters = make(map[*stream]struct{})
