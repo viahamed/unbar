@@ -755,15 +755,6 @@ func clientConfig(zone string, key ed25519.PublicKey, res []string, discoveryEna
 		// The session budget above still bounds the total. Takes effect
 		// only with a server window to match (soar-server -stream-window).
 		SendBuffer: 512 << 10,
-		// (1.0.7) per-stream receive (download) window 256 KiB -> 1 MiB.
-		// One stream's download is capped near window / RTT: about
-		// 128 KB/s at a 2 s DNS round trip with 256 KiB, about 512 KB/s
-		// with 1 MiB. It only takes effect with a server whose per-stream
-		// send buffer is that large too (unbar-server 'set send-buffer
-		// 1048576'); a stock server sends at most 256 KiB ahead, so
-		// nothing changes there. Memory is used only while the
-		// receiving app reads slower than the tunnel delivers.
-		StreamWindow: 1 << 20,
 		// (1.0.5-beta35) stream data only on full-length, loss < 0.9
 		// paths while one is usable (soar.Config.DataGrade).
 		DataGrade: true,
