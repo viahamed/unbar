@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -209,36 +210,47 @@ UnbarTheme(
     // it shows through; it stays visible and tappable. About 0.6 s
     // after the scroll stops (finger lifted and any fling over), or on
     // a screen change, it eases back to full.
+    // (1.0.7-beta13) The fade no longer goes through composition state.
+    // Before, flipping a Boolean at the start and end of every scroll
+    // recomposed this whole function (Scaffold, top bar, NavHost) in the
+    // middle of the scroll, which showed as a hitch right as the capsule
+    // faded. Now the scroll connection animates an Animatable directly,
+    // and only the capsule's graphicsLayer reads it (draw phase only).
     val capsuleScope = rememberCoroutineScope()
-    var capsuleFaded by remember { mutableStateOf(false) }
+    val capsuleAlpha = remember { Animatable(1f) }
     val capsuleScroll = remember {
         object : NestedScrollConnection {
-            var showJob: Job? = null
+            var fadeJob: Job? = null
+            var faded = false
+            fun fadeTo(target: Float, delayMs: Long, ms: Int) {
+                fadeJob?.cancel()
+                fadeJob = capsuleScope.launch {
+                    if (delayMs > 0) delay(delayMs)
+                    capsuleAlpha.animateTo(target, tween(ms, easing = FastOutSlowInEasing))
+                }
+            }
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (kotlin.math.abs(available.y) > 2f) {
-                    showJob?.cancel()
-                    capsuleFaded = true
+                    if (!faded) {
+                        faded = true
+                        // fade out a little quicker than it comes back; both eased
+                        fadeTo(0.4f, 0, 260)
+                    }
                 }
                 return Offset.Zero
             }
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                showJob?.cancel()
-                showJob = capsuleScope.launch {
-                    delay(600)
-                    capsuleFaded = false
-                }
+                faded = false
+                fadeTo(1f, 600, 380)
                 return Velocity.Zero
             }
         }
     }
-    LaunchedEffect(currentRoute) { capsuleFaded = false }
-    val capsuleAlpha by animateFloatAsState(
-        targetValue = if (capsuleFaded) 0.4f else 1f,
-        // fade out a little quicker than it comes back; both eased
-        animationSpec = if (capsuleFaded) tween(260, easing = FastOutSlowInEasing)
-            else tween(380, easing = FastOutSlowInEasing),
-        label = "capsuleFade"
-    )
+    LaunchedEffect(currentRoute) {
+        capsuleScroll.fadeJob?.cancel()
+        capsuleScroll.faded = false
+        capsuleAlpha.snapTo(1f)
+    }
     // (1.0.6) Original capsule behaviour: tapping the menu opens it
     // and it stays open across item picks and screen changes. Only
     // the X at the right of the items closes it.
@@ -797,7 +809,7 @@ UnbarTheme(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         // (1.0.7) faded while the page scrolls
-                        .graphicsLayer { alpha = capsuleAlpha }
+                        .graphicsLayer { alpha = capsuleAlpha.value }
                         // (1.0.5-beta51): the app runs behind the
                         // transparent navigation bar; the capsule
                         // stays 16dp above it.
