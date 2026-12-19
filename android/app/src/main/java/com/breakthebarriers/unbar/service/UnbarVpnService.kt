@@ -1776,8 +1776,12 @@ class UnbarVpnService : VpnService() {
                             // (1.0.5-beta48) Hide only a plain peer reset: the stream's
                             // first end must be the peer reset itself. A watchdog end
                             // that later also saw a reset (unacked=0) stays visible.
+                            // (1.0.7-beta5, upload diagnostics) An upload-sized stream
+                            // (64 KB or more written) always stays visible, peer reset or
+                            // not: those records show how each Telegram upload part ended.
+                            val upBytes = Regex("""\bup=(\d+)""").find(rec)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
                             val routine = rec.contains("first=abort:soar: stream reset by peer@") &&
-                                rec.contains("unacked=0")
+                                rec.contains("unacked=0") && upBytes < 64L * 1024
                             if (!routine) container.logStore.info("SoarStream", rec)
                         }
                     }
