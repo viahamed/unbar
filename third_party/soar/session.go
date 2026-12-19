@@ -294,13 +294,16 @@ const (
 	idleStreamTimeout = 120 * time.Second
 )
 
+// errTooManyStreams is openStream's answer at the MaxStreams cap.
+var errTooManyStreams = errors.New("soar: too many streams")
+
 // openStream creates a client stream. Caller holds s.mu.
 func (s *session) openStream() (*stream, error) {
 	if s.closed {
 		return nil, s.closeErr
 	}
 	if len(s.streams) >= s.cfg.MaxStreams {
-		return nil, errors.New("soar: too many streams")
+		return nil, errTooManyStreams
 	}
 	st := newStream(s, s.nextStreamID)
 	s.nextStreamID++

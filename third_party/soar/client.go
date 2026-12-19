@@ -820,6 +820,8 @@ func (c *Client) DialContext(ctx context.Context, network, addr string) (net.Con
 	}
 	var cs *clientSession
 	var st *stream
+	var waited int
+	var deadline time.Time
 	for {
 		var err error
 		if cs, err = c.session(ctx); err != nil {
@@ -832,6 +834,28 @@ func (c *Client) DialContext(ctx context.Context, network, addr string) (net.Con
 			break
 		}
 		cs.mu.Unlock()
+		// (1.0.7-beta11) At the stream cap, wait for a slot instead of failing at once. Apps
+		// answer a failed connect by dialing again right away, so a burst (Telegram reopening
+		// every connection to a DC, the field log of 2026-12-19 22:27:45-48: 52 dials failed
+		// in 3 s, Telegram's own among them, and the tunnel health check with them) kept the
+		// cap full. Streams free up as closes are acked, a round trip or two away.
+		if errors.Is(err, errTooManyStreams) {
+			if waited == 0 {
+				deadline = time.Now().Add(streamSlotWait)
+			}
+			if time.Now().After(deadline) {
+				return nil, err
+			}
+			waited++
+			t := time.NewTimer(streamSlotPoll)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return nil, err
+			case <-t.C:
+			}
+			continue
+		}
 		// Another Dial retired the session as idle between our getting it and opening a stream:
 		// the next call handshakes afresh.
 		if !errors.Is(err, errSessionIdle) {
@@ -844,6 +868,13 @@ func (c *Client) DialContext(ctx context.Context, network, addr string) (net.Con
 	c.wake()
 	return &Conn{st: st, local: c.pc.LocalAddr(), remote: tunnelAddr(addr)}, nil
 }
+
+// streamSlotWait bounds how long a dial waits for a free stream at the cap, and
+// streamSlotPoll how often it looks.
+const (
+	streamSlotWait = 10 * time.Second
+	streamSlotPoll = 100 * time.Millisecond
+)
 
 type tunnelAddr string
 
