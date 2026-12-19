@@ -448,6 +448,23 @@ func (c *Conn) Write(p []byte) (int, error) {
 				room = min(room, left)
 			}
 		}
+		if budget := s.upBudgetLocked(); budget > 0 && room > 0 && bulk && st.upUrgent {
+			// (1.0.7-beta7) An urgent stream skips the budget, but the urgent
+			// set rotates and a stream keeps what it buffered while urgent, so
+			// bound the whole session: at most urgentMax full send buffers plus
+			// the budget, however often the set turns over (beta5/6 field logs:
+			// ~5 MB taken from the app in 20 s while ~0.14 MB went out).
+			left := urgentMax*st.scap + budget - s.upBufferedLocked()
+			if left <= 0 {
+				if s.budgetWaiters == nil {
+					s.budgetWaiters = make(map[*stream]struct{})
+				}
+				s.budgetWaiters[st] = struct{}{}
+				room = 0
+			} else {
+				room = min(room, left)
+			}
+		}
 		if room > 0 {
 			n := min(room, len(p)-written)
 			start := st.send()
