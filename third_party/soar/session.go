@@ -99,6 +99,8 @@ type session struct {
 	upRate       float64   // client: smoothed bulk uplink rate, bytes/s
 	upWinStart   time.Time // client: start of the current upRate sample
 	upWinBytes   int       // client: bulk bytes built in the current sample
+	upRateEff    float64   // client: upRate for this scheduling pass, lowered while acks stall (beta17)
+	upLeader     *stream   // client: the late stream being finished first (beta17)
 	closeLog     []string  // client: recent stream close records (1.0.5-beta38), capped
 	closeDropped int       // client: records dropped because closeLog was full
 	ctrlQ        []ctrl
@@ -1013,6 +1015,9 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 	}
 	st.upWrittenAtDown = st.send()
 	st.upLastDown = now
+	if s.upLeader == st {
+		s.upLeader = nil // answered: the next late stream may lead
+	}
 }
 
 // uplinkOrderLocked returns the client's stream send order for one packet:
@@ -1028,6 +1033,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		late     bool // its part can't arrive in time (not just over the urgent cap)
 	}
 	var urgent, rest []cand
+	s.upRateEff = s.effUpRateLocked(now)
 	part := s.partEstLocked()
 	slack := s.upDeadlineSlackLocked()
 	for _, id := range s.rr {
@@ -1068,7 +1074,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 	var feasible []cand
 	ahead := 0.0
 	for _, c := range urgent {
-		if s.upRate == 0 {
+		if s.upRateEff == 0 {
 			if len(feasible) < urgentUnmeasured {
 				feasible = append(feasible, c)
 			} else {
@@ -1076,12 +1082,12 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 			}
 			continue
 		}
-		t := (ahead + float64(c.rem)) / s.upRate
+		t := (ahead + float64(c.rem)) / s.upRateEff
 		if s.ackRTT > 0 {
 			win := float64(max(st0(c.st.smax, c.st.sbase), 64<<10))
 			t = max(t, float64(c.rem)/(win/s.ackRTT.Seconds()))
 		}
-		inTime := !now.Add(time.Duration(t*float64(time.Second))).After(c.deadline)
+		inTime := !now.Add(time.Duration(t * float64(time.Second))).After(c.deadline)
 		if len(feasible) < s.urgentCapLocked(part, slack) && inTime {
 			feasible = append(feasible, c)
 			ahead += float64(c.rem)
@@ -1104,13 +1110,45 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		}
 		order = append(order, c.st.id)
 	}
-	// The rest: freshest deadline first, as it is closest to making it.
-	slices.SortStableFunc(rest, func(a, b cand) int {
-		if c := b.deadline.Compare(a.deadline); c != 0 {
-			return c
+	if len(feasible) == 0 && len(rest) > 0 {
+		// (1.0.7-beta17) No part can make its deadline: finish what was
+		// started. The stream furthest into its current part goes first and
+		// keeps the lead until it gets a reply or ends. Freshest-deadline
+		// first let every new Telegram connection go ahead of the older ones,
+		// so in the beta16 field test 1.2 MB went to ~25 connections and no
+		// part completed (a livelock).
+		lead := -1
+		for i, c := range rest {
+			if c.st == s.upLeader {
+				lead = i
+				break
+			}
 		}
-		return cmp.Compare(a.st.id, b.st.id)
-	})
+		if lead < 0 {
+			for i, c := range rest {
+				if lead < 0 || st0(c.st.upSentHi, c.st.upSentAtDown) > st0(rest[lead].st.upSentHi, rest[lead].st.upSentAtDown) {
+					lead = i
+				}
+			}
+			s.upLeader = rest[lead].st
+		}
+		rest[0], rest[lead] = rest[lead], rest[0]
+		slices.SortStableFunc(rest[1:], func(a, b cand) int {
+			if c := cmp.Compare(st0(b.st.upSentHi, b.st.upSentAtDown), st0(a.st.upSentHi, a.st.upSentAtDown)); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.st.id, b.st.id)
+		})
+	} else {
+		s.upLeader = nil
+		// The rest: freshest deadline first, as it is closest to making it.
+		slices.SortStableFunc(rest, func(a, b cand) int {
+			if c := b.deadline.Compare(a.deadline); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.st.id, b.st.id)
+		})
+	}
 	shared := 0
 	for _, c := range rest {
 		c.st.upDeferred = true
@@ -1139,15 +1177,33 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 // most urgentMax. At ~50 KB/s and a 6-10 s round trip a 512 KiB part takes
 // most of that window, so a second urgent part only made both late.
 func (s *session) urgentCapLocked(part uint64, slack time.Duration) int {
-	if s.upRate <= 0 || part == 0 {
+	if s.upRateEff <= 0 || part == 0 {
 		return urgentMax
 	}
 	window := (tgRecvTimeout - slack - urgentMargin).Seconds()
-	n := int(s.upRate * max(window, 0) / float64(part))
+	n := int(s.upRateEff * max(window, 0) / float64(part))
 	return min(max(n, 1), urgentMax)
 }
 
 const urgentMargin = 2 * time.Second
+
+// effUpRateLocked (1.0.7-beta17) is the bulk rate to schedule with. upRate
+// only changes when acks arrive, so through a resolver outage it kept the last
+// good figure (~120 KB/s in the beta16 log while ~12 KB/s got through) and
+// parts looked feasible that weren't. Past upRateStale without a finished
+// sample, the rate is what the current sample has acked so far, if lower.
+func (s *session) effUpRateLocked(now time.Time) float64 {
+	if s.upRate == 0 || s.upWinStart.IsZero() {
+		return s.upRate
+	}
+	el := now.Sub(s.upWinStart)
+	if el < upRateStale {
+		return s.upRate
+	}
+	return max(min(s.upRate, float64(s.upWinBytes)/el.Seconds()), 1)
+}
+
+const upRateStale = 4 * time.Second
 
 // restPrefetch (1.0.7-beta16) is how many deferred bulk streams may use the
 // room the urgent ones leave: the next in line starts early, the rest wait.

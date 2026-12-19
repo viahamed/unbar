@@ -49,8 +49,13 @@
 
 /* Local Unbar addition (1.0.14): LOG ONLY — monotonic clock in ms, so
  * the log shows stall durations without wall-clock jumps. */
-/* (1.0.5-beta49) EAGAIN run after which a TCP session is ended. */
-#define STALL_KILL_MS 60000L
+/* (1.0.5-beta49) EAGAIN run after which a TCP session is ended.
+ * (1.0.7-beta17) 180 s, was 60 s: Soar now holds an upload stream on purpose
+ * while another one's part goes (beta16 field log: every stall-kill was a
+ * held stream, age 61-62 s, eof=0), and killing it only made the app open a
+ * fresh connection that went ahead of the older ones. The server's idle
+ * timeout is 300 s. */
+#define STALL_KILL_MS 180000L
 
 static long
 diag_now_ms (void)
