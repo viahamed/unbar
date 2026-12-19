@@ -1797,7 +1797,7 @@ class UnbarVpnService : VpnService() {
                             val suspended = paths.count { it.suspended }
                             val best = paths.maxByOrNull { it.window }
                             val first = paths.first()
-                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight}"
+                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight} light=${first.lightN}/${first.lightSlow}slow mean=${first.lightLatMeanMs}ms max=${first.lightLatMaxMs}ms slowBulk=${first.slowBulk} leaderRots=${first.leaderRots} upRate=${first.upRate}"
                             if (summary != lastPathSummary) {
                                 lastPathSummary = summary
                                 container.logStore.info("SoarPath", summary)

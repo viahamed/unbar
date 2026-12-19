@@ -101,9 +101,16 @@ type session struct {
 	upWinBytes   int       // client: bulk bytes built in the current sample
 	upRateEff    float64   // client: upRate for this scheduling pass, lowered while acks stall (beta17)
 	upLeader     *stream   // client: the late stream being finished first (beta17)
-	closeLog     []string  // client: recent stream close records (1.0.5-beta38), capped
-	closeDropped int       // client: records dropped because closeLog was full
-	ctrlQ        []ctrl
+	upLeaderAt   time.Time // (beta18) when upLeader last made ack progress (or was chosen)
+	upLeaderBase uint64    // (beta18) upLeader's sbase at upLeaderAt
+	upLastAck    time.Time // (beta18) last bulk ack, for the stale-window restart
+	// (beta18) diagnostics: light request->reply latency and leader rotations.
+	lightLatN, lightSlowN, leaderRots int
+	lightLatSum, lightLatMax          time.Duration
+	lightSlowBulk                     uint64   // bulk unacked bytes at the worst slow reply
+	closeLog                          []string // client: recent stream close records (1.0.5-beta38), capped
+	closeDropped                      int      // client: records dropped because closeLog was full
+	ctrlQ                             []ctrl
 
 	closed   bool
 	closeErr error
@@ -970,8 +977,14 @@ const upDeadlineMinWindow = 8 * time.Second
 
 // noteUpBytesLocked feeds the bulk uplink rate estimate.
 func (s *session) noteUpBytesLocked(n int, now time.Time) {
-	if s.upWinStart.IsZero() {
-		s.upWinStart = now
+	// (1.0.7-beta18) After a pause (no bulk ack for 2 samples) restart the
+	// window here and make no sample: the old start would average the first
+	// ack over the whole silence and drag upRate down.
+	gap := !s.upLastAck.IsZero() && now.Sub(s.upLastAck) > 2*upRateSampleTime
+	s.upLastAck = now
+	if s.upWinStart.IsZero() || gap {
+		s.upWinStart, s.upWinBytes = now, 0
+		return
 	}
 	s.upWinBytes += n
 	if el := now.Sub(s.upWinStart); el >= upRateSampleTime {
@@ -1015,6 +1028,21 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 	}
 	st.upWrittenAtDown = st.send()
 	st.upLastDown = now
+	if !st.reqAt.IsZero() {
+		if s.isLightLocked(st.id) {
+			lat := now.Sub(st.reqAt)
+			s.lightLatN++
+			s.lightLatSum += lat
+			if lat > s.lightLatMax {
+				s.lightLatMax = lat
+			}
+			if lat > lightSlow {
+				s.lightSlowN++
+				s.lightSlowBulk = max(s.lightSlowBulk, s.bulkUnackedLocked())
+			}
+		}
+		st.reqAt = time.Time{}
+	}
 	if s.upLeader == st {
 		s.upLeader = nil // answered: the next late stream may lead
 	}
@@ -1118,19 +1146,35 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		// so in the beta16 field test 1.2 MB went to ~25 connections and no
 		// part completed (a livelock).
 		lead := -1
+		var skip *stream
 		for i, c := range rest {
 			if c.st == s.upLeader {
 				lead = i
 				break
 			}
 		}
+		if lead >= 0 {
+			// (1.0.7-beta18) A leader whose acks stop (its path died) would
+			// starve the rest: past leaderStall with no ack progress, pass
+			// the lead on.
+			if st := rest[lead].st; st.sbase > s.upLeaderBase {
+				s.upLeaderBase, s.upLeaderAt = st.sbase, now
+			} else if now.Sub(s.upLeaderAt) >= leaderStall && len(rest) > 1 {
+				skip, lead = st, -1
+				s.leaderRots++
+			}
+		}
 		if lead < 0 {
 			for i, c := range rest {
+				if c.st == skip {
+					continue
+				}
 				if lead < 0 || st0(c.st.upSentHi, c.st.upSentAtDown) > st0(rest[lead].st.upSentHi, rest[lead].st.upSentAtDown) {
 					lead = i
 				}
 			}
 			s.upLeader = rest[lead].st
+			s.upLeaderBase, s.upLeaderAt = s.upLeader.sbase, now
 		}
 		rest[0], rest[lead] = rest[lead], rest[0]
 		slices.SortStableFunc(rest[1:], func(a, b cand) int {
@@ -1193,17 +1237,36 @@ const urgentMargin = 2 * time.Second
 // parts looked feasible that weren't. Past upRateStale without a finished
 // sample, the rate is what the current sample has acked so far, if lower.
 func (s *session) effUpRateLocked(now time.Time) float64 {
-	if s.upRate == 0 || s.upWinStart.IsZero() {
+	// (1.0.7-beta18) Idle is not a stall: with no bulk bytes unacked the
+	// window just ages (30 s of quiet read as 1 B/s, so every part looked
+	// late and the leader mode took over). Floor at upRate/8.
+	if s.upRate == 0 || s.upWinStart.IsZero() || s.bulkUnackedLocked() == 0 {
 		return s.upRate
 	}
 	el := now.Sub(s.upWinStart)
 	if el < upRateStale {
 		return s.upRate
 	}
-	return max(min(s.upRate, float64(s.upWinBytes)/el.Seconds()), 1)
+	return max(min(s.upRate, float64(s.upWinBytes)/el.Seconds()), s.upRate/8)
+}
+
+// bulkUnackedLocked (1.0.7-beta18) is the bulk bytes sent and not yet acked.
+func (s *session) bulkUnackedLocked() uint64 {
+	var n uint64
+	for id, st := range s.streams {
+		if st.upSentHi > st.sbase && !s.isLightLocked(id) {
+			n += st.upSentHi - st.sbase
+		}
+	}
+	return n
 }
 
 const upRateStale = 4 * time.Second
+
+const (
+	leaderStall = 12 * time.Second // (beta18) leader rotation after this long without ack progress
+	lightSlow   = 8 * time.Second  // (beta18) a light reply slower than this is counted slow
+)
 
 // restPrefetch (1.0.7-beta16) is how many deferred bulk streams may use the
 // room the urgent ones leave: the next in line starts early, the rest wait.

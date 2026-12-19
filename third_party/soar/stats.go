@@ -38,7 +38,15 @@ type PathStat struct {
 	LiveQueries int `json:"liveQueries"` // DNS queries outstanding now (non-expired)
 	WantQueries int `json:"wantQueries"` // polls fillLocked wants outstanding (beta7 floor + credit + backlog)
 	Backlog     int `json:"backlog"`     // data the server has queued for this session
-	MaxInflight int `json:"maxInflight"` // effective (adapted) MaxInflight cap the want is bounded by (1.0.5-beta10: rises to 512 when pinned on a clean network, falls back at once on loss)
+	// (1.0.7-beta18) Upload scheduling diagnostics, session-wide.
+	LightN         int    `json:"lightN"`         // light request->reply samples
+	LightSlow      int    `json:"lightSlow"`      // of those, slower than 8 s
+	LightLatMeanMs int64  `json:"lightLatMeanMs"` // mean light request->reply latency
+	LightLatMaxMs  int64  `json:"lightLatMaxMs"`  // worst light request->reply latency
+	SlowBulk       uint64 `json:"slowBulk"`       // most bulk bytes unacked at a slow light reply
+	LeaderRots     int    `json:"leaderRots"`     // leaders passed on after 12 s without acks
+	UpRate         int64  `json:"upRate"`         // acked bulk uplink rate, B/s (smoothed)
+	MaxInflight    int    `json:"maxInflight"`    // effective (adapted) MaxInflight cap the want is bounded by (1.0.5-beta10: rises to 512 when pinned on a clean network, falls back at once on loss)
 }
 
 // PathStats returns a snapshot of every path, in the order paths were added: configured
@@ -51,9 +59,15 @@ func (c *Client) PathStats() []PathStat {
 	// same lock order as run() — c.mu, then the session's mu.
 	live := c.liveQueriesLocked()
 	want, backlog := 0, 0
+	var d PathStat // (beta18) session-wide upload diagnostics
 	if cs := c.sess; cs != nil && cs.session != nil {
 		cs.mu.Lock()
 		want, backlog = cs.wantQueries(), cs.backlog
+		d.LightN, d.LightSlow, d.LeaderRots = cs.lightLatN, cs.lightSlowN, cs.leaderRots
+		if cs.lightLatN > 0 {
+			d.LightLatMeanMs = (cs.lightLatSum / time.Duration(cs.lightLatN)).Milliseconds()
+		}
+		d.LightLatMaxMs, d.SlowBulk, d.UpRate = cs.lightLatMax.Milliseconds(), cs.lightSlowBulk, int64(cs.upRate)
 		cs.mu.Unlock()
 	}
 	now := time.Now()
@@ -94,6 +108,8 @@ func (c *Client) PathStats() []PathStat {
 			// see 512 when the adaptive cap has engaged (and 256 when it
 			// has fallen back) instead of the static configured base.
 			MaxInflight: c.effectiveMaxInflightLocked(),
+			LightN:      d.LightN, LightSlow: d.LightSlow, LightLatMeanMs: d.LightLatMeanMs,
+			LightLatMaxMs: d.LightLatMaxMs, SlowBulk: d.SlowBulk, LeaderRots: d.LeaderRots, UpRate: d.UpRate,
 		}
 		if p.tcp != nil {
 			s.Transport = "tcp"

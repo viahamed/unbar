@@ -27,6 +27,7 @@ type stream struct {
 	upLastDown      time.Time // when the app last got bytes on this stream (or it opened)
 	upSentAtDown    uint64    // upSentHi at the last reply
 	upSentHi        uint64    // highest offset put in a packet
+	reqAt           time.Time // (1.0.7-beta18) client: first app write since the last reply
 	upWrittenAtDown uint64    // (1.0.7-beta9) send() at the last reply: what the app wrote since is its current request
 	upDeferred      bool      // left out of this packet's urgent set
 	upHeld          bool      // (1.0.7-beta16) deferred past restPrefetch: gets no bulk bytes
@@ -477,6 +478,9 @@ func (c *Conn) Write(p []byte) (int, error) {
 		if room > 0 {
 			n := min(room, len(p)-written)
 			start := st.send()
+			if s.client && st.reqAt.IsZero() {
+				st.reqAt = time.Now() // (1.0.7-beta18) request->reply latency start
+			}
 			st.sbuf = append(st.sbuf, p[written:written+n]...)
 			st.spending.add(start, start+uint64(n))
 			written += n

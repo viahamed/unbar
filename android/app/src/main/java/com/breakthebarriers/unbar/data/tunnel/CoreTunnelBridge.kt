@@ -395,7 +395,15 @@ class CoreTunnelBridge {
         val liveQueries: Int = 0,
         val wantQueries: Int = 0,
         val backlog: Int = 0,
-        val maxInflight: Int = 0
+        val maxInflight: Int = 0,
+        // (1.0.7-beta18) upload scheduling diagnostics (session-wide).
+        val lightN: Int = 0,
+        val lightSlow: Int = 0,
+        val lightLatMeanMs: Long = 0,
+        val lightLatMaxMs: Long = 0,
+        val slowBulk: Long = 0,
+        val leaderRots: Int = 0,
+        val upRate: Long = 0
     )
 
     // DIAGNOSTIC (1.0.14, D1): parse the "pathStats" array out of
@@ -470,7 +478,14 @@ class CoreTunnelBridge {
                         liveQueries = int("liveQueries"),
                         wantQueries = int("wantQueries"),
                         backlog = int("backlog"),
-                        maxInflight = int("maxInflight")
+                        maxInflight = int("maxInflight"),
+                        lightN = int("lightN"),
+                        lightSlow = int("lightSlow"),
+                        lightLatMeanMs = long("lightLatMeanMs"),
+                        lightLatMaxMs = long("lightLatMaxMs"),
+                        slowBulk = long("slowBulk"),
+                        leaderRots = int("leaderRots"),
+                        upRate = long("upRate")
                     )
                 }.getOrNull()
             }
