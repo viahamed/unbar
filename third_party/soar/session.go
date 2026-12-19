@@ -69,8 +69,8 @@ type session struct {
 	// 0 while unknown; onPeerCap hands it to the Client for later sessions.
 	peerCap   int
 	onPeerCap func(int)
-	seal      *packetCipher
-	open      *packetCipher
+	seal   *packetCipher
+	open   *packetCipher
 
 	nextPN uint64
 	sent   map[uint64]*sentPkt
@@ -831,20 +831,6 @@ func (s *session) hasData() bool {
 	}
 	for _, id := range s.rr {
 		if st := s.streams[id]; st != nil && st.wantsSend() {
-			return true
-		}
-	}
-	return false
-}
-
-// hasLightDataLocked (1.0.7-beta13) reports whether a light client stream
-// (see isLightLocked) has bytes waiting to be sent. Caller holds s.mu.
-func (s *session) hasLightDataLocked() bool {
-	if !s.client {
-		return false
-	}
-	for _, id := range s.rr {
-		if st := s.streams[id]; st != nil && st.wantsSend() && s.isLightLocked(id) {
 			return true
 		}
 	}

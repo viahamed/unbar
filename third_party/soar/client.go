@@ -2183,23 +2183,8 @@ func (c *Client) fillLocked(now time.Time) {
 		}
 		// 1.0.5-beta8: keep the last pass's live poll count for the SOAR_DEBUG dump.
 		c.lastLivePolls = livePolls
-		if len(c.pending) >= maxPending {
+		if inflight >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			return
-		}
-		if maxQ := c.effectiveMaxInflightLocked(); inflight >= maxQ {
-			// (1.0.7-beta13) Light reserve: with every slot taken by an upload,
-			// a small request (Telegram's main connection, a ping, a handshake)
-			// waited for a slot behind the bulk queries, and their losses. In
-			// the beta12 field test (liveQ 512/512, ping 6 s) tgnet's main
-			// connection timed out and rotated the DC address every 15-40 s,
-			// dropping every upload connection, which sent its parts again (4x
-			// the file). A few extra queries carry light data at once.
-			cs.mu.Lock()
-			light := cs.hasLightDataLocked()
-			cs.mu.Unlock()
-			if !light || inflight >= maxQ+lightReserveFor(maxQ) {
-				return
-			}
 		}
 		cs.mu.Lock()
 		hasData := cs.hasData()
@@ -2719,10 +2704,7 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 			plain = append(plain, frPadding)
 		}
 	}
-	// (1.0.7-beta13) A packet that carries only light streams also goes out twice:
-	// a small request must not wait out a lost query's RTO.
-	lightOnly := pkt != nil && len(pkt.streams) > 0 && s0LightOnly(cs.session, pkt.streams)
-	dup := allowDup && pkt != nil && len(pkt.streams) > 0 && p.verified && (!cs.hasData() || lightOnly)
+	dup := allowDup && pkt != nil && len(pkt.streams) > 0 && p.verified && !cs.hasData()
 	payload := cs.seal.sealUp(cs.sid, pn, plain)
 	cs.mu.Unlock()
 	dbg("cli send pn=%d path=%s plain=%x", pn, p.addr, plain)
@@ -2748,11 +2730,7 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 		if p2 == nil || !p2.verified {
 			p2 = c.pickPathLocked(now, nil)
 		}
-		dupCap := c.effectiveMaxInflightLocked()
-		if lightOnly {
-			dupCap += lightReserveFor(dupCap)
-		}
-		if p2 != nil && p2.verified && c.liveQueriesLocked() < dupCap {
+		if p2 != nil && p2.verified && c.liveQueriesLocked() < c.effectiveMaxInflightLocked() {
 			cs.mu.Lock()
 			ok := cs.requeue(pkt)
 			cs.mu.Unlock()
@@ -3006,22 +2984,4 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	cs.established = true
 	cs.lastAuth = now
 	close(cs.ready)
-}
-
-// lightReserve (1.0.7-beta13) is how many queries past the in-flight cap may
-// carry light stream data (see fillLocked): a sixteenth of the cap, at most
-// lightReserve, so a small explicit MaxInflight stays a hard ceiling.
-const lightReserve = 16
-
-func lightReserveFor(maxQ int) int { return min(lightReserve, maxQ/16) }
-
-// s0LightOnly reports whether every stream range in a packet is a light
-// stream's. Caller holds s.mu.
-func s0LightOnly(s *session, ranges []sentRange) bool {
-	for _, r := range ranges {
-		if !s.isLightLocked(r.id) {
-			return false
-		}
-	}
-	return true
 }
