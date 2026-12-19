@@ -827,7 +827,35 @@ const bulkStreamBytes = 16 << 10
 
 func (s *session) isLightLocked(id uint64) bool {
 	st := s.streams[id]
-	return st != nil && (st.send() < bulkStreamBytes || s.needsFirstChunkLocked(st))
+	if st == nil {
+		return false
+	}
+	if st.send() < bulkStreamBytes || s.needsFirstChunkLocked(st) {
+		return true
+	}
+	// (1.0.7-beta9) A long-lived connection that only asks small things is
+	// light again once it has been answered: Telegram's main connection
+	// passes bulkStreamBytes within minutes, and as a bulk stream its pings
+	// waited behind every upload part (its deadline is always the freshest).
+	// tgnet gives that connection 12 s (8-16) to answer, and two timeouts
+	// make it rotate the DC address, which drops every upload connection
+	// and sends their parts again (beta8 field capture: all Telegram
+	// connections closed together at 21:30:34, 21:30:50 and 21:31:25).
+	// Light here means little written since the last reply and little
+	// waiting to go, so an upload's buffered part never counts as light.
+	return s.client && st.send()-st.upWrittenAtDown < bulkStreamBytes && st.pendingLocked() < bulkStreamBytes
+}
+
+// pendingLocked is how many of the stream's bytes wait to be sent (unsent or
+// declared lost) within the peer's window. Caller holds s.mu.
+func (st *stream) pendingLocked() int {
+	n := 0
+	for _, r := range st.spending {
+		if r.lo < st.smax {
+			n += int(min(r.hi, st.smax) - r.lo)
+		}
+	}
+	return n
 }
 
 // firstChunkBytes: (1.0.5-beta44) a bulk client stream is served with the light
@@ -932,6 +960,7 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 		}
 		st.upSentAtDown = st.upSentHi
 	}
+	st.upWrittenAtDown = st.send()
 	st.upLastDown = now
 }
 

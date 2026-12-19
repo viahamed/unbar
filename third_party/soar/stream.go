@@ -24,20 +24,21 @@ type stream struct {
 	sbuf  []byte
 	sbase uint64
 	// Client bulk uplink scheduling (1.0.5-beta41, see uplinkOrderLocked).
-	upLastDown   time.Time // when the app last got bytes on this stream (or it opened)
-	upSentAtDown uint64    // upSentHi at the last reply
-	upSentHi     uint64    // highest offset put in a packet
-	upDeferred   bool      // left out of this packet's urgent set
-	upFull       bool      // (1.0.5-beta50) granted the full send buffer: last placed in the urgent set; sticky until placed outside it (see deferredSendCap)
-	upUrgent     bool      // in the urgent set: writes past the session budget
-	spending     rangeSet  // ranges to send or retransmit
-	sacked       rangeSet  // acked ranges above sbase
-	smax         uint64    // the peer's flow-control limit
-	sfin         bool      // the app closed its write side
-	sfinSent     bool      // a FIN is in flight (pending acks or loss)
-	sfinAcked    bool
-	saborted     bool // the peer reset our sending; acks and losses for old ranges are moot
-	scap         int  // bytes the app may buffer
+	upLastDown      time.Time // when the app last got bytes on this stream (or it opened)
+	upSentAtDown    uint64    // upSentHi at the last reply
+	upSentHi        uint64    // highest offset put in a packet
+	upWrittenAtDown uint64    // (1.0.7-beta9) send() at the last reply: what the app wrote since is its current request
+	upDeferred      bool      // left out of this packet's urgent set
+	upFull          bool      // (1.0.5-beta50) granted the full send buffer: last placed in the urgent set; sticky until placed outside it (see deferredSendCap)
+	upUrgent        bool      // in the urgent set: writes past the session budget
+	spending        rangeSet  // ranges to send or retransmit
+	sacked          rangeSet  // acked ranges above sbase
+	smax            uint64    // the peer's flow-control limit
+	sfin            bool      // the app closed its write side
+	sfinSent        bool      // a FIN is in flight (pending acks or loss)
+	sfinAcked       bool
+	saborted        bool // the peer reset our sending; acks and losses for old ranges are moot
+	scap            int  // bytes the app may buffer
 
 	// Receive side. rbuf holds contiguous bytes from rread; rooo out-of-order segments by offset.
 	rbuf    []byte
@@ -430,7 +431,9 @@ func (c *Conn) Write(p []byte) (int, error) {
 		// waits behind a bulk upload.
 		// (1.0.5-beta42) Only a light stream gets the free first write; an
 		// urgent bulk stream (see uplinkOrderLocked) skips the budget.
-		bulk := s.client && st.send() >= bulkStreamBytes
+		// (1.0.7-beta9) A long-lived stream asking something small since its
+		// last reply (Telegram's main connection) keeps the free first write.
+		bulk := s.client && st.send() >= bulkStreamBytes && st.send()-st.upWrittenAtDown >= bulkStreamBytes
 		if budget := s.upBudgetLocked(); budget > 0 && room > 0 && !(bulk && st.upUrgent) {
 			// Urgent streams' bytes don't count against the others, so
 			// the rest keep a budget's worth moving (work-conserving).
