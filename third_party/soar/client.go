@@ -531,6 +531,14 @@ type path struct {
 	cwndAtSuspend float64
 	dead          bool
 
+	// (1.0.7-beta23) Backoff for a path that has never answered: after
+	// unverifiedFreeFails failed queries, its next vetting probe waits
+	// unvNext (2 s doubling to 60 s). The beta22 field log had ten dead
+	// resolvers probed ~82 times each in 3 min. Never removed: a private
+	// or recovering resolver still gets a probe every minute at worst.
+	unvFails int
+	unvNext  time.Time
+
 	nameLen    int // current QNAME cap
 	probeFails int // consecutive failed name-length probes (reset by any success at MaxQName)
 	probing    bool
@@ -1065,6 +1073,20 @@ func (p *path) rateOKLocked(now time.Time) bool {
 	return p.rlTokens >= 1
 }
 
+// unverifiedFreeFails is how many failed queries a never-answered path gets
+// before its vetting probes back off (1.0.7-beta23).
+const unverifiedFreeFails = 3
+
+// unverifiedBackoff is the wait before the next vetting probe of a path that
+// has failed n queries without ever answering: 2 s, doubling, capped at 60 s.
+func unverifiedBackoff(n int) time.Duration {
+	k := n - unverifiedFreeFails
+	if k > 5 {
+		k = 5
+	}
+	return min(2*time.Second<<k, 60*time.Second)
+}
+
 func (p *path) usable(now time.Time) bool {
 	return !p.dead && !p.suspended.After(now) && (p.tcp == nil || p.tcp.up.Load())
 }
@@ -1187,6 +1209,7 @@ func (p *path) onSuccess(now time.Time, rtt time.Duration) {
 	p.record(false)
 	p.consec = 0
 	p.verified = true
+	p.unvFails, p.unvNext = 0, time.Time{}
 	p.lastSuccess = now
 	p.successes++
 	if rtt > 0 {
@@ -1243,6 +1266,7 @@ func (p *path) onLateSuccess(now time.Time, q *pendingQuery, held time.Duration)
 	}
 	p.consec = 0
 	p.verified = true
+	p.unvFails, p.unvNext = 0, time.Time{}
 	p.lastSuccess = now
 	p.successes++
 	p.lateArrivals++
@@ -1875,6 +1899,12 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 		p.expData++
 	}
 	p.inflight--
+	if !p.verified {
+		p.unvFails++
+		if p.unvFails >= unverifiedFreeFails {
+			p.unvNext = now.Add(unverifiedBackoff(p.unvFails))
+		}
+	}
 	if q.probe {
 		p.probing = false
 		p.probeFails++
@@ -2215,7 +2245,7 @@ func (c *Client) fillLocked(now time.Time) {
 		if c.liveQueriesLocked() >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			break
 		}
-		if !p.verified && p.inflight == 0 && p.usable(now) {
+		if !p.verified && p.inflight == 0 && p.usable(now) && !p.unvNext.After(now) {
 			c.sendDataLocked(cs, p, now, false)
 		}
 	}
@@ -2685,7 +2715,7 @@ func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func
 		if p == exclude || (allow != nil && !allow(p)) {
 			continue
 		}
-		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && p.inflight > 0) {
+		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && (p.inflight > 0 || p.unvNext.After(now))) {
 			continue
 		}
 		if !p.rateOKLocked(now) {
