@@ -393,6 +393,8 @@ type Client struct {
 	collapseCap           int
 	fleetAlive, fleetSusp atomic.Int32  // (beta25) published for close records
 	abandonedUp           atomic.Uint64 // (beta26) across sessions
+	sentUp, retxUp        atomic.Uint64 // (beta27) stream payload put on the wire, and the re-sent part, across sessions
+	lastDiag              time.Time     // (beta27) last 20 s diagnostics record
 	endLogMu              sync.Mutex    // (beta26) guards endLog
 	endLog                []string      // (beta26) session-end records, drained with the stream closes
 	collapseAt            time.Time
@@ -968,6 +970,10 @@ func (c *Client) run() {
 			c.sess.session.closeIdleStreams(now)
 			c.sess.mu.Unlock()
 		}
+		if now.Sub(c.lastDiag) >= diagEvery {
+			c.lastDiag = now
+			c.diagRecordLocked(now)
+		}
 		if debugOn && now.Sub(c.lastDump) > 250*time.Millisecond {
 			c.lastDump = now
 			line := ""
@@ -1092,14 +1098,22 @@ const unverifiedFreeFails = 3
 const deadVerifiedAfter = 30 * time.Second
 
 // unverifiedBackoff is the wait before the next vetting probe of a path that
-// has failed n queries without ever answering: 2 s, doubling, capped at 60 s.
+// has failed n queries without ever answering: (1.0.7-beta27) 5 s, doubling,
+// capped at 5 min (was 2 s to 60 s). The path is never removed:
+// 10.10.10.10 and 10.255.255.254 are likely the network's own DNS and answer
+// now and then.
 func unverifiedBackoff(n int) time.Duration {
 	k := n - unverifiedFreeFails
-	if k > 5 {
-		k = 5
+	if k > 6 {
+		k = 6
 	}
-	return min(2*time.Second<<k, 60*time.Second)
+	return min(5*time.Second<<k, 5*time.Minute)
 }
+
+// consecFailBackoff (1.0.7-beta27): a verified path with this many
+// consecutive losses backs off the same way, without waiting for
+// deadVerifiedAfter.
+const consecFailBackoff = 10
 
 func (p *path) usable(now time.Time) bool {
 	return !p.dead && !p.suspended.After(now) && (p.tcp == nil || p.tcp.up.Load())
@@ -1921,7 +1935,7 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 	// (beta24) A verified path that has answered nothing for
 	// deadVerifiedAfter backs off the same way (10.10.10.10 in the beta23
 	// log: 84 answers, then 643 unanswered queries in 5 min).
-	if !p.verified || now.Sub(p.lastSuccess) > deadVerifiedAfter {
+	if !p.verified || now.Sub(p.lastSuccess) > deadVerifiedAfter || p.consec >= consecFailBackoff {
 		p.unvFails++
 		if p.unvFails >= unverifiedFreeFails {
 			p.unvNext = now.Add(unverifiedBackoff(p.unvFails))
@@ -2293,8 +2307,11 @@ func (c *Client) fillLocked(now time.Time) {
 			return
 		}
 		cs.mu.Lock()
-		hasData := cs.hasData()
-		light := cs.lightWaitingLocked()
+		cs.scanHolesLocked(now)
+		repair := len(cs.repairs) > 0
+		hasData := cs.hasData() || repair
+		// (1.0.7-beta27) a hole repair rides the fast path like light data.
+		light := cs.lightWaitingLocked() || repair
 		bulkOK := light || cs.bulkAllowedLocked(now)
 		want := cs.wantQueries()
 		backlog := cs.backlog
@@ -3242,6 +3259,7 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	cs.session.onAckedBytes = func(n uint64) { c.upBytes.Add(n) }
 	cs.session.fleetNote = func() (int32, int32) { return c.fleetAlive.Load(), c.fleetSusp.Load() }
 	cs.session.onAbandoned = func(n uint64) { c.abandonedUp.Add(n) }
+	cs.session.onWireUp = func(sent, retx uint64) { c.sentUp.Add(sent); c.retxUp.Add(retx) }
 	cs.session.onSessionEnded = func(rec string) {
 		c.endLogMu.Lock()
 		if len(c.endLog) < 16 {
@@ -3254,4 +3272,44 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	cs.established = true
 	cs.lastAuth = now
 	close(cs.ready)
+}
+
+// diagEvery (1.0.7-beta27) is the period of the diagnostics record.
+const diagEvery = 20 * time.Second
+
+// diagRecordLocked (1.0.7-beta27) appends one diagnostics record to the
+// session-end log (drained with the stream closes): what the bulk budget would
+// do and why (log only; bulkBudgetOn stays off), and the wire counters that
+// split waste between Soar re-sends and the app's own. Caller holds c.mu.
+func (c *Client) diagRecordLocked(now time.Time) {
+	cs := c.sess
+	if cs == nil || cs.session == nil {
+		return
+	}
+	cs.mu.Lock()
+	stale := cs.lightAt.IsZero() || now.Sub(cs.lightAt) > bulkLightStale
+	would := "hold"
+	switch {
+	case !stale && cs.lightEWMA > bulkBadLat:
+		would = "cut"
+	case stale || cs.lightEWMA < bulkGoodLat:
+		would = "grow"
+	}
+	age := time.Duration(-1)
+	if !cs.lightAt.IsZero() {
+		age = now.Sub(cs.lightAt).Round(time.Second)
+	}
+	limit := pieceCapDefault
+	if cs.pieceCap > 0 {
+		limit = cs.pieceCap
+	}
+	rec := fmt.Sprintf("diag: bulkCap why: lightEwma=%dms lightAge=%v bad>%dms good<%dms stale=%v would=%s budgetOn=%v cap=%dKB/s | wire ackedUp=%d sentUp=%d retxUp=%d sessSent=%d sessRetx=%d holeRepairs=%d pieceMax=%d/%d srtt=%dms upRate=%.0f",
+		cs.lightEWMA.Milliseconds(), age, bulkBadLat.Milliseconds(), bulkGoodLat.Milliseconds(), stale, would, bulkBudgetOn, int(cs.bulkCap/1024),
+		c.upBytes.Load(), c.sentUp.Load(), c.retxUp.Load(), cs.sentUp, cs.retxUp, cs.holeRepairs, cs.maxPiecesLocked(), limit, cs.ackRTT.Milliseconds(), cs.upRate)
+	cs.mu.Unlock()
+	c.endLogMu.Lock()
+	if len(c.endLog) < 16 {
+		c.endLog = append(c.endLog, rec)
+	}
+	c.endLogMu.Unlock()
 }

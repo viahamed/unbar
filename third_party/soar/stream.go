@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 )
@@ -34,14 +35,20 @@ type stream struct {
 	upHeld          bool      // (1.0.7-beta16) deferred past restPrefetch: gets no bulk bytes
 	upFull          bool      // (1.0.5-beta50) granted the full send buffer: last placed in the urgent set; sticky until placed outside it (see deferredSendCap)
 	upUrgent        bool      // in the urgent set: writes past the session budget
-	spending        rangeSet  // ranges to send or retransmit
-	sacked          rangeSet  // acked ranges above sbase
-	smax            uint64    // the peer's flow-control limit
-	sfin            bool      // the app closed its write side
-	sfinSent        bool      // a FIN is in flight (pending acks or loss)
-	sfinAcked       bool
-	saborted        bool // the peer reset our sending; acks and losses for old ranges are moot
-	scap            int  // bytes the app may buffer
+	// (1.0.7-beta27) Start offsets of the frames first sent at or above
+	// sbase, ascending: how many pieces the server may hold out of order for
+	// this stream (see pieceCapLocked). Trimmed below sbase on ack.
+	pieceStarts []uint64
+	holeBase    uint64    // (beta27) sbase when holeAt was set
+	holeAt      time.Time // (beta27) when the oldest unacked byte started waiting, or was last repaired
+	spending    rangeSet  // ranges to send or retransmit
+	sacked      rangeSet  // acked ranges above sbase
+	smax        uint64    // the peer's flow-control limit
+	sfin        bool      // the app closed its write side
+	sfinSent    bool      // a FIN is in flight (pending acks or loss)
+	sfinAcked   bool
+	saborted    bool // the peer reset our sending; acks and losses for old ranges are moot
+	scap        int  // bytes the app may buffer
 
 	// Receive side. rbuf holds contiguous bytes from rread; rooo out-of-order segments by offset.
 	rbuf    []byte
@@ -250,6 +257,10 @@ func (st *stream) onAcked(lo, hi uint64, fin bool) {
 		}
 		st.sbase = base
 		st.sacked.trimBelow(base)
+		if n := len(st.pieceStarts); n > 0 && st.pieceStarts[0] < base {
+			k, _ := slices.BinarySearch(st.pieceStarts, base)
+			st.pieceStarts = st.pieceStarts[k:]
+		}
 		signal(st.writeCh)
 		if st.s != nil {
 			// (1.0.5-beta35) feed the session upload budget.
@@ -282,12 +293,33 @@ func (st *stream) onLost(lo, hi uint64, fin bool) {
 	}
 }
 
+// pieceCapDefault (1.0.7-beta27) bounds how many frames a client stream may
+// have sent at or above its oldest unacked byte. The server refuses a stream
+// whose reassembly holds more than maxGaps gaps or maxPieces pieces, and ends
+// the whole session (old servers: 1024 / 4096). With ~30% loss the gaps run
+// about 0.21 x the pieces, so 2500 pieces stays under 1024 gaps whatever the
+// payload size (101 or 253 bytes). Counted in frames, not bytes.
+const pieceCapDefault = 2500
+
+func (st *stream) pieceCappedLocked() bool {
+	limit := pieceCapDefault
+	if st.s != nil && st.s.pieceCap > 0 {
+		limit = st.s.pieceCap
+	}
+	return len(st.pieceStarts) >= limit
+}
+
 // wantsSend reports whether the stream has something sendable now. Caller holds s.mu.
 func (st *stream) wantsSend() bool {
 	if st.reset || st.saborted {
 		return false
 	}
 	if len(st.spending) > 0 && st.spending[0].lo < st.smax {
+		// (1.0.7-beta27) Only new ground waits and the piece cap is full:
+		// nothing to send until acks free pieces (holes still go out).
+		if st.s != nil && st.s.client && st.spending[0].lo >= st.upSentHi && st.pieceCappedLocked() {
+			return false
+		}
 		return true
 	}
 	return st.sfin && !st.sfinSent && !st.sfinAcked && len(st.spending) == 0

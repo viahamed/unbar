@@ -412,7 +412,12 @@ class CoreTunnelBridge {
         val lightPathN: Int = 0,
         val lightPathMeanMs: Long = 0L,
         val lightPathSlow: Int = 0,
-        val abandonedUp: Long = 0L // (beta25) acked upload with no reply after it
+        val abandonedUp: Long = 0L, // (beta25) acked upload with no reply after it
+        val ackedUp: Long = 0L, // (beta27) acked stream bytes, each once
+        val sentUp: Long = 0L, // (beta27) stream payload put on the wire
+        val retxUp: Long = 0L, // (beta27) of sentUp, re-sent or duplicated
+        val holeRepairs: Int = 0, // (beta27) oldest-hole resends this session
+        val pieceMax: Int = 0 // (beta27) most frames a stream has ahead of its oldest unacked byte
     )
 
     // DIAGNOSTIC (1.0.14, D1): parse the "pathStats" array out of
@@ -502,7 +507,12 @@ class CoreTunnelBridge {
                         lightPathN = int("lightPathN"),
                         lightPathMeanMs = long("lightPathMeanMs"),
                         lightPathSlow = int("lightPathSlow"),
-                        abandonedUp = long("abandonedUp")
+                        abandonedUp = long("abandonedUp"),
+                        ackedUp = long("ackedUp"),
+                        sentUp = long("sentUp"),
+                        retxUp = long("retxUp"),
+                        holeRepairs = long("holeRepairs").toInt(),
+                        pieceMax = long("pieceMax").toInt()
                     )
                 }.getOrNull()
             }

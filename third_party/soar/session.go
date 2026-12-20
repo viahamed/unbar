@@ -115,10 +115,20 @@ type session struct {
 	// (beta21) bulk upload byte budget, AIMD on lightEWMA (see bulkAllowedLocked).
 	bulkCap, bulkTok  float64
 	bulkAt, bulkAdjAt time.Time
-	lightSlowBulk     uint64   // bulk unacked bytes at the worst slow reply
-	closeLog          []string // client: recent stream close records (1.0.5-beta38), capped
-	closeDropped      int      // client: records dropped because closeLog was full
-	ctrlQ             []ctrl
+	lightSlowBulk     uint64 // bulk unacked bytes at the worst slow reply
+	// (1.0.7-beta27) piece cap (0: pieceCapDefault; a server-announced cap
+	// replaces it), hole repair and wire counters.
+	pieceCap     int
+	repairs      []sentRange // client: oldest unacked ranges to resend first, on the fastest path
+	repairTok    float64
+	repairAt     time.Time
+	holeRepairs  int
+	sentUp       uint64 // stream payload bytes put in packets
+	retxUp       uint64 // of those, bytes below the stream's upSentHi: re-sent or duplicated
+	onWireUp     func(sent, retx uint64)
+	closeLog     []string // client: recent stream close records (1.0.5-beta38), capped
+	closeDropped int      // client: records dropped because closeLog was full
+	ctrlQ        []ctrl
 
 	closed   bool
 	closeErr error
@@ -1496,6 +1506,31 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 	// oldest-first completes them one after another. (1.0.5-beta39) Bulk
 	// streams are admitted a few at a time and share round-robin; see
 	// uplinkOrderLocked.
+	// (1.0.7-beta27) Hole repairs go first: the oldest unacked range of a
+	// stream that waited past 1.5 x srtt (see scanHolesLocked).
+	for s.client && len(s.repairs) > 0 && room() > 3 {
+		rp := s.repairs[0]
+		st := s.streams[rp.id]
+		if st == nil || st.reset || st.saborted || rp.hi <= st.sbase {
+			s.repairs = s.repairs[1:]
+			continue
+		}
+		lo, hi := max(rp.lo, st.sbase), min(rp.hi, st.send(), st.upSentHi)
+		if lo >= hi {
+			s.repairs = s.repairs[1:]
+			continue
+		}
+		hdr := streamHeaderLen(rp.id, lo, int(hi-lo))
+		if hdr >= room() {
+			break
+		}
+		hi = min(hi, lo+uint64(room()-hdr))
+		b = appendStream(b, rp.id, lo, st.sbuf[lo-st.sbase:hi-st.sbase], false, false)
+		p.streams = append(p.streams, sentRange{id: rp.id, lo: lo, hi: hi})
+		data = true
+		s.noteWireLocked(hi-lo, hi-lo)
+		s.repairs = s.repairs[1:]
+	}
 	order := s.rr
 	if s.client {
 		order = s.uplinkOrderLocked(now)
@@ -1531,6 +1566,13 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 			}
 			r := st.spending[0]
 			hi := min(r.hi, st.smax)
+			if s.client && hi > st.upSentHi && st.pieceCappedLocked() {
+				// (1.0.7-beta27) piece cap full: holes only.
+				if r.lo >= st.upSentHi {
+					break
+				}
+				hi = st.upSentHi
+			}
 			if s.client && s.needsFirstChunkLocked(st) {
 				// Only its first chunk goes with the light streams.
 				if r.lo >= firstChunkBytes {
@@ -1552,6 +1594,16 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 			}
 			p.streams = append(p.streams, sentRange{id: id, lo: r.lo, hi: hi, fin: fin})
 			data = true
+			if s.client {
+				retx := uint64(0)
+				if r.lo < st.upSentHi {
+					retx = min(hi, st.upSentHi) - r.lo
+				}
+				if hi > st.upSentHi {
+					st.pieceStarts = append(st.pieceStarts, max(r.lo, st.upSentHi))
+				}
+				s.noteWireLocked(hi-r.lo, retx)
+			}
 			st.upSentHi = max(st.upSentHi, hi)
 		}
 	}
@@ -1566,4 +1618,91 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 		pkt = p
 	}
 	return p.pn, b, data, pkt
+}
+
+// noteWireLocked (1.0.7-beta27) counts stream payload put in a packet and the
+// part of it that was sent before. Caller holds s.mu.
+func (s *session) noteWireLocked(sent, retx uint64) {
+	s.sentUp += sent
+	s.retxUp += retx
+	if s.onWireUp != nil {
+		s.onWireUp(sent, retx)
+	}
+}
+
+// (1.0.7-beta27) Hole repair: when a stream's oldest unacked byte has waited
+// longer than holeWaitFactor x srtt, its first piece is sent again at once on
+// the fastest clean path instead of waiting for the loss timeout. Rate-capped
+// at repairRate per second (burst repairBurst) so a fleet stall cannot turn
+// into a resend storm; duplicates are dropped by offset at the server.
+const (
+	repairRate     = 4.0
+	repairBurst    = 4.0
+	repairMinWait  = 500 * time.Millisecond
+	repairMaxBytes = 1024
+)
+
+// scanHolesLocked queues hole repairs. Caller holds s.mu.
+func (s *session) scanHolesLocked(now time.Time) {
+	if !s.client {
+		return
+	}
+	if s.repairAt.IsZero() {
+		s.repairTok, s.repairAt = repairBurst, now
+	} else if dt := now.Sub(s.repairAt).Seconds(); dt > 0 {
+		s.repairTok = min(s.repairTok+repairRate*dt, repairBurst)
+		s.repairAt = now
+	}
+	srtt := s.ackRTT
+	if srtt <= 0 {
+		srtt = 2 * time.Second
+	}
+	wait := max(srtt*3/2, repairMinWait)
+	for _, id := range s.rr {
+		st := s.streams[id]
+		if st == nil || st.reset || st.saborted {
+			continue
+		}
+		if st.upSentHi <= st.sbase {
+			st.holeAt = time.Time{}
+			continue
+		}
+		if st.holeAt.IsZero() || st.holeBase != st.sbase {
+			st.holeBase, st.holeAt = st.sbase, now
+			continue
+		}
+		if now.Sub(st.holeAt) < wait {
+			continue
+		}
+		if len(st.spending) > 0 && st.spending[0].lo <= st.sbase {
+			continue // already queued again by the loss path
+		}
+		if slices.ContainsFunc(s.repairs, func(r sentRange) bool { return r.id == id }) {
+			continue
+		}
+		if s.repairTok < 1 {
+			return
+		}
+		hi := min(st.upSentHi, st.sbase+repairMaxBytes)
+		if k, _ := slices.BinarySearch(st.pieceStarts, st.sbase+1); k < len(st.pieceStarts) {
+			hi = min(hi, st.pieceStarts[k])
+		}
+		if c := st.sacked; len(c) > 0 && c[0].lo > st.sbase {
+			hi = min(hi, c[0].lo)
+		}
+		s.repairs = append(s.repairs, sentRange{id: id, lo: st.sbase, hi: hi})
+		s.repairTok--
+		s.holeRepairs++
+		st.holeAt = now
+	}
+}
+
+// maxPiecesLocked is the most pieces any stream holds ahead of its oldest
+// unacked byte. Caller holds s.mu.
+func (s *session) maxPiecesLocked() int {
+	n := 0
+	for _, st := range s.streams {
+		n = max(n, len(st.pieceStarts))
+	}
+	return n
 }

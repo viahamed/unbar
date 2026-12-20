@@ -54,6 +54,11 @@ type PathStat struct {
 	LightPathN      int    `json:"lightPathN"`      // (beta24) light replies this path carried
 	LightPathMeanMs int64  `json:"lightPathMeanMs"` // (beta24) their mean request->reply latency
 	LightPathSlow   int    `json:"lightPathSlow"`   // (beta24) of those, slower than 8 s
+	AckedUp         int64  `json:"ackedUp"`         // (beta27) stream bytes the server acked, each once, across sessions
+	SentUp          int64  `json:"sentUp"`          // (beta27) stream payload put on the wire, across sessions
+	RetxUp          int64  `json:"retxUp"`          // (beta27) of sentUp, bytes re-sent or duplicated
+	HoleRepairs     int    `json:"holeRepairs"`     // (beta27) oldest-hole resends this session
+	PieceMax        int    `json:"pieceMax"`        // (beta27) most frames any stream has ahead of its oldest unacked byte
 	MaxInflight     int    `json:"maxInflight"`     // effective (adapted) MaxInflight cap the want is bounded by (1.0.5-beta10: rises to 512 when pinned on a clean network, falls back at once on loss)
 }
 
@@ -78,6 +83,7 @@ func (c *Client) PathStats() []PathStat {
 			d.LightLatMeanMs = (cs.lightLatSum / time.Duration(cs.lightLatN)).Milliseconds()
 		}
 		d.LightLatMaxMs, d.SlowBulk, d.UpRate = cs.lightLatMax.Milliseconds(), cs.lightSlowBulk, int64(cs.upRate)
+		d.HoleRepairs, d.PieceMax = cs.holeRepairs, cs.maxPiecesLocked()
 		cs.mu.Unlock()
 	}
 	now := time.Now()
@@ -122,6 +128,8 @@ func (c *Client) PathStats() []PathStat {
 			LightN:      d.LightN, LightSlow: d.LightSlow, LightLatMeanMs: d.LightLatMeanMs,
 			LightLatMaxMs: d.LightLatMaxMs, SlowBulk: d.SlowBulk, LeaderRots: d.LeaderRots, UpRate: d.UpRate,
 			AbandonedUp: int64(c.abandonedUp.Load()),
+			AckedUp:     int64(c.upBytes.Load()), SentUp: int64(c.sentUp.Load()), RetxUp: int64(c.retxUp.Load()),
+			HoleRepairs: d.HoleRepairs, PieceMax: d.PieceMax,
 			CollapseCap: c.collapseCap, LightEWMAMs: d.LightEWMAMs, BulkCapKBs: d.BulkCapKBs,
 		}
 		s.LightPathN, s.LightPathSlow = p.lightN, p.lightSlowN
