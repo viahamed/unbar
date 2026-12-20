@@ -902,19 +902,21 @@ private fun StatCard(
             // (1.0.5-beta48) Style B: the number large and bold, its unit
             // small and grey beside it, so the eye lands on the value.
             val (number, unit) = splitStatValue(value)
-            val valueSp = if (LocalDensity.current.fontScale > 1.15f) 17.sp else 20.sp
+            // (1.0.7-beta19) smaller values, so a card is no taller connected
+            // (number) than disconnected ("—"): 17sp, 15sp at large font scale.
+            val valueSp = if (LocalDensity.current.fontScale > 1.15f) 15.sp else 17.sp
             val unitColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             Text(
                 text = buildAnnotatedString {
                     append("\u200E")
                     withStyle(SpanStyle(fontSize = valueSp, fontWeight = FontWeight.Bold)) { append(number) }
                     if (unit.isNotEmpty()) {
-                        withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = unitColor)) {
+                        withStyle(SpanStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, color = unitColor)) {
                             append(" $unit")
                         }
                     }
                 },
-                style = MaterialTheme.typography.titleMedium.copy(lineHeight = 24.sp),
+                style = MaterialTheme.typography.titleMedium.copy(lineHeight = 22.sp),
                 maxLines = 1
             )
         }
@@ -992,8 +994,8 @@ private fun QualityStatCard(
                 Text(
                     text = "—",
                     style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 20.sp,
-                        lineHeight = 26.sp
+                        fontSize = 17.sp,
+                        lineHeight = 22.sp
                     ),
                     fontWeight = FontWeight.Bold,
                     maxLines = 1

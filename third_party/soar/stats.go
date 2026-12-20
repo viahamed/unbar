@@ -39,6 +39,7 @@ type PathStat struct {
 	WantQueries int `json:"wantQueries"` // polls fillLocked wants outstanding (beta7 floor + credit + backlog)
 	Backlog     int `json:"backlog"`     // data the server has queued for this session
 	// (1.0.7-beta18) Upload scheduling diagnostics, session-wide.
+	RateCap        int    `json:"rateCap"`        // (beta19) this path's query rate cap, q/s (0: TCP or unused)
 	LightN         int    `json:"lightN"`         // light request->reply samples
 	LightSlow      int    `json:"lightSlow"`      // of those, slower than 8 s
 	LightLatMeanMs int64  `json:"lightLatMeanMs"` // mean light request->reply latency
@@ -108,6 +109,7 @@ func (c *Client) PathStats() []PathStat {
 			// see 512 when the adaptive cap has engaged (and 256 when it
 			// has fallen back) instead of the static configured base.
 			MaxInflight: c.effectiveMaxInflightLocked(),
+			RateCap:     int(p.rlRate),
 			LightN:      d.LightN, LightSlow: d.LightSlow, LightLatMeanMs: d.LightLatMeanMs,
 			LightLatMaxMs: d.LightLatMaxMs, SlowBulk: d.SlowBulk, LeaderRots: d.LeaderRots, UpRate: d.UpRate,
 		}

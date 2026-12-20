@@ -997,12 +997,13 @@ private fun FloatingTabBar(
     val barDensity = remember(density) {
         Density(density.density, density.fontScale.coerceAtMost(1.1f))
     }
-    val inset = 4.dp
+    val inset = 3.dp
     Surface(
         modifier = modifier
-            .padding(horizontal = 20.dp)
-            .fillMaxWidth()
-            .height(48.dp),
+            // (beta19) compact: 40dp tall and 264dp wide (66dp a tab,
+            // room for "تنظیمات"/"Settings" at 12sp), centred.
+            .width(264.dp)
+            .height(40.dp),
         shape = RoundedCornerShape(50),
         color = UnbarCapsuleBlue.copy(alpha = 0.62f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
@@ -1036,7 +1037,7 @@ private fun FloatingTabBar(
                         ) {
                             Text(
                                 text = stringResource(labelRes),
-                                fontSize = 14.sp,
+                                fontSize = 12.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                                 maxLines = 1,
                                 softWrap = false,

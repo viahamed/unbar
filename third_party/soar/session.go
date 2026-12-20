@@ -840,17 +840,43 @@ func (s *session) requeue(p *sentPkt) bool {
 	return any
 }
 
+// lightWaitingLocked (1.0.7-beta19) reports whether control frames or a light
+// stream's bytes wait to be sent. Caller holds s.mu.
+func (s *session) lightWaitingLocked() bool {
+	if len(s.ctrlQ) > 0 {
+		return true
+	}
+	for _, id := range s.rr {
+		if st := s.streams[id]; st != nil && st.wantsSend() && s.isLightLocked(id) {
+			return true
+		}
+	}
+	return false
+}
+
+// lightReserveQ (1.0.7-beta19) is how many in-flight query slots bulk upload
+// leaves free for light traffic.
+const lightReserveQ = 24
+
 // hasData reports whether anything other than acks is waiting to be sent. Caller holds s.mu.
 func (s *session) hasData() bool {
 	if len(s.ctrlQ) > 0 || len(s.lostQ) > 0 {
 		return true
 	}
+	held := false
 	for _, id := range s.rr {
-		if st := s.streams[id]; st != nil && st.wantsSend() && !st.upHeld {
-			return true
+		if st := s.streams[id]; st != nil && st.wantsSend() {
+			if !st.upHeld {
+				return true
+			}
+			held = true
 		}
 	}
-	return false
+	// (1.0.7-beta19) Work-conserving: upHeld is only refreshed when a packet
+	// is built, so if nothing else wants to send, a held stream's bytes are
+	// data: building the packet re-runs uplinkOrderLocked, which releases the
+	// hold when no urgent stream is sending.
+	return held
 }
 
 // pendingBytes estimates the stream bytes waiting to be sent. Caller holds s.mu.
@@ -1124,6 +1150,12 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 			rest = append(rest, c)
 		}
 	}
+	feasibleSending := 0
+	for _, c := range feasible {
+		if c.st.wantsSend() {
+			feasibleSending++
+		}
+	}
 	for _, c := range feasible {
 		c.st.upUrgent = true
 		c.st.upFull = true
@@ -1138,7 +1170,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		}
 		order = append(order, c.st.id)
 	}
-	if len(feasible) == 0 && len(rest) > 0 {
+	if feasibleSending == 0 && len(rest) > 0 {
 		// (1.0.7-beta17) No part can make its deadline: finish what was
 		// started. The stream furthest into its current part goes first and
 		// keeps the lead until it gets a reply or ends. Freshest-deadline
@@ -1205,7 +1237,12 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		// with 16-105 KB up and nothing back, all wasted, for a 2.6x volume.
 		// A stream left out only by the urgent cap (a fast link) still
 		// shares, as it can make its deadline.
-		if c.late && shared >= restPrefetch && len(feasible) > 0 {
+		// (1.0.7-beta19) Hold only while an urgent stream really has bytes
+		// to send. A feasible stream can be one that is only waiting on the
+		// session budget (nothing to send yet); holding the rest behind it
+		// left the link idle with data waiting (beta18 field log 03:29-03:30:
+		// liveQ = wantQ, streams 37 -> 56, eagain up to 64 s, no leader).
+		if c.late && shared >= restPrefetch && feasibleSending > 0 {
 			c.st.upHeld = true
 			continue
 		}

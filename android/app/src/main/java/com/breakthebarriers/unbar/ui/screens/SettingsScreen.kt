@@ -1455,9 +1455,11 @@ if (sortedRemembered.isNotEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // (1.0.5): 5 visible rows (row pitch ~32dp + 6dp
-                // padding top and bottom), like iOS; the rest scrolls.
-                .height(173.dp)
+                // (1.0.7-beta19): exactly 5 visible rows: each row is
+                // RememberedRowHeight (the copy button no longer forces
+                // a 48dp row, which showed only ~3 rows) plus 6dp
+                // padding top and bottom; the rest scrolls.
+                .height(RememberedRowHeight * 5 + 12.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
@@ -2296,6 +2298,9 @@ private fun NavigationRow(
 // (1.0.16, item 4, Model A): one remembered healthy resolver. The IP is monospace with the ":53" dimmed beside it; the copy icon copies the full "IP:53" (same pattern as AboutScreen's CopyableAddressRow). The ping is shown small, after the address.
 // The row is numbers + an IP (mathematical, left-to-right): forced LTR so the
 // Persian RTL locale neither mirrors the row nor reverses the IP octets.
+// (1.0.7-beta19) Row pitch of the saved working resolvers list.
+private val RememberedRowHeight = 32.dp
+
 @Composable private fun RememberedResolverRow(addr: String, rttMs: Int, transport: String = "") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
@@ -2304,7 +2309,7 @@ private fun NavigationRow(
     val port = addr.substringAfterLast(':', "")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(RememberedRowHeight),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2334,7 +2339,7 @@ private fun NavigationRow(
             }
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(width = 40.dp, height = RememberedRowHeight)
                     .plainClickable(interactionSource = copySource) {
                         clipboard.setText(AnnotatedString(addr))
                         copied = true
@@ -2347,7 +2352,7 @@ private fun NavigationRow(
                     tint = if (copied) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(18.dp)
                         .pressScale(copySource, 0.85f)
                 )
             }

@@ -435,6 +435,11 @@ type Client struct {
 }
 
 type path struct {
+	// (1.0.7-beta19) per-resolver query rate cap (see rateOKLocked).
+	rlRate    float64 // queries/s allowed now (0: not started)
+	rlTokens  float64
+	rlAt      time.Time // last token refill
+	rlAdjAt   time.Time // last rate adjustment
 	addr      *net.UDPAddr
 	tcp       *tcpLink // nil for UDP
 	sibling   bool     // a TCP path was added for this UDP path
@@ -1012,6 +1017,46 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 		}
 	}
 	return max(next.Sub(now), time.Millisecond)
+}
+
+// (1.0.7-beta19) Per-resolver query rate cap. A public resolver rate-limits a
+// client that sends it hundreds of queries a second: in the beta18 field log
+// four resolvers carried most of the load (one at ~320 q/s), then went to
+// 0.25-0.38 loss together and the upload fell from ~83 to ~20 KB/s while ~40
+// other paths sat nearly idle. Each path starts at pathRateStart q/s, grows
+// 10% a second while its loss stays under pathRateGoodLoss, up to
+// pathRateMax, and is cut to 70% each second its loss is over
+// pathRateBadLoss, down to pathRateMin. TCP paths are not capped.
+const (
+	pathRateStart    = 200.0
+	pathRateMin      = 30.0
+	pathRateMax      = 1000.0
+	pathRateGoodLoss = 0.10
+	pathRateBadLoss  = 0.20
+)
+
+func (p *path) rateOKLocked(now time.Time) bool {
+	if p.tcp != nil {
+		return true
+	}
+	if p.rlRate == 0 {
+		p.rlRate, p.rlTokens, p.rlAt, p.rlAdjAt = pathRateStart, pathRateStart, now, now
+	}
+	if now.Sub(p.rlAdjAt) >= time.Second {
+		switch loss := p.lossRate(); {
+		case loss > pathRateBadLoss:
+			p.rlRate = max(p.rlRate*0.7, pathRateMin)
+		case loss < pathRateGoodLoss:
+			p.rlRate = min(p.rlRate*1.1, pathRateMax)
+		}
+		p.rlAdjAt = now
+	}
+	burst := p.rlRate // one second's worth: a fill burst is not throttled
+	if dt := now.Sub(p.rlAt).Seconds(); dt > 0 {
+		p.rlTokens = min(p.rlTokens+p.rlRate*dt, burst)
+		p.rlAt = now
+	}
+	return p.rlTokens >= 1
 }
 
 func (p *path) usable(now time.Time) bool {
@@ -2188,10 +2233,20 @@ func (c *Client) fillLocked(now time.Time) {
 		}
 		cs.mu.Lock()
 		hasData := cs.hasData()
+		light := cs.lightWaitingLocked()
 		want := cs.wantQueries()
 		backlog := cs.backlog
 		cs.mu.Unlock()
 		if !hasData && polls >= want {
+			return
+		}
+		// (1.0.7-beta19) Slot reserve by limiting bulk, never by adding
+		// queries (the beta13 lesson): with only bulk upload waiting, new data
+		// queries stop lightReserveQ short of the in-flight cap, so a light
+		// request (Telegram's main connection, a handshake) finds a free slot
+		// at once. In the beta18 field log liveQ sat at 511-512 of 512 for
+		// ~3.5 min and light replies took 4 s on average, up to 147 s.
+		if hasData && !light && polls >= want && inflight >= c.effectiveMaxInflightLocked()-lightReserveQ {
 			return
 		}
 		// This send is a poll (nothing to send): it goes out only if warm-up still
@@ -2498,6 +2553,9 @@ func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func
 		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && p.inflight > 0) {
 			continue
 		}
+		if !p.rateOKLocked(now) {
+			continue
+		}
 		// Score by the effective RTO (see effRTT): the on-time srtt
 		// alone reflects only the fast tail on a path whose answers
 		// mostly arrive late, so scoring by it picks slow paths as if
@@ -2759,6 +2817,7 @@ func (c *Client) sendLocked(p *path, q *pendingQuery, payload []byte, now time.T
 	p.nextSeq++
 	c.pending[q.txn] = q
 	p.inflight++
+	p.rlTokens-- // (1.0.7-beta19) per-resolver rate cap
 	if p.tcp != nil {
 		p.tcp.send(msg)
 		return
