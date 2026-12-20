@@ -876,6 +876,7 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	t.resolvers = append([]string(nil), res...)
 	t.healthyResolvers.Store(0)
 	t.state.Store("connecting")
+	cfg.DiagDst = isTelegramHost // (beta29) per-stream uplink records for Telegram
 	client, err := soar.NewClient(cfg)
 	if err != nil {
 		t.state.Store("stopped")

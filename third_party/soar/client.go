@@ -13,6 +13,7 @@ import (
 	"math"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,9 @@ import (
 
 // Config configures a tunnel client.
 type Config struct {
+	// DiagDst (beta29), when set, picks the streams (by dialed address) whose
+	// uplink state is logged every streamDiagEvery with the stream closes.
+	DiagDst   func(addr string) bool
 	Zone      string
 	ServerKey ed25519.PublicKey
 	// Resolvers are recursive resolvers (host:port) to tunnel through. All are used at once.
@@ -397,8 +401,12 @@ type Client struct {
 	lastDiag              time.Time     // (beta27) last 20 s diagnostics record
 	endLogMu              sync.Mutex    // (beta26) guards endLog
 	endLog                []string      // (beta26) session-end records, drained with the stream closes
-	collapseAt            time.Time
-	collapseStepAt        time.Time
+	lastStreamDiag        time.Time     // (beta29)
+	// DiagDst (beta29), when set before the first Dial, picks the streams
+	// (by dialed address) whose uplink state is logged every streamDiagEvery.
+	DiagDst        func(addr string) bool
+	collapseAt     time.Time
+	collapseStepAt time.Time
 	// winCapActive is whether the stage-2 adaptive per-path window is
 	// governing right now: set by updateWinCapLocked once per fill pass.
 	// Since 1.0.5-beta30 it is always true — the ≥3-carrier freeze is
@@ -453,9 +461,10 @@ type path struct {
 	rlAt      time.Time // last token refill
 	rlAdjAt   time.Time // last rate adjustment
 	addr      *net.UDPAddr
-	tcp       *tcpLink // nil for UDP
-	sibling   bool     // a TCP path was added for this UDP path
-	candidate bool     // added by discovery; pruned if it never answers
+	lastAnsAt time.Time // (beta29) when any answer last came back on this path
+	tcp       *tcpLink  // nil for UDP
+	sibling   bool      // a TCP path was added for this UDP path
+	candidate bool      // added by discovery; pruned if it never answers
 	created   time.Time
 	// doomed: when a candidate with no RTT estimate first looked failed; it is pruned only
 	// lateGrace later, so a late answer can still teach it its round trip (upstream v0.2.6, #20).
@@ -896,6 +905,7 @@ func (c *Client) DialContext(ctx context.Context, network, addr string) (net.Con
 	}
 	st.sbuf = append(append(st.sbuf, byte(len(addr))), addr...)
 	st.spending.add(0, uint64(len(st.sbuf)))
+	st.dst = addr
 	cs.mu.Unlock()
 	c.wake()
 	return &Conn{st: st, local: c.pc.LocalAddr(), remote: tunnelAddr(addr)}, nil
@@ -973,6 +983,10 @@ func (c *Client) run() {
 		if now.Sub(c.lastDiag) >= diagEvery {
 			c.lastDiag = now
 			c.diagRecordLocked(now)
+		}
+		if c.cfg.DiagDst != nil && now.Sub(c.lastStreamDiag) >= streamDiagEvery {
+			c.lastStreamDiag = now
+			c.streamDiagLocked(now)
 		}
 		if debugOn && now.Sub(c.lastDump) > 250*time.Millisecond {
 			c.lastDump = now
@@ -3075,6 +3089,7 @@ func (c *Client) onAnswer(msg []byte) {
 		return
 	}
 	p := q.p
+	p.lastAnsAt = now // (beta29) for the stream diagnostics
 	late := q.expired
 	if a.tc || a.rcode != rcodeOK || !a.hasTXT {
 		// Any answer that is not an authenticated one still proves the resolver answers.
@@ -3262,7 +3277,7 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	cs.session.onWireUp = func(sent, retx uint64) { c.sentUp.Add(sent); c.retxUp.Add(retx) }
 	cs.session.onSessionEnded = func(rec string) {
 		c.endLogMu.Lock()
-		if len(c.endLog) < 16 {
+		if len(c.endLog) < 16+streamDiagCap { // (beta29) room beside the tg: records
 			c.endLog = append(c.endLog, rec)
 		}
 		c.endLogMu.Unlock()
@@ -3308,7 +3323,111 @@ func (c *Client) diagRecordLocked(now time.Time) {
 		c.upBytes.Load(), c.sentUp.Load(), c.retxUp.Load(), cs.sentUp, cs.retxUp, cs.holeRepairs, cs.maxPiecesLocked(), limit, cs.ackRTT.Milliseconds(), cs.upRate)
 	cs.mu.Unlock()
 	c.endLogMu.Lock()
-	if len(c.endLog) < 16 {
+	if len(c.endLog) < 16+streamDiagCap { // (beta29) room beside the tg: records
+		c.endLog = append(c.endLog, rec)
+	}
+	c.endLogMu.Unlock()
+}
+
+// streamDiagEvery (beta29) is the period of the per-stream uplink records.
+const streamDiagEvery = 2 * time.Second
+
+// streamDiagCap bounds the per-stream records kept between drains.
+const streamDiagCap = 40
+
+// streamDiagLocked (beta29) logs, for each stream DiagDst picks that has
+// upload in flight or queued, where it stands with tgnet's 25 s timer and the
+// uplink scheduler, and its oldest unacked byte: which packet, query and
+// resolver carried it and how long that resolver has been silent. Set beside
+// the time since the stream's last reply, it tells a slow path from a
+// starving schedule. Caller holds c.mu.
+func (c *Client) streamDiagLocked(now time.Time) {
+	cs := c.sess
+	if cs == nil || cs.session == nil {
+		return
+	}
+	pnQuery := map[uint64]*pendingQuery{}
+	for _, q := range c.pending {
+		if q.pn != 0 {
+			if o := pnQuery[q.pn]; o == nil || q.sent.After(o.sent) {
+				pnQuery[q.pn] = q
+			}
+		}
+	}
+	s := cs.session
+	s.mu.Lock()
+	var recs []string
+	part := s.partEstLocked()
+	slack := s.upDeadlineSlackLocked()
+	for _, id := range s.rr {
+		st := s.streams[id]
+		if st == nil || st.dst == "" || !c.cfg.DiagDst(st.dst) {
+			continue
+		}
+		unacked := st.upSentHi - min(st.upSentHi, st.sbase)
+		pend := st.pendingLocked()
+		if unacked == 0 && pend == 0 {
+			continue
+		}
+		state := "-"
+		switch {
+		case s.isLightLocked(id):
+			state = "light"
+		case !st.upPartAt.IsZero() && now.Sub(st.upPartAt) < s.partReplyWaitLocked():
+			state = "wait"
+		case st.upUrgent:
+			state = "urgent"
+		case st.upHeld:
+			state = "held"
+		case st.upDeferred:
+			state = "deferred"
+		}
+		since := st.upSentHi - min(st.upSentHi, st.upSentAtDown)
+		dl := st.upLastDown.Add(tgRecvTimeout - slack).Sub(now)
+		rec := fmt.Sprintf("id=%d dst=%s down=%.1fs sentSince=%dK part=%dK dl=%+.1fs st=%s unacked=%dK pend=%dK",
+			id, st.dst, now.Sub(st.upLastDown).Seconds(), since>>10, part>>10, dl.Seconds(), state, unacked>>10, pend>>10)
+		if unacked > 0 {
+			// The newest packet that carried the oldest unacked byte.
+			var hp *sentPkt
+			for _, p := range s.sent {
+				for _, r := range p.streams {
+					if r.id == id && r.lo <= st.sbase && st.sbase < r.hi && (hp == nil || p.pn > hp.pn) {
+						hp = p
+					}
+				}
+			}
+			rec += fmt.Sprintf(" hole=%.1fs", now.Sub(st.holeAt).Seconds())
+			if hp != nil {
+				rec += fmt.Sprintf(" holePn=%d", hp.pn)
+				if q := pnQuery[hp.pn]; q != nil && q.p != nil {
+					ans := -1.0
+					if !q.p.lastAnsAt.IsZero() {
+						ans = now.Sub(q.p.lastAnsAt).Seconds()
+					}
+					rec += fmt.Sprintf(" holeQ=%.1fs path=%s lim=%d pathAns=%.1fs", now.Sub(q.sent).Seconds(), q.p.addr, 512+48*q.p.sizeOK, ans)
+				} else {
+					rec += " holeQ=none"
+				}
+			} else {
+				rec += " holePn=none"
+			}
+		}
+		recs = append(recs, rec)
+	}
+	s.mu.Unlock()
+	if len(recs) == 0 {
+		return
+	}
+	// One record per tick: "tg: <stream> | <stream> ...".
+	rec := "tg: " + strings.Join(recs, " | ")
+	c.endLogMu.Lock()
+	n := 0
+	for _, r := range c.endLog {
+		if strings.HasPrefix(r, "tg: ") {
+			n++
+		}
+	}
+	if n < streamDiagCap {
 		c.endLog = append(c.endLog, rec)
 	}
 	c.endLogMu.Unlock()

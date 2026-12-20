@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class LogStore {
     companion object {
-        const val MAX_ENTRIES = 500
+        const val MAX_ENTRIES = 2000 // (1.0.7-beta29) room for the per-stream Telegram upload records (was 500)
     }
 
     private val lock = Any()

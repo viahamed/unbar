@@ -7,6 +7,7 @@ import (
 	mrand "math/rand/v2"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,9 +24,9 @@ import (
 // nothing for 25 s is closed and its unanswered parts go to a new connection.
 
 type fieldRes struct {
-	loss               float64
-	dmin, dmax         time.Duration
-	qps                float64
+	loss       float64
+	dmin, dmax time.Duration
+	qps        float64
 }
 
 func fieldForwarder(t *testing.T, server string, r fieldRes, seed uint64) string {
@@ -267,7 +268,8 @@ func TestTelegramE2EField(t *testing.T) {
 	origin, o := startTGOrigin(t)
 	c, err := NewClient(Config{Zone: testZone, ServerKey: pub, Resolvers: fieldFleet(t, srv, 1),
 		MaxInflight: 256, MaxPathWindow: 64, MaxStreams: 256, UpBudgetMin: 128 << 10, UpBudgetMax: 512 << 10,
-		SendBuffer: 512 << 10, StreamWindow: 1 << 20, DataGrade: true})
+		SendBuffer: 512 << 10, StreamWindow: 1 << 20, DataGrade: true,
+		DiagDst: func(a string) bool { return a == origin }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,6 +288,17 @@ func TestTelegramE2EField(t *testing.T) {
 	s0, r0, a0 := c.sentUp.Load(), c.retxUp.Load(), c.upBytes.Load()
 	r := runTGE2E(t, c, origin, o, file, 128<<10, nconn)
 	t.Logf("WIRE sent=%.2f MB retx=%.2f MB acked=%.2f MB abandoned=%.2f MB", float64(c.sentUp.Load()-s0)/(1<<20), float64(c.retxUp.Load()-r0)/(1<<20), float64(c.upBytes.Load()-a0)/(1<<20), float64(c.abandonedUp.Load())/(1<<20))
+	recs, _ := c.DrainStreamCloses()
+	ntg := 0
+	for _, r := range recs {
+		if strings.HasPrefix(r, "tg: ") {
+			if ntg < 12 {
+				t.Logf("%s", r)
+			}
+			ntg++
+		}
+	}
+	t.Logf("tg records=%d", ntg)
 	t.Logf("RESULT conns=%d ", nconn)
 	t.Logf("RESULT done=%v t=%.0fs app=%.2f MB (x%.2f) toTG=%.2f MB accepted=%d of %d kills=%d",
 		r.done, r.dur.Seconds(), float64(r.appBytes)/(1<<20), float64(r.appBytes)/float64(file),

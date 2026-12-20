@@ -21,10 +21,10 @@ var stormDebug func(string, ...any) // set by a debugging test
 type stormCopy struct{ req, size, sent int }
 
 type stormConn struct {
-	st       *stream
-	q        []stormCopy // copies written, in order; q[:done] fully sent
-	done     int
-	replies  []struct {
+	st      *stream
+	q       []stormCopy // copies written, in order; q[:done] fully sent
+	done    int
+	replies []struct {
 		at  time.Time
 		req int
 	}
@@ -33,12 +33,12 @@ type stormConn struct {
 }
 
 type stormResult struct {
-	finished       bool
-	dur            time.Duration
-	sent, file     int
-	storms, kills  int
-	firstKill      time.Duration
-	copies         int
+	finished      bool
+	dur           time.Duration
+	sent, file    int
+	storms, kills int
+	firstKill     time.Duration
+	copies        int
 }
 
 func runTGStorm(t *testing.T, fileSize, part, nconn, window int, rate func(time.Duration) float64, reply func(time.Duration) time.Duration) stormResult {

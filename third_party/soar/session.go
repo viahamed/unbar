@@ -442,6 +442,9 @@ func (s *session) logCloseLocked(st *stream) {
 	rec := fmt.Sprintf("id=%d age=%.1fs up=%d acked=%d down=%d first=%s@%.1fs unacked=%d",
 		st.id, now.Sub(st.born).Seconds(), up, st.sbase, st.rread+uint64(len(st.rbuf)), first, firstAt, st.endUnacked)
 	rec += fmt.Sprintf(" abandoned=%d", abandoned)
+	if st.dst != "" {
+		rec += " dst=" + st.dst // (beta29)
+	}
 	if s.fleetNote != nil {
 		alive, susp := s.fleetNote()
 		rec += fmt.Sprintf(" fleet=%d/%dsusp", alive, susp)
@@ -1090,7 +1093,7 @@ func (s *session) needsFirstChunkLocked(st *stream) bool {
 const (
 	tgRecvTimeout   = 25 * time.Second
 	upDeadlineSlack = 3 * time.Second // the reply's trip down, and jitter
-	partEstDefault  = 128 << 10 // (beta28) tgnet's part for files up to ~375 MB (was 256 KiB)
+	partEstDefault  = 128 << 10       // (beta28) tgnet's part for files up to ~375 MB (was 256 KiB)
 	partEstMin      = 32 << 10
 	partEstMax      = 1 << 20
 	partSamples     = 16
