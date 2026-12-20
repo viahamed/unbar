@@ -45,25 +45,14 @@ func TestUplinkDeferredHeldPastPrefetch(t *testing.T) {
 		}
 	}
 
-	// (beta31) Nothing urgent: exactly one leader sends, the rest stay
-	// held. Sharing the link in scraps finished no part inside tgnet's
-	// timer and every timeout resent the lot.
+	// Nothing urgent: every deferred stream may send (nothing is idle).
 	for _, st := range sts {
 		st.upLastDown = now.Add(-time.Minute)
 	}
 	order = s.uplinkOrderLocked(now)
-	sending := 0
 	for _, st := range sts {
-		if slices.Contains(order, st.id) && st.wantsSend() {
-			sending++
-			if st.upHeld {
-				t.Fatalf("leader stream %d held", st.id)
-			}
-		} else if !st.upHeld {
-			t.Fatalf("with nothing urgent non-leader stream %d not held", st.id)
+		if st.upHeld || !slices.Contains(order, st.id) {
+			t.Fatalf("with nothing urgent stream %d held=%v", st.id, st.upHeld)
 		}
-	}
-	if sending != 1 {
-		t.Fatalf("with nothing urgent %d streams sending, want 1 leader", sending)
 	}
 }

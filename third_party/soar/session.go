@@ -96,8 +96,6 @@ type session struct {
 	nextStreamID uint64
 	rr           []uint64  // stream ids in round-robin order
 	upParts      []uint64  // client: recent bytes sent between replies on bulk streams (1.0.5-beta41)
-	upPartLarge  uint64    // (beta31) a repeated much larger part sample, not yet trusted
-	upPartLargeN int       // (beta31) consecutive samples near upPartLarge
 	upRate       float64   // client: smoothed bulk uplink rate, bytes/s
 	upWinStart   time.Time // client: start of the current upRate sample
 	upWinBytes   int       // client: bulk bytes built in the current sample
@@ -105,10 +103,6 @@ type session struct {
 	upLeader     *stream   // client: the late stream being finished first (beta17)
 	upLeaderAt   time.Time // (beta18) when upLeader last made ack progress (or was chosen)
 	upLeaderBase uint64    // (beta18) upLeader's sbase at upLeaderAt
-	waitLead     *stream   // (beta31) the waiting stream released when nothing else can send
-	waitLeadAt   time.Time // (beta31) when waitLead last made ack progress (or was chosen)
-	waitLeadBase uint64    // (beta31) waitLead's sbase at waitLeadAt
-	waitLeadHi   uint64    // (beta31) waitLead's upSentHi when chosen: its quantum is one part past it
 	upLastAck    time.Time // (beta18) last bulk ack, for the stale-window restart
 	// (beta18) diagnostics: light request->reply latency and leader rotations.
 	lightLatN, lightSlowN, leaderRots int
@@ -1121,9 +1115,9 @@ var urgentMax = urgentMaxDefault
 // upPartAhead (beta28): see uplinkOrderLocked. A var so tests can compare.
 var upPartAhead = true
 
-// partReplyWaitLocked (beta28) is how long a reply to a whole sent part may
-// plausibly still be in flight. Past it the part is bigger than estimated,
-// or the reply path is dead. Caller holds s.mu.
+// partReplyWaitLocked (beta28) is how long a stream that has sent a whole
+// (estimated) part waits for its reply behind the others before it takes its
+// own deadline again. Caller holds s.mu.
 func (s *session) partReplyWaitLocked() time.Duration {
 	return min(6*time.Second+2*s.ackRTT, 15*time.Second)
 }
@@ -1164,30 +1158,15 @@ func (s *session) noteUpBytesLocked(n int, now time.Time) {
 	}
 }
 
-// partEstLocked is the learned upload part size: the lower quartile of
-// recent sends between replies on bulk streams. (beta31) The median was
-// inflated by storm copies sent between replies (128 KiB read as 152-167
-// KiB in the field), which delayed the waiting hold and fed the storm;
-// copies only ever make a sample larger, so a low quartile is the honest
-// side. Caller holds s.mu.
+// partEstLocked is the learned upload part size: the median of recent sends
+// between replies on bulk streams.
 func (s *session) partEstLocked() uint64 {
-	if len(s.upParts) == 0 {
-		return partEstDefault
-	}
 	if len(s.upParts) < 3 {
-		// (beta31) The default is only a prior: the first replies already
-		// say the part is bigger (a 512 KiB part read as the 128 KiB
-		// default held every connection at 128 KiB, then spread the rest
-		// over all of them and tgnet killed the lot just short of a part).
-		// Waiting for three samples took three part completions, longer
-		// than tgnet's timer. Trust the smallest early sample, but never
-		// below the default: a short sample is a partial part, and the
-		// quartile below takes over once three samples exist.
-		return min(max(slices.Min(s.upParts), partEstDefault), partEstMax)
+		return partEstDefault
 	}
 	v := slices.Clone(s.upParts)
 	slices.Sort(v)
-	return min(max(v[len(v)/4], partEstMin), partEstMax)
+	return min(max(v[len(v)/2], partEstMin), partEstMax)
 }
 
 // noteDownLocked records that a client stream's app got new bytes at now: the
@@ -1200,25 +1179,9 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 	}
 	if now.Sub(st.upLastDown) >= time.Second {
 		if n := st.upSentHi - st.upSentAtDown; n >= bulkStreamBytes && st.send() >= bulkStreamBytes {
-			// (beta31) A sample far above the estimate is usually storm
-			// copies, not a bigger part: trust it only when it repeats
-			// (a genuinely larger part size, e.g. 512 KiB, repeats).
-			if est := s.partEstLocked(); len(s.upParts) >= 3 && n > est*3/2 {
-				if s.upPartLarge > 0 && n >= s.upPartLarge*3/4 && n <= s.upPartLarge*5/4 {
-					s.upPartLargeN++
-				} else {
-					s.upPartLarge, s.upPartLargeN = n, 1
-				}
-				if s.upPartLargeN >= 3 {
-					s.upParts = []uint64{n, n, n}
-					s.upPartLarge, s.upPartLargeN = 0, 0
-				}
-			} else {
-				s.upPartLarge, s.upPartLargeN = 0, 0
-				s.upParts = append(s.upParts, n)
-				if len(s.upParts) > partSamples {
-					s.upParts = s.upParts[1:]
-				}
+			s.upParts = append(s.upParts, n)
+			if len(s.upParts) > partSamples {
+				s.upParts = s.upParts[1:]
 			}
 		}
 		st.upSentAtDown = st.upSentHi
@@ -1254,9 +1217,6 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 	if s.upLeader == st {
 		s.upLeader = nil // answered: the next late stream may lead
 	}
-	if s.waitLead == st {
-		s.waitLead = nil // answered: the next waiting stream may lead
-	}
 }
 
 // uplinkOrderLocked returns the client's stream send order for one packet:
@@ -1271,23 +1231,11 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		rem      uint64
 		late     bool // its part can't arrive in time (not just over the urgent cap)
 	}
-	var urgent, rest, waiting []cand
+	var urgent, rest []cand
+	var waiting []uint64 // (beta28) a whole part sent, its reply awaited
 	s.upRateEff = s.effUpRateLocked(now)
 	part := s.partEstLocked()
 	slack := s.upDeadlineSlackLocked()
-	// (beta31) The hard hold below is for a fleet of parallel bulk streams
-	// (Telegram's upload connections). One or two bulk streams keep the old
-	// behaviour: a generic upload may get no reply per part, and holding it
-	// after one estimated part would stall it.
-	bulkN := 0
-	for _, id := range s.rr {
-		if st := s.streams[id]; st != nil && !s.isLightLocked(id) {
-			if _, blocked := s.budgetWaiters[st]; st.wantsSend() || blocked {
-				bulkN++
-			}
-		}
-	}
-	hardHold := upPartAhead && bulkN >= 3
 	for _, id := range s.rr {
 		if s.isLightLocked(id) {
 			if st := s.streams[id]; st != nil {
@@ -1303,16 +1251,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		st.upDeferred, st.upUrgent, st.upHeld = false, false, false
 		_, blocked := s.budgetWaiters[st]
 		if !st.wantsSend() && !blocked {
-			st.upCapHi = 0
 			continue
-		}
-		// (beta31) Fresh bytes stop at the next part boundary: a stream
-		// never puts a second unanswered part on the wire while others
-		// wait (build enforces upCapHi; repairs below it are unaffected).
-		st.upCapHi = 0
-		if hardHold && part > 0 {
-			sent := st0(st.upSentHi, st.upSentAtDown)
-			st.upCapHi = st.upSentAtDown + (sent/part+1)*part
 		}
 		// (beta30) Bytes sent before and lost go first, whatever the
 		// stream's place: a part's reply waits on its last byte. In the
@@ -1330,26 +1269,24 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		c.rem = part - (st.upSentHi-st.upSentAtDown)%part
 		// (beta28) A stream that has put a whole part on the wire since its
 		// last reply has done what its timer needs: the reply to that part
-		// restarts it. tgnet writes every part of a connection at once, so
-		// ordering by the last reply alone kept the first connection on top
-		// for all its parts while the others' 25 s ran out, and each timeout
-		// made tgnet send every part in flight again.
-		// (beta31) beta28 only put the waiting stream last for up to 15 s;
-		// the packet builder then fed it from the room the others left, and
-		// once every connection had a part out the queue was all waiting
-		// streams, so the first of them kept sending copy after copy (the
-		// beta29/30 field logs: 8.8x and 2.6x the file). Now a waiting
-		// stream is held out of the order entirely while any other stream
-		// can send; if nothing else can, exactly one waiting leader is
-		// released below. No 15 s expiry: the hold ends at the reply, at
-		// the leader release, or when tgnet closes the connection.
-		if hardHold && st.upSentHi-st.upSentAtDown >= part {
+		// restarts it. Until the reply comes it goes after every other
+		// stream (it takes only what they leave). tgnet writes every part of a
+		// connection at once (30 parts over 8 connections in the
+		// 2026-12-20 debug log), so ordering by the last reply alone kept
+		// the first connection on top for all its parts while the others'
+		// 25 s ran out, and each timeout made tgnet send every part in
+		// flight again (416 sends for 62 parts).
+		// If no reply comes within partReplyWait the part is bigger than
+		// estimated: the stream gets its own deadline back.
+		if upPartAhead && st.upSentHi-st.upSentAtDown >= part {
 			if st.upPartAt.IsZero() {
 				st.upPartAt = now
 			}
-			st.upDeferred, st.upHeld, st.upFull = true, true, false
-			waiting = append(waiting, c)
-			continue
+			if now.Sub(st.upPartAt) < s.partReplyWaitLocked() {
+				st.upDeferred = true
+				waiting = append(waiting, st.id)
+				continue
+			}
 		}
 		urgent = append(urgent, c)
 	}
@@ -1465,7 +1402,6 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		})
 	}
 	shared := 0
-	restSending := 0
 	for _, c := range rest {
 		c.st.upDeferred = true
 		c.st.upFull = false
@@ -1486,76 +1422,10 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 			c.st.upHeld = true
 			continue
 		}
-		// (beta31) Leader mode (nothing feasible): only the leader sends.
-		// Before, every late stream shared the link in scraps, none
-		// finished a part inside tgnet's timer, and each timeout resent
-		// the lot.
-		if hardHold && feasibleSending == 0 && restSending >= 1 {
-			c.st.upHeld = true
-			continue
-		}
 		shared++
-		if c.st.wantsSend() {
-			restSending++
-		}
 		order = append(order, c.st.id)
 	}
-	// (beta31) Waiting streams stay held while anything else can send
-	// (light, urgent, the shared rest stream, or a repair queued above
-	// them in build). If nothing else can, release exactly one leader —
-	// the one waiting longest — so the link never idles and a part-size
-	// underestimate cannot deadlock the upload; its fresh bytes still stop
-	// at the next part boundary (upCapHi).
-	if len(waiting) > 0 && feasibleSending == 0 && restSending == 0 {
-		// (beta31) One leader, in quanta of one estimated part while its
-		// reply may still be in flight, then sticky once that reply is
-		// overdue. Rotating on every packet spread the bytes over every
-		// waiting stream again: with the part underestimated (512 KiB
-		// parts, 128 KiB estimate) all four connections reached ~375 KiB
-		// and tgnet killed them all at 25 s, none having finished a part
-		// or taught the estimate. An overdue reply means the part is
-		// bigger than estimated, so the leader keeps the link until its
-		// reply: finishing that part is what earns the reply and the
-		// sample that corrects the estimate. While replies are merely
-		// slow (loss), the quantum still rotates the lead so every
-		// connection's timer gets its turn. A leader whose acks stall
-		// passes the lead on, as in leader mode above.
-		lead := -1
-		var skip *stream
-		for i, c := range waiting {
-			if c.st == s.waitLead {
-				lead = i
-				break
-			}
-		}
-		if lead >= 0 {
-			if st := waiting[lead].st; st.sbase > s.waitLeadBase {
-				s.waitLeadBase, s.waitLeadAt = st.sbase, now
-			} else if now.Sub(s.waitLeadAt) >= leaderStall && len(waiting) > 1 {
-				skip, lead = st, -1
-				s.leaderRots++
-			} else if now.Sub(waiting[lead].st.upPartAt) < s.partReplyWaitLocked() && len(waiting) > 1 && st.upSentHi >= s.waitLeadHi+part {
-				skip, lead = st, -1
-			}
-		}
-		if lead < 0 {
-			for i, c := range waiting {
-				if c.st == skip {
-					continue
-				}
-				if lead < 0 || c.st.upPartAt.Before(waiting[lead].st.upPartAt) {
-					lead = i
-				}
-			}
-			s.waitLead = waiting[lead].st
-			s.waitLeadBase, s.waitLeadAt = s.waitLead.sbase, now
-			s.waitLeadHi = s.waitLead.upSentHi
-		}
-		st := waiting[lead].st
-		st.upHeld, st.upDeferred = false, false
-		order = append(order, st.id)
-	}
-	return order
+	return append(order, waiting...)
 }
 
 // urgentCapLocked (1.0.7-beta15) is how many bulk streams are served as urgent
@@ -1764,14 +1634,6 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 					break
 				}
 				hi = min(hi, firstChunkBytes)
-			}
-			if s.client && st.upCapHi > 0 && hi > st.upCapHi {
-				// (beta31) Fresh bytes stop at the part boundary; ranges
-				// below it (repairs of the part already out) still go.
-				if r.lo >= st.upCapHi {
-					break
-				}
-				hi = st.upCapHi
 			}
 			hdr := streamHeaderLen(id, r.lo, int(hi-r.lo))
 			if hdr >= room() {

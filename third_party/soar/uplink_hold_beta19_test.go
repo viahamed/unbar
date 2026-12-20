@@ -55,8 +55,7 @@ func TestUplinkHoldReleasedWhenUrgentIdle(t *testing.T) {
 }
 
 // (1.0.7-beta19) An urgent stream that only waits on the session budget
-// (nothing to send) must not hold every late stream behind it: (beta31)
-// exactly one late leader still sends.
+// (nothing to send) must not hold the late streams behind it.
 func TestUplinkBudgetWaiterDoesNotHold(t *testing.T) {
 	s, sts := newBulkSession(t, 5, 256<<10)
 	s.mu.Lock()
@@ -73,21 +72,10 @@ func TestUplinkBudgetWaiterDoesNotHold(t *testing.T) {
 	for _, st := range sts[1:] {
 		st.upLastDown = now.Add(-time.Minute)
 	}
-	order := s.uplinkOrderLocked(now)
-	sending := 0
+	s.uplinkOrderLocked(now)
 	for _, st := range sts[1:] {
-		if !st.upHeld && st.wantsSend() {
-			sending++
-			found := false
-			for _, id := range order {
-				found = found || id == st.id
-			}
-			if !found {
-				t.Fatalf("leader stream %d not in the send order", st.id)
-			}
+		if st.upHeld {
+			t.Fatalf("stream %d held behind a budget waiter with nothing to send", st.id)
 		}
-	}
-	if sending != 1 {
-		t.Fatalf("%d late streams sending behind a budget waiter, want 1 leader", sending)
 	}
 }
