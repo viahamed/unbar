@@ -216,9 +216,10 @@ func runTGSimDoomed(t *testing.T, fileSize, part, conns int, rate float64, reply
 		}
 		// One chunk on the link, to the first stream in send order with data.
 		for _, c := range cs {
-			if c.sentDone >= len(c.parts) && len(c.st.spending) > 0 {
-				c.st.spending = nil
-			} else if c.sentDone < len(c.parts) && len(c.st.spending) == 0 {
+			// (beta30) pending always starts at upSentHi: nothing here is lost,
+			// and a range below it would read as a retransmission.
+			c.st.spending = nil
+			if c.sentDone < len(c.parts) {
 				c.st.spending.add(c.st.upSentHi, 1<<61)
 			}
 		}

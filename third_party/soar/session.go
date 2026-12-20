@@ -1253,6 +1253,15 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		if !st.wantsSend() && !blocked {
 			continue
 		}
+		// (beta30) Bytes sent before and lost go first, whatever the
+		// stream's place: a part's reply waits on its last byte. In the
+		// beta29 field log a stream that had sent its whole part waited
+		// last (beta28 order) with its lost 25-37 KB tail queued behind
+		// every other stream's copies until tgnet's 25 s ran out.
+		if retxFirstOn && len(st.spending) > 0 && st.spending[0].lo < st.upSentHi {
+			order = append(order, id)
+			continue
+		}
 		c := cand{st: st, deadline: st.upLastDown.Add(tgRecvTimeout - slack)}
 		// Bytes left to the end of the part being sent. Past one part
 		// with no reply yet, the part is bigger than estimated, or the next
@@ -1752,3 +1761,7 @@ func (s *session) maxPiecesLocked() int {
 	}
 	return n
 }
+
+// retxFirstOn (beta30): lost bytes of a bulk stream go before everyone's new
+// bytes (see uplinkOrderLocked). A var so tests can compare.
+var retxFirstOn = true

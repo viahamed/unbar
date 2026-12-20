@@ -20,14 +20,14 @@ func TestUplinkLateLeaderSticky(t *testing.T) {
 	}
 	sts[1].upSentHi = sts[1].upSentAtDown + 200<<10 // furthest along
 	sts[2].upSentHi = sts[2].upSentAtDown + 50<<10
-	order := s.uplinkOrderLocked(now)
+	order := orderFixed(s, sts, now)
 	if order[0] != sts[1].id || s.upLeader != sts[1] {
 		t.Fatalf("order %v, want %d first", order, sts[1].id)
 	}
 	// Another stream gets further, and a fresh one appears: the leader stays.
 	sts[2].upSentHi = sts[2].upSentAtDown + 300<<10
 	sts[0].upLastDown = now.Add(-20 * time.Second)
-	if order = s.uplinkOrderLocked(now); order[0] != sts[1].id {
+	if order = orderFixed(s, sts, now); order[0] != sts[1].id {
 		t.Fatalf("leader lost the lead: %v", order)
 	}
 	// Answered: the lead moves on.
@@ -95,11 +95,24 @@ func TestUplinkLeaderRotatesWhenStalled(t *testing.T) {
 	}
 	sts[0].upSentHi = sts[0].upSentAtDown + 200<<10
 	sts[1].upSentHi = sts[1].upSentAtDown + 50<<10
-	if order := s.uplinkOrderLocked(now); order[0] != sts[0].id {
+	if order := orderFixed(s, sts, now); order[0] != sts[0].id {
 		t.Fatalf("order %v", order)
 	}
 	later := now.Add(leaderStall + time.Second)
 	if order := s.uplinkOrderLocked(later); order[0] != sts[1].id || s.upLeader != sts[1] || s.leaderRots != 1 {
 		t.Fatalf("not rotated: order %v rots %d", order, s.leaderRots)
 	}
+}
+
+// orderFixed (beta30) starts each stream's pending bytes at upSentHi (the
+// tests move upSentHi by hand; a range below it would read as lost bytes
+// queued again), then orders the uplink.
+func orderFixed(s *session, sts []*stream, now time.Time) []uint64 {
+	for _, st := range sts {
+		if len(st.spending) > 0 {
+			st.spending = nil
+			st.spending.add(st.upSentHi, 1<<61)
+		}
+	}
+	return s.uplinkOrderLocked(now)
 }

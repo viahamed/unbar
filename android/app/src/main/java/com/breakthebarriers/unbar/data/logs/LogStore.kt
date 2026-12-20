@@ -48,7 +48,7 @@ class LogStore {
             timestampMs = System.currentTimeMillis(),
             level = level,
             tag = tag,
-            message = message.take(1024)
+            message = message.take(4096) // (1.0.7-beta30) was 1024: cut the per-tick Telegram stream records
         )
         synchronized(lock) {
             if (buffer.size >= MAX_ENTRIES) {

@@ -2,8 +2,20 @@ package soar
 
 import (
 	"fmt"
+	"math/rand"
 	"testing"
 	"time"
+)
+
+// (beta30) Loss: each 1 KB chunk is lost with probability stormLoss; the loss
+// is found stormDetect later and the chunk queued again (it goes out when the
+// scheduler next picks its stream, and can be lost again). The part's reply
+// comes only once every chunk arrived. The beta29 field log showed parts
+// whose whole body was out waiting on a lost 25-37 KB tail for 3-28 s.
+var (
+	stormLoss         = 0.0
+	stormDetect       = 4 * time.Second
+	stormSeed   int64 = 1
 )
 
 // (beta28) tgnet as the 2026-12-20 Telegram debug log shows it (7.7 MB,
@@ -18,7 +30,7 @@ import (
 
 var stormDebug func(string, ...any) // set by a debugging test
 
-type stormCopy struct{ req, size, sent int }
+type stormCopy struct{ req, size, sent, lost int }
 
 type stormConn struct {
 	st      *stream
@@ -30,6 +42,12 @@ type stormConn struct {
 	}
 	lastRecv time.Time
 	fresh    bool // reopened: its first answer storms (new_session_created)
+	retx     []stormRetx
+}
+
+type stormRetx struct {
+	cp int // index in q
+	at time.Time
 }
 
 type stormResult struct {
@@ -117,6 +135,7 @@ func runTGStorm(t *testing.T, fileSize, part, nconn, window int, rate func(time.
 	}
 	s.ackRTT = 2 * time.Second
 	const chunk = 1024
+	rng := rand.New(rand.NewSource(stormSeed))
 	for now.Sub(start) < 20*time.Minute {
 		now = now.Add(time.Duration(float64(chunk) / rate(now.Sub(start)) * float64(time.Second)))
 		for _, c := range conns {
@@ -144,7 +163,7 @@ func runTGStorm(t *testing.T, fileSize, part, nconn, window int, rate func(time.
 		}
 		issue()
 		for i, c := range conns {
-			waiting := len(c.replies) > 0 || c.done < len(c.q)
+			waiting := len(c.replies) > 0 || c.done < len(c.q) || len(c.retx) > 0
 			if waiting && now.Sub(c.lastRecv) > tgRecvTimeout {
 				if stormDebug != nil {
 					stormDebug("%5.1fs KILL conn %d stream %d done=%d/%d", now.Sub(start).Seconds(), i, c.st.id, c.done, len(c.q))
@@ -154,9 +173,12 @@ func runTGStorm(t *testing.T, fileSize, part, nconn, window int, rate func(time.
 			}
 		}
 		for _, c := range conns {
-			if c.done >= len(c.q) {
-				c.st.spending = nil
-			} else if len(c.st.spending) == 0 {
+			c.st.spending = nil
+			if len(c.retx) > 0 && !c.retx[0].at.After(now) {
+				// a lost chunk queued again: below upSentHi, as in the real stream
+				c.st.spending.add(c.st.upSentHi-chunk, c.st.upSentHi)
+			}
+			if c.done < len(c.q) {
 				c.st.spending.add(c.st.upSentHi, 1<<61)
 			}
 		}
@@ -175,7 +197,30 @@ func runTGStorm(t *testing.T, fileSize, part, nconn, window int, rate func(time.
 					c = x
 				}
 			}
-			if c == nil || c.done >= len(c.q) {
+			if c == nil {
+				continue
+			}
+			lost := stormLoss > 0 && rng.Float64() < stormLoss
+			if len(c.retx) > 0 && !c.retx[0].at.After(now) {
+				rx := c.retx[0]
+				c.retx = c.retx[1:]
+				res.sent += chunk
+				s.noteUpBytesLocked(chunk, now)
+				if lost {
+					c.retx = append(c.retx, stormRetx{rx.cp, now.Add(stormDetect)})
+				} else {
+					cp := &c.q[rx.cp]
+					cp.lost--
+					if cp.sent == cp.size && cp.lost == 0 {
+						c.replies = append(c.replies, struct {
+							at  time.Time
+							req int
+						}{now.Add(reply(now.Sub(start))), cp.req})
+					}
+				}
+				break
+			}
+			if c.done >= len(c.q) {
 				continue
 			}
 			cp := &c.q[c.done]
@@ -184,12 +229,18 @@ func runTGStorm(t *testing.T, fileSize, part, nconn, window int, rate func(time.
 			res.sent += n
 			c.st.upSentHi += uint64(n)
 			s.noteUpBytesLocked(n, now)
+			if lost {
+				cp.lost++
+				c.retx = append(c.retx, stormRetx{c.done, now.Add(stormDetect)})
+			}
 			if cp.sent == cp.size {
 				c.done++
-				c.replies = append(c.replies, struct {
-					at  time.Time
-					req int
-				}{now.Add(reply(now.Sub(start))), cp.req})
+				if cp.lost == 0 {
+					c.replies = append(c.replies, struct {
+						at  time.Time
+						req int
+					}{now.Add(reply(now.Sub(start))), cp.req})
+				}
 			}
 			break
 		}
@@ -223,6 +274,33 @@ func TestTelegramStormSim(t *testing.T) {
 			if um == 1 && (fin < 4 || kbs >= 90 && tot/file > 1.10 || kbs >= 60 && tot/file > 1.40) {
 				t.Errorf("partAhead at ~%.0f KB/s: x%.2f finished %d/4", kbs, tot/file, fin)
 			}
+		}
+	}
+}
+
+// TestTelegramStormLossSim (beta30): the storm sim with chunk loss, at the
+// field's ~120 KB/s, with and without retransmissions served first.
+func TestTelegramStormLossSim(t *testing.T) {
+	defer func() { stormLoss, retxFirstOn = 0, true }()
+	for _, loss := range []float64{0, 0.02, 0.05, 0.10} {
+		for _, rf := range []bool{false, true} {
+			stormLoss, retxFirstOn = loss, rf
+			var tot, file float64
+			fin, storms := 0, 0
+			for seed := int64(1); seed <= 4; seed++ {
+				stormSeed = seed
+				rateF, replyF := fieldEnv(seed)
+				r := runTGStorm(t, 9200<<10, 128<<10, 8, 30,
+					func(d time.Duration) float64 { return rateF(d) * 120 / 70 },
+					func(d time.Duration) time.Duration { return min(replyF(d), 4500*time.Millisecond) })
+				tot += float64(r.sent)
+				file += float64(r.file)
+				storms += r.storms
+				if r.finished {
+					fin++
+				}
+			}
+			t.Logf("loss=%.2f retxFirst=%v x%.2f finished=%d/4 storms=%d", loss, rf, tot/file, fin, storms)
 		}
 	}
 }
