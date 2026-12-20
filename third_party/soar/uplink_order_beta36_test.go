@@ -32,6 +32,7 @@ func TestUplinkOldestBulkFirst(t *testing.T) {
 	// Lift the peer's flow-control limit so only scheduling decides the order.
 	s.mu.Lock()
 	a.smax, b.smax, c.smax = 1<<20, 1<<20, 1<<20
+	a.openedClosed, b.openedClosed, c.openedClosed = true, true, true // (beta28) the server's dials succeeded
 	ackFirstChunkForTest(a)
 	ackFirstChunkForTest(b)
 	s.mu.Unlock()

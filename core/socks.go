@@ -840,6 +840,13 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 	// treats any newly acked byte as upstream progress.
 	ackedFn := ackedBytesOf(remote)
 	queuedFn := uplinkQueuedOf(remote)
+	// (1.0.7-beta28) The stall and trickle reapers leave Telegram alone.
+	// tgnet keeps idle upload connections open and closes them itself, and
+	// when one of its upload connections drops it sends every upload part
+	// still in flight again, on all of them (2026-12-20 debug log: 416
+	// part sends for 62 parts). Dead ones still end: the server's idle
+	// timeout closes them.
+	telegram := remote != nil && remote.RemoteAddr() != nil && isTelegramHost(remote.RemoteAddr().String())
 	var ackedSeen uint64
 	ackLast := start
 	go func() {
@@ -940,6 +947,9 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 					ackLast = now.UnixMilli()
 					upLast.Store(ackLast)
 					window = window[:0]
+					continue
+				}
+				if telegram {
 					continue
 				}
 				if upLast.Load() > start && time.Since(time.UnixMilli(downLast.Load())) >= grace && time.Since(time.UnixMilli(ackLast)) >= grace {

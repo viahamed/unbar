@@ -1090,7 +1090,7 @@ func (s *session) needsFirstChunkLocked(st *stream) bool {
 const (
 	tgRecvTimeout   = 25 * time.Second
 	upDeadlineSlack = 3 * time.Second // the reply's trip down, and jitter
-	partEstDefault  = 256 << 10
+	partEstDefault  = 128 << 10 // (beta28) tgnet's part for files up to ~375 MB (was 256 KiB)
 	partEstMin      = 32 << 10
 	partEstMax      = 1 << 20
 	partSamples     = 16
@@ -1101,10 +1101,23 @@ const (
 	// upload connections shared ~100 KB/s, each got 10-15 KB/s, a 512 KB part
 	// took 30-40 s and was sent again: 42 MB reached Telegram for a 7 MB file.
 	// Two at a time get the whole link, so each part lands in a few seconds.
-	urgentMax = 2
+	urgentMaxDefault = 2
 	// upRateSampleTime is the bulk uplink rate estimate's sample length.
 	upRateSampleTime = 2 * time.Second
 )
+
+// urgentMax is urgentMaxDefault; a var so tests can vary it.
+var urgentMax = urgentMaxDefault
+
+// upPartAhead (beta28): see uplinkOrderLocked. A var so tests can compare.
+var upPartAhead = true
+
+// partReplyWaitLocked (beta28) is how long a stream that has sent a whole
+// (estimated) part waits for its reply behind the others before it takes its
+// own deadline again. Caller holds s.mu.
+func (s *session) partReplyWaitLocked() time.Duration {
+	return min(6*time.Second+2*s.ackRTT, 15*time.Second)
+}
 
 // upDeadlineSlackLocked (1.0.7-beta10) is how long before tgnet's timer a
 // part's last bytes must be sent: the reply still has to come back. A fixed
@@ -1172,6 +1185,7 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 	}
 	st.upWrittenAtDown = st.send()
 	st.upLastDown = now
+	st.upPartAt = time.Time{} // (beta28)
 	st.ackedAtDown = st.sbase // (beta25)
 	if !st.reqAt.IsZero() {
 		if s.isLightLocked(st.id) {
@@ -1215,6 +1229,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		late     bool // its part can't arrive in time (not just over the urgent cap)
 	}
 	var urgent, rest []cand
+	var waiting []uint64 // (beta28) a whole part sent, its reply awaited
 	s.upRateEff = s.effUpRateLocked(now)
 	part := s.partEstLocked()
 	slack := s.upDeadlineSlackLocked()
@@ -1240,6 +1255,27 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		// with no reply yet, the part is bigger than estimated, or the next
 		// one is going: either way the stream still needs its reply in time.
 		c.rem = part - (st.upSentHi-st.upSentAtDown)%part
+		// (beta28) A stream that has put a whole part on the wire since its
+		// last reply has done what its timer needs: the reply to that part
+		// restarts it. Until the reply comes it goes after every other
+		// stream (it takes only what they leave). tgnet writes every part of a
+		// connection at once (30 parts over 8 connections in the
+		// 2026-12-20 debug log), so ordering by the last reply alone kept
+		// the first connection on top for all its parts while the others'
+		// 25 s ran out, and each timeout made tgnet send every part in
+		// flight again (416 sends for 62 parts).
+		// If no reply comes within partReplyWait the part is bigger than
+		// estimated: the stream gets its own deadline back.
+		if upPartAhead && st.upSentHi-st.upSentAtDown >= part {
+			if st.upPartAt.IsZero() {
+				st.upPartAt = now
+			}
+			if now.Sub(st.upPartAt) < s.partReplyWaitLocked() {
+				st.upDeferred = true
+				waiting = append(waiting, st.id)
+				continue
+			}
+		}
 		urgent = append(urgent, c)
 	}
 	slices.SortStableFunc(urgent, func(a, b cand) int {
@@ -1377,7 +1413,7 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		shared++
 		order = append(order, c.st.id)
 	}
-	return order
+	return append(order, waiting...)
 }
 
 // urgentCapLocked (1.0.7-beta15) is how many bulk streams are served as urgent
@@ -1566,6 +1602,13 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 			}
 			r := st.spending[0]
 			hi := min(r.hi, st.smax)
+			if s.client && !st.openedClosed && hi > preOpenedBytes {
+				// (1.0.7-beta28) not opened yet: only the first preOpenedBytes.
+				if r.lo >= preOpenedBytes {
+					break
+				}
+				hi = preOpenedBytes
+			}
 			if s.client && hi > st.upSentHi && st.pieceCappedLocked() {
 				// (1.0.7-beta27) piece cap full: holes only.
 				if r.lo >= st.upSentHi {

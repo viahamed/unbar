@@ -10,6 +10,7 @@ import (
 // the link never idles with data waiting.
 func TestUplinkHoldReleasedWhenUrgentIdle(t *testing.T) {
 	s, sts := newBulkSession(t, 5, 256<<10)
+	s.upParts = []uint64{256 << 10, 256 << 10, 256 << 10} // (beta28) the 256 KiB part these tests were written for
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()

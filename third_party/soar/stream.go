@@ -33,6 +33,7 @@ type stream struct {
 	upWrittenAtDown uint64    // (1.0.7-beta9) send() at the last reply: what the app wrote since is its current request
 	upDeferred      bool      // left out of this packet's urgent set
 	upHeld          bool      // (1.0.7-beta16) deferred past restPrefetch: gets no bulk bytes
+	upPartAt        time.Time // (beta28) when a whole estimated part had been sent since the last reply
 	upFull          bool      // (1.0.5-beta50) granted the full send buffer: last placed in the urgent set; sticky until placed outside it (see deferredSendCap)
 	upUrgent        bool      // in the urgent set: writes past the session budget
 	// (1.0.7-beta27) Start offsets of the frames first sent at or above
@@ -293,6 +294,16 @@ func (st *stream) onLost(lo, hi uint64, fin bool) {
 	}
 }
 
+// preOpenedBytes (1.0.7-beta28) is how much of a client stream may go up
+// before the server's OPENED says its dial to the destination succeeded. The
+// server dials only when the stream arrives and gives up after up to 30 s;
+// until then everything sent is thrown away. In the beta27 field log every
+// Telegram connection to [2001:67c:4e8:f004::a]:5222 (unreachable from the
+// server over IPv6) got 0.5 MB of upload before the server's reset at ~30 s,
+// while it held a place in the urgent set that live connections needed. 16 KiB
+// keeps a light request (a handshake, an API call) at full speed.
+const preOpenedBytes = 16 << 10
+
 // pieceCapDefault (1.0.7-beta27) bounds how many frames a client stream may
 // have sent at or above its oldest unacked byte. The server refuses a stream
 // whose reassembly holds more than maxGaps gaps or maxPieces pieces, and ends
@@ -318,6 +329,11 @@ func (st *stream) wantsSend() bool {
 		// (1.0.7-beta27) Only new ground waits and the piece cap is full:
 		// nothing to send until acks free pieces (holes still go out).
 		if st.s != nil && st.s.client && st.spending[0].lo >= st.upSentHi && st.pieceCappedLocked() {
+			return false
+		}
+		// (1.0.7-beta28) Nothing past the first preOpenedBytes until the server
+		// reports its dial succeeded.
+		if st.s != nil && st.s.client && !st.openedClosed && st.spending[0].lo >= preOpenedBytes {
 			return false
 		}
 		return true

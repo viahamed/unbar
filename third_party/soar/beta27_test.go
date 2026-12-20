@@ -97,3 +97,33 @@ func TestHoleRepair(t *testing.T) {
 	}
 	_ = sts
 }
+
+// (1.0.7-beta28) Before OPENED a stream sends only its first preOpenedBytes;
+// the rest follows once the server reports the dial succeeded.
+func TestNoBulkBeforeOpened(t *testing.T) {
+	s, sts := newBulkSession(t, 1, 256<<10)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := sts[0]
+	st.openedClosed = false
+	now := time.Now()
+	for i := 0; i < 200; i++ {
+		if _, _, data, _ := s.build(nil, 1200, now, 0); !data {
+			break
+		}
+	}
+	if st.upSentHi > preOpenedBytes {
+		t.Fatalf("sent %d before OPENED, want <= %d", st.upSentHi, preOpenedBytes)
+	}
+	if st.wantsSend() {
+		t.Fatalf("unopened stream past preOpenedBytes still wants to send")
+	}
+	st.openedClosed = true
+	if !st.wantsSend() {
+		t.Fatalf("opened stream should send")
+	}
+	s.build(nil, 1200, now, 0)
+	if st.upSentHi <= preOpenedBytes {
+		t.Fatalf("no progress after OPENED")
+	}
+}

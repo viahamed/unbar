@@ -9,6 +9,7 @@ import (
 // leads and keeps the lead against fresher streams until it is answered.
 func TestUplinkLateLeaderSticky(t *testing.T) {
 	s, sts := newBulkSession(t, 3, 512<<10)
+	s.upParts = []uint64{256 << 10, 256 << 10, 256 << 10} // (beta28) the 256 KiB part these tests were written for
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -83,6 +84,7 @@ func TestUpRateNoSampleAfterPause(t *testing.T) {
 // (1.0.7-beta18) A leader with no ack progress for leaderStall passes the lead.
 func TestUplinkLeaderRotatesWhenStalled(t *testing.T) {
 	s, sts := newBulkSession(t, 2, 512<<10)
+	s.upParts = []uint64{256 << 10, 256 << 10, 256 << 10} // (beta28) the 256 KiB part these tests were written for
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
