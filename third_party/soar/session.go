@@ -107,8 +107,9 @@ type session struct {
 	// (beta18) diagnostics: light request->reply latency and leader rotations.
 	lightLatN, lightSlowN, leaderRots int
 	lightLatSum, lightLatMax          time.Duration
-	lightEWMA                         time.Duration // (beta20) smoothed light reply latency (1/4 weight)
-	lightAt                           time.Time     // (beta21) last light reply
+	lightLat                          []time.Duration // (beta24) samples awaiting attribution to a path
+	lightEWMA                         time.Duration   // (beta20) smoothed light reply latency (1/4 weight)
+	lightAt                           time.Time       // (beta21) last light reply
 	// (beta21) bulk upload byte budget, AIMD on lightEWMA (see bulkAllowedLocked).
 	bulkCap, bulkTok  float64
 	bulkAt, bulkAdjAt time.Time
@@ -1122,6 +1123,9 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 	if !st.reqAt.IsZero() {
 		if s.isLightLocked(st.id) {
 			lat := now.Sub(st.reqAt)
+			if len(s.lightLat) < 64 {
+				s.lightLat = append(s.lightLat, lat) // (beta24) drained per answer by the client
+			}
 			s.lightLatN++
 			s.lightLatSum += lat
 			s.lightAt = now

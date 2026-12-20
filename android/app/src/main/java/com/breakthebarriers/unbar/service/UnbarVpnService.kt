@@ -1801,6 +1801,16 @@ class UnbarVpnService : VpnService() {
                             if (summary != lastPathSummary) {
                                 lastPathSummary = summary
                                 container.logStore.info("SoarPath", summary)
+                                // (beta24) light reply latency by carrying path, top 10 by count
+                                val lp = paths.filter { it.lightPathN > 0 }.sortedByDescending { it.lightPathN }.take(10)
+                                if (lp.isNotEmpty()) {
+                                    container.logStore.info(
+                                        "SoarPath",
+                                        "lightByPath: " + lp.joinToString(" | ") { p ->
+                                            "${p.resolver} n=${p.lightPathN} mean=${p.lightPathMeanMs}ms slow=${p.lightPathSlow} rtt=${p.rttMs}ms nl=${p.nameLen}"
+                                        }
+                                    )
+                                }
                             }
                             val nowMs = System.currentTimeMillis()
                             if (nowMs - lastPathListMs >= 120_000L) {

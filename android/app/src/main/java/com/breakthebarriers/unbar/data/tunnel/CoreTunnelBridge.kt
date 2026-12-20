@@ -407,7 +407,11 @@ class CoreTunnelBridge {
         val bulkCapKBs: Int = 0, // (beta21)
         val lightEwmaMs: Long = 0L, // (beta20)
         val rateCap: Int = 0, // (beta19) per-resolver q/s cap
-        val upRate: Long = 0
+        val upRate: Long = 0,
+        // (beta24) light replies this path carried, their mean latency, slow count
+        val lightPathN: Int = 0,
+        val lightPathMeanMs: Long = 0L,
+        val lightPathSlow: Int = 0
     )
 
     // DIAGNOSTIC (1.0.14, D1): parse the "pathStats" array out of
@@ -493,7 +497,10 @@ class CoreTunnelBridge {
                         bulkCapKBs = int("bulkCapKBs"),
                         lightEwmaMs = long("lightEwmaMs"),
                         rateCap = int("rateCap"),
-                        upRate = long("upRate")
+                        upRate = long("upRate"),
+                        lightPathN = int("lightPathN"),
+                        lightPathMeanMs = long("lightPathMeanMs"),
+                        lightPathSlow = int("lightPathSlow")
                     )
                 }.getOrNull()
             }

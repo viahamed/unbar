@@ -539,6 +539,12 @@ type path struct {
 	unvFails int
 	unvNext  time.Time
 
+	// (1.0.7-beta24) Light reply latency by the path whose answer carried
+	// the first downstream bytes after a light request: tests whether the
+	// slow light replies ride slow (bulk) paths.
+	lightN, lightSlowN int
+	lightSum           time.Duration
+
 	nameLen    int // current QNAME cap
 	probeFails int // consecutive failed name-length probes (reset by any success at MaxQName)
 	probing    bool
@@ -1076,6 +1082,10 @@ func (p *path) rateOKLocked(now time.Time) bool {
 // unverifiedFreeFails is how many failed queries a never-answered path gets
 // before its vetting probes back off (1.0.7-beta23).
 const unverifiedFreeFails = 3
+
+// deadVerifiedAfter is how long a verified path must go without an answer
+// before its failures count toward the same backoff (1.0.7-beta24).
+const deadVerifiedAfter = 30 * time.Second
 
 // unverifiedBackoff is the wait before the next vetting probe of a path that
 // has failed n queries without ever answering: 2 s, doubling, capped at 60 s.
@@ -1899,7 +1909,10 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 		p.expData++
 	}
 	p.inflight--
-	if !p.verified {
+	// (beta24) A verified path that has answered nothing for
+	// deadVerifiedAfter backs off the same way (10.10.10.10 in the beta23
+	// log: 84 answers, then 643 unanswered queries in 5 min).
+	if !p.verified || now.Sub(p.lastSuccess) > deadVerifiedAfter {
 		p.unvFails++
 		if p.unvFails >= unverifiedFreeFails {
 			p.unvNext = now.Add(unverifiedBackoff(p.unvFails))
@@ -2715,7 +2728,7 @@ func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func
 		if p == exclude || (allow != nil && !allow(p)) {
 			continue
 		}
-		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && (p.inflight > 0 || p.unvNext.After(now))) {
+		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && p.inflight > 0) || p.unvNext.After(now) {
 			continue
 		}
 		if !p.rateOKLocked(now) {
@@ -3109,6 +3122,14 @@ func (c *Client) onAnswer(msg []byte) {
 	if _, err := cs.receive(pn, plain[2:], now); err != nil {
 		cs.closeLocked(err)
 	}
+	for _, l := range cs.lightLat { // (beta24) light latency by carrying path
+		p.lightN++
+		p.lightSum += l
+		if l > lightSlow {
+			p.lightSlowN++
+		}
+	}
+	cs.lightLat = cs.lightLat[:0]
 	data := cs.rxData
 	c.ansTotal++
 	if late {

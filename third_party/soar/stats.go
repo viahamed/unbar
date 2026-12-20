@@ -39,18 +39,21 @@ type PathStat struct {
 	WantQueries int `json:"wantQueries"` // polls fillLocked wants outstanding (beta7 floor + credit + backlog)
 	Backlog     int `json:"backlog"`     // data the server has queued for this session
 	// (1.0.7-beta18) Upload scheduling diagnostics, session-wide.
-	RateCap        int    `json:"rateCap"`        // (beta19) this path's query rate cap, q/s (0: TCP or unused)
-	CollapseCap    int    `json:"collapseCap"`    // (beta20) in-flight cap after a mass suspension, 0 = off
-	LightEWMAMs    int64  `json:"lightEwmaMs"`    // (beta20) smoothed light reply latency
-	BulkCapKBs     int    `json:"bulkCapKBs"`     // (beta21) bulk upload byte budget, KB/s
-	LightN         int    `json:"lightN"`         // light request->reply samples
-	LightSlow      int    `json:"lightSlow"`      // of those, slower than 8 s
-	LightLatMeanMs int64  `json:"lightLatMeanMs"` // mean light request->reply latency
-	LightLatMaxMs  int64  `json:"lightLatMaxMs"`  // worst light request->reply latency
-	SlowBulk       uint64 `json:"slowBulk"`       // most bulk bytes unacked at a slow light reply
-	LeaderRots     int    `json:"leaderRots"`     // leaders passed on after 12 s without acks
-	UpRate         int64  `json:"upRate"`         // acked bulk uplink rate, B/s (smoothed)
-	MaxInflight    int    `json:"maxInflight"`    // effective (adapted) MaxInflight cap the want is bounded by (1.0.5-beta10: rises to 512 when pinned on a clean network, falls back at once on loss)
+	RateCap         int    `json:"rateCap"`         // (beta19) this path's query rate cap, q/s (0: TCP or unused)
+	CollapseCap     int    `json:"collapseCap"`     // (beta20) in-flight cap after a mass suspension, 0 = off
+	LightEWMAMs     int64  `json:"lightEwmaMs"`     // (beta20) smoothed light reply latency
+	BulkCapKBs      int    `json:"bulkCapKBs"`      // (beta21) bulk upload byte budget, KB/s
+	LightN          int    `json:"lightN"`          // light request->reply samples
+	LightSlow       int    `json:"lightSlow"`       // of those, slower than 8 s
+	LightLatMeanMs  int64  `json:"lightLatMeanMs"`  // mean light request->reply latency
+	LightLatMaxMs   int64  `json:"lightLatMaxMs"`   // worst light request->reply latency
+	SlowBulk        uint64 `json:"slowBulk"`        // most bulk bytes unacked at a slow light reply
+	LeaderRots      int    `json:"leaderRots"`      // leaders passed on after 12 s without acks
+	UpRate          int64  `json:"upRate"`          // acked bulk uplink rate, B/s (smoothed)
+	LightPathN      int    `json:"lightPathN"`      // (beta24) light replies this path carried
+	LightPathMeanMs int64  `json:"lightPathMeanMs"` // (beta24) their mean request->reply latency
+	LightPathSlow   int    `json:"lightPathSlow"`   // (beta24) of those, slower than 8 s
+	MaxInflight     int    `json:"maxInflight"`     // effective (adapted) MaxInflight cap the want is bounded by (1.0.5-beta10: rises to 512 when pinned on a clean network, falls back at once on loss)
 }
 
 // PathStats returns a snapshot of every path, in the order paths were added: configured
@@ -118,6 +121,10 @@ func (c *Client) PathStats() []PathStat {
 			LightN:      d.LightN, LightSlow: d.LightSlow, LightLatMeanMs: d.LightLatMeanMs,
 			LightLatMaxMs: d.LightLatMaxMs, SlowBulk: d.SlowBulk, LeaderRots: d.LeaderRots, UpRate: d.UpRate,
 			CollapseCap: c.collapseCap, LightEWMAMs: d.LightEWMAMs, BulkCapKBs: d.BulkCapKBs,
+		}
+		s.LightPathN, s.LightPathSlow = p.lightN, p.lightSlowN
+		if p.lightN > 0 {
+			s.LightPathMeanMs = (p.lightSum / time.Duration(p.lightN)).Milliseconds()
 		}
 		if p.tcp != nil {
 			s.Transport = "tcp"

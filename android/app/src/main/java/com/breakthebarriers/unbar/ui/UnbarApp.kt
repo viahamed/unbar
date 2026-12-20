@@ -987,11 +987,9 @@ private fun FloatingTabBar(
     modifier: Modifier = Modifier,
     onNavigate: (String) -> Unit
 ) {
-    // (1.0.7-beta21) design B: no bar background, the old tab icons over
-    // their labels; the selected tab gets a soft orange pill that slides
-    // with the pager, an orange filled icon and an orange label; the others
-    // show outlined icons in onSurfaceVariant. The bottom edge fade behind
-    // it keeps it readable over scrolling content.
+    // (1.0.7-beta21) design B: the old tab icons over their labels; the
+    // selected tab gets an orange filled icon and an orange label, the
+    // others outlined icons in onSurfaceVariant. (beta24: on a capsule.)
     val items = remember {
         listOf(
             Triple(Routes.HOME, R.string.nav_home, Icons.Rounded.Home to Icons.Outlined.Home),
@@ -1007,26 +1005,21 @@ private fun FloatingTabBar(
     val barDensity = remember(density) {
         Density(density.density, density.fontScale.coerceAtMost(1.1f))
     }
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val pillColor = UnbarOrange.copy(alpha = if (dark) 0.24f else 0.16f)
+    // (1.0.7-beta24) Readable over content: the bar sits on a capsule
+    // shaped like the old open capsule menu (260x56dp, 16dp corners), in
+    // the theme's surface colour (white in light, navy in dark) at 90%.
+    // No orange pill: only the selected icon and label turn orange.
+    val capsuleColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
     val idleColor = MaterialTheme.colorScheme.onSurfaceVariant
     CompositionLocalProvider(LocalDensity provides barDensity) {
         BoxWithConstraints(
             modifier = modifier
-                .width(300.dp)
-                .height(52.dp)
+                .width(260.dp)
+                .height(56.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(capsuleColor)
         ) {
             val tabWidth = maxWidth / items.size
-            val pillInset = 6.dp
-            val thumbOffset = tabWidth * position.coerceIn(0f, (items.size - 1).toFloat())
-            Box(
-                modifier = Modifier
-                    .offset(x = thumbOffset + pillInset)
-                    .width(tabWidth - pillInset * 2)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(pillColor)
-            )
             Row(modifier = Modifier.fillMaxSize()) {
                 items.forEachIndexed { index, (route, labelRes, icons) ->
                     val isSelected = index == selectedIndex
@@ -1042,12 +1035,32 @@ private fun FloatingTabBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = if (isSelected) icons.first else icons.second,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        // (beta24) The icon fills in as its tab is reached: the
+                        // filled and outlined versions cross-fade with the
+                        // pager position (Home's outline fills in, and so on).
+                        Box(modifier = Modifier.size(22.dp)) {
+                            Icon(
+                                imageVector = icons.second,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer { alpha = 1f - near }
+                            )
+                            Icon(
+                                imageVector = icons.first,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer {
+                                        alpha = near
+                                        val k = 0.85f + 0.15f * near
+                                        scaleX = k
+                                        scaleY = k
+                                    }
+                            )
+                        }
                         Text(
                             text = stringResource(labelRes),
                             fontSize = 11.sp,
