@@ -879,8 +879,19 @@ const (
 	bulkLightStale = 10 * time.Second
 )
 
+// bulkBudgetOn (1.0.7-beta22) switches the bulk budget off. In the beta21
+// field log it fell to its 20 KB/s floor within a minute and stayed there,
+// while light replies still averaged 1.8-3.9 s at 20 KB/s: the light latency
+// is not caused by the upload's own rate, so throttling bulk only starved
+// it. Telegram then opened ~110 connections and the bridge stalled up to
+// 180 s (stall-kills), and the upload stopped.
+const bulkBudgetOn = false
+
 // bulkAllowedLocked reports whether bulk upload may send now. Caller holds s.mu.
 func (s *session) bulkAllowedLocked(now time.Time) bool {
+	if !bulkBudgetOn {
+		return true
+	}
 	if s.bulkCap == 0 {
 		s.bulkCap, s.bulkTok, s.bulkAt, s.bulkAdjAt = bulkCapStart, bulkCapStart, now, now
 	}

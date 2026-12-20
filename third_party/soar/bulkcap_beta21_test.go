@@ -7,6 +7,9 @@ import (
 
 // (1.0.7-beta21) The bulk byte budget follows the light reply latency.
 func TestBulkBudgetAIMD(t *testing.T) {
+	if !bulkBudgetOn {
+		t.Skip("bulk budget off (beta22)")
+	}
 	s := &session{client: true}
 	now := time.Now()
 	if !s.bulkAllowedLocked(now) {
