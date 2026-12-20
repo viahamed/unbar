@@ -403,6 +403,9 @@ class CoreTunnelBridge {
         val lightLatMaxMs: Long = 0,
         val slowBulk: Long = 0,
         val leaderRots: Int = 0,
+        val collapseCap: Int = 0, // (beta20)
+        val lightEwmaMs: Long = 0L, // (beta20)
+        val rateCap: Int = 0, // (beta19) per-resolver q/s cap
         val upRate: Long = 0
     )
 
@@ -485,6 +488,9 @@ class CoreTunnelBridge {
                         lightLatMaxMs = long("lightLatMaxMs"),
                         slowBulk = long("slowBulk"),
                         leaderRots = int("leaderRots"),
+                        collapseCap = int("collapseCap"),
+                        lightEwmaMs = long("lightEwmaMs"),
+                        rateCap = int("rateCap"),
                         upRate = long("upRate")
                     )
                 }.getOrNull()

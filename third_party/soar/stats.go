@@ -40,6 +40,8 @@ type PathStat struct {
 	Backlog     int `json:"backlog"`     // data the server has queued for this session
 	// (1.0.7-beta18) Upload scheduling diagnostics, session-wide.
 	RateCap        int    `json:"rateCap"`        // (beta19) this path's query rate cap, q/s (0: TCP or unused)
+	CollapseCap    int    `json:"collapseCap"`    // (beta20) in-flight cap after a mass suspension, 0 = off
+	LightEWMAMs    int64  `json:"lightEwmaMs"`    // (beta20) smoothed light reply latency
 	LightN         int    `json:"lightN"`         // light request->reply samples
 	LightSlow      int    `json:"lightSlow"`      // of those, slower than 8 s
 	LightLatMeanMs int64  `json:"lightLatMeanMs"` // mean light request->reply latency
@@ -65,6 +67,7 @@ func (c *Client) PathStats() []PathStat {
 		cs.mu.Lock()
 		want, backlog = cs.wantQueries(), cs.backlog
 		d.LightN, d.LightSlow, d.LeaderRots = cs.lightLatN, cs.lightSlowN, cs.leaderRots
+		d.LightEWMAMs = cs.lightEWMA.Milliseconds()
 		if cs.lightLatN > 0 {
 			d.LightLatMeanMs = (cs.lightLatSum / time.Duration(cs.lightLatN)).Milliseconds()
 		}
@@ -112,6 +115,7 @@ func (c *Client) PathStats() []PathStat {
 			RateCap:     int(p.rlRate),
 			LightN:      d.LightN, LightSlow: d.LightSlow, LightLatMeanMs: d.LightLatMeanMs,
 			LightLatMaxMs: d.LightLatMaxMs, SlowBulk: d.SlowBulk, LeaderRots: d.LeaderRots, UpRate: d.UpRate,
+			CollapseCap: c.collapseCap, LightEWMAMs: d.LightEWMAMs,
 		}
 		if p.tcp != nil {
 			s.Transport = "tcp"

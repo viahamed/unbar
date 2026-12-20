@@ -1005,8 +1005,11 @@ private fun FloatingTabBar(
             .width(264.dp)
             .height(40.dp),
         shape = RoundedCornerShape(50),
-        color = UnbarCapsuleBlue.copy(alpha = 0.62f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        // (beta20) design A: the theme's own surface (white in light,
+        // the card colour in dark) with a hairline outline, so the bar
+        // belongs to the page in both themes and stays visible.
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
         shadowElevation = 0.dp
     ) {
         CompositionLocalProvider(LocalDensity provides barDensity) {
@@ -1019,13 +1022,17 @@ private fun FloatingTabBar(
                         .width(tabWidth)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(50))
-                        .background(UnbarOrange.copy(alpha = 0.55f))
+                        .background(UnbarOrange)
                 )
                 Row(modifier = Modifier.fillMaxSize()) {
                     items.forEachIndexed { index, (route, labelRes) ->
                         val isSelected = index == selectedIndex
                         val near = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
-                        val textAlpha = 0.72f + 0.28f * near
+                        // White on the orange thumb, onSurfaceVariant off it,
+                        // blended while the thumb slides.
+                        val textColor = androidx.compose.ui.graphics.lerp(
+                            MaterialTheme.colorScheme.onSurfaceVariant, Color.White, near
+                        )
                         Box(
                             modifier = Modifier
                                 .width(tabWidth)
@@ -1042,7 +1049,7 @@ private fun FloatingTabBar(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Visible,
-                                color = Color.White.copy(alpha = textAlpha)
+                                color = textColor
                             )
                         }
                     }

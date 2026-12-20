@@ -107,9 +107,10 @@ type session struct {
 	// (beta18) diagnostics: light request->reply latency and leader rotations.
 	lightLatN, lightSlowN, leaderRots int
 	lightLatSum, lightLatMax          time.Duration
-	lightSlowBulk                     uint64   // bulk unacked bytes at the worst slow reply
-	closeLog                          []string // client: recent stream close records (1.0.5-beta38), capped
-	closeDropped                      int      // client: records dropped because closeLog was full
+	lightEWMA                         time.Duration // (beta20) smoothed light reply latency (1/4 weight)
+	lightSlowBulk                     uint64        // bulk unacked bytes at the worst slow reply
+	closeLog                          []string      // client: recent stream close records (1.0.5-beta38), capped
+	closeDropped                      int           // client: records dropped because closeLog was full
 	ctrlQ                             []ctrl
 
 	closed   bool
@@ -1059,6 +1060,11 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 			lat := now.Sub(st.reqAt)
 			s.lightLatN++
 			s.lightLatSum += lat
+			if s.lightEWMA == 0 {
+				s.lightEWMA = lat
+			} else {
+				s.lightEWMA += (lat - s.lightEWMA) / 4
+			}
 			if lat > s.lightLatMax {
 				s.lightLatMax = lat
 			}

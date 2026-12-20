@@ -387,6 +387,12 @@ type Client struct {
 	// upBoostAt is when it last rose. Guarded by Client.mu.
 	upBoost   int
 	upBoostAt time.Time
+	// (1.0.7-beta20) collapse guard: collapseCap (0 = off) caps the
+	// in-flight total after many paths were suspended at once; it rises by
+	// collapseStep every collapseStepEvery. Guarded by Client.mu.
+	collapseCap    int
+	collapseAt     time.Time
+	collapseStepAt time.Time
 	// winCapActive is whether the stage-2 adaptive per-path window is
 	// governing right now: set by updateWinCapLocked once per fill pass.
 	// Since 1.0.5-beta30 it is always true — the ≥3-carrier freeze is
@@ -548,8 +554,8 @@ type path struct {
 	sizeEpoch      uint64    // bumped whenever the size windows reset; invalidates late-loss refs
 	testWin        outcomes  // outcomes at the class on trial (or at sizeOK, when guarding it)
 	baseWin        outcomes  // outcomes of the comparison queries sent alongside
-	alt         int
-	lastHello   time.Time
+	alt            int
+	lastHello      time.Time
 
 	verified    bool // has answered at least once
 	lastSuccess time.Time
@@ -2139,6 +2145,8 @@ func (c *Client) fillLocked(now time.Time) {
 		c.updateAdaptedMaxInflightLocked()
 		// (1.0.7-beta6) The upload boost above 512, right after it.
 		c.updateUpBoostLocked(now)
+		// (1.0.7-beta20) collapse guard, after both.
+		c.updateCollapseLocked(now)
 		// (1.0.5-beta26) Adapt the per-path window caps on the same cadence.
 		c.updateWinCapLocked(now)
 		// (1.0.5-beta11) Adapt the saturated-backlog want bonus on the same
@@ -2211,6 +2219,7 @@ func (c *Client) fillLocked(now time.Time) {
 			c.sendDataLocked(cs, p, now, false)
 		}
 	}
+	lightFastUsed := false // (beta20) one fast-path light query per pass
 	for {
 		inflight, polls, livePolls, dataOut := 0, 0, 0, 0
 		for _, q := range c.pending {
@@ -2272,7 +2281,15 @@ func (c *Client) fillLocked(now time.Time) {
 			// at its window, a poll elsewhere only while polls are short of
 			// want — never the rest of maxQ.
 			var gated bool
-			p, gated = c.pickDataPathLocked(now)
+			if light && !lightFastUsed {
+				// (1.0.7-beta20) the first query of a pass that carries
+				// light data goes to the fastest clean path.
+				p = c.pickFastPathLocked(now)
+				lightFastUsed = p != nil
+			}
+			if p == nil {
+				p, gated = c.pickDataPathLocked(now)
+			}
 			if p == nil && gated && livePolls < want {
 				p = c.pickPathLocked(now, nil)
 			}
@@ -2360,6 +2377,65 @@ func (c *Client) medianCarrierLossRateLocked() (median float64, n int) {
 // is cfg.MaxInflight, never lower. Caller must hold Client.mu.
 // (1.0.5-beta10)
 func (c *Client) effectiveMaxInflightLocked() int {
+	eff := c.rawMaxInflightLocked()
+	if c.collapseCap > 0 {
+		eff = min(eff, c.collapseCap)
+	}
+	return eff
+}
+
+// (1.0.7-beta20) Collapse guard. In the beta19 field log 15-20 unrelated
+// resolvers lost everything together about every 2 minutes (the server
+// dropped nothing: 157 of 12M datagrams), and right after each collapse the
+// cap jumped back to 512, and the upload boost to 816, so the next one
+// followed. When at least collapseFrac of the paths are suspended at once,
+// the in-flight total is halved (not below collapseMinCap) and then grows
+// back by collapseStep every collapseStepEvery; the upload boost stays off
+// for collapseBoostHold after a collapse.
+const (
+	collapseFrac      = 0.25
+	collapseMinPaths  = 8
+	collapseMinCap    = 128
+	collapseStep      = 32
+	collapseStepEvery = 2 * time.Second
+	collapseBoostHold = 60 * time.Second
+	// lightBoostMax: the upload boost stays off while light replies
+	// (Telegram's main connection) average more than this.
+	lightBoostMax = 3 * time.Second
+)
+
+// updateCollapseLocked runs on the adapt cadence, under Client.mu.
+func (c *Client) updateCollapseLocked(now time.Time) {
+	alive := 0
+	for _, p := range c.paths {
+		if !p.dead {
+			alive++
+		}
+	}
+	susp := c.suspendedPathsLocked(now)
+	if alive >= collapseMinPaths && float64(susp) >= collapseFrac*float64(alive) {
+		if c.collapseCap == 0 || now.Sub(c.collapseAt) >= 5*time.Second {
+			base := c.rawMaxInflightLocked()
+			if c.collapseCap > 0 {
+				base = min(base, c.collapseCap)
+			}
+			c.collapseCap = max(base/2, collapseMinCap)
+			c.collapseAt, c.collapseStepAt = now, now
+			c.upBoost = 0
+		}
+		return
+	}
+	if c.collapseCap > 0 && now.Sub(c.collapseStepAt) >= collapseStepEvery {
+		c.collapseCap += collapseStep
+		c.collapseStepAt = now
+		if c.collapseCap >= c.rawMaxInflightLocked() {
+			c.collapseCap = 0
+		}
+	}
+}
+
+// rawMaxInflightLocked is the in-flight cap before the collapse guard.
+func (c *Client) rawMaxInflightLocked() int {
 	if c.cfg.MaxInflight >= adaptedMaxInflightHigh {
 		return c.cfg.MaxInflight
 	}
@@ -2388,6 +2464,18 @@ func (c *Client) uploadingLocked() bool {
 	return false
 }
 
+// lightSlowLocked reports whether light replies average over lightBoostMax.
+// Caller holds Client.mu. (1.0.7-beta20)
+func (c *Client) lightSlowLocked() bool {
+	cs := c.sess
+	if cs == nil || cs.session == nil {
+		return false
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	return cs.lightEWMA > lightBoostMax
+}
+
 // suspendedPathsLocked counts paths suspended right now. Caller holds Client.mu.
 func (c *Client) suspendedPathsLocked(now time.Time) int {
 	n := 0
@@ -2404,6 +2492,14 @@ func (c *Client) suspendedPathsLocked(now time.Time) int {
 func (c *Client) updateUpBoostLocked(now time.Time) {
 	if c.cfg.MaxInflight >= adaptedMaxInflightHigh || c.adaptedMaxInflight < adaptedMaxInflightHigh {
 		c.upBoost = 0
+		return
+	}
+	if !c.collapseAt.IsZero() && now.Sub(c.collapseAt) < collapseBoostHold {
+		c.upBoost = 0 // (beta20) no boost right after a collapse
+		return
+	}
+	if c.lightSlowLocked() {
+		c.upBoost = 0 // (beta20) no boost while light replies are slow
 		return
 	}
 	median, n := c.medianCarrierLossRateLocked()
@@ -2530,6 +2626,38 @@ func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
 // slot on a short-name path, which would only send a poll (beta36 log: a
 // name_len=101 path with window 256 took ~500 of 512 slots as empty polls,
 // emptyAns +470/s, while the upload crawled at ~1.6 KB/s).
+// pickFastPathLocked (1.0.7-beta20) picks the path with the lowest RTT
+// estimate among verified, clean (loss < fastPathMaxLoss) paths with window
+// room, for a query that carries light data: Telegram's main connection
+// waited 10-12 s on average in the beta19 log while slow paths carried it.
+// nil when there is none.
+const fastPathMaxLoss = 0.20
+
+func (c *Client) pickFastPathLocked(now time.Time) *path {
+	gate := c.cfg.DataGrade && c.anyDataGradeLocked(now)
+	var best *path
+	var bestRTT time.Duration
+	for _, p := range c.paths {
+		if !p.verified || !p.usable(now) || float64(p.inflight) >= p.cwnd || p.lossRate() >= fastPathMaxLoss {
+			continue
+		}
+		if gate && !c.isDataGradeLocked(p) {
+			continue
+		}
+		if !p.rateOKLocked(now) {
+			continue
+		}
+		srtt, _ := p.effRTT()
+		if srtt <= 0 {
+			continue
+		}
+		if best == nil || srtt < bestRTT {
+			best, bestRTT = p, srtt
+		}
+	}
+	return best
+}
+
 func (c *Client) pickDataPathLocked(now time.Time) (p *path, gated bool) {
 	if !c.cfg.DataGrade || !c.anyDataGradeLocked(now) {
 		return c.pickPathLocked(now, nil), false
