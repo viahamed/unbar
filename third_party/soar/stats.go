@@ -50,6 +50,7 @@ type PathStat struct {
 	SlowBulk        uint64 `json:"slowBulk"`        // most bulk bytes unacked at a slow light reply
 	LeaderRots      int    `json:"leaderRots"`      // leaders passed on after 12 s without acks
 	UpRate          int64  `json:"upRate"`          // acked bulk uplink rate, B/s (smoothed)
+	AbandonedUp     int64  `json:"abandonedUp"`     // (beta25) session-wide acked upload with no reply after it, at stream close
 	LightPathN      int    `json:"lightPathN"`      // (beta24) light replies this path carried
 	LightPathMeanMs int64  `json:"lightPathMeanMs"` // (beta24) their mean request->reply latency
 	LightPathSlow   int    `json:"lightPathSlow"`   // (beta24) of those, slower than 8 s
@@ -77,6 +78,7 @@ func (c *Client) PathStats() []PathStat {
 			d.LightLatMeanMs = (cs.lightLatSum / time.Duration(cs.lightLatN)).Milliseconds()
 		}
 		d.LightLatMaxMs, d.SlowBulk, d.UpRate = cs.lightLatMax.Milliseconds(), cs.lightSlowBulk, int64(cs.upRate)
+		d.AbandonedUp = int64(cs.abandonedUp)
 		cs.mu.Unlock()
 	}
 	now := time.Now()
@@ -120,6 +122,7 @@ func (c *Client) PathStats() []PathStat {
 			RateCap:     int(p.rlRate),
 			LightN:      d.LightN, LightSlow: d.LightSlow, LightLatMeanMs: d.LightLatMeanMs,
 			LightLatMaxMs: d.LightLatMaxMs, SlowBulk: d.SlowBulk, LeaderRots: d.LeaderRots, UpRate: d.UpRate,
+			AbandonedUp: d.AbandonedUp,
 			CollapseCap: c.collapseCap, LightEWMAMs: d.LightEWMAMs, BulkCapKBs: d.BulkCapKBs,
 		}
 		s.LightPathN, s.LightPathSlow = p.lightN, p.lightSlowN

@@ -390,9 +390,10 @@ type Client struct {
 	// (1.0.7-beta20) collapse guard: collapseCap (0 = off) caps the
 	// in-flight total after many paths were suspended at once; it rises by
 	// collapseStep every collapseStepEvery. Guarded by Client.mu.
-	collapseCap    int
-	collapseAt     time.Time
-	collapseStepAt time.Time
+	collapseCap           int
+	fleetAlive, fleetSusp atomic.Int32 // (beta25) published for close records
+	collapseAt            time.Time
+	collapseStepAt        time.Time
 	// winCapActive is whether the stage-2 adaptive per-path window is
 	// governing right now: set by updateWinCapLocked once per fill pass.
 	// Since 1.0.5-beta30 it is always true — the ≥3-carrier freeze is
@@ -2463,6 +2464,10 @@ func (c *Client) updateCollapseLocked(now time.Time) {
 		}
 	}
 	susp := c.suspendedPathsLocked(now)
+	// (beta25) Fleet snapshot for the stream close records (read under the
+	// session's own lock, so it is published atomically, not locked).
+	c.fleetAlive.Store(int32(alive))
+	c.fleetSusp.Store(int32(susp))
 	if alive >= collapseMinPaths && float64(susp) >= collapseFrac*float64(alive) {
 		if c.collapseCap == 0 || now.Sub(c.collapseAt) >= 5*time.Second {
 			base := c.rawMaxInflightLocked()
@@ -3227,6 +3232,7 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	cs.session.onPeerCap = func(n int) { c.peerCap.Store(int64(n)) }
 	// (1.0.51) True upstream wire counter: acked bytes, each once.
 	cs.session.onAckedBytes = func(n uint64) { c.upBytes.Add(n) }
+	cs.session.fleetNote = func() (int32, int32) { return c.fleetAlive.Load(), c.fleetSusp.Load() }
 	cs.wakeFn = c.wake
 	cs.sid = sid
 	cs.established = true

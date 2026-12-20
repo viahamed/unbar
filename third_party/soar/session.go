@@ -107,6 +107,8 @@ type session struct {
 	// (beta18) diagnostics: light request->reply latency and leader rotations.
 	lightLatN, lightSlowN, leaderRots int
 	lightLatSum, lightLatMax          time.Duration
+	abandonedUp                       uint64 // (beta25) acked upload bytes with no reply after them, summed at stream close
+	fleetNote                         func() (alive, susp int32)
 	lightLat                          []time.Duration // (beta24) samples awaiting attribution to a path
 	lightEWMA                         time.Duration   // (beta20) smoothed light reply latency (1/4 weight)
 	lightAt                           time.Time       // (beta21) last light reply
@@ -400,6 +402,14 @@ func (s *session) logCloseLocked(st *stream) {
 	if !s.client {
 		return
 	}
+	// (beta25) Bytes the server acked after this stream's last reply: the
+	// part it was carrying when it ended never got an answer, so they are
+	// upload the app will send again (abandonedWireUp).
+	var abandoned uint64
+	if st.sbase > st.ackedAtDown {
+		abandoned = st.sbase - st.ackedAtDown
+	}
+	s.abandonedUp += abandoned
 	up := max(st.endSent, st.send())
 	aborted := strings.HasPrefix(st.endFirst, "abort")
 	if up < bulkStreamBytes && !aborted {
@@ -414,6 +424,11 @@ func (s *session) logCloseLocked(st *stream) {
 	}
 	rec := fmt.Sprintf("id=%d age=%.1fs up=%d acked=%d down=%d first=%s@%.1fs unacked=%d",
 		st.id, now.Sub(st.born).Seconds(), up, st.sbase, st.rread+uint64(len(st.rbuf)), first, firstAt, st.endUnacked)
+	rec += fmt.Sprintf(" abandoned=%d", abandoned)
+	if s.fleetNote != nil {
+		alive, susp := s.fleetNote()
+		rec += fmt.Sprintf(" fleet=%d/%dsusp", alive, susp)
+	}
 	if len(s.closeLog) >= closeLogCap {
 		s.closeLog = s.closeLog[1:]
 		s.closeDropped++
@@ -1120,6 +1135,7 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 	}
 	st.upWrittenAtDown = st.send()
 	st.upLastDown = now
+	st.ackedAtDown = st.sbase // (beta25)
 	if !st.reqAt.IsZero() {
 		if s.isLightLocked(st.id) {
 			lat := now.Sub(st.reqAt)
@@ -1337,11 +1353,19 @@ func (s *session) urgentCapLocked(part uint64, slack time.Duration) int {
 		return urgentMax
 	}
 	window := (tgRecvTimeout - slack - urgentMargin).Seconds()
-	n := int(s.upRateEff * max(window, 0) / float64(part))
+	// (beta25) Headroom: a second part only when the rate could carry each
+	// of them twice over in the window (~110 KB/s for 512 KB parts), so a dip
+	// to half the rate still lands both. At ~55 KB/s both used to start and
+	// both missed tgnet's timer when the rate swung (40-120 KB/s in the field).
+	n := int(s.upRateEff * max(window, 0) / (float64(part) * urgentHeadroom))
 	return min(max(n, 1), urgentMax)
 }
 
 const urgentMargin = 2 * time.Second
+
+// urgentHeadroom (beta25) is the rate margin a part needs before another
+// urgent part may start beside it.
+const urgentHeadroom = 2.0
 
 // effUpRateLocked (1.0.7-beta17) is the bulk rate to schedule with. upRate
 // only changes when acks arrive, so through a resolver outage it kept the last

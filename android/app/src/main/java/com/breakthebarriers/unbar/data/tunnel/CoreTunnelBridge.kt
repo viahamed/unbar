@@ -411,7 +411,8 @@ class CoreTunnelBridge {
         // (beta24) light replies this path carried, their mean latency, slow count
         val lightPathN: Int = 0,
         val lightPathMeanMs: Long = 0L,
-        val lightPathSlow: Int = 0
+        val lightPathSlow: Int = 0,
+        val abandonedUp: Long = 0L // (beta25) acked upload with no reply after it
     )
 
     // DIAGNOSTIC (1.0.14, D1): parse the "pathStats" array out of
@@ -500,7 +501,8 @@ class CoreTunnelBridge {
                         upRate = long("upRate"),
                         lightPathN = int("lightPathN"),
                         lightPathMeanMs = long("lightPathMeanMs"),
-                        lightPathSlow = int("lightPathSlow")
+                        lightPathSlow = int("lightPathSlow"),
+                        abandonedUp = long("abandonedUp")
                     )
                 }.getOrNull()
             }
