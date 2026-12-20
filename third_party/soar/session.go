@@ -138,6 +138,10 @@ type session struct {
 	// stream). Server sessions leave it nil. It must be lock-free:
 	// an atomic add only, never a lock. (1.0.51)
 	onAckedBytes func(n uint64)
+	// (beta26) client-only hooks, called with s.mu held: acked upload a stream
+	// ended without a reply for, and a record when the whole session ends.
+	onAbandoned    func(n uint64)
+	onSessionEnded func(rec string)
 
 	// (1.0.5-beta35) Session-wide upstream budget, guarded by mu. The
 	// per-stream SendBuffer (64 KiB) alone let 30-40 upload streams queue
@@ -410,6 +414,9 @@ func (s *session) logCloseLocked(st *stream) {
 		abandoned = st.sbase - st.ackedAtDown
 	}
 	s.abandonedUp += abandoned
+	if s.onAbandoned != nil {
+		s.onAbandoned(abandoned)
+	}
 	up := max(st.endSent, st.send())
 	aborted := strings.HasPrefix(st.endFirst, "abort")
 	if up < bulkStreamBytes && !aborted {
@@ -489,6 +496,26 @@ func (s *session) closeLocked(err error) {
 		return
 	}
 	s.closed, s.closeErr = true, err
+	if s.client {
+		// (beta26) Ending the session aborts every stream at once, and
+		// before this none of them left a record: the beta25 log lost two
+		// sessions to 15 s stalls without a trace. Count what they lose.
+		var lost uint64
+		n := 0
+		for _, st := range s.streams {
+			n++
+			if st.sbase > st.ackedAtDown {
+				lost += st.sbase - st.ackedAtDown
+			}
+		}
+		s.abandonedUp += lost
+		if s.onAbandoned != nil {
+			s.onAbandoned(lost)
+		}
+		if s.onSessionEnded != nil {
+			s.onSessionEnded(fmt.Sprintf("session ended: %v streams=%d abandoned=%d", err, n, lost))
+		}
+	}
 	for id, st := range s.streams {
 		st.abort(err)
 		delete(s.streams, id)

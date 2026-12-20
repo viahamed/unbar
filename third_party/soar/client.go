@@ -391,7 +391,10 @@ type Client struct {
 	// in-flight total after many paths were suspended at once; it rises by
 	// collapseStep every collapseStepEvery. Guarded by Client.mu.
 	collapseCap           int
-	fleetAlive, fleetSusp atomic.Int32 // (beta25) published for close records
+	fleetAlive, fleetSusp atomic.Int32  // (beta25) published for close records
+	abandonedUp           atomic.Uint64 // (beta26) across sessions
+	endLogMu              sync.Mutex    // (beta26) guards endLog
+	endLog                []string      // (beta26) session-end records, drained with the stream closes
 	collapseAt            time.Time
 	collapseStepAt        time.Time
 	// winCapActive is whether the stage-2 adaptive per-path window is
@@ -1878,7 +1881,12 @@ func (c *Client) expireLocked(now time.Time) {
 // deadSessionAfter ends a session that gets no authenticated answer for this long while queries
 // are outstanding. The server's signed "unknown session" reply is the fast path, but its signing
 // is rate-limited, so this is what guarantees recovery when the server forgot us.
-const deadSessionAfter = 15 * time.Second
+// (1.0.7-beta26) 15 s -> 45 s: a fleet-wide stall of 15-20 s (beta25 log,
+// 13:40:29 and 13:42:09, 28-43 resolvers suspended together) ended the session
+// and aborted every Telegram connection mid-part, so every part in flight was
+// sent again. The server's signed "unknown session" reply still ends a
+// session the server really forgot at once.
+const deadSessionAfter = 45 * time.Second
 
 // nameProbeInterval (1.0.48) is the cooldown after a failed name-length probe and the
 // re-validation interval for a promoted path: a path that failed its probes retries after
@@ -3233,6 +3241,14 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	// (1.0.51) True upstream wire counter: acked bytes, each once.
 	cs.session.onAckedBytes = func(n uint64) { c.upBytes.Add(n) }
 	cs.session.fleetNote = func() (int32, int32) { return c.fleetAlive.Load(), c.fleetSusp.Load() }
+	cs.session.onAbandoned = func(n uint64) { c.abandonedUp.Add(n) }
+	cs.session.onSessionEnded = func(rec string) {
+		c.endLogMu.Lock()
+		if len(c.endLog) < 16 {
+			c.endLog = append(c.endLog, rec)
+		}
+		c.endLogMu.Unlock()
+	}
 	cs.wakeFn = c.wake
 	cs.sid = sid
 	cs.established = true

@@ -78,7 +78,6 @@ func (c *Client) PathStats() []PathStat {
 			d.LightLatMeanMs = (cs.lightLatSum / time.Duration(cs.lightLatN)).Milliseconds()
 		}
 		d.LightLatMaxMs, d.SlowBulk, d.UpRate = cs.lightLatMax.Milliseconds(), cs.lightSlowBulk, int64(cs.upRate)
-		d.AbandonedUp = int64(cs.abandonedUp)
 		cs.mu.Unlock()
 	}
 	now := time.Now()
@@ -122,7 +121,7 @@ func (c *Client) PathStats() []PathStat {
 			RateCap:     int(p.rlRate),
 			LightN:      d.LightN, LightSlow: d.LightSlow, LightLatMeanMs: d.LightLatMeanMs,
 			LightLatMaxMs: d.LightLatMaxMs, SlowBulk: d.SlowBulk, LeaderRots: d.LeaderRots, UpRate: d.UpRate,
-			AbandonedUp: d.AbandonedUp,
+			AbandonedUp: int64(c.abandonedUp.Load()),
 			CollapseCap: c.collapseCap, LightEWMAMs: d.LightEWMAMs, BulkCapKBs: d.BulkCapKBs,
 		}
 		s.LightPathN, s.LightPathSlow = p.lightN, p.lightSlowN
@@ -228,8 +227,13 @@ func (c *Client) DrainStreamCloses() (records []string, dropped int) {
 	c.mu.Unlock()
 	// The session is nil until the handshake completes (no resolver
 	// answered yet, or the network is down): nothing to drain then.
+	c.endLogMu.Lock()
+	ended := c.endLog
+	c.endLog = nil
+	c.endLogMu.Unlock()
 	if s == nil {
-		return nil, 0
+		return ended, 0
 	}
-	return s.drainCloseLog()
+	recs, dropped := s.drainCloseLog()
+	return append(ended, recs...), dropped
 }
