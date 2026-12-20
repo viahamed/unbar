@@ -3373,7 +3373,7 @@ func (c *Client) streamDiagLocked(now time.Time) {
 		switch {
 		case s.isLightLocked(id):
 			state = "light"
-		case !st.upPartAt.IsZero() && now.Sub(st.upPartAt) < s.partReplyWaitLocked():
+		case !st.upPartAt.IsZero() && st.upSentHi-st.upSentAtDown >= part:
 			state = "wait"
 		case st.upUrgent:
 			state = "urgent"

@@ -34,6 +34,7 @@ type stream struct {
 	upDeferred      bool      // left out of this packet's urgent set
 	upHeld          bool      // (1.0.7-beta16) deferred past restPrefetch: gets no bulk bytes
 	upPartAt        time.Time // (beta28) when a whole estimated part had been sent since the last reply
+	upCapHi         uint64    // (beta31) fresh bytes may not cross this part boundary (0: no cap)
 	dst             string    // (beta29) the address dialed, for diagnostics
 	upFull          bool      // (1.0.5-beta50) granted the full send buffer: last placed in the urgent set; sticky until placed outside it (see deferredSendCap)
 	upUrgent        bool      // in the urgent set: writes past the session budget
