@@ -1,5 +1,10 @@
 package com.breakthebarriers.unbar.ui
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Home
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -982,76 +987,77 @@ private fun FloatingTabBar(
     modifier: Modifier = Modifier,
     onNavigate: (String) -> Unit
 ) {
+    // (1.0.7-beta21) design B: no bar background, the old tab icons over
+    // their labels; the selected tab gets a soft orange pill that slides
+    // with the pager, an orange filled icon and an orange label; the others
+    // show outlined icons in onSurfaceVariant. The bottom edge fade behind
+    // it keeps it readable over scrolling content.
     val items = remember {
         listOf(
-            Routes.HOME to R.string.nav_home,
-            Routes.SERVERS to R.string.nav_servers,
-            Routes.SETTINGS to R.string.nav_settings,
-            Routes.ABOUT to R.string.nav_about
+            Triple(Routes.HOME, R.string.nav_home, Icons.Rounded.Home to Icons.Outlined.Home),
+            Triple(Routes.SERVERS, R.string.nav_servers, Icons.Rounded.Dns to Icons.Outlined.Dns),
+            Triple(Routes.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings to Icons.Outlined.Settings),
+            Triple(Routes.ABOUT, R.string.nav_about, Icons.Rounded.Info to Icons.Outlined.Info)
         )
     }
     val selectedIndex = kotlin.math.round(position).toInt().coerceIn(0, items.size - 1)
     // Labels must fit one line in a quarter of the bar: cap the font scale
-    // for the bar only, as the capsule did.
+    // for the bar only.
     val density = LocalDensity.current
     val barDensity = remember(density) {
         Density(density.density, density.fontScale.coerceAtMost(1.1f))
     }
-    val inset = 3.dp
-    Surface(
-        modifier = modifier
-            // (beta19) compact: 40dp tall and 264dp wide (66dp a tab,
-            // room for "تنظیمات"/"Settings" at 12sp), centred.
-            .width(264.dp)
-            .height(40.dp),
-        shape = RoundedCornerShape(50),
-        // (beta20) design A: the theme's own surface (white in light,
-        // the card colour in dark) with a hairline outline, so the bar
-        // belongs to the page in both themes and stays visible.
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
-        shadowElevation = 0.dp
-    ) {
-        CompositionLocalProvider(LocalDensity provides barDensity) {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(inset)) {
-                val tabWidth = maxWidth / items.size
-                val thumbOffset = tabWidth * position.coerceIn(0f, (items.size - 1).toFloat())
-                Box(
-                    modifier = Modifier
-                        .offset(x = thumbOffset)
-                        .width(tabWidth)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(50))
-                        .background(UnbarOrange)
-                )
-                Row(modifier = Modifier.fillMaxSize()) {
-                    items.forEachIndexed { index, (route, labelRes) ->
-                        val isSelected = index == selectedIndex
-                        val near = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
-                        // White on the orange thumb, onSurfaceVariant off it,
-                        // blended while the thumb slides.
-                        val textColor = androidx.compose.ui.graphics.lerp(
-                            MaterialTheme.colorScheme.onSurfaceVariant, Color.White, near
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val pillColor = UnbarOrange.copy(alpha = if (dark) 0.24f else 0.16f)
+    val idleColor = MaterialTheme.colorScheme.onSurfaceVariant
+    CompositionLocalProvider(LocalDensity provides barDensity) {
+        BoxWithConstraints(
+            modifier = modifier
+                .width(300.dp)
+                .height(52.dp)
+        ) {
+            val tabWidth = maxWidth / items.size
+            val pillInset = 6.dp
+            val thumbOffset = tabWidth * position.coerceIn(0f, (items.size - 1).toFloat())
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset + pillInset)
+                    .width(tabWidth - pillInset * 2)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(pillColor)
+            )
+            Row(modifier = Modifier.fillMaxSize()) {
+                items.forEachIndexed { index, (route, labelRes, icons) ->
+                    val isSelected = index == selectedIndex
+                    val near = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
+                    val tint = androidx.compose.ui.graphics.lerp(idleColor, UnbarOrange, near)
+                    Column(
+                        modifier = Modifier
+                            .width(tabWidth)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(16.dp))
+                            .semantics { selected = isSelected }
+                            .clickable(role = Role.Tab) { onNavigate(route) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) icons.first else icons.second,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(22.dp)
                         )
-                        Box(
-                            modifier = Modifier
-                                .width(tabWidth)
-                                .fillMaxHeight()
-                                .clip(RoundedCornerShape(50))
-                                .semantics { selected = isSelected }
-                                .clickable(role = Role.Tab) { onNavigate(route) },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = stringResource(labelRes),
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Visible,
-                                color = textColor
-                            )
-                        }
+                        Text(
+                            text = stringResource(labelRes),
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
+                            color = tint
+                        )
                     }
                 }
             }
