@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -106,6 +107,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -139,6 +141,10 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.ui.components.UnbarLogo
+import com.breakthebarriers.unbar.ui.components.GuidePopover
+import com.breakthebarriers.unbar.ui.components.homeGuideGroups
+import com.breakthebarriers.unbar.ui.components.serversGuideGroups
+import com.breakthebarriers.unbar.ui.components.settingsGuideGroups
 import com.breakthebarriers.unbar.ui.screens.AboutScreen
 import com.breakthebarriers.unbar.ui.screens.HistoryScreen
 import com.breakthebarriers.unbar.ui.screens.HomeScreen
@@ -269,6 +275,13 @@ UnbarTheme(
             }
         }
     }
+    // (1.0.7) Guide popover (design C): the book icon in the top bar of
+    // Home, Servers and Settings opens it; switching page closes it.
+    var guideOpen by rememberSaveable { mutableStateOf(false) }
+    var guideRoute by rememberSaveable { mutableStateOf(Routes.HOME) }
+    var guideAnchor by remember { mutableStateOf(Offset.Zero) }
+    var tabBarTopPx by remember { mutableStateOf(0f) }
+    LaunchedEffect(currentRoute) { guideOpen = false }
     LaunchedEffect(currentRoute) {
         capsuleScroll.fadeJob?.cancel()
         capsuleScroll.faded = false
@@ -278,6 +291,7 @@ UnbarTheme(
     // and it stays open across item picks and screen changes. Only
     // the X at the right of the items closes it.
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.graphicsLayer { alpha = splashTransition.contentAlpha },
         // (1.0.5-beta51): no bottom inset — the top-level screens run
@@ -387,15 +401,23 @@ UnbarTheme(
                         }
                     },
                     actions = {
+                        // (1.0.7) Home: Guide + logs + theme in one capsule;
+                        // Servers/Settings: the Guide icon alone.
+                        val actionsKey = when (currentRoute) {
+                            Routes.HOME -> 1
+                            Routes.SERVERS, Routes.SETTINGS -> 2
+                            else -> 0
+                        }
                         AnimatedContent(
-                            targetState = currentRoute == Routes.HOME,
+                            targetState = actionsKey,
                             transitionSpec = {
                                 fadeIn(animationSpec = tween(200))
                                     .togetherWith(fadeOut(animationSpec = tween(150)))
                             },
                             label = "topBarActions"
-                        ) { onHome ->
-                            if (onHome) {
+                        ) { key ->
+                            val onHome = key == 1
+                            if (key != 0) {
                                 // Debug shortcut (1.0.38): opens the logs
                                 // screen, next to the theme toggle.
                                 // (1.0.7) the actions sit in their own
@@ -407,6 +429,28 @@ UnbarTheme(
                                         .background(MaterialTheme.colorScheme.surface),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    // (1.0.7) Guide: opens the Guide popover
+                                    // for this page (was a card on the page).
+                                    IconButton(
+                                        onClick = {
+                                            guideRoute = currentRoute
+                                            guideOpen = !guideOpen
+                                        },
+                                        modifier = Modifier.onGloballyPositioned { c ->
+                                            val pos = c.positionInRoot()
+                                            guideAnchor = Offset(
+                                                pos.x + c.size.width / 2f,
+                                                pos.y + c.size.height
+                                            )
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MenuBook,
+                                            contentDescription = stringResource(R.string.guide_title),
+                                            tint = UnbarOrange
+                                        )
+                                    }
+                                    if (onHome) {
                                     // (1.0.5-beta51): only while logs are on in Settings.
                                     if (diagnosticLogsEnabled) {
                                         IconButton(
@@ -437,6 +481,7 @@ UnbarTheme(
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
+                                    } // if (onHome)
                                 }
                             }
                         }
@@ -845,6 +890,8 @@ UnbarTheme(
                     },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        // (1.0.7) the Guide popover stops above it
+                        .onGloballyPositioned { tabBarTopPx = it.positionInRoot().y }
                         // (1.0.7) faded while the page scrolls
                         .graphicsLayer { alpha = capsuleAlpha.value }
                         // (1.0.5-beta51): the app runs behind the
@@ -970,6 +1017,22 @@ UnbarTheme(
         }
             } // LocalTopBarInset
     }
+
+    // (1.0.7) the Guide popover sits above the whole Scaffold (top bar,
+    // pages and tab bar), so its scrim dims everything behind it.
+    GuidePopover(
+        visible = guideOpen,
+        groups = when (guideRoute) {
+            Routes.SERVERS -> serversGuideGroups
+            Routes.SETTINGS -> settingsGuideGroups
+            else -> homeGuideGroups
+        },
+        anchor = guideAnchor,
+        bottomLimitPx = tabBarTopPx,
+        onDismiss = { guideOpen = false }
+    )
+    } // Guide overlay Box
+
 }
 
 }

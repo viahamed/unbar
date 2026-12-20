@@ -100,9 +100,6 @@ import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.data.db.SubscriptionEntity
 import com.breakthebarriers.unbar.data.subscription.SubscriptionErrorKind
 import com.breakthebarriers.unbar.data.subscription.SubscriptionStatus
-import com.breakthebarriers.unbar.ui.components.TutorialAccordion
-import com.breakthebarriers.unbar.ui.components.TutorialGroup
-import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import com.breakthebarriers.unbar.ui.components.AnimatedDialog
@@ -204,8 +201,8 @@ fun ServersScreen(
         }
     }
 
-    // Adding a server is the orange + in the Fastest row under the
-    // Tutorial; there is no bottom FAB.
+    // Adding a server is the orange + in the Fastest row at the top
+    // of the list; there is no bottom FAB.
     Scaffold { _ ->
         // (Before-release #4): no .padding(innerPadding) here —
         // the parent Scaffold in UnbarApp already places this
@@ -220,34 +217,9 @@ fun ServersScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + LocalTopBarInset.current, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Tutorial — two-level accordion at the top of the Servers
-            // screen. Only the "Tutorial" header shows first; tapping it
-            // reveals the grouped Servers topics, and tapping a topic shows
-            // its short paragraph.
-            item(key = "tutorial") {
-                TutorialAccordion(
-                    groups = listOf(
-                        TutorialGroup(
-                            titleRes = R.string.tutorial_servers_group_add,
-                            topics = listOf(
-                                TutorialTopic(R.string.tutorial_servers_add_title, R.string.tutorial_servers_add_body),
-                                TutorialTopic(R.string.tutorial_servers_import_title, R.string.tutorial_servers_import_body),
-                                TutorialTopic(R.string.tutorial_servers_subscription_title, R.string.tutorial_servers_subscription_body)
-                            )
-                        ),
-                        TutorialGroup(
-                            titleRes = R.string.tutorial_servers_group_choose,
-                            topics = listOf(
-                                TutorialTopic(R.string.tutorial_servers_latency_title, R.string.tutorial_servers_latency_body),
-                                TutorialTopic(R.string.tutorial_servers_failover_title, R.string.tutorial_servers_failover_body),
-                                TutorialTopic(R.string.tutorial_servers_edit_title, R.string.tutorial_servers_edit_body)
-                            )
-                        )
-                    )
-                )
-            }
-
-            // Fastest | Auto switch | + directly under the Tutorial,
+            // (1.0.7) the Guide opens from the book icon in the top bar
+            // (GuidePopover); its topics are serversGuideGroups.
+            // Fastest | Auto switch | + at the top of the list,
             // above the Subscription card. The orange + opens the
             // same Add sheet the old bottom FAB opened.
             item(key = "server_actions") {
@@ -1078,13 +1050,12 @@ private fun SubscriptionCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Header (V1 compact banner): servers+download icon + "Subscription"
-            // + the status on the right. Updated shows as an orange
-            // pill; Updating a spinner + text; NeverUpdated muted
-            // text. Error is long, so it gets its own row below.
+            // (1.0.7) Header: icon + "Subscription" + status pill in one
+            // row. The title never shrinks; the status takes what is left
+            // on the right and ellipsizes at 320dp / large font.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1100,12 +1071,16 @@ private fun SubscriptionCard(
                     text = stringResource(R.string.subscription_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 1,
+                    softWrap = false
                 )
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    SubscriptionStatusTrailing(status = status)
+                }
             }
-            // Status on its own row: beside the title it starved it
-            // to "Subscrip…" at 320dp / large font.
-            SubscriptionStatusTrailing(status = status)
 
             if (status is SubscriptionStatus.Error) {
                 Text(
@@ -1118,7 +1093,7 @@ private fun SubscriptionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 40.dp)
                     .semantics(mergeDescendants = true) {}
                     .toggleable(
                         value = autoUpdateSubscriptions,
@@ -1198,7 +1173,8 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
                     fontWeight = FontWeight.Medium,
                     color = Color.White,
                     maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }

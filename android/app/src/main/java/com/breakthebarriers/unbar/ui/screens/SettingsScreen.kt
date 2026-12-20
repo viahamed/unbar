@@ -22,6 +22,7 @@ import android.provider.Settings
 import android.widget.Toast
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
@@ -66,9 +67,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
-import com.breakthebarriers.unbar.ui.components.TutorialAccordion
-import com.breakthebarriers.unbar.ui.components.TutorialGroup
-import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
@@ -231,73 +229,8 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp + LocalTopBarInset.current, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Tutorial — two-level accordion at the top of Settings.
-        // Only the "Tutorial" header shows first; tapping it reveals
-        // the 23 Settings topics grouped under their 6 headings, and
-        // tapping a topic shows its short paragraph.
-        item(key = "tutorial") {
-            TutorialAccordion(
-                groups = listOf(
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_connection,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_mode_title, R.string.tutorial_settings_mode_body),
-                            TutorialTopic(R.string.tutorial_settings_tcp_title, R.string.tutorial_settings_tcp_body),
-                            TutorialTopic(R.string.tutorial_settings_mtu_title, R.string.tutorial_settings_mtu_body),
-                            TutorialTopic(R.string.tutorial_settings_answer_title, R.string.tutorial_settings_answer_body),
-                            TutorialTopic(R.string.tutorial_settings_nettest_title, R.string.tutorial_settings_nettest_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_protection,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_always_on_title, R.string.tutorial_settings_always_on_body),
-                            TutorialTopic(R.string.tutorial_settings_kill_switch_title, R.string.tutorial_settings_kill_switch_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_resolvers,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_resolvers_title, R.string.tutorial_settings_resolvers_body),
-                            TutorialTopic(R.string.tutorial_settings_test_title, R.string.tutorial_settings_test_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_proxy,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_proxy_title, R.string.tutorial_settings_proxy_body),
-                            TutorialTopic(R.string.tutorial_settings_share_title, R.string.tutorial_settings_share_body),
-                            TutorialTopic(R.string.tutorial_settings_bandwidth_title, R.string.tutorial_settings_bandwidth_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_routing,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_bypass_title, R.string.tutorial_settings_bypass_body),
-                            TutorialTopic(R.string.tutorial_settings_bypass_list_title, R.string.tutorial_settings_bypass_list_body),
-                            TutorialTopic(R.string.tutorial_settings_per_app_title, R.string.tutorial_settings_per_app_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_system,
-                        listOf(
-                            // (1.0.5) notification: server name + speeds
-                            TutorialTopic(R.string.tutorial_settings_notification_title, R.string.tutorial_settings_notification_body),
-                            // (1.0.5) battery optimization + notification permission, history, appearance
-                            TutorialTopic(R.string.tutorial_settings_battery_title, R.string.tutorial_settings_battery_body),
-                            TutorialTopic(R.string.tutorial_settings_history_title, R.string.tutorial_settings_history_body),
-                            TutorialTopic(R.string.tutorial_settings_appearance_title, R.string.tutorial_settings_appearance_body),
-                            TutorialTopic(R.string.tutorial_settings_update_title, R.string.tutorial_settings_update_body),
-                            TutorialTopic(R.string.tutorial_settings_logs_title, R.string.tutorial_settings_logs_body),
-                            TutorialTopic(R.string.tutorial_settings_paths_title, R.string.tutorial_settings_paths_body),
-                            // (1.0.5) privacy: fetches via tunnel, hashed networks, no backups
-                            TutorialTopic(R.string.tutorial_settings_privacy_title, R.string.tutorial_settings_privacy_body)
-                        )
-                    )
-                )
-            )
-        }
-
+        // (1.0.7) the Guide opens from the book icon in the top bar
+        // (GuidePopover); its topics are settingsGuideGroups.
         // 1. Connection Mode
         item(key = "connection") {
             ConnectionSection(
@@ -1443,6 +1376,8 @@ if (sortedRemembered.isNotEmpty()) {
     )
     Card(
         shape = RoundedCornerShape(InnerPanelRadius),
+        // (1.0.7) thin blue outline so the panel edge is visible.
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         )

@@ -93,7 +93,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -115,9 +114,6 @@ import com.breakthebarriers.unbar.model.TunnelStatus
 import com.breakthebarriers.unbar.model.stringRes
 import com.breakthebarriers.unbar.model.tone
 import com.breakthebarriers.unbar.model.TunnelUiSnapshot
-import com.breakthebarriers.unbar.ui.components.TutorialAccordion
-import com.breakthebarriers.unbar.ui.components.TutorialGroup
-import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.components.formatBytes
 import com.breakthebarriers.unbar.ui.components.formatElapsed
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
@@ -190,47 +186,8 @@ Column(
         .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp)
 ) {
-    // (1.0.53, item 45): Home tutorial — two-level accordion at
-    // the top of Home, same pattern as Settings/Servers: only
-    // the "Guide" header shows first; tapping it reveals the
-    // grouped topics, each explaining one Home option.
-    TutorialAccordion(
-        titleRes = R.string.guide_title,
-        groups = listOf(
-            TutorialGroup(
-                titleRes = R.string.tutorial_home_group_start,
-                topics = listOf(
-                    TutorialTopic(R.string.tutorial_home_start_title, R.string.tutorial_home_start_body),
-                    TutorialTopic(R.string.tutorial_home_detectability_title, R.string.tutorial_home_detectability_body),
-                    TutorialTopic(R.string.tutorial_home_menu_title, R.string.tutorial_home_menu_body)
-                )
-            ),
-            TutorialGroup(
-                titleRes = R.string.tutorial_home_group_connection,
-                topics = listOf(
-                    TutorialTopic(R.string.tutorial_home_status_title, R.string.tutorial_home_status_body),
-                    TutorialTopic(R.string.tutorial_home_blocked_title, R.string.tutorial_home_blocked_body),
-                    TutorialTopic(R.string.tutorial_home_server_ip_title, R.string.tutorial_home_server_ip_body),
-                    TutorialTopic(R.string.tutorial_home_mode_title, R.string.tutorial_home_mode_body)
-                )
-            ),
-            TutorialGroup(
-                titleRes = R.string.tutorial_home_group_cards,
-                topics = listOf(
-                    TutorialTopic(R.string.tutorial_home_download_upload_title, R.string.tutorial_home_download_upload_body),
-                    TutorialTopic(R.string.tutorial_home_latency_title, R.string.tutorial_home_latency_body),
-                    TutorialTopic(R.string.tutorial_home_quality_title, R.string.tutorial_home_quality_body),
-                    TutorialTopic(R.string.tutorial_home_active_resolvers_title, R.string.tutorial_home_active_resolvers_body),
-                    TutorialTopic(R.string.tutorial_home_scan_title, R.string.tutorial_home_scan_body),
-                    TutorialTopic(R.string.tutorial_home_today_title, R.string.tutorial_home_today_body),
-                    TutorialTopic(R.string.tutorial_home_session_total_title, R.string.tutorial_home_session_total_body),
-                    TutorialTopic(R.string.tutorial_home_connection_time_title, R.string.tutorial_home_connection_time_body),
-                    TutorialTopic(R.string.tutorial_home_streams_title, R.string.tutorial_home_streams_body)
-                )
-            )
-        )
-    )
-
+    // (1.0.7) the Guide opens from the book icon in the top bar
+    // (GuidePopover); its topics are homeGuideGroups in GuideContent.kt.
     // Model B Status Card
     // (A2, 1.0.15): the card color and elevation animate (300ms)
     // on connect/disconnect/error instead of snapping.
@@ -333,34 +290,52 @@ Column(
                             }
                         }
                         if (isConnected && snapshot.connectedServerIp.isNotBlank()) {
+                            // (1.0.7) one soft chip: the country's full
+                            // name in the app language, a dot, then the
+                            // IP muted (no monospace, no flag).
                             val country = snapshot.stats.serverCountry
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            val appLocale = LocalConfiguration.current.locales[0]
+                            val countryName = remember(country, appLocale) {
+                                if (country.length == 2) {
+                                    java.util.Locale("", country.uppercase())
+                                        .getDisplayCountry(appLocale)
+                                        .takeIf { it.isNotBlank() && !it.equals(country, ignoreCase = true) }
+                                        ?: country.uppercase()
+                                } else ""
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
-                                // IP stays left-to-right in Persian too.
-                                Box(modifier = Modifier.weight(1f, fill = false)) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (countryName.isNotEmpty()) {
+                                        Text(
+                                            text = countryName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Text(
+                                            text = "\u00B7",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        )
+                                    }
+                                    // IP stays left-to-right in Persian too.
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
                                             text = snapshot.connectedServerIp,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                            style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                if (country.length == 2) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
-                                    ) {
-                                        Text(
-                                            text = country.uppercase(),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            softWrap = false
                                         )
                                     }
                                 }

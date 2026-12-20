@@ -46,6 +46,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.model.LogEntry
 import com.breakthebarriers.unbar.model.LogLevel
 import com.breakthebarriers.unbar.ui.components.pressScale
@@ -86,7 +87,7 @@ fun LogsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/500)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/${LogStore.MAX_ENTRIES})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,

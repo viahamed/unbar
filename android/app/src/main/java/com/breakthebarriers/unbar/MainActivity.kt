@@ -163,7 +163,10 @@ class MainActivity : AppCompatActivity() {
             }
             // Safety: if the exit listener never fires, reveal Home.
             Handler(Looper.getMainLooper()).postDelayed({
-                if (!splashTransition.finished) splashTransition.finish()
+                if (!splashTransition.finished) {
+                    splashLog("exit listener never fired; Home revealed by the 4 s safety", error = true)
+                    splashTransition.finish()
+                }
             }, 4000)
         } else {
             splashScreen.setOnExitAnimationListener { removeSplash(it) }
@@ -248,6 +251,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // (1.0.7) Splash diagnostics reach the Logs screen. The switch
+    // is applied asynchronously at start, so INFO lines are written
+    // 2 s later (after it is set); failures are ERROR (always kept).
+    private fun splashLog(message: String, error: Boolean = false) {
+        val store = runCatching { (application as UnbarApplication).container.logStore }.getOrNull() ?: return
+        if (error) {
+            store.error("Splash", message)
+        } else {
+            Handler(Looper.getMainLooper()).postDelayed({ store.info("Splash", message) }, 2000)
+        }
+    }
+
     // (1.0.7) Any failure in the custom exit animation must never
     // close the app: drop the splash and show Home instead.
     private fun runSplashExitSafe(
@@ -260,6 +275,7 @@ class MainActivity : AppCompatActivity() {
             runSplashExit(provider, transition, dark, attempt)
         } catch (e: Exception) {
             android.util.Log.w("UnbarSplash", "exit animation failed", e)
+            splashLog("exit failed: ${e.javaClass.simpleName}: ${e.message}", error = true)
             runCatching { removeSplash(provider) }
             runCatching { if (!transition.finished) transition.finish() }
         }
@@ -317,9 +333,7 @@ class MainActivity : AppCompatActivity() {
             " ${iconView?.width}x${iconView?.height} header=$header attempt=$attempt" +
             " reducedMotion=$reducedMotion landing=${landing != null}"
         android.util.Log.i("UnbarSplash", diag)
-        runCatching {
-            (application as UnbarApplication).container.logStore.info("Splash", diag)
-        }
+        splashLog(diag)
         // Fade only the splash background; the icon keeps travelling.
         val bgColor = if (dark) 0xFF101722.toInt() else 0xFFF6F9FD.toInt()
         val background = ColorDrawable(bgColor)

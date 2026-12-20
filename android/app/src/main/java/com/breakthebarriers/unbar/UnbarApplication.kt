@@ -91,6 +91,14 @@ class UnbarApplication : MultiDexApplication() {
         }
         // Apply the saved diagnostic-logging switch before anything logs.
         CoroutineScope(Dispatchers.IO).launch {
+            // (1.0.7) Read the switch FIRST: the crash-file and geo
+            // migrations below delayed it past the splash exit, so the
+            // "Splash exit" diagnostic line was dropped as disabled.
+            runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
+                container.logStore.enabled = it.diagnosticLogsEnabled
+                // (1.0.4, H7): the Go core follows the same switch.
+                container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)
+            }
             // (1.0.7) Point the Go runtime's crash output at the file
             // again (this truncates it; the last run's Go crash was
             // already collected above, before this coroutine).
@@ -98,11 +106,6 @@ class UnbarApplication : MultiDexApplication() {
                 core.Core.setCrashFile(CrashReporter.goCrashFile(this@UnbarApplication).absolutePath)
             }
             runCatching { container.settingsRepository.migrateIranGeoBypassDefault() }
-            runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
-                container.logStore.enabled = it.diagnosticLogsEnabled
-                // (1.0.4, H7): the Go core follows the same switch.
-                container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)
-            }
             // Stored DNS answer size legacy 768/1024 -> 752/992; 1232 stays manual.
             runCatching { container.settingsRepository.migrateMaxAnswer() }
             // (1.0.5-beta5, 11c): saved per-network 512 -> Auto (see
