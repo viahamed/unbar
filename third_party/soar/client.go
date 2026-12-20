@@ -1036,7 +1036,7 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 const (
 	pathRateStart    = 200.0
 	pathRateMin      = 30.0
-	pathRateMax      = 1000.0
+	pathRateMax      = 250.0 // (beta21) was 1000: one resolver carried ~48% of answers in the beta20 log, then failed
 	pathRateGoodLoss = 0.10
 	pathRateBadLoss  = 0.20
 )
@@ -2243,6 +2243,7 @@ func (c *Client) fillLocked(now time.Time) {
 		cs.mu.Lock()
 		hasData := cs.hasData()
 		light := cs.lightWaitingLocked()
+		bulkOK := light || cs.bulkAllowedLocked(now)
 		want := cs.wantQueries()
 		backlog := cs.backlog
 		cs.mu.Unlock()
@@ -2256,6 +2257,12 @@ func (c *Client) fillLocked(now time.Time) {
 		// at once. In the beta18 field log liveQ sat at 511-512 of 512 for
 		// ~3.5 min and light replies took 4 s on average, up to 147 s.
 		if hasData && !light && polls >= want && inflight >= c.effectiveMaxInflightLocked()-lightReserveQ {
+			return
+		}
+		// (1.0.7-beta21) Only bulk waiting and its byte budget spent: the
+		// pass ends like the reserve above (polls still go out while short
+		// of want).
+		if hasData && !light && !bulkOK && polls >= want {
 			return
 		}
 		// This send is a poll (nothing to send): it goes out only if warm-up still
@@ -2878,6 +2885,9 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 
 	cs.mu.Lock()
 	pn, plain, data, pkt := cs.build(prefix, budget, now, 0)
+	if data {
+		cs.spendBulkLocked(len(plain)) // (beta21) bulk byte budget
+	}
 	if pkt != nil {
 		// Floor for session-level loss declaration (see onAck): this packet may not be
 		// declared lost before its own path's RTO has passed, whatever the global ACK

@@ -108,10 +108,14 @@ type session struct {
 	lightLatN, lightSlowN, leaderRots int
 	lightLatSum, lightLatMax          time.Duration
 	lightEWMA                         time.Duration // (beta20) smoothed light reply latency (1/4 weight)
-	lightSlowBulk                     uint64        // bulk unacked bytes at the worst slow reply
-	closeLog                          []string      // client: recent stream close records (1.0.5-beta38), capped
-	closeDropped                      int           // client: records dropped because closeLog was full
-	ctrlQ                             []ctrl
+	lightAt                           time.Time     // (beta21) last light reply
+	// (beta21) bulk upload byte budget, AIMD on lightEWMA (see bulkAllowedLocked).
+	bulkCap, bulkTok  float64
+	bulkAt, bulkAdjAt time.Time
+	lightSlowBulk     uint64   // bulk unacked bytes at the worst slow reply
+	closeLog          []string // client: recent stream close records (1.0.5-beta38), capped
+	closeDropped      int      // client: records dropped because closeLog was full
+	ctrlQ             []ctrl
 
 	closed   bool
 	closeErr error
@@ -855,6 +859,55 @@ func (s *session) lightWaitingLocked() bool {
 	return false
 }
 
+// (1.0.7-beta21) Bulk upload byte budget. Telegram re-sends an upload part
+// when its reply is late, and the reply rides the same queues as the upload:
+// in the beta20 log (8.4 MB, wire 2.08x) light replies stayed at 0.2-1.7 s
+// below ~75 KB/s but rose to 4-13.5 s in the fast windows (100-132 KB/s),
+// and ~9 MB of the wire was parts sent again. So bulk upload gets a byte
+// budget that follows the light reply latency: it starts at bulkCapStart,
+// is cut to 70% every bulkAdjEvery while lightEWMA is over bulkBadLat, and
+// grows 10% while it is under bulkGoodLat (or no light reply was needed for
+// bulkLightStale), between bulkCapMin and bulkCapMax. Light data, control
+// frames and polls are never held by it.
+const (
+	bulkCapStart   = 90 << 10
+	bulkCapMin     = 20 << 10
+	bulkCapMax     = 400 << 10
+	bulkBadLat     = 3 * time.Second
+	bulkGoodLat    = 1500 * time.Millisecond
+	bulkAdjEvery   = 2 * time.Second
+	bulkLightStale = 10 * time.Second
+)
+
+// bulkAllowedLocked reports whether bulk upload may send now. Caller holds s.mu.
+func (s *session) bulkAllowedLocked(now time.Time) bool {
+	if s.bulkCap == 0 {
+		s.bulkCap, s.bulkTok, s.bulkAt, s.bulkAdjAt = bulkCapStart, bulkCapStart, now, now
+	}
+	if now.Sub(s.bulkAdjAt) >= bulkAdjEvery {
+		stale := s.lightAt.IsZero() || now.Sub(s.lightAt) > bulkLightStale
+		switch {
+		case !stale && s.lightEWMA > bulkBadLat:
+			s.bulkCap = max(s.bulkCap*0.7, bulkCapMin)
+		case stale || s.lightEWMA < bulkGoodLat:
+			s.bulkCap = min(s.bulkCap*1.1, bulkCapMax)
+		}
+		s.bulkAdjAt = now
+	}
+	if dt := now.Sub(s.bulkAt).Seconds(); dt > 0 {
+		s.bulkTok = min(s.bulkTok+s.bulkCap*dt, s.bulkCap)
+		s.bulkAt = now
+	}
+	return s.bulkTok > 0
+}
+
+// spendBulkLocked charges n sent payload bytes to the bulk budget.
+func (s *session) spendBulkLocked(n int) {
+	if s.bulkCap > 0 {
+		s.bulkTok -= float64(n)
+	}
+}
+
 // lightReserveQ (1.0.7-beta19) is how many in-flight query slots bulk upload
 // leaves free for light traffic.
 const lightReserveQ = 24
@@ -1060,6 +1113,7 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 			lat := now.Sub(st.reqAt)
 			s.lightLatN++
 			s.lightLatSum += lat
+			s.lightAt = now
 			if s.lightEWMA == 0 {
 				s.lightEWMA = lat
 			} else {
@@ -1390,6 +1444,10 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 		}
 		st := s.streams[id]
 		if st == nil || !st.wantsSend() {
+			continue
+		}
+		// (1.0.7-beta21) bulk byte budget spent: only light streams go.
+		if s.client && s.bulkCap > 0 && s.bulkTok <= 0 && !s.isLightLocked(id) {
 			continue
 		}
 		for st.wantsSend() && room() > 3 {
