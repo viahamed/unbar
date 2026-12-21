@@ -1,0 +1,131 @@
+name: Screenshots (F-Droid)
+
+# Regenerates the raw F-Droid phone screenshots on an emulator. Manual /
+# branch-only: it never runs on main pushes, tags or pull requests.
+# The app talks to a throw-away demo Soar server on the runner (made-up
+# zones under demo.example.com, fresh keys every run); the emulator's DNS
+# is redirected to it with iptables. No real server or key is involved.
+#   reactivecircus/android-emulator-runner v2.38.0: a421e43855164a8197daf9d8d40fe71c6996bb0d
+#   actions/cache v4:             0057852bfaa89a56745cba8c7296529d2fc39830
+#   actions/download-artifact v4: d3f86a106a0bac45b974a628896c90dbdf5c8093
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [screenshots-107]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Debug APK (x86_64, screenshots only)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Cached APK
+        id: apk
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: screenshots-apk/app.apk
+          key: shots-apk-${{ hashFiles('android/**', 'core/**', 'third_party/**', '.github/screenshots/patch-x86.sh') }}
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          java-version: "17"
+          distribution: temurin
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          go-version: "1.27"
+          cache-dependency-path: core/go.sum
+
+      - name: Build
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: |
+          bash .github/screenshots/patch-x86.sh
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          (cd core && gomobile bind -androidapi 21 -target android/amd64 \
+            -o ../android/app/libs/unbar-core.aar .)
+          (cd android && chmod +x gradlew && ./gradlew assembleDebug -Pfdroid --no-daemon)
+          mkdir -p screenshots-apk
+          cp android/app/build/outputs/apk/debug/app-universal-debug.apk screenshots-apk/app.apk
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: screenshots-apk
+          path: screenshots-apk/app.apk
+          if-no-files-found: error
+
+  shots:
+    name: Emulator screenshots
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: screenshots-apk
+          path: screenshots-apk
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: .github/screenshots/demo-server/go.sum
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Demo server + DNS redirect
+        run: |
+          (cd .github/screenshots/demo-server && go build -o /tmp/demo-server .)
+          sudo bash -c "nohup /tmp/demo-server -out $GITHUB_WORKSPACE/demo-servers.json > /tmp/demo-server.log 2>&1 &"
+          sleep 3
+          sudo chmod 644 demo-servers.json
+          cat demo-servers.json
+          # Everything this user (the emulator) sends to port 53 goes to the
+          # forwarder; the forwarder itself runs as root, so it is not looped.
+          for p in udp tcp; do
+            sudo iptables -t nat -A OUTPUT -p $p --dport 53 -m owner --uid-owner "$(id -u)" -j REDIRECT --to-ports 5300
+          done
+          echo "RUNNER_COUNTRY=$(curl -s --max-time 10 https://ipinfo.io/country || echo US)" >> "$GITHUB_ENV"
+          dig +short TXT x.t.demo.example.com @1.1.1.1 || true
+
+      - name: Placeholder apps
+        run: bash .github/screenshots/stubs.sh
+
+      - name: Run the flow on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 6000M
+          force-avd-creation: true
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -skin 1080x2280
+          script: bash .github/screenshots/run.sh
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p shots-out
+          sudo cp /tmp/demo-server.log shots-out/ || true
+          sudo chmod -R a+r shots-out || true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: raw-screens
+          path: shots-out
