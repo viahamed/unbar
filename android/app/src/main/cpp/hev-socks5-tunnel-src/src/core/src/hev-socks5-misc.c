@@ -10,6 +10,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <hev-sys.h>
+#ifndef _WIN32
+#include <netinet/tcp.h>
+#endif
 
 #include <hev-task.h>
 #include <hev-task-io.h>
@@ -26,6 +29,7 @@
 static int connect_timeout = 10000;
 static int tcp_timeout = 300000;
 static int udp_timeout = 60000;
+static int udp_new_timeout = 10000;
 
 static int task_stack_size = 8192;
 static int udp_recv_buffer_size = 512 * 1024;
@@ -79,6 +83,21 @@ hev_socks5_socket (int type)
     if (res < 0)
         hev_task_mod_fd (task, fd, POLLIN | POLLOUT);
 
+    if (type == SOCK_STREAM) {
+        /* Local Unbar change (1.0.5-beta35): cap the hev->Go loopback
+         * TCP socket's send buffer at 128 KiB. Kernel autotuning let it
+         * grow to several MB, so an app's upload drained from lwIP into
+         * this socket at loopback speed while the DNS tunnel behind Go
+         * moves ~55 KB/s: the app ran tens of seconds ahead of the real
+         * drain and its connections timed out. A small buffer makes
+         * hev's write block, which stops lwIP from reading, which shrinks
+         * the window lwIP advertises to the app: real backpressure.
+         * Failure is not fatal; the socket keeps the kernel default. */
+        res = 128 * 1024;
+        hev_task_io_socket_setsockopt (fd, SOL_SOCKET, SO_SNDBUF, &res,
+                                       sizeof (res));
+    }
+
     if (type == SOCK_DGRAM) {
         res = udp_recv_buffer_size;
         hev_task_io_socket_setsockopt (fd, SOL_SOCKET, SO_RCVBUF, &res,
@@ -86,6 +105,15 @@ hev_socks5_socket (int type)
     }
 
     return fd;
+}
+
+int
+hev_socks5_socket_set_nodelay (int fd)
+{
+    int one = 1;
+
+    return hev_task_io_socket_setsockopt (fd, IPPROTO_TCP, TCP_NODELAY, &one,
+                                          sizeof (one));
 }
 
 const char *
@@ -356,6 +384,18 @@ int
 hev_socks5_get_udp_timeout (void)
 {
     return udp_timeout;
+}
+
+void
+hev_socks5_set_udp_new_timeout (int timeout)
+{
+    udp_new_timeout = timeout;
+}
+
+int
+hev_socks5_get_udp_new_timeout (void)
+{
+    return udp_new_timeout;
 }
 
 void

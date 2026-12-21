@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Signal bars (1.0.5-beta20): four ascending bars for the Connection Quality card — three blue #1A5BAA, tallest orange #F7853A. Replaces the shield outline (ic_stat_shield_outline). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="@color/unbar_blue"
+        android:pathData="M4.5,14 H6.1 Q7.1,14 7.1,15 V19.5 Q7.1,20.5 6.1,20.5 H4.5 Q3.5,20.5 3.5,19.5 V15 Q3.5,14 4.5,14 Z" />
+    <path android:fillColor="@color/unbar_blue"
+        android:pathData="M9.6,10.5 H11.2 Q12.2,10.5 12.2,11.5 V19.5 Q12.2,20.5 11.2,20.5 H9.6 Q8.6,20.5 8.6,19.5 V11.5 Q8.6,10.5 9.6,10.5 Z" />
+    <path android:fillColor="@color/unbar_blue"
+        android:pathData="M14.7,7 H16.3 Q17.3,7 17.3,8 V19.5 Q17.3,20.5 16.3,20.5 H14.7 Q13.7,20.5 13.7,19.5 V8 Q13.7,7 14.7,7 Z" />
+    <path android:fillColor="@color/unbar_orange"
+        android:pathData="M19.8,3.5 H21.4 Q22.4,3.5 22.4,4.5 V19.5 Q22.4,20.5 21.4,20.5 H19.8 Q18.8,20.5 18.8,19.5 V4.5 Q18.8,3.5 19.8,3.5 Z" />
+</vector>

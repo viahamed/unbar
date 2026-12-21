@@ -17,4 +17,6 @@
     <color name="widget_title">#1A5BAA</color>
     <color name="widget_body">#172338</color>
     <color name="widget_muted">#5B6B82</color>
+    <!-- (1.0.7) power button while not connected. -->
+    <color name="widget_power_off">#3A4658</color>
 </resources>

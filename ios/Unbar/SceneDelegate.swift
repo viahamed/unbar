@@ -18,7 +18,16 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             .environmentObject(LocalizationManager.shared)
             .environmentObject(ThemeManager.shared)
             .environmentObject(TabRouter.shared)
+        // (1.0.5-beta53 iOS) Translucent top bar, before any bar exists.
+        UnbarTopBar.apply()
         let window = UIWindow(windowScene: windowScene)
+        // Saved Light/Dark/System on the window BEFORE it is
+        // visible, so the first (splash) frame is already in the
+        // app theme even when it differs from the phone theme.
+        // (The static LaunchScreen storyboard before this is drawn
+        // by iOS from the phone appearance only; it cannot read
+        // the in-app choice.)
+        ThemeManager.shared.apply(to: window)
         window.rootViewController = UIHostingController(rootView: contentView)
         self.window = window
         window.makeKeyAndVisible()
@@ -31,7 +40,6 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // the system grouped colours.)
         UITableView.appearance().backgroundColor = UIColor(named: "AppBackground") ?? UIColor.systemGroupedBackground
         UITableViewCell.appearance().backgroundColor = UIColor(named: "Surface") ?? UIColor.secondarySystemGroupedBackground
-        ThemeManager.shared.apply()
         for context in connectionOptions.urlContexts {
             openURL(context.url)
         }
@@ -53,7 +61,17 @@ public class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// the view has not subscribed yet.
     private func openURL(_ url: URL) {
         guard url.scheme == ConfigCodec.scheme else { return }
-        guard let server = ConfigCodec.importServer(from: url.absoluteString) else { return }
-        AppSettings.shared.pendingImport = server
+        // (1.0.5-beta53 iOS) Home-screen widget links: unbar://open
+        // only opens the app (the widget body, like Android's), and
+        // unbar://toggle is the Connect / Disconnect button on iOS
+        // 14-16 (iOS 17+ runs it in place with an App Intent).
+        if url.host == "open" { return }
+        if url.host == "toggle" {
+            VPNManager.shared.toggleFromWidget {}
+            return
+        }
+        guard let config = ConfigCodec.importConfig(from: url.absoluteString) else { return }
+        AppSettings.shared.pendingImportResolvers = config.resolvers
+        AppSettings.shared.pendingImport = config.server
     }
 }

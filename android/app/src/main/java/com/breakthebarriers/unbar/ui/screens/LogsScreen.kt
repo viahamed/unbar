@@ -2,7 +2,12 @@ package com.breakthebarriers.unbar.ui.screens
 
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -22,8 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -32,16 +36,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.model.LogEntry
 import com.breakthebarriers.unbar.model.LogLevel
+import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -57,31 +66,67 @@ fun LogsScreen(
     onBack: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val shareSource = remember { MutableInteractionSource() }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
     var showDetails by remember { mutableStateOf(false) }
+    val backSource = remember { MutableInteractionSource() }
+    val copySource = remember { MutableInteractionSource() }
+    val clearSource = remember { MutableInteractionSource() }
+    val detailsSource = remember { MutableInteractionSource() }
     // Display-time filter only: the periodic 20s path/stream lines
     // (tags "SoarPath" and "Streams") are hidden by default so they
     // cannot flood the buffer view. Copy/export still uses the full
     // buffer via onExportText() (LogStore.formatForExport).
     val displayedLogs = remember(logs, showDetails) {
         if (showDetails) logs
-        else logs.filter { it.tag != "SoarPath" && it.tag != "Streams" }
+        // (1.0.5-beta48) plus the merged "Stats" and "SoarStream" lines.
+        else logs.filter { it.tag !in setOf("SoarPath", "Streams", "Stats", "SoarStream") }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/500)") },
+                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/${LogStore.MAX_ENTRIES})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backSource,
+                        modifier = Modifier.pressScale(backSource, 0.85f)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back)) // (1.0.5-beta48)
                     }
                 },
                 actions = {
-                    IconButton(onClick = { clipboard.setText(AnnotatedString(onExportText())) }) {
+                    // (1.0.7) Share the full log as text (same content as
+                    // Copy), so it can go straight to Telegram or mail.
+                    IconButton(
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Unbar logs")
+                                putExtra(Intent.EXTRA_TEXT, onExportText())
+                            }
+                            runCatching { context.startActivity(Intent.createChooser(send, null)) }
+                        },
+                        enabled = logs.isNotEmpty(),
+                        interactionSource = shareSource,
+                        modifier = Modifier.pressScale(shareSource, 0.85f)
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.share_logs))
+                    }
+                    IconButton(
+                        onClick = { clipboard.setText(AnnotatedString(onExportText())) },
+                        interactionSource = copySource,
+                        modifier = Modifier.pressScale(copySource, 0.85f)
+                    ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.copy))
                     }
-                    IconButton(onClick = onClear) {
+                    IconButton(
+                        onClick = onClear,
+                        interactionSource = clearSource,
+                        modifier = Modifier.pressScale(clearSource, 0.85f)
+                    ) {
                         Icon(Icons.Rounded.DeleteSweep, contentDescription = stringResource(R.string.clear))
                     }
                 }
@@ -97,31 +142,33 @@ fun LogsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics(mergeDescendants = true) {}
+                        .toggleable(
+                            value = showDetails,
+                            onValueChange = { showDetails = it },
+                            role = Role.Switch,
+                            interactionSource = detailsSource,
+                            indication = null
+                        )
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = stringResource(R.string.logs_show_details),
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
                     )
-                    // Same styled switch as the settings rows (SwitchRow):
-                    // brand-blue track when on, light-blue track with a
-                    // white thumb and blue border when off, so it never
-                    // reads as a greyed-out disabled control the way the
-                    // default Material switch does.
-                    val blue = MaterialTheme.colorScheme.primary
-                    Switch(
+                    // (1.0.5-beta13) Switch model 2 blue (see
+                    // UnbarSwitch): ON = brand blue, OFF =
+                    // neutral grey by design.
+                    UnbarSwitch(
                         checked = showDetails,
-                        onCheckedChange = { showDetails = it },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = blue,
-                            checkedThumbColor = Color.White,
-                            checkedBorderColor = blue,
-                            uncheckedTrackColor = blue.copy(alpha = 0.22f),
-                            uncheckedThumbColor = Color.White,
-                            uncheckedBorderColor = blue
-                        )
+                        onCheckedChange = null,
+                        modifier = Modifier.pressScale(detailsSource, 0.95f),
+                        interactionSource = detailsSource,
+                        interactive = false
                     )
                 }
             }
@@ -132,7 +179,7 @@ fun LogsScreen(
                         .padding(24.dp)
                 ) {
                     Text(
-                        text = "No log entries recorded.",
+                        text = stringResource(R.string.logs_empty), // (1.0.5-beta48)
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -44,12 +44,20 @@ func TestNormalizeResolverEntry(t *testing.T) {
 // includes all 192 IPs received on 2026-11-20 (33 were already in
 // ir.txt; the other 159 were merged in, 75 of them only after a
 // 2026-11-21 audit found the first merge had dropped them).
+// (2026-12-04, Hamed's request): the 1.0.35 Iranian-only rule is
+// relaxed — 32 public, UNFILTERED resolvers (Google, Cloudflare,
+// Quad9 unsecured, AdGuard non-filtering, DNS.SB, Control D
+// unfiltered; IPv4 and IPv6) now ship in public-resolvers.txt. (24
+// on 2026-12-04; 8 IPv4 counterparts merged in 2026-12-09 for 1.0.5.)
+// They are kept out of this file and appended BEHIND it (bundledResolvers),
+// so the Iranian list stays 2,462 entries and is still tried first;
+// TestBundledResolversIncludePublic checks the combined list.
 func TestBundledIRResolversHavePorts(t *testing.T) {
 	if len(bundledIRResolvers) == 0 {
 		t.Fatal("bundledIRResolvers is empty")
 	}
-	if len(bundledIRResolvers) != 2462 {
-		t.Fatalf("bundledIRResolvers has %d entries, want 2462", len(bundledIRResolvers))
+	if len(bundledIRResolvers) != 2452 {
+		t.Fatalf("bundledIRResolvers has %d entries, want 2452", len(bundledIRResolvers))
 	}
 	for _, r := range bundledIRResolvers {
 		if !strings.Contains(r, ":") {
@@ -58,6 +66,109 @@ func TestBundledIRResolversHavePorts(t *testing.T) {
 		if _, err := net.ResolveUDPAddr("udp", r); err != nil {
 			t.Fatalf("resolver %q does not resolve as UDP addr: %v", r, err)
 		}
+	}
+}
+
+// TestBundledResolversIncludePublic (2026-12-04): the built-in list is
+// the Iranian list first, in order, then the 32 public unfiltered
+// resolvers; every entry parses as a UDP address (IPv6 bracketed), the
+// IPv6 ones are real IPv6, and no filtering variant slipped in.
+func TestBundledResolversIncludePublic(t *testing.T) {
+	if len(bundledPublicResolvers) != 32 {
+		t.Fatalf("bundledPublicResolvers has %d entries, want 32", len(bundledPublicResolvers))
+	}
+	if len(bundledResolvers) != 2452+32 {
+		t.Fatalf("bundledResolvers has %d entries, want %d", len(bundledResolvers), 2452+32)
+	}
+	for i, r := range bundledIRResolvers {
+		if bundledResolvers[i] != r {
+			t.Fatalf("bundledResolvers[%d] = %q, want the Iranian entry %q (Iranian list must come first)", i, bundledResolvers[i], r)
+		}
+	}
+	v6 := 0
+	for _, r := range bundledResolvers[2452:] {
+		ua, err := net.ResolveUDPAddr("udp", r)
+		if err != nil {
+			t.Fatalf("public resolver %q does not resolve as UDP addr: %v", r, err)
+		}
+		if ua.Port != 53 {
+			t.Fatalf("public resolver %q: port %d, want 53", r, ua.Port)
+		}
+		if resolverIsIPv6(r) {
+			v6++
+			if !strings.HasPrefix(r, "[") || ua.IP.To4() != nil {
+				t.Fatalf("IPv6 resolver %q must be bracketed IPv6", r)
+			}
+		}
+	}
+	if v6 != 12 {
+		t.Fatalf("%d IPv6 public resolvers, want 12", v6)
+	}
+	for _, want := range []string{"8.8.8.8:53", "[2001:4860:4860::8888]:53", "1.1.1.1:53", "[2606:4700:4700::1001]:53",
+		"9.9.9.10:53", "[2620:fe::fe:10]:53", "94.140.14.140:53", "[2a10:50c0::2:ff]:53",
+		"185.222.222.222:53", "[2a09::]:53", "76.76.2.0:53", "[2606:1a40:1::]:53"} {
+		found := false
+		for _, r := range bundledPublicResolvers {
+			found = found || r == want
+		}
+		if !found {
+			t.Fatalf("public list is missing %s", want)
+		}
+	}
+	// Filtering variants must never be in the list. (2026-12-09, Hamed's
+	// rule: only FAMILY-content filtering is excluded. Malware-only and
+	// ad-blocking variants are allowed: Quad9 9.9.9.9, Cloudflare 1.1.1.2
+	// and AdGuard Default 94.140.14.14 ship in the list since the 1.0.5
+	// merge; the family variants below stay out.)
+	for _, bad := range []string{"1.1.1.3:53", "76.76.2.1:53", "[2620:fe::fe]:53"} {
+		for _, r := range bundledResolvers {
+			if r == bad {
+				t.Fatalf("filtering resolver %s is in the built-in list", bad)
+			}
+		}
+	}
+}
+
+// TestResolverListIPv6 (2026-12-04): bare, bracketed and CIDR IPv6
+// entries normalise to "[addr]:53" (the only form net.ResolveUDPAddr
+// and the Soar client accept), and IPv6 ranges expand with brackets.
+func TestResolverListIPv6(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"2001:4860:4860::8888", "[2001:4860:4860::8888]:53"},
+		{"[2a09::]", "[2a09::]:53"},
+		{"[2a09::]:5353", "[2a09::]:5353"},
+		{"fe80::1%wlan0", "[fe80::1%wlan0]:53"},
+		{"1.1.1.1", "1.1.1.1:53"},
+	}
+	for _, tc := range cases {
+		if got := normalizeResolverEntry(tc.in); got != tc.want {
+			t.Errorf("normalizeResolverEntry(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if _, err := net.ResolveUDPAddr("udp", normalizeResolverEntry(tc.in)); err != nil {
+			t.Errorf("%q does not resolve: %v", tc.in, err)
+		}
+	}
+	got := expandResolverEntries("2001:db8::/126, 2606:4700:4700::1111, [2a09::]:53, 8.8.8.8")
+	want := []string{"[2001:db8::]:53", "[2001:db8::1]:53", "[2001:db8::2]:53", "[2001:db8::3]:53",
+		"[2606:4700:4700::1111]:53", "[2a09::]:53", "8.8.8.8:53"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("expandResolverEntries(v6) = %v, want %v", got, want)
+	}
+	for _, r := range got {
+		if _, err := net.ResolveUDPAddr("udp", r); err != nil {
+			t.Fatalf("expanded %q does not resolve: %v", r, err)
+		}
+	}
+	// A /64 is far beyond the range cap: skipped with a warning.
+	out, warns, dropped := expandResolverEntriesWarn("2001:db8::/64")
+	if len(out) != 0 || len(warns) != 1 || dropped == 0 {
+		t.Fatalf("v6 /64: out=%d warns=%v dropped=%d", len(out), warns, dropped)
+	}
+	if !resolverIsIPv6("[2a09::]:53") || resolverIsIPv6("8.8.8.8:53") || !resolverIsIPv6("[fe80::1%wlan0]:53") {
+		t.Fatal("resolverIsIPv6 misclassifies")
+	}
+	if got := dropIPv6Resolvers([]string{"8.8.8.8:53", "[2a09::]:53"}, false); len(got) != 1 || got[0] != "8.8.8.8:53" {
+		t.Fatalf("dropIPv6Resolvers = %v", got)
 	}
 }
 
@@ -427,8 +538,8 @@ func TestTestResolversRunsStage1Scan(t *testing.T) {
 func TestSetProbeResolversDerivesList(t *testing.T) {
 	tun := NewTunnel()
 	tun.SetProbeResolvers("", true)
-	if len(tun.probeList) != len(bundledIRResolvers) {
-		t.Fatalf("discovery on: probeList = %d entries, want %d (bundled)", len(tun.probeList), len(bundledIRResolvers))
+	if len(tun.probeList) != len(bundledResolvers) {
+		t.Fatalf("discovery on: probeList = %d entries, want %d (bundled)", len(tun.probeList), len(bundledResolvers))
 	}
 	tun.SetProbeResolvers("", false)
 	if len(tun.probeList) != 0 {
@@ -478,7 +589,7 @@ func TestExpandResolverEntriesDedupes(t *testing.T) {
 // (the scan then reports only stage-1 results).
 func TestVetResolversNeedsCredentials(t *testing.T) {
 	tun := NewTunnel()
-	if got := tun.vetResolvers(context.Background(), []string{"1.1.1.1:53"}, nil); got != nil {
+	if got := tun.vetResolvers(context.Background(), []string{"1.1.1.1:53"}, nil, nil); got != nil {
 		t.Fatalf("vet without credentials: got %v, want nil", got)
 	}
 }
@@ -514,12 +625,13 @@ func TestSetProbeResolversUnstarted(t *testing.T) {
 	}
 }
 
-// TestClientConfigDefaults (1.0.28): the client config leaves
-// MaxPathWindow at the Soar default (0) in every mode — the
-// 1.0.26/1.0.27 forced cap (8) throttled single-path throughput to
-// ~1/10th of the reference setup (window 32, answers up to 1232).
+// TestClientConfigDefaults (1.0.28): the client config sets
+// MaxPathWindow to 64 in every mode (1.0.5-beta24, stage-1 window
+// experiment: the Soar default is 32, and the 1.0.26/1.0.27 forced
+// cap (8) throttled single-path throughput to ~1/10th of the
+// reference setup).
 // MaxAnswer is the user's setting (0 = Auto, otherwise
-// 512/768/1024/1232). MaxStreams stays 256 (1.0.8 headroom over the
+// 512/768/1024/1232). MaxStreams is soarMaxStreams (128 since beta48; 1.0.8 raised it over the
 // default 64).
 func TestClientConfigDefaults(t *testing.T) {
 	key := make(ed25519.PublicKey, ed25519.PublicKeySize)
@@ -537,7 +649,7 @@ func TestClientConfigDefaults(t *testing.T) {
 		{"two resolvers, Discovery off", false, []string{"1.1.1.1:53", "8.8.8.8:53"}, 0},
 		{"Discovery on, single resolver", true, []string{"1.1.1.1:53"}, 0},
 		{"Discovery on, many resolvers", true, []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"}, 0},
-		{"Discovery off, bundled list", false, bundledIRResolvers, 0},
+		{"Discovery off, bundled list", false, bundledResolvers, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -545,12 +657,15 @@ func TestClientConfigDefaults(t *testing.T) {
 			if len(cfg.Discovery.Candidates) != 0 {
 				t.Fatalf("clientConfig Candidates = %v, want empty (nil passed)", cfg.Discovery.Candidates)
 			}
-			if cfg.MaxPathWindow != 0 {
-				t.Fatalf("clientConfig(%v, %d resolvers) MaxPathWindow = %d, want 0 (the client default)",
+			if cfg.MaxPathWindow != 64 {
+				t.Fatalf("clientConfig(%v, %d resolvers) MaxPathWindow = %d, want 64 (the stage-1 window)",
 					tc.discovery, len(tc.resolvers), cfg.MaxPathWindow)
 			}
 			if cfg.MaxAnswer != tc.maxAnswer {
 				t.Fatalf("clientConfig MaxAnswer = %d, want %d", cfg.MaxAnswer, tc.maxAnswer)
+			}
+			if want := tc.maxAnswer == 1232; cfg.StartAtMaxAnswer != want {
+				t.Fatalf("clientConfig StartAtMaxAnswer = %v, want %v (manual 1232 only)", cfg.StartAtMaxAnswer, want)
 			}
 			if cfg.MaxStreams != soarMaxStreams {
 				t.Fatalf("clientConfig MaxStreams = %d, want %d", cfg.MaxStreams, soarMaxStreams)
@@ -907,13 +1022,15 @@ func TestScanPauseHoldsQueuedProbes(t *testing.T) {
 
 // TestSetVetCredentials (1.0.35): the scan's vetting credentials can
 // be set from the selected server's config without starting the
-// tunnel, so a scan before the first connect can vet. Invalid
-// input (empty zone, malformed key) is ignored and leaves the
-// previous credentials untouched.
+// tunnel, so a scan before the first connect can vet. (1.0.5-beta5,
+// claim 3): invalid input (empty zone, malformed key) CLEARS the
+// stored credentials instead of leaving them — otherwise a test or
+// scan with no server selected would vet against the previous
+// server's zone/key.
 func TestSetVetCredentials(t *testing.T) {
 	tun := NewTunnel()
 	// No credentials yet: vetting is impossible.
-	if got := tun.vetResolvers(context.Background(), []string{"1.2.3.4:53"}, nil); got != nil {
+	if got := tun.vetResolvers(context.Background(), []string{"1.2.3.4:53"}, nil, nil); got != nil {
 		t.Fatalf("vetResolvers without credentials = %v, want nil", got)
 	}
 	// Valid credentials are stored.
@@ -927,15 +1044,82 @@ func TestSetVetCredentials(t *testing.T) {
 	if tun.vetCountry != "IR" || tun.vetTCPMode != "auto" {
 		t.Fatalf("vetCountry/vetTCPMode = %q/%q, want IR/auto", tun.vetCountry, tun.vetTCPMode)
 	}
-	// Empty zone is ignored.
+	// Empty zone clears the stored credentials.
 	tun.SetVetCredentials("", "/DLDFevFsjU1wvPu3yll8Yn6P2KX9oZbd+N8UrkD84w=", "IR", "auto")
-	if tun.zone != "r.example.net" {
-		t.Fatalf("zone after empty SetVetCredentials = %q, want r.example.net", tun.zone)
+	if tun.zone != "" || len(tun.serverKey) != 0 || tun.vetCountry != "" || tun.vetTCPMode != "" {
+		t.Fatalf("credentials after empty SetVetCredentials = %q/%d/%q/%q, want cleared", tun.zone, len(tun.serverKey), tun.vetCountry, tun.vetTCPMode)
 	}
-	// Malformed key is ignored.
+	if got := tun.vetResolvers(context.Background(), []string{"1.2.3.4:53"}, nil, nil); got != nil {
+		t.Fatalf("vetResolvers after clear = %v, want nil", got)
+	}
+	// Malformed key clears them too.
+	tun.SetVetCredentials("r.example.net", "/DLDFevFsjU1wvPu3yll8Yn6P2KX9oZbd+N8UrkD84w=", "IR", "auto")
 	tun.SetVetCredentials("other.zone", "not-base64!", "IR", "auto")
-	if tun.zone != "r.example.net" {
-		t.Fatalf("zone after bad-key SetVetCredentials = %q, want r.example.net", tun.zone)
+	if tun.zone != "" || len(tun.serverKey) != 0 {
+		t.Fatalf("credentials after bad-key SetVetCredentials = %q/%d, want cleared", tun.zone, len(tun.serverKey))
+	}
+}
+
+// TestRecordDialErrorRedacted (1.0.5-beta5, M1): with diagnostic
+// logging off, a stored dial error is only a fixed kind — the raw
+// error text is never stored, because dial errors embed the
+// destination. With diagnostic logging on, the destination and the
+// full error are stored, as before.
+func TestRecordDialErrorRedacted(t *testing.T) {
+	tun := NewTunnel()
+	addrErr := func() error {
+		_, _, err := net.SplitHostPort("a]b")
+		return err
+	}()
+	opErr := &net.OpError{
+		Op:   "dial",
+		Net:  "tcp",
+		Addr: &net.TCPAddr{IP: net.ParseIP("1.2.3.4"), Port: 80},
+		Err:  syscall.ECONNREFUSED,
+	}
+	tun.recordDialError("a]b", addrErr)
+	tun.recordDialError("example.com:443", opErr)
+	tun.recordDialError("example.com:443", context.DeadlineExceeded)
+	if len(tun.dialErrs) != 3 {
+		t.Fatalf("dialErrs = %d, want 3", len(tun.dialErrs))
+	}
+	want := []string{"invalid address", "connection refused", "dial timeout"}
+	for i, w := range want {
+		if tun.dialErrs[i].Msg != w {
+			t.Errorf("dialErrs[%d].Msg = %q, want %q", i, tun.dialErrs[i].Msg, w)
+		}
+	}
+	for i, leak := range []string{"a]b", "1.2.3.4", "example.com"} {
+		if strings.Contains(tun.dialErrs[i].Msg, leak) {
+			t.Errorf("dialErrs[%d].Msg %q leaks %q", i, tun.dialErrs[i].Msg, leak)
+		}
+	}
+	// Diagnostic logging on: destination + full error again.
+	tun.SetDiagnosticLogging(true)
+	tun.recordDialError("example.com:443", opErr)
+	last := tun.dialErrs[len(tun.dialErrs)-1]
+	if !strings.Contains(last.Msg, "example.com:443") || !strings.Contains(last.Msg, "1.2.3.4:80") {
+		t.Errorf("diagnostic dialErr = %q, want destination + full error", last.Msg)
+	}
+}
+
+// TestDialBadAddress (1.0.5-beta5, M1): Dial never returns the
+// SplitHostPort error itself — it embeds the requested address.
+func TestDialBadAddress(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(nil)
+	client, err := soar.NewClient(clientConfig("r.example.net", pub, []string{"127.0.0.1:9"}, false, "", "auto", 0, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	tun := NewTunnel()
+	tun.client = client
+	_, err = tun.Dial(context.Background(), "tcp", "a]b")
+	if err == nil || err.Error() != "soar: bad address" {
+		t.Fatalf("Dial(a]b) err = %v, want \"soar: bad address\"", err)
+	}
+	if strings.Contains(err.Error(), "a]b") {
+		t.Fatalf("Dial(a]b) err %q carries the address", err)
 	}
 }
 
@@ -974,5 +1158,26 @@ func TestVerifiedResolversDedupe(t *testing.T) {
 	}
 	if countUnique([]string{"a", "b", "a"}) != 2 {
 		t.Fatal("countUnique")
+	}
+}
+
+func TestLivenessMs(t *testing.T) {
+	now := time.Now()
+	start := now.Add(-50 * time.Second)
+	// Never answered, asking since the start.
+	silent, errAgo, age, n, ever := livenessMs(soar.Liveness{Started: start, AskingSince: start}, now)
+	if silent != 50000 || age != 50000 || errAgo != -1 || n != 0 || ever {
+		t.Fatalf("never answered: silent=%d age=%d errAgo=%d n=%d ever=%v", silent, age, errAgo, n, ever)
+	}
+	// Answered, then idle: not silent.
+	silent, _, _, _, ever = livenessMs(soar.Liveness{Started: start, LastAuth: now.Add(-40 * time.Second)}, now)
+	if silent != 0 || !ever {
+		t.Fatalf("idle: silent=%d ever=%v", silent, ever)
+	}
+	// Answered, asking again for 3 s, resolvers erroring.
+	silent, errAgo, _, n, ever = livenessMs(soar.Liveness{Started: start, LastAuth: now.Add(-10 * time.Second),
+		AskingSince: now.Add(-3 * time.Second), LastErrAnswer: now.Add(-time.Second), ErrAnswers: 7}, now)
+	if silent != 3000 || errAgo != 1000 || n != 7 || !ever {
+		t.Fatalf("asking: silent=%d errAgo=%d n=%d ever=%v", silent, errAgo, n, ever)
 	}
 }

@@ -40,6 +40,36 @@ func TestPathStatsSnapshot(t *testing.T) {
 	}
 }
 
+// (1.0.5-beta9) Session-wide poll telemetry rides on every path: a
+// fresh client has nothing outstanding, no want and no backlog, and the
+// configured cap is reported so the log reader can compare live/want
+// against it without remembering the default.
+func TestPathStatsPollTelemetry(t *testing.T) {
+	pub, _, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewClient(Config{
+		Zone:        "t.example.org",
+		ServerKey:   pub,
+		Resolvers:   []string{"127.0.0.1:1"},
+		MaxInflight: 256,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := c.PathStats()
+	c.Close()
+	if len(st) != 1 {
+		t.Fatalf("paths: %+v", st)
+	}
+	s := st[0]
+	if s.LiveQueries != 0 || s.WantQueries != 0 || s.Backlog != 0 || s.MaxInflight != 256 {
+		t.Fatalf("fresh client telemetry: live=%d want=%d backlog=%d max=%d",
+			s.LiveQueries, s.WantQueries, s.Backlog, s.MaxInflight)
+	}
+}
+
 func TestStreamOnlyGetsTCPPathOnly(t *testing.T) {
 	pub, _, err := ed25519.GenerateKey(nil)
 	if err != nil {

@@ -1,12 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Unbar" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="android:statusBarColor">#1A5BAA</item>
+        <item name="android:statusBarColor">#F6F9FD</item>
         <item name="android:navigationBarColor">#F6F9FD</item>
         <!-- Launch window background: branded drawable (see
              res/drawable/launch_background.xml), so the window is
              never a blank color before Compose draws its first
              frame. -->
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+    <!-- The ONLY splash: AndroidX core-splashscreen holds this
+         system splash until the first Home frame is ready. There
+         is no second Compose splash/logo/spinner to redraw. -->
+    <style name="Theme.Unbar.Starting" parent="Theme.SplashScreen">
+        <!-- Android 11 and below: the system preview window is drawn
+             before any app code runs and can only follow the PHONE
+             theme, so a forced app Light/Dark flashed the wrong
+             colour first. No preview: the first frame shown is the
+             compat splash, already in the remembered app theme
+             (MainActivity picks StartingLight/Dark before install).
+             Android 12+ uses values-v31, where the system splash
+             follows UiModeManager.setApplicationNightMode instead. -->
+        <item name="android:windowDisablePreview">true</item>
+        <item name="windowSplashScreenBackground">@color/unbar_light_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_light</item>
+        <item name="postSplashScreenTheme">@style/Theme.Unbar</item>
+        <item name="android:windowBackground">@drawable/launch_background_light</item>
+        <item name="android:statusBarColor">@color/unbar_light_bg</item>
+        <item name="android:navigationBarColor">@color/unbar_light_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <!-- Explicit forced themes: never inherit the system-qualified
+         Starting style, or forced Light on a dark phone (and vice
+         versa) would resolve to the phone theme. -->
+    <style name="Theme.Unbar.StartingLight" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/unbar_light_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_light</item>
+        <item name="postSplashScreenTheme">@style/Theme.Unbar</item>
+        <item name="android:windowBackground">@drawable/launch_background_light</item>
+        <item name="android:statusBarColor">@color/unbar_light_bg</item>
+        <item name="android:navigationBarColor">@color/unbar_light_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+    <style name="Theme.Unbar.StartingDark" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/unbar_dark_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_dark</item>
+        <item name="postSplashScreenTheme">@style/Theme.Unbar</item>
+        <item name="android:windowBackground">@drawable/launch_background_dark</item>
+        <item name="android:statusBarColor">@color/unbar_dark_bg</item>
+        <item name="android:navigationBarColor">@color/unbar_dark_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
 </resources>

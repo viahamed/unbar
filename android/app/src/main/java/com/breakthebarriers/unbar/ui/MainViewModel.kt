@@ -1,9 +1,10 @@
 package com.breakthebarriers.unbar.ui
 
+import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
+
 import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Base64
@@ -11,6 +12,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.breakthebarriers.unbar.UnbarApplication
+import com.breakthebarriers.unbar.data.datastore.SettingsRepository
+import com.breakthebarriers.unbar.data.datastore.normalizeMaxAnswer
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.data.config.ExportedUnbarConfig
 import com.breakthebarriers.unbar.data.config.ServerValidation
@@ -27,24 +30,32 @@ import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.DiscoveryMode
+import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.userResolvers
 import com.breakthebarriers.unbar.model.InstalledAppInfo
 import com.breakthebarriers.unbar.model.LogEntry
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 import com.breakthebarriers.unbar.model.ResolverMode
+import com.breakthebarriers.unbar.model.SystemVpnProtection
 import com.breakthebarriers.unbar.model.TunnelStatus
 import com.breakthebarriers.unbar.model.TunnelUiSnapshot
 import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -73,6 +84,25 @@ private val settingsRepo = container.settingsRepository
 private val tunnelManager = container.tunnelManager
 private val logStore = container.logStore
 
+// Serializes settings writes that are then applied live (and the
+// resolver-config writes): each write + fresh read + live apply is
+// one atomic step, so a stale snapshot can never overwrite a field
+// another tap just changed. See writeAndApplyLive().
+private val settingsMutex = Mutex()
+
+// Serializes active-server writes (manual pick, delete fix-up,
+// Fastest result) so they land in tap order; selectionGeneration is
+// bumped synchronously on every manual choice / Fastest-off, so a
+// Fastest round that started earlier can tell it is stale before it
+// saves anything.
+private val selectionMutex = Mutex()
+@Volatile private var selectionGeneration = 0L
+
+// Bumped on every Fastest toggle tap; only the latest tap may start
+// a Fastest round (an on->off->on burst must not start rounds for
+// the superseded taps).
+@Volatile private var autoSelectToggleGeneration = 0L
+
 val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
 
@@ -84,11 +114,31 @@ val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
 // that leaves the theme untouched never reaches the root.
 val themeMode: StateFlow<AppThemeMode> = settings
     .map { it.themeMode }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppThemeMode.SYSTEM)
+    .stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        SettingsRepository.readThemeModeSync(application)
+    )
+
+// (1.0.6) Same narrow-flow pattern for the language: the root
+// needs it only to pick the UI font (Vazirmatn vs Inter).
+val language: StateFlow<AppLanguage> = settings
+    .map { it.language }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppLanguage.SYSTEM)
 
 val activeServerId: StateFlow<Long?> = settings
     .map { it.activeServerId }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+// (1.0.5) Pick the fastest server on every connect (Servers screen).
+val autoSelectOnConnect: StateFlow<Boolean> = settings
+    .map { it.autoSelectOnConnect }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+// (1.0.5) Automatic server switch, shown on the Servers screen.
+val autoFailover: StateFlow<Boolean> = settings
+    .map { it.autoFailover }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
 val servers: StateFlow<List<ServerEntity>> = dao.observeServers()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -112,12 +162,10 @@ val isReady: StateFlow<Boolean> = combine(
 ) { _, _ -> true }
     .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-// Splash gate: Home appears when the data is ready; the 5s
-// timeout dismisses the splash on its own if the data never
-// arrives. (1.0.16: the Compose splash in SplashScreen stays
-// until showHome is true AND 2000ms have elapsed since the
-// splash was first drawn — the minimum is measured from the
-// first drawn frame, inside SplashScreen, not here.)
+// Splash gate: the system splash (held in MainActivity via
+// core-splashscreen) dismisses when the data is ready; the 5s
+// timeout dismisses it on its own if the data never arrives.
+// There is no Compose splash and no minimum display time.
 // On the normal path Home never shows with empty/default data
 // (isReady is still required); the timeout only fires when the
 // data can never load.
@@ -137,6 +185,10 @@ val updatingSubscriptionIds: StateFlow<Set<Long>> = _updatingSubscriptionIds.asS
 
 private val _subscriptionStatus = MutableStateFlow<SubscriptionStatus?>(null)
 val subscriptionStatus: StateFlow<SubscriptionStatus?> = _subscriptionStatus.asStateFlow()
+// Only the most recently started refresh may publish the shared
+// status line; an older refresh finishing late must not overwrite
+// a newer one's result.
+@Volatile private var subscriptionStatusGeneration = 0L
 
 private val _clearSubscriptionUrl = MutableStateFlow(false)
 val clearSubscriptionUrl: StateFlow<Boolean> = _clearSubscriptionUrl.asStateFlow()
@@ -229,6 +281,35 @@ fun refreshSystemStatuses() {
 
 val tunnelSnapshot: StateFlow<TunnelUiSnapshot> = tunnelManager.snapshot
 
+// Event-driven connected state for Settings' live DNS-size note.
+// WhileSubscribed() with no timeout: when Settings leaves or the app
+// goes to the background and its lifecycle-aware collector stops,
+// this upstream mapping stops too; it never polls by itself.
+val isTunnelConnected: StateFlow<Boolean> = tunnelManager.snapshot
+    .map { it.status == TunnelStatus.CONNECTED }
+    .distinctUntilChanged()
+    .stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(),
+        tunnelManager.snapshot.value.status == TunnelStatus.CONNECTED
+    )
+
+// (1.0.5, F1) The display state (home pill, notification, widget,
+// tile) — the single source, computed in TunnelManager.
+val displayStatus: StateFlow<DisplayStatus> = tunnelManager.displayStatus
+
+// (1.0.5) Kill switch hold (Home's orange "traffic blocked" line) and
+// Android's Always-on VPN state as read by the running service
+// (Settings > Protection; null = unknown, nothing shown).
+val killSwitchHolding: StateFlow<Boolean> = tunnelManager.killSwitchHolding
+// (1.0.5) The MTU Auto is using now (0: none), shown under MTU Auto.
+val autoMtu: StateFlow<Int> = tunnelManager.autoMtu
+// The MTU Auto measured for the next VPN connection (0: no network).
+val measuredAutoMtu: StateFlow<Int> = tunnelManager.measuredAutoMtu
+fun refreshMeasuredAutoMtu() = tunnelManager.refreshMeasuredAutoMtu()
+val killSwitchReason: StateFlow<String?> = tunnelManager.killSwitchReason
+val systemVpnProtection: StateFlow<SystemVpnProtection?> = tunnelManager.systemVpnProtection
+
 
 val logs: StateFlow<List<LogEntry>> = logStore.logs
 
@@ -270,6 +351,43 @@ val monthlyUsageBytes: StateFlow<Long> = dao.observeMonthlyUsage(monthKey)
 private val _testingServerIds = MutableStateFlow<Set<Long>>(emptySet())
 val testingServerIds: StateFlow<Set<Long>> = _testingServerIds.asStateFlow()
 
+// Reference counts behind _testingServerIds: a manual test and a
+// Fastest round (or a cancelled round and its replacement) can test
+// the same server at once, and the first to finish must not clear
+// the busy state of the other. Guarded by testingLock; every mark
+// is paired with an unmark in a finally, so an error or a
+// cancellation can never leave an id stuck.
+private val testingLock = Any()
+private val testingCounts = mutableMapOf<Long, Int>()
+
+private fun markTesting(serverId: Long) {
+    synchronized(testingLock) {
+        testingCounts[serverId] = (testingCounts[serverId] ?: 0) + 1
+        _testingServerIds.value = testingCounts.keys.toSet()
+    }
+}
+
+// Marks only when nobody is testing this server yet (manual test
+// button: a second tap while it runs is a no-op). Returns whether
+// the mark was taken; the caller must unmark when it returns true.
+private fun tryMarkTesting(serverId: Long): Boolean = synchronized(testingLock) {
+    if (testingCounts.containsKey(serverId)) {
+        false
+    } else {
+        testingCounts[serverId] = 1
+        _testingServerIds.value = testingCounts.keys.toSet()
+        true
+    }
+}
+
+private fun unmarkTesting(serverId: Long) {
+    synchronized(testingLock) {
+        val count = (testingCounts[serverId] ?: 0) - 1
+        if (count <= 0) testingCounts.remove(serverId) else testingCounts[serverId] = count
+        _testingServerIds.value = testingCounts.keys.toSet()
+    }
+}
+
 // (1.0.15, C8): the last ~30 finished sessions for the history
 // screen, newest first.
 val sessions: StateFlow<List<SessionEntity>> =
@@ -278,19 +396,41 @@ val sessions: StateFlow<List<SessionEntity>> =
 
 private val _isAutoSelecting = MutableStateFlow(false)
 val isAutoSelecting: StateFlow<Boolean> = _isAutoSelecting.asStateFlow()
+private var autoSelectJob: Job? = null
+// Identifies the current Fastest round; a cancelled round's finally
+// must not clear the busy state of the round that replaced it.
+@Volatile private var autoSelectRunId = 0L
 
 private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
 val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
 
 private val _isLoadingApps = MutableStateFlow(false)
 val isLoadingApps: StateFlow<Boolean> = _isLoadingApps.asStateFlow()
+// True once a load finished (even with an empty result), so an
+// empty list is not reloaded on every visit; a failed load leaves
+// it false so the next visit retries.
+@Volatile private var installedAppsLoaded = false
+
+// A mode switch (switchMode) that disconnected the tunnel and is
+// waiting to reconnect. modeSwitchGeneration is bumped by a manual
+// connect/disconnect, which cancels the pending reconnect: the
+// user's latest tap wins over the switch's delayed reconnect.
+@Volatile private var modeSwitchGeneration = 0L
+@Volatile private var modeSwitchInFlight = false
 
 fun connect() {
+    modeSwitchGeneration++
     tunnelManager.requestConnect()
 }
 
 fun disconnect() {
+    modeSwitchGeneration++
     tunnelManager.requestDisconnect()
+}
+
+// (1.0.5-beta4, battery): Home visibility for the latency re-ping.
+fun setHomeVisible(visible: Boolean) {
+    tunnelManager.setHomeVisible(visible)
 }
 
 // (1.0.3): live per-path stats for Settings > Path diagnostics.
@@ -316,8 +456,13 @@ fun resumeScan() {
 }
 
 fun selectServer(serverId: Long) {
+    // A manual pick invalidates any Fastest round already running:
+    // its result must not overwrite this choice when it finishes.
+    selectionGeneration++
     viewModelScope.launch {
-        settingsRepo.setActiveServerId(serverId)
+        selectionMutex.withLock {
+            settingsRepo.setActiveServerId(serverId)
+        }
         UnbarWidgetUpdater.update(getApplication())
     }
 }
@@ -337,30 +482,47 @@ fun saveServer(existing: ServerEntity?, name: String, zone: String, publicKeyB64
                     publicKeyB64 = cleanKey
                 )
             )
-            if (settings.value.activeServerId == null) {
-                settingsRepo.setActiveServerId(id)
+            // Fresh read under the selection lock, not settings.value:
+            // the StateFlow can still hold the pre-tap value, and a
+            // manual pick queued just before this save must win.
+            selectionMutex.withLock {
+                if (settingsRepo.current().activeServerId == null) {
+                    settingsRepo.setActiveServerId(id)
+                }
             }
             logStore.info("Servers", "Added server $cleanName ($cleanZone)")
         } else {
-            dao.updateServer(
-                existing.copy(
-                    name = cleanName,
-                    zone = cleanZone,
-                    publicKeyB64 = cleanKey
+            // Edit the row as it is now, not the snapshot the dialog
+            // opened with (a subscription refresh may have replaced
+            // its fields, or deleted it, in the meantime).
+            val current = dao.getServerById(existing.id)
+            if (current != null) {
+                dao.updateServer(
+                    current.copy(
+                        name = cleanName,
+                        zone = cleanZone,
+                        publicKeyB64 = cleanKey
+                    )
                 )
-            )
-            logStore.info("Servers", "Updated server $cleanName ($cleanZone)")
+                logStore.info("Servers", "Updated server $cleanName ($cleanZone)")
+            }
         }
         UnbarWidgetUpdater.update(getApplication())
     }
 }
 
 fun deleteServer(server: ServerEntity) {
+    // Deleting invalidates a running Fastest round too: it must not
+    // save a selection (possibly this very server) afterwards.
+    selectionGeneration++
     viewModelScope.launch {
-        dao.deleteServer(server)
-        if (settings.value.activeServerId == server.id) {
-            val remaining = dao.getAllServers()
-            settingsRepo.setActiveServerId(remaining.firstOrNull()?.id)
+        selectionMutex.withLock {
+            dao.deleteServer(server)
+            // Fresh read, not settings.value (may be stale).
+            if (settingsRepo.current().activeServerId == server.id) {
+                val remaining = dao.getAllServers()
+                settingsRepo.setActiveServerId(remaining.firstOrNull()?.id)
+            }
         }
         logStore.info("Servers", "Deleted server ${server.name}")
         UnbarWidgetUpdater.update(getApplication())
@@ -368,26 +530,52 @@ fun deleteServer(server: ServerEntity) {
 }
 
 fun testServer(server: ServerEntity) {
-    if (_testingServerIds.value.contains(server.id)) return
+    // Mark synchronously, before launching: two quick taps (or a tap
+    // while a Fastest round tests this server) start only one test.
+    if (!tryMarkTesting(server.id)) return
     viewModelScope.launch {
-        _testingServerIds.value = _testingServerIds.value + server.id
-        tunnelManager.testServer(server)
-        _testingServerIds.value = _testingServerIds.value - server.id
+        try {
+            tunnelManager.testServer(server)
+        } finally {
+            // Error or cancellation: the busy state always clears.
+            unmarkTesting(server.id)
+        }
     }
 }
 
 fun autoSelectFastestServer() {
-    if (_isAutoSelecting.value) return
-    viewModelScope.launch {
-        _isAutoSelecting.value = true
+    // A round already running blocks a second one — unless it was
+    // cancelled (Fastest turned off) and its finally has not run
+    // yet: then this round replaces it, and the old finally must
+    // not clear this round's busy state (runId check below).
+    if (_isAutoSelecting.value && autoSelectJob?.isActive == true) return
+    val runId = ++autoSelectRunId
+    val generationAtStart = selectionGeneration
+    // Mark busy synchronously so a second call in the same tap burst
+    // cannot also start a round.
+    _isAutoSelecting.value = true
+    autoSelectJob = viewModelScope.launch {
         try {
+            // Fastest OFF means no automatic selection, even if this
+            // was queued just before the user turned it off. A manual
+            // pick / delete / Fastest-off since the round started
+            // (selectionGeneration moved) also cancels the selection.
+            if (!settingsRepo.current().autoSelectOnConnect) return@launch
+            if (selectionGeneration != generationAtStart) return@launch
             val list = dao.getAllServers()
             var bestId: Long? = null
             var bestRtt = Long.MAX_VALUE
             for (server in list) {
-                _testingServerIds.value = _testingServerIds.value + server.id
-                val res = tunnelManager.testServer(server)
-                _testingServerIds.value = _testingServerIds.value - server.id
+                currentCoroutineContext().ensureActive()
+                if (!settingsRepo.current().autoSelectOnConnect) return@launch
+                if (selectionGeneration != generationAtStart) return@launch
+                markTesting(server.id)
+                val res = try {
+                    tunnelManager.testServer(server)
+                } finally {
+                    unmarkTesting(server.id)
+                }
+                currentCoroutineContext().ensureActive()
                 res.onSuccess { (rtt, _) ->
                     if (rtt < bestRtt) {
                         bestRtt = rtt
@@ -395,13 +583,37 @@ fun autoSelectFastestServer() {
                     }
                 }
             }
-            if (bestId != null) {
-                settingsRepo.setActiveServerId(bestId)
-                UnbarWidgetUpdater.update(getApplication())
-                logStore.info("Servers", "Auto-selected fastest server (id=$bestId, ${bestRtt}ms)")
+            // Save only if nothing newer happened during the round:
+            // Fastest still on, no manual pick/delete since it
+            // started, and the winner still exists. The check and
+            // the write are one step under the selection lock, so a
+            // manual pick cannot slip between them and be
+            // overwritten. Manual server tests never select.
+            val winner = bestId
+            if (winner != null) {
+                val saved = selectionMutex.withLock {
+                    if (selectionGeneration == generationAtStart &&
+                        settingsRepo.current().autoSelectOnConnect &&
+                        dao.getServerById(winner) != null
+                    ) {
+                        settingsRepo.setActiveServerId(winner)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (saved) {
+                    UnbarWidgetUpdater.update(getApplication())
+                    logStore.info("Servers", "Auto-selected fastest server (id=$winner, ${bestRtt}ms)")
+                }
             }
         } finally {
-            _isAutoSelecting.value = false
+            // Error or cancellation: busy state always clears — but
+            // only this round's; a replacement round keeps its own.
+            if (autoSelectRunId == runId) {
+                _isAutoSelecting.value = false
+                autoSelectJob = null
+            }
         }
     }
 }
@@ -522,12 +734,14 @@ fun confirmPendingImport() {
             )
         )
         if (pending.resolvers.isNotEmpty()) {
-            settingsRepo.setResolverConfig(
-                discoveryEnabled = true,
-                mode = DiscoveryMode.CUSTOM,
-                customResolvers = pending.resolvers,
-                country = pending.country
-            )
+            settingsMutex.withLock {
+                settingsRepo.setResolverConfig(
+                    discoveryEnabled = true,
+                    mode = DiscoveryMode.CUSTOM,
+                    customResolvers = pending.resolvers,
+                    country = pending.country
+                )
+            }
         }
         UnbarWidgetUpdater.update(getApplication())
         logStore.info("Import", "Imported server ${pending.zone}")
@@ -632,6 +846,7 @@ fun updateSubscriptionUrl(id: Long, rawUrl: String) {
 }
 
 fun deleteSubscription(subscription: SubscriptionEntity) {
+    selectionGeneration++
     viewModelScope.launch {
         val activeId = settingsRepo.current().activeServerId
         val activeBelongsToSub = if (activeId != null) {
@@ -641,13 +856,19 @@ fun deleteSubscription(subscription: SubscriptionEntity) {
         }
         dao.deleteSubscriptionAndServers(subscription)
         if (activeBelongsToSub) {
-            settingsRepo.setActiveServerId(null)
+            // Only clear if it is still the active server — a manual
+            // pick during the delete must not be overwritten.
+            selectionMutex.withLock {
+                if (settingsRepo.current().activeServerId == activeId) {
+                    settingsRepo.setActiveServerId(null)
+                }
+            }
         }
         if (dao.getAllSubscriptions().isEmpty() && _subscriptionStatus.value !is SubscriptionStatus.Error) {
             _subscriptionStatus.value = null
         }
         UnbarWidgetUpdater.update(getApplication())
-        logStore.info("Subscription", "Deleted subscription ${subscription.url}")
+        logStore.info("Subscription", "Deleted subscription ${redactSubscriptionUrl(subscription.url)}")
     }
 }
 
@@ -668,37 +889,63 @@ private suspend fun refreshAllSubscriptionsOnOpen() {
 }
 
 private suspend fun refreshSubscriptionInternal(subscription: SubscriptionEntity): SubscriptionStatus {
-    if (_updatingSubscriptionIds.value.contains(subscription.id)) {
+    // Claim the id atomically: a second refresh of the same
+    // subscription while one is running is a no-op, even if both
+    // were launched in the same tap burst.
+    val claimed = synchronized(_updatingSubscriptionIds) {
+        if (subscription.id in _updatingSubscriptionIds.value) {
+            false
+        } else {
+            _updatingSubscriptionIds.value = _updatingSubscriptionIds.value + subscription.id
+            true
+        }
+    }
+    if (!claimed) {
         return _subscriptionStatus.value ?: SubscriptionStatus.Updating
     }
-    _updatingSubscriptionIds.value = _updatingSubscriptionIds.value + subscription.id
-    _subscriptionStatus.value = SubscriptionStatus.Updating
-
-    return try {
-        val fetchResult = withContext(Dispatchers.IO) {
-            SubscriptionFetcher.fetch(subscription.url)
+    val statusGeneration = ++subscriptionStatusGeneration
+    fun publishStatus(status: SubscriptionStatus) {
+        if (subscriptionStatusGeneration == statusGeneration) {
+            _subscriptionStatus.value = status
         }
+    }
+    publishStatus(SubscriptionStatus.Updating)
 
-        when (fetchResult) {
-            is SubscriptionFetchResult.Failure -> {
-                val err = SubscriptionStatus.Error(fetchResult.kind, fetchResult.detail)
-                _subscriptionStatus.value = err
-                logStore.info(
-                    "Subscription",
-                    "Failed to update ${subscription.url}: ${fetchResult.kind} ${fetchResult.detail.orEmpty()}"
-                )
-                err
+    // The URL can be edited while a fetch is in flight; the loop
+    // discards a result fetched from the old URL and refetches the
+    // new one instead of saving stale servers under it.
+    var target = subscription
+    try {
+        while (true) {
+            val fetchResult = withContext(Dispatchers.IO) {
+                SubscriptionFetcher.fetch(target.url)
             }
-            is SubscriptionFetchResult.Success -> {
-                val currentSub = dao.getSubscriptionById(subscription.id)
-                if (currentSub == null) {
-                    val fallback = SubscriptionStatus.NeverUpdated
-                    _subscriptionStatus.value = fallback
-                    return fallback
+            val currentSub = dao.getSubscriptionById(target.id)
+            if (currentSub == null) {
+                // Deleted while fetching: save nothing.
+                val fallback = SubscriptionStatus.NeverUpdated
+                publishStatus(fallback)
+                return fallback
+            }
+            if (currentSub.url != target.url) {
+                target = currentSub
+                continue
+            }
+
+            when (fetchResult) {
+                is SubscriptionFetchResult.Failure -> {
+                    val err = SubscriptionStatus.Error(fetchResult.kind, fetchResult.detail)
+                    publishStatus(err)
+                    logStore.info(
+                        "Subscription",
+                        "Failed to update ${redactSubscriptionUrl(target.url)}: ${fetchResult.kind} ${fetchResult.detail.orEmpty()}"
+                    )
+                    return err
                 }
+                is SubscriptionFetchResult.Success -> {
 
                 val existingOtherServers = dao.getAllServers()
-                    .filter { it.subscriptionId != subscription.id }
+                    .filter { it.subscriptionId != target.id }
                 val accepted = mutableListOf<ServerEntity>()
                 var skipped = fetchResult.output.skippedDuringParse
 
@@ -717,7 +964,7 @@ private suspend fun refreshSubscriptionInternal(subscription: SubscriptionEntity
                                 name = candidate.name,
                                 zone = candidate.zone,
                                 publicKeyB64 = candidate.publicKeyB64,
-                                subscriptionId = subscription.id
+                                subscriptionId = target.id
                             )
                         )
                     }
@@ -726,22 +973,29 @@ private suspend fun refreshSubscriptionInternal(subscription: SubscriptionEntity
                 val activeId = settingsRepo.current().activeServerId
                 val activeServer = if (activeId != null) dao.getServerById(activeId) else null
 
-                val insertedIds = dao.replaceServersForSubscription(subscription.id, accepted)
+                val insertedIds = dao.replaceServersForSubscription(target.id, accepted)
                 val updatedSub = currentSub.copy(
                     lastUpdatedMs = System.currentTimeMillis(),
                     serverCount = accepted.size
                 )
                 dao.updateSubscription(updatedSub)
 
-                if (activeServer != null && activeServer.subscriptionId == subscription.id) {
-                    val matchIdx = accepted.indexOfFirst {
-                        it.zone.trim() == activeServer.zone.trim() &&
-                            it.publicKeyB64.trim() == activeServer.publicKeyB64.trim()
-                    }
-                    if (matchIdx >= 0 && matchIdx < insertedIds.size) {
-                        settingsRepo.setActiveServerId(insertedIds[matchIdx])
-                    } else {
-                        settingsRepo.setActiveServerId(null)
+                if (activeServer != null && activeServer.subscriptionId == target.id) {
+                    // Remap only if the active server is still the
+                    // one from before the replace: a manual pick
+                    // during the refresh must not be overwritten.
+                    selectionMutex.withLock {
+                        if (settingsRepo.current().activeServerId == activeId) {
+                            val matchIdx = accepted.indexOfFirst {
+                                it.zone.trim() == activeServer.zone.trim() &&
+                                    it.publicKeyB64.trim() == activeServer.publicKeyB64.trim()
+                            }
+                            if (matchIdx >= 0 && matchIdx < insertedIds.size) {
+                                settingsRepo.setActiveServerId(insertedIds[matchIdx])
+                            } else {
+                                settingsRepo.setActiveServerId(null)
+                            }
+                        }
                     }
                 }
 
@@ -751,27 +1005,53 @@ private suspend fun refreshSubscriptionInternal(subscription: SubscriptionEntity
                     serverCount = accepted.size,
                     skippedCount = skipped
                 )
-                _subscriptionStatus.value = updatedStatus
+                publishStatus(updatedStatus)
                 logStore.info(
                     "Subscription",
-                    "Updated ${subscription.url}: ${accepted.size} servers, $skipped skipped"
+                    "Updated ${redactSubscriptionUrl(target.url)}: ${accepted.size} servers, $skipped skipped"
                 )
-                updatedStatus
+                return updatedStatus
+                }
             }
         }
+    } catch (e: CancellationException) {
+        // Never swallow cancellation into a fake network error.
+        throw e
     } catch (e: Exception) {
         val err = SubscriptionStatus.Error(
             com.breakthebarriers.unbar.data.subscription.SubscriptionErrorKind.NETWORK,
             e.localizedMessage ?: e.javaClass.simpleName
         )
-        _subscriptionStatus.value = err
-        err
+        publishStatus(err)
+        return err
     } finally {
-        _updatingSubscriptionIds.value = _updatingSubscriptionIds.value - subscription.id
+        // Error or cancellation: the busy state always clears.
+        synchronized(_updatingSubscriptionIds) {
+            _updatingSubscriptionIds.value = _updatingSubscriptionIds.value - subscription.id
+        }
     }
 }
 
 // --- Settings mutators ---
+
+// One live-applied setting change, atomically: the write, a FRESH
+// read of the stored settings, and the live apply happen under one
+// lock, in tap order. The old code applied
+// settings.value.copy(field = newValue) — a snapshot that could be
+// stale in every OTHER live field (bandwidth, geo bypass, answer
+// size, scan transport, bypass list), so toggling one setting
+// could silently re-apply another field's old value to the core.
+// Reading current() after the write also means the applied values
+// are the normalized/clamped stored ones, never the raw input.
+private fun writeAndApplyLive(write: suspend () -> Unit) {
+    viewModelScope.launch {
+        settingsMutex.withLock {
+            write()
+            tunnelManager.applyLiveSettings(settingsRepo.current())
+        }
+    }
+}
+
 fun setConnectionMode(mode: ConnectionMode) {
     viewModelScope.launch { settingsRepo.setConnectionMode(mode) }
 }
@@ -802,23 +1082,61 @@ fun setConnectionMode(mode: ConnectionMode) {
 //     user reconnected manually in the meantime (status no
 //     longer DISCONNECTED) the delayed reconnect is skipped.
 fun switchMode(mode: ConnectionMode, onReconnect: () -> Unit) {
-    if (mode == settings.value.connectionMode) return
+    // Capture the session generation: a manual connect/disconnect
+    // after this tap bumps it and cancels the pending reconnect.
+    val generation = modeSwitchGeneration
+    val statusNow = tunnelSnapshot.value.status
+    // A switch that is already disconnecting for an earlier tap
+    // will reconnect in whatever mode is stored when it fires (the
+    // service reads settings fresh), so a second tap during that
+    // window only needs its mode written — it must not start a
+    // second disconnect/reconnect cycle, and the first cycle must
+    // not be cancelled or the tunnel would stay down.
+    val joinInFlight = modeSwitchInFlight
+    if (!joinInFlight &&
+        (statusNow == TunnelStatus.CONNECTED || statusNow == TunnelStatus.CONNECTING)
+    ) {
+        modeSwitchInFlight = true
+    }
     viewModelScope.launch {
-        settingsRepo.setConnectionMode(mode)
-        val status = tunnelSnapshot.value.status
-        if (status != TunnelStatus.CONNECTED && status != TunnelStatus.CONNECTING) return@launch
-        tunnelManager.requestDisconnect()
-        val disconnected = withTimeoutOrNull(15_000L) {
-            tunnelSnapshot.first { it.status == TunnelStatus.DISCONNECTED }
-        }
-        if (disconnected == null) {
-            logStore.warn("ModeSwitch", "Disconnect did not complete in 15s; mode switched to ${mode.name} but staying disconnected")
-            return@launch
-        }
-        // Teardown still draining after the flip (see above).
-        delay(6_000L)
-        if (tunnelSnapshot.value.status == TunnelStatus.DISCONNECTED) {
-            onReconnect()
+        try {
+            // Fresh read, not settings.value: tapping the segment
+            // that is already active is a no-op only if it is
+            // REALLY the stored mode.
+            if (!joinInFlight && settingsRepo.current().connectionMode == mode) {
+                return@launch
+            }
+            settingsRepo.setConnectionMode(mode)
+            if (joinInFlight) return@launch
+            // A manual connect/disconnect since the tap wins: store
+            // the mode, but do not disconnect what the user just
+            // started (or reconnect what they just stopped).
+            if (modeSwitchGeneration != generation) return@launch
+            val status = tunnelSnapshot.value.status
+            if (status != TunnelStatus.CONNECTED && status != TunnelStatus.CONNECTING) {
+                return@launch
+            }
+            modeSwitchInFlight = true
+            tunnelManager.requestDisconnect()
+            val disconnected = withTimeoutOrNull(15_000L) {
+                tunnelSnapshot.first { it.status == TunnelStatus.DISCONNECTED }
+            }
+            if (disconnected == null) {
+                logStore.warn("ModeSwitch", "Disconnect did not complete in 15s; mode switched to ${mode.name} but staying disconnected")
+                return@launch
+            }
+            // Teardown still draining after the flip (see above).
+            delay(6_000L)
+            // Reconnect only if the user did not tap connect or
+            // disconnect in the meantime (generation moved) and the
+            // tunnel is still down.
+            if (modeSwitchGeneration == generation &&
+                tunnelSnapshot.value.status == TunnelStatus.DISCONNECTED
+            ) {
+                onReconnect()
+            }
+        } finally {
+            if (!joinInFlight) modeSwitchInFlight = false
         }
     }
 }
@@ -830,14 +1148,20 @@ fun setResolverConfig(
     country: String
 ) {
     viewModelScope.launch {
-        // (1.0.33, fix 3): a mode switch (Built-in <-> Custom)
-        // clears the displayed scan results — they belong to
-        // the other mode. A mere custom-list edit (same mode)
-        // does not clear them.
-        if (mode != settings.value.discoveryMode) {
-            tunnelManager.clearScanResults()
+        // Serialized with the other settings writes, and compared
+        // against the stored mode (settings.value can be stale), so
+        // rapid mode switches clear scan results exactly on a real
+        // change and land in tap order.
+        settingsMutex.withLock {
+            // (1.0.33, fix 3): a mode switch (Built-in <-> Custom)
+            // clears the displayed scan results — they belong to
+            // the other mode. A mere custom-list edit (same mode)
+            // does not clear them.
+            if (mode != settingsRepo.current().discoveryMode) {
+                tunnelManager.clearScanResults()
+            }
+            settingsRepo.setResolverConfig(discoveryEnabled, mode, customResolvers, country)
         }
-        settingsRepo.setResolverConfig(discoveryEnabled, mode, customResolvers, country)
     }
 }
 
@@ -845,15 +1169,81 @@ fun setResolverConfig(
 // Scan results belong to the previous list, so they are cleared.
 fun importResolverList(entries: List<String>, fileName: String) {
     viewModelScope.launch {
-        tunnelManager.clearScanResults()
-        settingsRepo.setImportedResolvers(entries, fileName, System.currentTimeMillis())
+        settingsMutex.withLock {
+            tunnelManager.clearScanResults()
+            settingsRepo.setImportedResolvers(entries, fileName, System.currentTimeMillis())
+        }
     }
 }
 
 fun clearImportedResolvers() {
     viewModelScope.launch {
-        tunnelManager.clearScanResults()
-        settingsRepo.clearImportedResolvers()
+        settingsMutex.withLock {
+            tunnelManager.clearScanResults()
+            settingsRepo.clearImportedResolvers()
+        }
+    }
+}
+
+// (1.0.5) Connection sharing over a hotspot / Wi-Fi.
+val shareState = container.shareManager.state
+
+fun setShareEnabled(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setShareEnabled(enabled) }
+}
+
+fun setSharePort(port: Int) {
+    viewModelScope.launch { settingsRepo.setSharePort(port) }
+}
+
+fun setShareCredentials(username: String, password: String) {
+    viewModelScope.launch { settingsRepo.setShareCredentials(username, password) }
+}
+
+// (1.0.5-beta9) Whether sharing requires the username and password.
+// Off means no password on hotspot and Wi-Fi alike; the Settings
+// screen warns while it is off.
+fun setShareRequireAuth(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setShareRequireAuth(enabled) }
+}
+
+fun setAutoFailover(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setAutoFailover(enabled) }
+}
+
+// (1.0.5) Kill switch (Settings > Protection). The service reads it
+// live at the next failure, so no reconnect is needed.
+fun setKillSwitch(enabled: Boolean) {
+    viewModelScope.launch { settingsRepo.setKillSwitch(enabled) }
+}
+
+// (1.0.5) Turning it on also picks the fastest server right away,
+// unless a tunnel is up or starting (it must not swap mid-session).
+fun setAutoSelectOnConnect(enabled: Boolean) {
+    // Only the latest tap may start a round. Turning it off also
+    // cancels a running round and invalidates its result at once,
+    // before the write below even lands.
+    val toggleGeneration = ++autoSelectToggleGeneration
+    if (!enabled) {
+        selectionGeneration++
+        autoSelectJob?.cancel()
+    }
+    viewModelScope.launch {
+        settingsRepo.setAutoSelectOnConnect(enabled)
+        if (!enabled) {
+            // Cancel again after the write: an "on" tap queued just
+            // before this "off" may have started its round while
+            // this write was in flight.
+            autoSelectJob?.cancel()
+            return@launch
+        }
+        // A later tap (off, or on again) supersedes this one.
+        if (autoSelectToggleGeneration != toggleGeneration) return@launch
+        if (!settingsRepo.current().autoSelectOnConnect) return@launch
+        val status = tunnelManager.snapshot.value.status
+        if (status != TunnelStatus.CONNECTED && status != TunnelStatus.CONNECTING) {
+            autoSelectFastestServer()
+        }
     }
 }
 
@@ -863,12 +1253,17 @@ fun setShowSpeedsInNotification(enabled: Boolean) {
 
 fun setDiagnosticLogsEnabled(enabled: Boolean) {
     viewModelScope.launch {
-        settingsRepo.setDiagnosticLogsEnabled(enabled)
-        logStore.enabled = enabled
-        // (1.0.4, H7): the Go core's dial-error destinations
-        // follow the same switch — off means Stats() carries no
-        // destinations (see Tunnel.SetDiagnosticLogging).
-        tunnelManager.bridge.setDiagnosticLogging(enabled)
+        // Serialized: a rapid on/off burst must leave the stored
+        // value, the log store and the core all at the LAST tap,
+        // not whichever coroutine resumed last.
+        settingsMutex.withLock {
+            settingsRepo.setDiagnosticLogsEnabled(enabled)
+            logStore.enabled = enabled
+            // (1.0.4, H7): the Go core's dial-error destinations
+            // follow the same switch — off means Stats() carries no
+            // destinations (see Tunnel.SetDiagnosticLogging).
+            tunnelManager.bridge.setDiagnosticLogging(enabled)
+        }
     }
 }
 
@@ -879,10 +1274,7 @@ fun setTcpMode(enabled: Boolean) {
 // (1.0.3): resolver scan over UDP only or UDP + TCP. Saved, then
 // handed to the Go core at once (next scan + background probe).
 fun setScanUdpTcp(enabled: Boolean) {
-    viewModelScope.launch {
-        settingsRepo.setScanUdpTcp(enabled)
-        tunnelManager.applyLiveSettings(settings.value.copy(scanUdpTcp = enabled))
-    }
+    writeAndApplyLive { settingsRepo.setScanUdpTcp(enabled) }
 }
 
 fun setMtu(mtu: Int) {
@@ -893,10 +1285,9 @@ fun setMtu(mtu: Int) {
 }
 
 fun setMaxAnswer(value: Int) {
-    viewModelScope.launch {
-        settingsRepo.setMaxAnswer(value)
-        tunnelManager.applyLiveSettings(settings.value.copy(maxAnswer = value))
-    }
+    // writeAndApplyLive re-reads the stored (normalized) value, so
+    // a legacy/invalid input can never reach the core raw.
+    writeAndApplyLive { settingsRepo.setMaxAnswer(value) }
 }
 
 fun setSocksConfig(port: Int, username: String, password: String?) {
@@ -907,35 +1298,69 @@ fun setSocksConfig(port: Int, username: String, password: String?) {
     // the in-memory copy is not updated to the unsaved value.
     val passwordToSave =
         if (password != null && password.isNotBlank() && username.isBlank()) null else password
-    if (passwordToSave != null) {
-        _socksPassword.value = passwordToSave
-    }
-    viewModelScope.launch(Dispatchers.IO) {
-        settingsRepo.setSocksConfig(port, username, passwordToSave)
+    viewModelScope.launch {
+        // Serialized in tap order (the old IO launches could land
+        // out of order), and the in-memory copy only moves once the
+        // save actually succeeded.
+        settingsMutex.withLock {
+            withContext(Dispatchers.IO) {
+                settingsRepo.setSocksConfig(port, username, passwordToSave)
+            }
+            if (passwordToSave != null) {
+                _socksPassword.value = passwordToSave
+            }
+        }
     }
 }
 
 fun currentSocksPassword(): String = settingsRepo.getSocksPassword()
 
 fun setBandwidthLimit(uploadBps: Long, downloadBps: Long) {
-    viewModelScope.launch {
-        settingsRepo.setBandwidthLimit(uploadBps, downloadBps)
-        tunnelManager.applyLiveSettings(settings.value.copy(uploadLimitBps = uploadBps, downloadLimitBps = downloadBps))
-    }
+    writeAndApplyLive { settingsRepo.setBandwidthLimit(uploadBps, downloadBps) }
 }
 
-fun setIranGeoBypass(enabled: Boolean) {
-    viewModelScope.launch {
-        settingsRepo.setIranGeoBypass(enabled)
-        tunnelManager.applyLiveSettings(settings.value.copy(iranGeoBypass = enabled))
+// (1.0.5) Network test + settings saved per network.
+val networkTest = tunnelManager.networkTest
+
+fun startNetworkTest(): Boolean = tunnelManager.startNetworkTest()
+
+fun stopNetworkTest() = tunnelManager.stopNetworkTest()
+
+/** Settings saved for the network the phone is on now, or null. */
+fun savedForThisNetwork(): com.breakthebarriers.unbar.data.datastore.NetworkSettingsStore.Entry? =
+    tunnelManager.networkSettings.get(tunnelManager.currentNetworkKeyForTest())
+
+val networkSettingsEntries = tunnelManager.networkSettings.entries
+
+fun rememberForThisNetwork(tcpOn: Boolean, maxAnswer: Int): Boolean =
+    // Normalized here too (the store also normalizes), so the log
+    // line and the saved value agree on the canonical size.
+    tunnelManager.rememberForThisNetwork(tcpOn, normalizeMaxAnswer(maxAnswer))
+
+fun forgetForThisNetwork() = tunnelManager.forgetForThisNetwork()
+
+// (1.0.5) Geo files: polled by the Settings row while it is shown. The
+// raw failure text goes to the log once per failure (keyed by its time);
+// the row shows only a localized line for its code.
+private var geoErrorLoggedAt = 0L
+
+fun geoFilesInfo(): CoreTunnelBridge.GeoFilesInfo? {
+    val info = container.coreBridge.geoFilesInfo()
+    if (info != null && !info.updating && info.error.isNotEmpty() && info.errorAtMs != geoErrorLoggedAt) {
+        geoErrorLoggedAt = info.errorAtMs
+        logStore.warn("GeoFiles", "Update failed (${info.errorCode.ifEmpty { "unknown" }}): ${info.error}")
     }
+    return info
+}
+
+fun updateGeoFiles(): Boolean = container.coreBridge.updateGeoFiles()
+
+fun setIranGeoBypass(enabled: Boolean) {
+    writeAndApplyLive { settingsRepo.setIranGeoBypass(enabled) }
 }
 
 fun setCustomBypassList(items: List<String>) {
-    viewModelScope.launch {
-        settingsRepo.setCustomBypassList(items)
-        tunnelManager.applyLiveSettings(settings.value.copy(customBypassList = items))
-    }
+    writeAndApplyLive { settingsRepo.setCustomBypassList(items) }
 }
 
 fun setPerAppRouting(mode: PerAppRoutingMode, packages: Set<String>) {
@@ -947,6 +1372,11 @@ fun setLanguage(language: AppLanguage) {
 }
 
 fun setThemeMode(themeMode: AppThemeMode) {
+    // Synchronous first: SharedPreferences commit + registering
+    // the per-app night mode with Android, so even an immediate
+    // force-stop/reopen gets a splash in the newly chosen theme.
+    // DataStore (the settingsFlow source) follows in the launch.
+    SettingsRepository.mirrorThemeMode(getApplication(), themeMode)
     viewModelScope.launch { settingsRepo.setThemeMode(themeMode) }
 }
 
@@ -957,28 +1387,53 @@ fun clearLogs() {
 fun exportLogsText(): String = logStore.formatForExport()
 
 fun loadInstalledApps() {
-    if (_installedApps.value.isNotEmpty() || _isLoadingApps.value) return
+    if (installedAppsLoaded || _isLoadingApps.value) return
+    // Mark loading synchronously so a second call in the same
+    // composition burst cannot start a duplicate load.
+    _isLoadingApps.value = true
     viewModelScope.launch {
-        _isLoadingApps.value = true
-        val list = withContext(Dispatchers.IO) {
-            val pm = getApplication<Application>().packageManager
-            val selfPkg = getApplication<Application>().packageName
-            pm.getInstalledApplications(PackageManager.GET_META_DATA)
-                .asSequence()
-                .filter { it.packageName != selfPkg }
-                .map { appInfo ->
-                    InstalledAppInfo(
-                        packageName = appInfo.packageName,
-                        label = pm.getApplicationLabel(appInfo).toString(),
-                        isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                    )
-                }
-                .sortedWith(compareBy<InstalledAppInfo> { it.isSystemApp }.thenBy { it.label.lowercase() })
-                .toList()
+        try {
+            val list = withContext(Dispatchers.IO) {
+                val pm = getApplication<Application>().packageManager
+                val selfPkg = getApplication<Application>().packageName
+                pm.getInstalledApplications(0)
+                    .asSequence()
+                    .filter { it.packageName != selfPkg }
+                    .map { appInfo ->
+                        InstalledAppInfo(
+                            packageName = appInfo.packageName,
+                            label = pm.getApplicationLabel(appInfo).toString(),
+                            isSystemApp = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                        )
+                    }
+                    .sortedWith(compareBy<InstalledAppInfo> { it.isSystemApp }.thenBy { it.label.lowercase() })
+                    .toList()
+            }
+            _installedApps.value = list
+            installedAppsLoaded = true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Leave installedAppsLoaded false: the next visit
+            // retries instead of showing an empty list forever.
+            logStore.warn("PerApp", "Loading installed apps failed: ${e.message}")
+        } finally {
+            // Error or cancellation: the loading state always clears.
+            _isLoadingApps.value = false
         }
-        _installedApps.value = list
-        _isLoadingApps.value = false
     }
 }
 
+}
+
+// Subscription URLs often carry an access token in the path or query,
+// and users share their logs publicly, so logs get only
+// scheme://host[:port]/… (no user info, path, query or fragment).
+internal fun redactSubscriptionUrl(raw: String): String {
+    val uri = runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return "<subscription>"
+    val scheme = uri.scheme
+    val host = uri.host
+    if (scheme.isNullOrEmpty() || host.isNullOrEmpty()) return "<subscription>"
+    val port = if (uri.port != -1) ":${uri.port}" else ""
+    return "$scheme://$host$port/\u2026"
 }

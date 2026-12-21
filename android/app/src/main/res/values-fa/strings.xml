@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">آنبار</string>
-    <string name="tagline">از Break The Barriers</string>
 
     <!-- Navigation -->
     <string name="nav_home">خانه</string>
@@ -10,16 +9,25 @@
     <string name="nav_about">درباره</string>
 
     <!-- Status Card (Model B) -->
-    <string name="status_not_protected">شما محافظت نمی‌شوید!</string>
     <string name="status_protected">شما محافظت می‌شوید.</string>
     <string name="status_connecting">در حال برقراری تونل DNS…</string>
     <string name="status_disconnecting">در حال قطع اتصال…</string>
-    <string name="status_error">اتصال ناموفق بود</string>
+    <!-- F1 status pill (1.0.5): the eight display states of the home
+         status card, the notification, the widget and the tile. -->
+    <string name="status_pill_disconnected">قطع</string>
+    <string name="status_pill_connecting">در حالِ اتصال…</string>
+    <string name="status_pill_authenticating">در حالِ تأیید…</string>
+    <string name="status_pill_protected">محافظت‌شده</string>
+    <string name="status_pill_not_answering">سرور بی‌پاسخ</string>
+    <string name="status_pill_reconnecting">اتصالِ دوباره…</string>
+    <string name="status_pill_blocked">ترافیک مسدود</string>
+    <string name="status_pill_proxy_ready">پراکسی آماده</string>
     <string name="no_server_configured">هیچ سروری پیکربندی نشده است. ابتدا سرور خود را اضافه کنید.</string>
     <string name="add_server_cta">افزودن سرور</string>
     <string name="add_sheet_title">افزودن</string>
+    <string name="add_server">افزودن سرور</string>
     <string name="add_card_import_subtitle">لینک unbar:// یا JSON را بچسبانید یا کد QR را اسکن کنید.</string>
-    <string name="add_card_server_subtitle">نام سرور، zone و کلید عمومی را تایپ کنید.</string>
+    <string name="add_card_server_subtitle">نام سرور، زون و کلید عمومی را تایپ کنید.</string>
     <string name="add_card_subscription_subtitle">لینک اشتراک اضافه کنید تا سرورها به‌روز بمانند.</string>
     <string name="add_action">افزودن</string>
     <string name="back">بازگشت</string>
@@ -33,9 +41,23 @@
     <string name="edit">ویرایش</string>
     <string name="test">تست</string>
     <string name="clear">پاک کردن</string>
+    <string name="clear_logs_title">لاگ پاک شود؟</string>
+    <string name="clear_logs_message">همهٔ لاگ‌ها حذف می‌شوند. اگر هنوز لازمشان دارید، اول خروجی بگیرید.</string>
     <string name="copy">کپی</string>
-    <string name="share">اشتراک‌گذاری</string>
     <string name="close">بستن</string>
+    <!-- (1.0.7) local crash report (shown once after a crash) and log sharing -->
+    <string name="crash_report_title">آنبار ناگهان بسته شد</string>
+    <string name="crash_report_body">یک گزارش خطا روی همین گوشی ذخیره شد. هیچ چیزی خودکار ارسال نمی‌شود. برای کمک به رفع مشکل، گزارش را کپی یا به اشتراک بگذارید و برای ما بفرستید.</string>
+    <string name="share_logs">اشتراک</string>
+
+    <!-- Delete confirmation (1.0.5-beta5, H5) -->
+    <string name="delete_server_title">این سرور حذف شود؟</string>
+    <string name="delete_server_message">%1$s حذف خواهد شد.</string>
+    <string name="delete_server_active_switch">این سرور فعال است. %1$s به‌جای آن سرور فعال می‌شود.</string>
+    <string name="delete_server_active_last">این سرور فعال است. پس از آن هیچ سرور فعالی نخواهد بود.</string>
+    <string name="delete_subscription_title">این اشتراک حذف شود؟</string>
+    <string name="delete_subscription_message">اشتراک %1$s و همهٔ %2$d سرور آن حذف خواهند شد.</string>
+    <string name="delete_subscription_active_note">سرور فعال متعلق به این اشتراک است و حذف خواهد شد.</string>
 
     <!-- Live Stats -->
     <string name="speed_upload">آپلود</string>
@@ -48,43 +70,39 @@
     <string name="session_total_label">مجموع نشست</string>
     <string name="streams_label">استریم‌ها</string>
     <string name="connection_quality_label">کیفیت اتصال</string>
-    <string name="quality_excellent">عالی</string>
-    <string name="quality_good">خوب</string>
-    <string name="quality_fair">متوسط</string>
-    <string name="quality_poor">ضعیف</string>
-    <string name="quality_score_of">%1$d از ۱۰۰</string>
-    <string name="latency_probe_dial">(dial)</string>
+    <string name="latency_probe_dial">(زمان اتصال)</string>
     <string name="mode_vpn">حالت VPN</string>
     <string name="mode_socks">حالت SOCKS</string>
     <!-- (1.0.52): short labels for the status-card mode switcher — the
          full "حالت VPN" / "حالت SOCKS" strings do not fit the badge slot. -->
     <string name="mode_short_vpn">VPN</string>
-    <string name="mode_short_proxy">پروکسی</string>
+    <string name="mode_short_proxy">پراکسی</string>
 
     <!-- Connection history (1.0.15, C8) -->
-    <string name="history_title">سابقه‌ی اتصال</string>
+    <string name="history_title">سابقهٔ اتصال</string>
     <string name="history_empty">هنوز نشستی ثبت نشده است. یک بار وصل شوید تا نشست اینجا نمایش داده شود.</string>
 
     <!-- Quick Settings tile (1.0.15, C1) and home-screen widget (C7) -->
     <string name="tile_label">آنبار</string>
     <string name="widget_label">آنبار</string>
-    <string name="widget_description">اتصال یا قطع تونل آنبار از صفحه‌ی اصلی.</string>
+    <string name="widget_description">اتصال یا قطع تونل آنبار از صفحهٔ اصلی.</string>
+    <!-- (1.0.7) widget model B: subtitle under the status. -->
+    <string name="widget_tap_to_connect">برای اتصال بزنید</string>
+    <string name="widget_since">از %1$s</string>
 
     <!-- Brand tagline on the Home top bar — always English, in both languages -->
-    <string name="brand_tagline">by Break The Barriers</string>
 
     <!-- Servers -->
     <string name="servers_title">سرورها</string>
     <string name="servers_empty_title">هیچ سروری اضافه نشده است</string>
-    <string name="servers_empty_body">آنبار بدون هیچ سرور پیش‌فرضی عرضه می‌شود. برای اتصال، سرور خودتان (zone و کلید عمومی Ed25519) را اضافه کنید.</string>
-    <string name="auto_select_fastest">انتخاب خودکار</string>
+    <string name="servers_empty_body">آنبار بدون هیچ سرور پیش‌فرضی عرضه می‌شود. برای اتصال، سرور خودتان (زون و کلید عمومی Ed25519) را اضافه کنید.</string>
     <string name="import_config">ورودی تنظیمات</string>
     <string name="scan_qr_code">اسکن کد QR</string>
     <string name="scan_qr_hint">دوربین را روی کد QR تنظیمات بگیرید</string>
     <string name="scan_qr_no_permission">برای اسکن کد QR به دسترسی دوربین نیاز است</string>
     <string name="export_config">خروجی تنظیمات</string>
     <string name="server_name">نام سرور</string>
-    <string name="server_zone">Zone (مثلاً t.example.com)</string>
+    <string name="server_zone">زون (مثلاً t.example.com)</string>
     <string name="server_pubkey">کلید عمومی سرور (Base64 Ed25519)</string>
     <string name="export_security_note">رمز پراکسی SOCKS محلی هرگز در خروجی تنظیمات یا کد QR قرار نمی‌گیرد.</string>
 
@@ -93,7 +111,6 @@
     <string name="subscription_badge">اشتراک</string>
     <string name="subscription_url_label">لینک اشتراک</string>
     <string name="subscription_paste">چسباندن</string>
-    <string name="subscription_update">به‌روزرسانی</string>
     <string name="subscription_never_updated">هرگز به‌روزرسانی نشده</string>
     <string name="subscription_updating">در حال به‌روزرسانی…</string>
     <string name="subscription_status_updated">به‌روزرسانی شد · %1$d سرور از اشتراک</string>
@@ -118,51 +135,55 @@
     <string name="section_resolvers">ریزالورها</string>
     <string name="section_proxy">پراکسی SOCKS محلی</string>
     <string name="section_bandwidth">محدودیت پهنای باند</string>
-    <string name="bandwidth_upload_kbps">سقف ارسال (کیلوبایت/ثانیه، ۰ = نامحدود)</string>
-    <string name="bandwidth_download_kbps">سقف دریافت (کیلوبایت/ثانیه، ۰ = نامحدود)</string>
+    <string name="bandwidth_upload_kbps">سقف ارسال (کیلوبایت/ثانیه)</string>
+    <string name="bandwidth_zero_unlimited">۰ یعنی نامحدود.</string>
+    <string name="bandwidth_download_kbps">سقف دریافت (کیلوبایت/ثانیه)</string>
     <string name="section_routing">مسیریابی</string>
     <string name="section_appearance">ظاهر و زبان</string>
     <string name="section_diagnostics">سیستم و عیب‌یابی</string>
 
     <string name="discovery_builtin">داخلی</string>
     <string name="discovery_custom">سفارشی</string>
-    <string name="discovery_builtin_note">از لیست داخلی رنج آی‌پی‌های ایران استفاده می‌شود.</string>
+    <string name="discovery_builtin_note">از لیست داخلی بازه‌های آی‌پی ایران استفاده می‌شود.</string>
     <string name="custom_resolvers_label">ریزالورهای سفارشی</string>
     <string name="custom_resolvers_count">%1$d ریزالور</string>
-    <string name="custom_resolvers_ignored">نادیده گرفته شد (فقط ریزالور IPv4): %1$s</string>
+    <string name="custom_resolvers_ignored">نادیده گرفته شد (آدرس یا بازهٔ IPv4/IPv6 معتبر نیست): %1$s</string>
     <string name="custom_resolvers_range_too_large">بازه خیلی بزرگ است و اسکن نمی‌شود (حداکثر /20، ۴۰۹۶ آدرس): %1$s</string>
-    <string name="custom_resolvers_format_note">ریزالورها را با هر فرمتی تایپ کنید، اپلیکیشن خودش آن‌ها را استاندارد می‌کند (:53 اضافه می‌کند، فاصله‌ها و نمادهای اضافی را حذف می‌کند) و به‌صورت خودکار ذخیره می‌کند.</string>
+    <string name="custom_resolvers_format_note">ریزالورها را با هر فرمتی تایپ کنید، برنامه خودش آن‌ها را استاندارد می‌کند (:53 اضافه می‌کند، فاصله‌ها و نمادهای اضافی را حذف می‌کند) و به‌صورت خودکار ذخیره می‌کند.</string>
     <string name="test_resolvers">اسکن ریزالورها</string>
+    <string name="home_resolvers_label">ریزالورها</string>
     <string name="stop_scan">توقف</string>
     <string name="pause_scan">مکث</string>
     <string name="resume_scan">ادامه</string>
-    <string name="testing_resolvers">در حال اسکن…</string>
     <string name="test_resolvers_button">اسکن</string>
     <string name="resolvers_responding">پاسخ‌دهنده: %1$d</string>
     <string name="resolvers_verified">تأییدشده: %1$d</string>
     <string name="remembered_resolvers_title">ریزالورهای سالم ذخیره‌شده</string>
-    <string name="remembered_resolvers_more">و %1$d مورد دیگر در استخر</string>
-    <string name="resolvers_spread_note">Soar می‌تواند ترافیک را روی %1$d ریزالور سالم پخش کند.</string>
-    <string name="copy_all_resolvers">کپی همه‌ی %1$d</string>
-    <string name="scan_stage_screening">غربال DNS و RTT</string>
-    <string name="scan_stage_handshake">هندشیک Soar</string>
-    <string name="scan_stage_ranking">رتبه‌بندی و ذخیره تأییدشده‌ها</string>
+    <string name="remembered_resolvers_more">و %1$d مورد ذخیره‌شدهٔ دیگر</string>
+    <string name="resolvers_spread_note">%1$d ریزالور بررسی را با موفقیت پشت سر گذاشتند. آنبار از بهترین‌های آن‌ها استفاده می‌کند و اگر یکی از کار بیفتد، دیگری را جایگزینش می‌کند.</string>
+    <string name="copy_all_resolvers">کپی همهٔ %1$d</string>
+    <string name="scan_stage_screening">پیدا کردن ریزالورهایی که جواب می‌دهند</string>
+    <string name="scan_stage_handshake">بررسی رسیدن به سرور شما</string>
+    <string name="scan_stage_ranking">رتبه‌بندی و ذخیرهٔ بهترین‌ها</string>
     <string name="scan_tested">اسکن‌شده: %1$d از %2$d</string>
     <string name="scan_saved">ذخیره‌شده: %1$d</string>
     <string name="custom_resolvers_cidr_note">بازه‌های CIDR هم پشتیبانی می‌شوند — مثلاً 0.0.0.0/24 کل بازه را اسکن می‌کند.</string>
-    <string name="tcp_mode_explanation">برای هر ریزالور، کنار UDP یک مسیر TCP/53 هم اضافه می‌کند. وقتی UDP مسدود است کمک می‌کند، ولی باتری بیشتری مصرف می‌کند. در حالت خاموش، TCP فقط جایی به کار می‌رود که UDP جواب ندهد.</string>
+    <string name="tcp_mode_explanation">کنار UDP برای هر ریزالور یک مسیر TCP هم اضافه می‌کند.</string>
     <string name="mtu_label">MTU (فقط حالت VPN)</string>
     <string name="mtu_auto">خودکار</string>
-    <string name="mtu_explanation">حداکثر اندازه‌ی بسته برای تونل VPN. «خودکار» شبکه‌ی شما را اندازه می‌گیرد و بهترین اندازه را انتخاب می‌کند. اگر صفحه‌ها گیر می‌کنند یا کند باز می‌شوند ۱۲۸۰ را امتحان کنید، و برای دانلود سریع‌تر در یک اتصال پایدار ۱۵۰۰ را.</string>
+    <string name="mtu_explanation">اندازهٔ بستهٔ داخلی VPN است. روی خودکار بماند تا با شبکهٔ شما هماهنگ شود.</string>
+    <string name="mtu_live">خودکار الآن از %1$d استفاده می‌کند.</string>
     <string name="dns_answer_size_label">سایز جواب DNS</string>
-    <string name="dns_answer_size_explanation">حداکثر داده‌ی دان‌استریم که یک جواب DNS می‌تواند حمل کند. «خودکار» به برنامه اجازه می‌دهد تا ۱۲۳۲ بایت (بیشترین اندازه) را امتحان کند، برای همین گزینهٔ جداگانهٔ ۱۲۳۲ وجود ندارد. تونل با پله‌های ۴۸ بایتی کار می‌کند (۵۱۲، ۵۶۰ … ۱۲۳۲)، پس گزینه‌های دستی ۵۱۲، ۷۵۲ و ۹۹۲ دقیقاً روی همین پله‌ها هستند. اگر در شبکه‌ای با لاس بالا اپ‌ها گیر می‌کنند یا کند باز می‌شوند، مقدار کوچک‌تری را امتحان کنید.</string>
+    <string name="dns_answer_size_explanation">خودکار بهترین اندازه را پیدا می‌کند. ۵۱۲ برای شبکهٔ پرخطا و ۱۲۳۲ برای شبکهٔ خوب است.</string>
     <string name="dns_answer_size_auto">خودکار</string>
+    <string name="dns_answer_size_live">خودکار الآن از %1$d بایت استفاده می‌کند.</string>
     <string name="applies_on_reconnect">تغییرات اتصال با اتصال بعدی اعمال می‌شوند.</string>
-    <string name="iran_geo_bypass">عبور مستقیم ایران (‎.ir و IPهای ایران)</string>
-    <string name="iran_geo_bypass_warning">اگر این را روشن کنید، سایت‌های ‎.ir و IPهای ایران مستقیم وصل می‌شوند و از تونل نمی‌گذرند — IP واقعی شما برای آن سایت‌ها دیده می‌شود.</string>
+    <string name="iran_geo_bypass">عبور مستقیم ایران (سایت‌ها و IPهای ایران)</string>
+    <string name="iran_geo_bypass_warning">سایت‌های ایرانی مستقیم و سریع‌تر باز می‌شوند؛ آی‌پی واقعی شما برایشان دیده می‌شود.</string>
     <string name="socks_password_needs_username">رمز فقط با نام کاربری کار می‌کند — یک نام کاربری وارد کنید یا رمز را پاک کنید. رمزی که بدون نام کاربری ذخیره شده باشد نادیده گرفته می‌شود و پراکسی بدون احراز هویت کار می‌کند.</string>
     <string name="custom_bypass_list">لیست عبور سفارشی</string>
     <string name="per_app_routing">مسیریابی به‌ازای هر برنامه</string>
+    <string name="per_app_routing_explanation">انتخاب برنامه‌هایی که از VPN استفاده می‌کنند.</string>
     <string name="battery_optimization">غیرفعال‌سازی بهینه‌سازی باتری</string>
     <string name="status_exempted">معاف شده</string>
     <string name="notification_permission">دسترسی اعلان‌ها</string>
@@ -171,7 +192,7 @@
     <string name="speeds_in_notification">سرعت در اعلان</string>
     <string name="diagnostic_logs">لاگ‌های عیب‌یابی</string>
     <string name="diagnostic_logs_note">لاگ‌های دقیق برای عیب‌یابی. برای صرفه‌جویی در باتری و منابع خاموش کنید.</string>
-    <string name="view_logs">مشاهده‌ی لاگ‌ها</string>
+    <string name="view_logs">مشاهدهٔ لاگ‌ها</string>
     <string name="logs_show_details">نمایش جزئیات</string>
 
     <!-- بررسی به‌روزرسانی -->
@@ -201,14 +222,11 @@
     <string name="import_error_title">سرور اضافه نشد</string>
 
     <!-- About (Formal Persian) -->
-    <string name="about_title">درباره‌ی آنبار</string>
-    <string name="about_line_1">کلاینت VPN تونل DNS بر پایهٔ Soar،\nاز Break The Barriers.</string>
+    <string name="about_title">دربارهٔ آنبار</string>
     <string name="about_line_2">ساخته‌شده برای قطعی‌های کامل اینترنت،\nزمانی که DNS تنها راه خروج است.</string>
-    <string name="about_soar_version">نسخه‌ی پروتکل تونل Soar: v0.2.5</string>
-    <string name="about_license">منتشرشده تحت مجوز GNU GPL نسخه ۳</string>
-    <string name="about_telegram_channel">کانال تلگرام @Unbarapp</string>
-    <string name="donate_title">حمایت مالی</string>
-    <string name="donate_text">اگر آنبار برایتان مفید بود، با یک حمایت کوچک به ادامه‌ی آن کمک کنید.</string>
+    <string name="about_line_3">برای کسانی که حاضر نیستند قطع شوند.</string>
+    <string name="donate_title">حمایت از آنبار</string>
+    <string name="donate_text">آنبار رایگان و متن‌باز است؛ بدون تبلیغ و بدون اشتراک. هدفش یک چیز است: وقتی اینترنت محدود یا حتی کاملاً قطع می‌شود، از راه DNS راهی برای ارتباط باز بماند. اگر آنبار در روزهای سخت همراهتان بود، حمایت شما هزینهٔ زیرساخت، آزمایش و توسعه را تأمین می‌کند تا این راه برای دیگران هم باز بماند.</string>
     <string name="donate_usdt_bep20">USDT · BEP20</string>
     <string name="donate_ton">TON</string>
 
@@ -221,76 +239,86 @@
     <string name="guide_title">راهنما</string>
 
     <!-- Servers Tutorial -->
+    <string name="tutorial_home_group_start">شروع</string>
+    <string name="tutorial_home_group_connection">اتصال</string>
+    <string name="tutorial_home_group_cards">کارت‌ها</string>
+    <string name="tutorial_servers_group_add">افزودن سرور</string>
+    <string name="tutorial_servers_group_choose">انتخاب و مدیریت</string>
+    <string name="tutorial_home_menu_title">نوار پایین و راهنما</string>
+    <string name="tutorial_home_menu_body">نوار پایین همیشه سر جایش می‌ماند: روی خانه، سرورها، تنظیمات یا درباره بزنید، یا برای جابه‌جایی بین صفحه‌ها به چپ و راست بکشید. زبانهٔ نارنجی صفحه‌ای است که در آن هستید. آیکون کتاب در بالای صفحه همین راهنما را در خانه، سرورها و تنظیمات باز می‌کند؛ برای بستنش بیرون از آن بزنید، دکمهٔ برگشت را بزنید یا صفحه را عوض کنید. در صفحهٔ درباره، دکمهٔ «حمایت از آنبار» در بالا کارت مشابهی با راه‌های حمایت از پروژه باز می‌کند.</string>
     <string name="tutorial_servers_add_title">افزودن سرور</string>
-    <string name="tutorial_servers_add_body">از دکمه + سرور جدید اضافه کنید: نام، zone و کلید عمومی سرور را وارد کنید. بدون سرور نمی‌توانید وصل شوید. نکته: دامنهٔ تونل (zone) را کوتاه بگیرید — هر کوئری DNS نام zone را با خودش می‌برد، پس نام کوتاه‌تر یعنی جای بیشتر برای داده در هر کوئری.</string>
-    <string name="tutorial_servers_import_title">ایمپورت کانفیگ و QR</string>
-    <string name="tutorial_servers_import_body">به‌جای وارد کردن دستی، لینک unbar:// را ایمپورت کنید یا QR کانفیگ را اسکن کنید؛ یک پنجرهٔ تأیید نام سرور، منطقه و اثر انگشت کلید را نشان می‌دهد — آن‌ها را بررسی کنید و بعد تأیید کنید. سرور اضافه می‌شود ولی هرگز فعال نمی‌شود: خودتان به آن وصل شوید. لیست ریزالور را هم می‌توانید وارد کنید: در تنظیمات &gt; ریزالورها گزینهٔ «وارد کردن» را بزنید و یک فایل ‎.txt‎ از آی‌پی‌ها و رنج‌های ریزالور (مثل 0.0.0.0/24) انتخاب کنید. لیست خودکار تمیز، بدون تکرار و مرتب می‌شود، دقیقاً مثل سفارشی اسکن می‌شود و لیست سفارشی شما دست نمی‌خورد.</string>
+    <string name="tutorial_servers_add_body">روی + نارنجی کنار «سریع‌ترین» و «تعویض خودکار»، بالای فهرست و بالای «اشتراک»، بزنید و نام سرور، زون (دامنهٔ تونل) و کلید عمومی آن را وارد کنید. این مشخصات را از کسی که سرور را راه انداخته، یا از تنظیمات سرور خودتان می‌گیرید. بدون سرور، آنبار نمی‌تواند وصل شود. هرچه نام زون کوتاه‌تر باشد، در هر درخواست DNS جای بیشتری برای داده می‌ماند و اتصال کمی سریع‌تر می‌شود.</string>
+    <string name="tutorial_servers_import_title">وارد کردن لینک یا کد QR</string>
+    <string name="tutorial_servers_import_body">راحت‌تر از تایپ کردن: یک لینک unbar://‎ را وارد کنید یا کد QR آن را اسکن کنید. آنبار اول نام سرور، زون و اثر انگشت کلید را نشان می‌دهد؛ آن‌ها را بررسی و تأیید کنید. سرور اضافه می‌شود، اما خودکار وصل نمی‌شود؛ خودتان انتخابش کنید و روی «اتصال» بزنید.</string>
     <string name="tutorial_servers_subscription_title">اشتراک</string>
-    <string name="tutorial_servers_subscription_body">آدرس اشتراک را وارد کنید تا لیست سرورها خودکار از آن آدرس به‌روز شود. سرورهای دستی دست نمی‌خورند.</string>
-    <string name="tutorial_servers_latency_title">تست تأخیر و انتخاب سرور</string>
-    <string name="tutorial_servers_latency_body">با تست تأخیر سرعت پاسخ هر سرور را بسنجید. انتخاب خودکار سریع‌ترین سرور را برای اتصال انتخاب می‌کند.</string>
-    <string name="tutorial_servers_edit_title">ویرایش، حذف و خروجی</string>
-    <string name="tutorial_servers_edit_body">روی هر سرور بزنید تا ویرایش یا حذفش کنید. خروجی تنظیمات کانفیگ سرور را به‌صورت لینک یا QR برای اشتراک‌گذاری صادر می‌کند.</string>
+    <string name="tutorial_servers_subscription_body">یک لینک اشتراک اضافه کنید تا آنبار سرورهای آن را خودکار به‌روز نگه دارد. فقط لینک‌های HTTPS پذیرفته می‌شوند. این سرورها برچسب «اشتراک» دارند و یک برچسب کنار عنوان کارت وضعیتش را نشان می‌دهد، مثلاً «به‌روزرسانی شد · ۸ سرور». اگر کد QR یک لینک اشتراک را اسکن کنید، صفحهٔ «اشتراک» با همان لینک پرشده باز می‌شود. به سرورهایی که خودتان اضافه کرده‌اید دست زده نمی‌شود.</string>
+    <string name="tutorial_servers_latency_title">تست تأخیر و «سریع‌ترین»</string>
+    <string name="tutorial_servers_latency_body">تست تأخیر نشان می‌دهد هر سرور با چه سرعتی جواب می‌دهد و انتخاب شما را عوض نمی‌کند. اگر «سریع‌ترین» (انتخاب سریع‌ترین سرور) را روشن کنید (به‌طور پیش‌فرض خاموش است)، هر بار قبل از اتصال سرورهایتان آزمایش می‌شوند و سریع‌ترین انتخاب می‌شود؛ در نتیجه، اتصال کمی بیشتر طول می‌کشد. اگر آن را وقتی قطع هستید روشن کنید، همان لحظه هم یک بار سریع‌ترین سرور انتخاب می‌شود. وقتی خاموش است، آنبار همان سروری را استفاده می‌کند که خودتان انتخاب کرده‌اید؛ خاموش کردنش وسط تست هم انتخاب خودکار را لغو می‌کند. «سریع‌ترین» و «تعویض خودکار» بالای فهرست و بالای «اشتراک» کنار هم هستند، + نارنجی کنارشان است و هر کدام جدا کار می‌کند.</string>
+    <string name="tutorial_servers_edit_title">ویرایش، حذف و اشتراک‌گذاری</string>
+    <string name="tutorial_servers_edit_body">برای ویرایش یا حذف، روی سرور بزنید. «خروجی تنظیمات» سرور را به‌صورت لینک یا کد QR به اشتراک می‌گذارد تا دوستتان بتواند با یک قدم اضافه‌اش کند. برای سروری که از لینک اشتراک آمده، می‌توانید خود لینک اشتراک را هم به‌صورت کد QR نشان دهید تا گوشی دیگر کل اشتراک را بگیرد. آن را فقط با افرادی که به آن‌ها اعتماد دارید به اشتراک بگذارید.</string>
 
     <!-- Settings Tutorial -->
     <string name="tutorial_settings_group_connection">اتصال</string>
     <string name="tutorial_settings_group_resolvers">ریزالورها</string>
-    <string name="tutorial_settings_group_proxy">پروکسی و پهنای باند</string>
-    <string name="tutorial_settings_group_routing">مسیریابی</string>
+    <string name="tutorial_settings_group_proxy">پراکسی، اشتراک اتصال و محدودیت سرعت</string>
+    <string name="tutorial_settings_group_routing">چه چیزی از تونل عبور کند</string>
     <string name="tutorial_settings_group_system">سیستم و عیب‌یابی</string>
-    <string name="tutorial_settings_mode_title">حالت VPN / SOCKS</string>
-    <string name="tutorial_settings_mode_body">حالت VPN همه ترافیک گوشی را از تونل می‌گذراند؛ حالت SOCKS فقط برنامه‌هایی که پروکسی را تنظیم کرده‌اند. از کارت وضعیت در صفحهٔ اصلی هم می‌توانید عوضش کنید — عوض کردن موقع وصل بودن در حالت جدید دوباره وصل می‌شود. برای استفاده روزمره VPN را انتخاب کنید. پاسخ‌های DNS در هر دو حالت در حافظه نگه داشته می‌شوند؛ اگر تونل لحظه‌ای قطع شود، نام‌هایی که در یک روز گذشته پیدا شده‌اند همچنان جواب می‌گیرند تا برنامه‌ها از کار نیفتند.</string>
+    <string name="tutorial_settings_mode_title">حالت VPN یا حالت SOCKS</string>
+    <string name="tutorial_settings_mode_body">همان انتخاب VPN یا پراکسی در صفحهٔ خانه است. حالت VPN همهٔ برنامه‌ها را پوشش می‌دهد؛ حالت SOCKS فقط به برنامه‌هایی سرویس می‌دهد که روی پراکسی تنظیمشان کرده‌اید. برای استفادهٔ روزمره، حالت VPN را انتخاب کنید. در هر دو حالت، آنبار پاسخ‌های اخیر DNS را به خاطر می‌سپارد تا برنامه‌ها در یک قطعی کوتاه همچنان کار کنند.</string>
     <string name="tutorial_settings_tcp_title">حالت TCP</string>
-    <string name="tutorial_settings_tcp_body">برای هر ریزالور، کنار UDP یک مسیر TCP/53 هم اضافه می‌کند. وقتی UDP مسدود است کمک می‌کند، ولی باتری بیشتری مصرف می‌کند. در حالت خاموش، TCP فقط جایی به کار می‌رود که UDP جواب ندهد. از اتصال بعدی اعمال می‌شود.</string>
+    <string name="tutorial_settings_tcp_body">آنبار معمولاً از راه UDP با ریزالورها صحبت می‌کند. حالت TCP برای هر ریزالور یک مسیر دوم از راه TCP هم باز می‌کند. این کار در شبکه‌هایی که UDP را مسدود یا کند می‌کنند کمک می‌کند، اما باتری و حجم بیشتری مصرف می‌کند. حتی وقتی خاموش است، آنبار برای ریزالورهایی که UDP آن‌ها کار نمی‌کند از TCP استفاده می‌کند. اگر اتصال کند است یا مدام قطع می‌شود، آن را روشن کنید. تغییر از اتصال بعدی اعمال می‌شود.</string>
     <string name="tutorial_settings_mtu_title">MTU</string>
-    <string name="tutorial_settings_mtu_body">MTU اندازه بسته‌های شبکه روی تونل است (پیش‌فرض خودکار). در حالت خودکار، MTU اینترفیس فعال اندازه‌گیری و ۲۰۰ بایت کم می‌شود (بین ۱۲۸۰ تا ۱۵۰۰)؛ مقدار جدید روی اتصال بعدی اعمال می‌شود. معمولاً نیازی به تغییر نیست.</string>
-    <string name="tutorial_settings_answer_title">اندازه پاسخ DNS</string>
-    <string name="tutorial_settings_answer_body">حداکثر حجم هر پاسخ DNS است (پیش‌فرض خودکار). خودکار تا ۱۲۳۲ بایت را امتحان می‌کند و بهترین مقدار را انتخاب می‌کند؛ گزینه‌های دستی ۵۱۲، ۷۵۲ و ۹۹۲ سقف را پایین‌تر می‌گذارند (تونل با پله‌های ۴۸ بایتی کار می‌کند). فقط در صورت مشکل آن را تغییر دهید؛ تغییر با اتصال بعدی اعمال می‌شود.</string>
+    <string name="tutorial_settings_mtu_body">بزرگ‌ترین بستهٔ IP داخلی که رابط VPN می‌پذیرد (فقط در حالت VPN). گزینهٔ «خودکار» آن را با کارت شبکهٔ شما هماهنگ می‌کند، بین ۱۲۸۰ تا ۱۵۰۰، و برای بیشتر کاربران درست است. این از اندازهٔ جواب DNS جداست؛ اندازهٔ جواب DNS بسته‌های بیرونی DNS را کنترل می‌کند. زیر گزینهٔ «خودکار»، وقتی VPN وصل است مقدار در حال استفاده نشان داده می‌شود و وقتی قطع هستید، در حالت پراکسی، یا بعد از تغییر شبکه و پیش از اتصال دوباره، مقدار اندازه‌گرفته‌شده برای اتصال بعدی نشان داده می‌شود. مقدار اندازه‌گرفته‌شده هنگام بازشدن تنظیمات، هنگام اتصال یا اتصال دوباره و هنگام تغییر شبکهٔ زیرین تازه می‌شود و در پس‌زمینه بررسی دوره‌ای ندارد. تغییر از اتصال بعدی اعمال می‌شود.</string>
+    <string name="tutorial_settings_answer_title">اندازهٔ پاسخ DNS</string>
+    <string name="tutorial_settings_answer_body">اندازهٔ بزرگ‌تر سریع‌تر است و اندازهٔ کوچک‌تر روی شبکهٔ ضعیف بهتر دوام می‌آورد. «خودکار» از اندازهٔ امن شروع می‌کند، اندازه‌های میانی را هم می‌سنجد و روی بزرگ‌ترین اندازه‌ای که واقعاً می‌رسد می‌ماند، تا ۱۲۳۲. کمی خطا دیگر «خودکار» را عقب نگه نمی‌دارد: اندازهٔ بزرگ‌تر فقط وقتی رد می‌شود که به‌وضوح بیشتر از اندازهٔ فعلی جواب گم کند، پس شبکه‌های بیشتری به ۱۲۳۲ می‌رسند. ۵۱۲ را فقط برای شبکهٔ خیلی پرخطا بگذارید. روی شبکهٔ خوب، ۱۲۳۲ از همان ابتدا روی بالاترین اندازه می‌ماند و اگر جواب‌های بزرگ حذف شوند، خودش پایین می‌آید. زیر «خودکار»، تنظیمات فقط اندازه‌ای را نشان می‌دهد که واقعاً رسیده و در حال استفاده مانده است، نه اندازه‌ای را که هنوز در حال آزمایش است؛ وقتی تنظیمات باز و اتصال برقرار است، این عدد تازه می‌شود. تغییر از اتصال بعدی اعمال می‌شود.</string>
     <string name="tutorial_settings_resolvers_title">ریزالورها</string>
-    <string name="tutorial_settings_resolvers_body">ریزالورها سرورهای DNS هستند که تونل از آن‌ها استفاده می‌کند. حالت داخلی از لیست داخلی ریزالورهای ایرانی استفاده می‌کند؛ در حالت سفارشی فقط ریزالورهایی که خودتان وارد کرده‌اید به کار می‌روند؛ حالت «وارد کردن» فقط از لیستی استفاده می‌کند که از یک فایل ‎.txt‎ بارگذاری شده (آی‌پی تکی و رنج، خودکار تمیز و مرتب می‌شود). حالت داخلی ریزالورهای سالم را برای هر شبکه — اپراتور موبایل یا وای‌فای — جداگانه به خاطر می‌سپارد، پس اتصال دوباره روی شبکهٔ آشنا از ریزالورهایی شروع می‌شود که همان‌جا کار کرده‌اند.</string>
-    <string name="tutorial_settings_test_title">اسکن ریزالورها و سلامت</string>
-    <string name="tutorial_settings_test_body">دکمه اسکن ریزالورها در سه مرحله ریزالورها را بررسی می‌کند: اول غربال DNS و RTT، بعد هندشیک Soar روی همه جواب‌دهنده‌های مرحله اول (شمارنده تأییدشده‌ها زنده بالا می‌رود و حتی قبل از وصل شدن کار می‌کند)، و در آخر رتبه‌بندی و ذخیره همه ریزالورهای تأییدشده در یک استخر. «اسکن روی» نوع انتقال را تعیین می‌کند: UDP (پیش‌فرض) یا UDP + TCP که ریزالورهایی را هم نگه می‌دارد که فقط از راه TCP/53 جواب می‌دهند — اسکن طولانی‌تر می‌شود. کنار هر ریزالور ذخیره‌شده برچسب انتقالی که با آن تأیید شده دیده می‌شود: UDP، TCP یا UDP·TCP؛ هر ریزالور فقط یک بار فهرست می‌شود، حتی اگر هر دو مسیر را داشته باشد. «مکث» اسکن را نگه می‌دارد و «ادامه» آن را ادامه می‌دهد؛ «توقف» نتیجه‌های تا آن لحظه را نگه می‌دارد. در حالت سفارشی و «وارد کردن»، کارت نشان می‌دهد لیست شما چند ریزالور می‌دهد و اگر رنجی بزرگ‌تر از ‎/20‎ کنار گذاشته شود یا لیست به ۵۰۰۰ محدود شود، هشدار می‌دهد. کارت ریزالورهای فعال نشان می‌دهد چند ریزالور در حال حاضر ترافیک را حمل می‌کنند؛ ریزالورهای ازکارافتاده خودکار جایگزین می‌شوند و نیازی به اسکن دوباره نیست.</string>
-    <string name="tutorial_settings_proxy_title">پروکسی SOCKS محلی</string>
-    <string name="tutorial_settings_proxy_body">در حالت SOCKS، وقتی VPN وصل است، یک پروکسی SOCKS هم روی گوشی اجرا می‌شود (پیش‌فرض پورت 1080). آن را در مرورگر یا برنامه‌های دیگر تنظیم کنید تا فقط آن برنامه از تونل استفاده کند. در حالت VPN، برنامه از یک پروکسی داخلی روی یک پورت تصادفی با نام کاربری و رمز تصادفی در هر جلسه استفاده می‌کند — نیازی به تنظیم نیست.</string>
-    <string name="tutorial_settings_bandwidth_title">محدودیت پهنای باند</string>
-    <string name="tutorial_settings_bandwidth_body">حداکثر سرعت آپلود و دانلود تونل را بر حسب KB/s محدود می‌کند. صفر یعنی بدون محدودیت.</string>
-    <string name="tutorial_settings_bypass_title">عبور مستقیم ایران</string>
-    <string name="tutorial_settings_bypass_body">به‌طور پیش‌فرض خاموش است. دامنه‌ها و IPهای ایرانی را مستقیم وصل می‌کند و از تونل رد نمی‌کند، تا سایت‌های داخلی سریع‌تر باز شوند. اگر اتصال مستقیم در ۵ ثانیه جواب ندهد، به تونل برمی‌گردد. IP واقعی شما برای آن سایت‌ها دیده می‌شود.</string>
-    <string name="tutorial_settings_bypass_list_title">لیست عبور سفارشی</string>
-    <string name="tutorial_settings_bypass_list_body">دامنه یا IPهایی که می‌خواهید از تونل رد نشوند را اینجا بنویسید؛ هر کدام در یک خط.</string>
-    <string name="tutorial_settings_per_app_title">مسیریابی به‌ازای هر برنامه</string>
-    <string name="tutorial_settings_per_app_body">مشخص می‌کند کدام برنامه‌ها از VPN استفاده کنند و کدام نه. مثلاً می‌توانید فقط مرورگر را از تونل رد کنید.</string>
+    <string name="tutorial_settings_resolvers_body">ریزالورها سرورهای DNS‌ای هستند که ترافیک شما از آن‌ها عبور می‌کند. حالت «داخلی» از فهرست داخلی آنبار استفاده می‌کند و برای بیشتر کاربران مناسب است؛ این حالت به خاطر می‌سپارد کدام ریزالورها روی هر شبکه (سیم‌کارت یا وای‌فای شما) کار کرده‌اند تا اتصال دوباره در همان شبکه سریع‌تر شود. حالت «سفارشی» فقط از ریزالورهایی که خودتان وارد کرده‌اید استفاده می‌کند و «وارد کردن» با دکمهٔ «انتخاب فایل ‎.txt‎» آن‌ها را از یک فایل ‎.txt شامل IPها و بازه‌ها می‌خواند و خودش مرتبشان می‌کند. «سفارشی» و «وارد کردن» هر کدام بعد از اسکن ریزالورهای ذخیره‌شدهٔ خودشان را نگه می‌دارند و مثل «داخلی» اول با بهترین‌هایشان وصل می‌شوند. در این سه حالت، DNS خود شبکه دیگر خودکار اضافه نمی‌شود؛ اگر آن را می‌خواهید، در «سفارشی» دستی واردش کنید. «شبکه» فقط از DNSهای وای‌فای یا شبکهٔ موبایلی که به آن وصل هستید (IPv4 و IPv6) استفاده می‌کند. این DNSها مثل هر فهرست دیگری اسکن می‌شوند، فقط آن‌هایی که جواب می‌دهند می‌مانند و هر شبکه فهرست ذخیره‌شدهٔ جداگانهٔ خودش را دارد؛ حالت «شبکه» هیچ‌وقت سراغ فهرست داخلی نمی‌رود.</string>
+    <string name="tutorial_settings_test_title">اسکن ریزالورها</string>
+    <string name="tutorial_settings_test_body">اسکن، ریزالورهایی را که روی شبکهٔ شما کار می‌کنند پیدا می‌کند و بهترین‌ها را ذخیره می‌کند. می‌توانید آن را مکث، ادامه یا متوقف کنید؛ با «توقف»، هر چه تا آن لحظه پیدا شده نگه داشته می‌شود. در «اسکن روی»، گزینهٔ پیش‌فرض UDP است؛ گزینهٔ UDP + TCP ریزالورهایی را هم که فقط از راه TCP جواب می‌دهند نگه می‌دارد و آن‌هایی را که از هر دو راه جواب می‌دهند روی TCP هم بررسی می‌کند، اما بیشتر طول می‌کشد. کنار هر ریزالور ذخیره‌شده نوشته شده که با کدام راه کار کرده است: UDP آبی، TCP نارنجی، یا هر دو. در حالت «سفارشی» و «وارد کردن»، کارت نشان می‌دهد فهرست شما چند ریزالور دارد، اگر بخشی از آن کنار گذاشته شده باشد هشدار می‌دهد، و بعد از اسکن ریزالورهای ذخیره‌شده را نشان می‌دهد. «کپی همه» ریزالورهای ذخیره‌شده را، هر کدام در یک خط، کپی می‌کند.</string>
+    <string name="tutorial_settings_proxy_title">پراکسی محلی</string>
+    <string name="tutorial_settings_proxy_body">در حالت SOCKS، آنبار یک پراکسی روی گوشی اجرا می‌کند (به‌طور پیش‌فرض روی پورت ۱۰۸۰). آن را در مرورگر یا برنامهٔ دیگری تنظیم کنید تا فقط همان برنامه از تونل استفاده کند. اگر می‌خواهید برنامه‌ها برای استفاده از پراکسی وارد شوند، کلید «رمز عبور لازم باشد» را روشن کنید و هر دو را بنویسید؛ با خاموش کردنش پراکسی بدون ورود کار می‌کند. در حالت VPN به این تنظیم نیازی ندارید.</string>
+    <string name="tutorial_settings_bandwidth_title">محدودیت سرعت</string>
+    <string name="tutorial_settings_bandwidth_body">سرعت آپلود و دانلود از تونل را بر حسب کیلوبایت در ثانیه محدود می‌کند؛ مثلاً برای صرفه‌جویی در حجم. عدد ۰ یعنی بدون محدودیت.</string>
+    <string name="tutorial_settings_bypass_title">باز شدن مستقیم سایت‌های ایرانی</string>
+    <string name="tutorial_settings_bypass_body">در نصب تازه روشن است و انتخاب قبلی شما تغییر نمی‌کند. وقتی روشن باشد، دامنه‌های ‎.ir‎، سایت‌های ایرانیِ فهرست‌شده و IPهای ایران در هر دو حالت VPN و پراکسی مستقیم وصل می‌شوند و از تونل نمی‌گذرند؛ پس سایت‌های بانکی و داخلی معمولاً سریع‌تر باز می‌شوند و بار تونل کمتر می‌شود. در عوض، آن سایت و شبکهٔ شما اتصال مستقیم و آی‌پی واقعی‌تان را می‌بینند. بیرون از ایران بعضی سایت‌های ایرانی ممکن است مستقیم باز نشوند؛ اگر اتصال مستقیم در ۵ ثانیه جواب ندهد، آنبار خودش از تونل استفاده می‌کند. اگر می‌خواهید همه‌چیز از تونل بگذرد یا آی‌پی واقعی‌تان برای سایت‌های ایرانی دیده نشود، خاموشش کنید. آنبار سایت‌های ایرانی را با دامنهٔ ‎.ir‎، فهرست دامنه‌ها و بازه‌های IP ایران می‌شناسد و IPهایی را هم که دامنه‌های ایرانی به آن‌ها وصل می‌شوند موقتاً به یاد می‌سپارد. فهرست‌ها همراه برنامه نیستند؛ وقتی این گزینه روشن و اتصال برقرار است از داخل تونل دانلود می‌شوند، وقتی یک روزه شوند خودکار به‌روز می‌شوند و با دکمهٔ «به‌روزرسانی فایل‌های جغرافیایی» هم می‌توانید دستی به‌روزشان کنید. تا اولین دانلود فقط دامنه‌های ‎.ir‎ مستقیم می‌روند. تغییر این کلید برای اتصال‌های تازه همان لحظه اثر می‌کند؛ اتصال‌های باز قبلی تا بسته‌شدن مسیر قبلی را ادامه می‌دهند.</string>
+    <string name="tutorial_settings_bypass_list_title">فهرست عبور شخصی</string>
+    <string name="tutorial_settings_bypass_list_body">دامنه‌ها یا IPهایی که می‌خواهید مستقیم و بیرون از تونل باز شوند، هر کدام در یک خط.</string>
+    <string name="tutorial_settings_per_app_title">انتخاب برنامه‌ها</string>
+    <string name="tutorial_settings_per_app_body">انتخاب کنید کدام برنامه‌ها از VPN استفاده کنند. در «همه به‌جز انتخاب‌شده‌ها»، همهٔ برنامه‌ها از آنبار عبور می‌کنند به‌جز آن‌هایی که انتخاب کرده‌اید؛ در «فقط انتخاب‌شده‌ها»، فقط برنامه‌هایی مثل تلگرام و مرورگر از آنبار عبور می‌کنند و بقیه روی اتصال معمولی می‌مانند. برنامه‌های انتخاب‌شده بالای فهرست می‌آیند، بعد یک خط جداکننده و بعد بقیهٔ برنامه‌ها.</string>
     <string name="tutorial_settings_update_title">بررسی به‌روزرسانی</string>
-    <string name="tutorial_settings_update_body">بررسی می‌کند نسخهٔ جدیدی منتشر شده یا نه. اگر از آخرین نسخه استفاده می‌کنید، یک پیام تأیید می‌بینید؛ اگر نسخهٔ جدیدی باشد، یک پنجره شمارهٔ نسخه و تغییرات را نشان می‌دهد. «دانلود» را بزنید تا APK دانلود و نصب شود — ممکن است اول لازم باشد اجازهٔ نصب برنامه‌های ناشناس را به آنبار بدهید. پیش از نصب، APK با هش SHA-256 نسخهٔ منتشرشده بررسی می‌شود؛ اگر هش مطابقت نداشته باشد یا موجود نباشد، نصب رد می‌شود.</string>
+    <string name="tutorial_settings_update_body">بررسی می‌کند که نسخهٔ جدیدتری هست یا نه. اگر باشد، تغییراتش را می‌بینید و با زدن «دانلود» آن را می‌گیرید (ممکن است اندروید اول بخواهد اجازهٔ نصب از آنبار را بدهید). وقتی دانلود تمام شد، آنبار اثر انگشت SHA-256 فایل را بررسی می‌کند و خودش نصب‌کنندهٔ اندروید را باز می‌کند؛ فایلی که مطابقت نداشته باشد رد می‌شود.</string>
     <string name="tutorial_settings_logs_title">لاگ‌ها</string>
-    <string name="tutorial_settings_logs_body">صفحهٔ لاگ (تنظیمات &gt; سیستم و عیب‌یابی &gt; مشاهدهٔ لاگ‌ها) به‌طور پیش‌فرض فقط مواردی را نشان می‌دهد که به آن‌ها نیاز دارید — رویدادهای اتصال، خطاها، هشدارها، کارهای خودتان و نتیجهٔ اسکن. خط‌های فنی تکراری که هر ۲۰ ثانیه می‌آیند پنهان‌اند؛ «نمایش جزئیات» را روشن کنید تا آن‌ها را هم ببینید. کپی کردن لاگ هنوز همهٔ موارد را کپی می‌کند.</string>
+    <string name="tutorial_settings_logs_body">اگر مشکلی پیش بیاید، لاگ به توسعه‌دهنده کمک می‌کند علتش را پیدا کند. «مشاهدهٔ لاگ‌ها» اتصال‌ها، خطاها و کارهایی را که انجام داده‌اید نشان می‌دهد و «نمایش جزئیات» خط‌های فنی را هم اضافه می‌کند. برای گزارش مشکل: «لاگ‌های عیب‌یابی» را روشن کنید، مشکل را دوباره ایجاد کنید، روی «کپی» بزنید و متن را بفرستید. تا وقتی «لاگ‌های عیب‌یابی» روشن است، دکمهٔ لاگ بالای صفحهٔ خانه هم دیده می‌شود. لاگ، ۱۰۰۰ خط آخر را نگه می‌دارد و عنوانش نشان می‌دهد چند خط از ۱۰۰۰ پر شده است. بعد از آن، برای صرفه‌جویی در باتری «لاگ‌های عیب‌یابی» را خاموش کنید.</string>
     <string name="tutorial_home_status_title">کارت وضعیت و اتصال</string>
-    <string name="tutorial_home_status_body">کارت وضعیت نشان می‌دهد تونل وصل است یا نه و روی کدام سرور هستید. با زدن فوتر وصل یا قطع می‌شوید. اگر سروری پیکربندی نشده، اول سرور خودتان را اضافه کنید — اپ بدون سرور پیش‌فرض عرضه می‌شود.</string>
+    <string name="tutorial_home_status_body">کارت بزرگ بالای صفحه، سروری را که استفاده می‌کنید نشان می‌دهد. برای شروع، روی «اتصال» در پایین کارت بزنید؛ در این مدت عبارت «در حال برقراری تونل DNS…» را می‌بینید. وقتی دکمه «قطع اتصال» شد، وصل هستید و با زدن آن، اتصال قطع می‌شود. اگر اتصال ناموفق باشد، کارت نارنجی کم‌رنگ می‌شود. اگر هنوز سروری ندارید، کارت به‌جای آن دکمهٔ «افزودن سرور» را نشان می‌دهد.</string>
     <string name="tutorial_home_server_ip_title">سرور و IP</string>
-    <string name="tutorial_home_server_ip_body">موقع وصل بودن، کارت IP و کشور سرور را نشان می‌دهد. کشور از روی IP سرور پیدا می‌شود، پس می‌گوید ترافیک شما از کجا خارج می‌شود.</string>
-    <string name="tutorial_home_mode_title">حالت VPN / پروکسی</string>
-    <string name="tutorial_home_mode_body">حالت VPN همه ترافیک گوشی را از تونل می‌گذراند؛ حالت پروکسی فقط برنامه‌هایی که پروکسی را تنظیم کرده‌اند. عوض کردن حالت موقع وصل بودن حدود ۱۰ ثانیه طول می‌کشد: تونل قطع می‌شود، ۶ ثانیه صبر می‌کند تا سرویس قبلی کاملاً متوقف شود، بعد در حالت جدید وصل می‌شود. موقع قطع بودن، عوض کردن حالت فقط برای اتصال بعدی ذخیره می‌شود. برای استفاده روزمره VPN را انتخاب کنید.</string>
+    <string name="tutorial_home_server_ip_body">وقتی وصل هستید، زیر نام سرور یک برچسب نام کامل کشور (مثلاً آلمان) و کنارش IP سرور را نشان می‌دهد. ترافیک شما از همین‌جا وارد اینترنت می‌شود و سایت‌ها این IP را می‌بینند، نه IP شما را.</string>
+    <string name="tutorial_home_mode_title">VPN یا پراکسی</string>
+    <string name="tutorial_home_mode_body">در حالت VPN، همهٔ برنامه‌های گوشی از آنبار عبور می‌کنند؛ بیشتر کاربران همین را می‌خواهند. در حالت پراکسی، فقط برنامه‌هایی که خودتان روی پراکسی آنبار تنظیم کرده‌اید از آن استفاده می‌کنند. اگر وقتی وصل هستید حالت را عوض کنید، اتصال در حالت جدید دوباره برقرار می‌شود و حدود ۱۰ ثانیه طول می‌کشد.</string>
     <string name="tutorial_home_download_upload_title">دانلود و آپلود</string>
-    <string name="tutorial_home_download_upload_body">سرعت زنده روی سیم، همان‌طور که واقعاً از تونل رد می‌شود.</string>
+    <string name="tutorial_home_download_upload_body">سرعت فعلی عبور داده از تونل. تونل DNS خیلی کندتر از اینترنت معمولی است، پس انتظار چند کیلوبایت تا چند ده کیلوبایت در ثانیه را داشته باشید، نه مگابایت. برای پیام‌رسان و وب‌گردی سبک مناسب است، اما برای ویدیو کند است.</string>
     <string name="tutorial_home_latency_title">تأخیر</string>
-    <string name="tutorial_home_latency_body">تأخیر زمان رفت‌وبرگشت تا سرور از داخل تونل است. کمتر بهتر است؛ زیر ۲۰۰ میلی‌ثانیه سریع حس می‌شود.</string>
+    <string name="tutorial_home_latency_body">مدت زمان رفت‌وبرگشت تا سرور شما از داخل تونل، که هر ۱۰ ثانیه دوباره اندازه‌گیری می‌شود. هرچه کمتر باشد، بهتر است. روی شبکه‌ای که به‌شدت فیلتر شده، چند ثانیه هم عادی است.</string>
     <string name="tutorial_home_quality_title">کیفیت اتصال</string>
-    <string name="tutorial_home_quality_body">امتیازی از ۰ تا ۱۰۰ بر اساس سلامت مسیرها، تأخیر و لاس. شیلد همان امتیاز را با پنج نوار نشان می‌دهد: هرچه نوار روشن بیشتر، اتصال بهتر.</string>
+    <string name="tutorial_home_quality_body">پنج خط نشان می‌دهند اتصال چقدر خوب کار می‌کند؛ هرچه خط‌های روشن بیشتر باشند، اتصال بهتر است. وقتی پاسخ‌ها از دست می‌روند، جواب‌ها دیر می‌رسند یا بعضی از ریزالورهای در حال استفاده از کار می‌افتند، خط‌های کمتری روشن می‌مانند. پیش از اتصال، و تا وقتی هیچ ریزالوری کار نکند، کارت یک خط تیره (—) نشان می‌دهد.</string>
     <string name="tutorial_home_active_resolvers_title">ریزالورهای فعال</string>
-    <string name="tutorial_home_active_resolvers_body">چند ریزالور در حال حاضر ترافیک را حمل می‌کنند. خراب‌ها خودکار جایگزین می‌شوند و نیازی به اسکن دوباره نیست.</string>
-    <string name="tutorial_home_scan_title">اسکن ریزالورها</string>
-    <string name="tutorial_home_scan_body">ریزالورها را در سه مرحله بررسی می‌کند: غربال DNS و RTT، هندشیک Soar روی همه جواب‌دهنده‌ها، و ذخیره همه تأییدشده‌ها در یک استخر.</string>
-    <string name="tutorial_home_today_title">امروز</string>
-    <string name="tutorial_home_today_body">تونل امروز چقدر داده جابه‌جا کرده است. شمارنده نیمه‌شب صفر می‌شود.</string>
+    <string name="tutorial_home_active_resolvers_body">تعداد ریزالورهایی که همین حالا ترافیک شما را جابه‌جا می‌کنند. معمولاً هرچه بیشتر باشند، اتصال پایدارتر است. اگر یکی از کار بیفتد، آنبار خودش آن را جایگزین می‌کند، پس لازم نیست دوباره اسکن کنید.</string>
+    <string name="tutorial_home_scan_title">کارت ریزالورها و اسکن</string>
+    <string name="tutorial_home_scan_body">کارت «ریزالورها» یک دکمهٔ «اسکن» دارد که ریزالورهایی را پیدا می‌کند که روی شبکهٔ شما کار می‌کنند. سه نقطهٔ روی کارت، مراحل آن را نشان می‌دهند: اول ریزالورهایی را که جواب می‌دهند پیدا می‌کند، بعد بررسی می‌کند که هر کدام واقعاً به سرور شما می‌رسد، و در آخر بهترین‌ها را رتبه‌بندی و برای دفعه‌های بعد ذخیره می‌کند. اسکن، چه وصل باشید چه نباشید، کار می‌کند. هنگام اسکن، دکمه به «توقف» تبدیل می‌شود و اسکن را کامل متوقف می‌کند. وقتی اتصال کند است یا شبکه‌تان را عوض کرده‌اید اسکن کنید؛ در غیر این صورت لازم نیست.</string>
+    <string name="tutorial_home_today_title">مصرف امروز</string>
+    <string name="tutorial_home_today_body">حجم داده‌ای که امروز از تونل عبور کرده است. این شمارنده نیمه‌شب صفر می‌شود.</string>
     <string name="tutorial_home_session_total_title">مجموع نشست</string>
-    <string name="tutorial_home_session_total_body">این نشست چقدر داده جابه‌جا کرده است، ارسال و دریافت با هم. با قطع و وصل دوباره صفر نمی‌شود.</string>
+    <string name="tutorial_home_session_total_body">حجم داده‌ای که در این نشست، دانلود و آپلود روی هم، عبور کرده است. اگر آنبار خودش دوباره وصل شود، شمارش ادامه پیدا می‌کند.</string>
     <string name="tutorial_home_connection_time_title">زمان اتصال</string>
-    <string name="tutorial_home_connection_time_body">نشست فعلی چقدر وصل بوده است. با هر بار وصل شدن دوباره از اول شروع می‌شود.</string>
+    <string name="tutorial_home_connection_time_body">مدت زمانی که این بار وصل بوده‌اید. بعد از هر اتصال دوباره، از صفر شروع می‌شود.</string>
     <string name="tutorial_home_streams_title">استریم‌ها</string>
-    <string name="tutorial_home_streams_body">تونل در حال حاضر چند استریم را حمل می‌کند. استریم بیشتر معمولاً یعنی برنامه یا دانلود فعال بیشتر.</string>
+    <string name="tutorial_home_streams_body">تعداد اتصال‌هایی که برنامه‌هایتان همین حالا از تونل باز کرده‌اند، از بیشترین تعدادی که تونل می‌تواند نگه دارد؛ مثلاً ۱۲ از ۲۵۶. هر دانلود، گفت‌وگو یا صفحهٔ وب چند اتصال باز می‌کند. اگر به سقف برسد، اتصال‌های جدید به‌جای خطا دادن منتظر می‌مانند تا جایی خالی شود.</string>
     <!-- (1.0.2) وارد کردن لیست ریزالور -->
     <string name="discovery_import">وارد کردن</string>
-    <string name="import_note">یک فایل ‎.txt‎ با آی‌پی ریزالورها انتخاب کنید. آی‌پی تکی و رنج (مثل 0.0.0.0/24)، هر کدام در یک خط یا جدا با کاما یا فاصله.</string>
+    <string name="discovery_network">شبکه</string>
+    <string name="discovery_network_note">فقط DNSهای همین شبکه (وای‌فای یا موبایل)؛ با اسکن بررسی می‌شوند و فقط آن‌هایی که جواب می‌دهند می‌مانند.</string>
+    <string name="discovery_network_none">الان هیچ DNS شبکه‌ای در دسترس نیست. اول به وای‌فای یا دادهٔ موبایل وصل شوید.</string>
+    <string name="import_note">یک فایل ‎.txt‎ با آی‌پی ریزالورها انتخاب کنید. آی‌پی تکی و بازه (مثل 0.0.0.0/24)، هر کدام در یک خط یا جدا با کاما یا فاصله.</string>
     <string name="import_note_custom_kept">برنامه لیست را خودکار تمیز و مرتب می‌کند. لیست Custom شما دست نمی‌خورد.</string>
     <string name="import_choose_file">انتخاب فایل ‎.txt‎</string>
     <string name="import_replace_file">جایگزینی فایل</string>
@@ -307,9 +335,9 @@
     <string name="import_fixed_title">%1$d مورد خودکار اصلاح شد</string>
     <string name="import_fix_cleaned">%1$d مورد تمیز شد (فاصله، نماد، عدد فارسی، متن اضافه)</string>
     <string name="import_fix_duplicates">%1$d تکراری حذف شد</string>
-    <string name="import_fix_inside_range">%1$d مورد که داخل یک رنج بود حذف شد</string>
-    <string name="import_fix_ranges">%1$d رنج به آدرس شبکهٔ درست اصلاح شد</string>
-    <string name="import_fix_dash">%1$d رنج خط‌تیره‌دار به CIDR تبدیل شد</string>
+    <string name="import_fix_inside_range">%1$d مورد که داخل یک بازه بود حذف شد</string>
+    <string name="import_fix_ranges">%1$d بازه به آدرس شبکهٔ درست اصلاح شد</string>
+    <string name="import_fix_dash">%1$d بازهٔ خط‌تیره‌دار به CIDR تبدیل شد</string>
     <string name="import_ignored">%1$d خط نادیده گرفته شد (فقط ریزالور IPv4): %2$s</string>
     <!-- (1.0.3) Path diagnostics -->
     <string name="path_diag_title">عیب‌یابی مسیرها</string>
@@ -328,16 +356,13 @@
     <string name="path_state_suspended">معلق</string>
     <string name="path_state_unverified">تأییدنشده</string>
     <string name="tutorial_settings_paths_title">عیب‌یابی مسیرها</string>
-    <string name="tutorial_settings_paths_body">تنظیمات &gt; سیستم و عیب‌یابی &gt; عیب‌یابی مسیرها، هنگام اتصال همهٔ مسیرهای ریزالوری را که تونل استفاده می‌کند نشان می‌دهد: وضعیت (سالم، ضعیف، معلق یا تأییدنشده)، نوع انتقال (UDP/TCP)، RTT، اتلاف، پنجره، سقف پذیرفته‌شدهٔ پاسخ DNS و طول نام کوئری. تا وقتی باز است هر ۳ ثانیه به‌روز می‌شود. دکمهٔ کپی کل جدول را در کلیپ‌بورد می‌گذارد تا در گزارش مشکل بچسبانید.</string>
+    <string name="tutorial_settings_paths_body">برای عیب‌یابی است. وقتی وصل هستید، همهٔ ریزالورهای در حال استفاده و وضعیت هر کدام را نشان می‌دهد: سالم، ضعیف، در حال استراحت یا هنوز بررسی‌نشده، همراه با سرعت و پاسخ‌های ازدست‌رفته. «کپی» آن را برای گزارش مشکل در کلیپ‌بورد می‌گذارد.</string>
     <!-- (1.0.3) DNS answer size applies on next connect -->
-    <string name="dns_answer_size_next_connect">اندازهٔ پاسخ DNS با اتصال بعدی اعمال می‌شود.</string>
     <!-- (1.0.3) Resolver list trimmed by the core (ranges > /20 skipped, 5000 cap) -->
-    <string name="resolver_list_trimmed_warning">برخی رنج‌ها بیش از حد بزرگ بودند (بزرگ‌تر از /20) و کنار گذاشته شدند، یا لیست به ۵۰۰۰ ریزالور کوتاه شد — %1$d آدرس اسکن نشد.</string>
+    <string name="resolver_list_trimmed_warning">برخی بازه‌ها بیش از حد بزرگ بودند (بزرگ‌تر از /20) و کنار گذاشته شدند، یا لیست به ۵۰۰۰ ریزالور کوتاه شد — %1$d آدرس اسکن نشد.</string>
     <!-- (1.0.3) About redesign -->
-    <string name="about_by_btb">by Break The Barriers</string>
-    <string name="about_chip_app">App v%1$s</string>
-    <string name="about_chip_core">Soar core v0.2.5</string>
-    <string name="about_chip_license" translatable="false">GPL-3.0</string>
+    <string name="about_chip_app">برنامه %1$s</string>
+    <string name="about_chip_core">Soar %1$s</string>
     <string name="about_link_website">وب‌سایت</string>
     <string name="about_link_telegram">کانال تلگرام</string>
     <string name="about_link_source">کد منبع</string>
@@ -347,5 +372,165 @@
     <string name="scan_over_label">اسکن روی</string>
     <string name="scan_over_note">‏UDP + TCP ریزالورهایی را هم نگه می‌دارد که فقط از راه TCP جواب می‌دهند؛ اسکن طولانی‌تر می‌شود.</string>
     <string name="resolver_list_check_count">این لیست از %1$d ریزالور استفاده می‌کند.</string>
-    <string name="resolver_list_check_dropped">%1$d آدرس کنار گذاشته می‌شود (رنج‌های بزرگ‌تر از ‎/20‎ رد می‌شوند و لیست حداکثر ۵۰۰۰ تاست).</string>
+    <string name="resolver_list_check_dropped">%1$d آدرس کنار گذاشته می‌شود (بازه‌های بزرگ‌تر از ‎/20‎ رد می‌شوند و لیست حداکثر ۵۰۰۰ تاست).</string>
+    <string name="tutorial_servers_failover_title">تعویض خودکار</string>
+    <string name="tutorial_servers_failover_body">به‌طور پیش‌فرض روشن است و وقتی دو سرور یا بیشتر دارید به کار می‌آید. اگر سرور شما حدود ۴۵ ثانیه جواب ندهد، در حالی که اینترنت برقرار است، آنبار اول دوباره وصل می‌شود، بعد برای همان نشست به سرور سالم دیگری می‌رود و به سرور ازکارافتاده مدتی استراحت می‌دهد تا دوباره امتحانش کند. سروری که خودتان انتخاب کرده‌اید، همیشه اول امتحان می‌شود و روی آن چیزی نوشته نمی‌شود.</string>
+    <string name="failover_switched">سرور پاسخ نمی‌دهد. به %1$s منتقل شد.</string>
+    <string name="share_section">اشتراک اتصال</string>
+    <string name="share_enable">اشتراک روی هات‌اسپات یا Wi‑Fi</string>
+    <string name="share_enable_sub">دستگاه‌های روی هات‌اسپات یا Wi‑Fi از آنبار استفاده می‌کنند.</string>
+    <string name="share_waiting_connect">با وصل شدن آنبار شروع می‌شود.</string>
+    <string name="share_no_lan">هات‌اسپات گوشی را روشن کنید یا به یک شبکهٔ Wi‑Fi وصل شوید.</string>
+    <string name="share_running">در حال اشتراک · دستگاه‌های متصل: %1$d</string>
+    <string name="share_error">اشتراک شروع نشد: %1$s</string>
+    <string name="share_port">پورت</string>
+    <string name="share_username">نام کاربری</string>
+    <string name="share_password">رمز</string>
+    <string name="share_username_invalid">۱ تا ۶۴ نویسه: حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط.</string>
+    <string name="share_password_invalid">دست‌کم %1$d نویسه از حروف انگلیسی، عدد و نماد، بدون فاصله.</string>
+    <string name="share_require_auth">نام کاربری و رمز عبور لازم باشد</string>
+    <string name="share_require_auth_sub">وقتی خاموش باشد، هر دستگاهی روی هات‌اسپات یا Wi‑Fi بدون رمز از اتصال شما استفاده می‌کند.</string>
+    <string name="share_no_auth_warning">بدون رمز: هر دستگاهی روی هات‌اسپات یا Wi‑Fi شما می‌تواند بدون رمز از اتصال شما استفاده کند. فقط در شبکه‌ای که به آن اعتماد دارید خاموش کنید.</string>
+    <string name="share_show_qr">کد QR</string>
+    <string name="share_qr_title">وصل کردن دستگاه</string>
+    <string name="share_qr_telegram">تلگرام</string>
+    <string name="share_qr_socks">SOCKS5</string>
+    <string name="share_qr_manual">دستی</string>
+    <string name="share_manual_type">نوع پراکسی</string>
+    <string name="share_manual_server">سرور</string>
+    <string name="share_manual_note">همین مقادیر را در مرورگر یا یک اپ پراکسی وارد کنید. اگر رمز خاموش باشد، تنظیمات پراکسی Wi‑Fi خود اندروید هم مستقیم کار می‌کند؛ اگر رمز روشن باشد، تنظیمات Wi‑Fi اندروید جای رمز ندارد، پس آن‌جا از یک اپ پراکسی استفاده کنید.</string>
+    <string name="share_kind_hotspot">هات‌اسپات</string>
+    <string name="share_kind_wifi">Wi‑Fi</string>
+    <string name="share_kind_usb">USB</string>
+    <string name="share_kind_bluetooth">بلوتوث</string>
+    <string name="share_kind_ethernet">اترنت</string>
+    <string name="share_kind_other">شبکه</string>
+    <string name="tutorial_settings_share_title">اشتراک اتصال</string>
+    <string name="tutorial_settings_share_body">به لپ‌تاپ، تلویزیون یا گوشی دیگری که به هات‌اسپات یا وای‌فای شما وصل است اجازه می‌دهد از اتصال آنبار شما استفاده کند، بدون نیاز به روت. آن را روشن کنید و وصل شوید. روی دستگاه دیگر، کد QR را اسکن کنید (زبانهٔ تلگرام برای تلگرام و زبانهٔ SOCKS5 برای برنامه‌هایی مثل v2rayNG)، یا آدرس، پورت، نام کاربری و رمزی را که نمایش داده می‌شود وارد کنید. فقط دستگاه‌های روی هات‌اسپات یا وای‌فای شما به آن دسترسی دارند. رمز را روشن نگه دارید؛ بدون رمز، هر کسی که آنجا باشد می‌تواند از اتصال شما استفاده کند.</string>
+    <string name="auto_select_short">سریع‌ترین</string>
+    <string name="auto_failover_short">تعویض خودکار</string>
+    <!-- (1.0.5) Protection: Always-on VPN + Kill switch -->
+    <string name="section_protection">محافظت</string>
+    <string name="always_on_label">VPN همیشه روشن</string>
+    <string name="always_on_explanation">آنبار را حتی بعد از ری‌استارت روشن نگه می‌دارد.</string>
+    <string name="always_on_open_settings">باز کردن تنظیمات VPN</string>
+    <string name="always_on_status_always_on">VPN همیشه روشن</string>
+    <string name="always_on_status_lockdown">مسدود کردن اتصال‌های بدون VPN</string>
+    <string name="protection_state_on">روشن</string>
+    <string name="protection_state_off">خاموش</string>
+    <string name="kill_switch_label">قطع اینترنت هنگام قطع VPN (Kill switch)</string>
+    <string name="kill_switch_explanation">اگر اتصال قطع شود، همهٔ ترافیک مسدود می‌شود.</string>
+    <string name="kill_switch_home_blocked">ترافیک مسدود است تا اتصال برقرار شود</string>
+    <string name="kill_switch_notif_blocked">در حال اتصال دوباره… ترافیک تا برقراری اتصال مسدود است</string>
+    <string name="tutorial_settings_group_protection">محافظت</string>
+    <string name="tutorial_settings_always_on_title">VPN همیشه روشن</string>
+    <string name="tutorial_settings_always_on_body">اندروید می‌تواند آنبار را همیشه روشن نگه دارد و هر وقت آنبار وصل نیست، حتی بعد از روشن و خاموش شدن گوشی، اینترنت را ببندد. فقط خود اندروید می‌تواند این‌ها را روشن کند:\n۱. تنظیمات &gt; محافظت &gt; باز کردن تنظیمات VPN.\n۲. روی چرخ‌دندهٔ کنار آنبار بزنید.\n۳. «VPN همیشه روشن» را روشن کنید.\n۴. «مسدود کردن اتصال‌های بدون VPN» را روشن کنید.\nنام منوها در گوشی‌های مختلف کمی فرق می‌کند. برای خاموش کردن، به همان‌جا برگردید.</string>
+    <string name="tutorial_settings_kill_switch_title">قطع اینترنت هنگام قطع VPN (Kill switch)</string>
+    <string name="tutorial_settings_kill_switch_body">به‌طور پیش‌فرض روشن است و فقط در حالت VPN کار می‌کند. اگر اتصال بدون اینکه شما قطعش کنید بیفتد، آنبار به‌جای اینکه بگذارد برنامه‌ها بدون محافظت به اینترنت بروند، همهٔ ترافیک را می‌بندد و خودش مدام تلاش می‌کند دوباره وصل شود. این قابلیت فقط بعد از اینکه یک بار وصل شده باشید فعال می‌شود، پس اگر اولین اتصال ناموفق باشد، چیزی بسته نمی‌شود. برای برگشتن اینترنت معمولی، روی «قطع اتصال» بزنید. برای اینکه وقتی برنامه بسته می‌شود یا گوشی دوباره روشن می‌شود هم محافظت شوید، «VPN همیشه روشن» را هم روشن کنید.</string>
+    <!-- (1.0.5) Tutorial/guide topics: Home traffic-blocked notice, notification, privacy -->
+    <string name="tutorial_home_blocked_title">ترافیک مسدود است تا اتصال برقرار شود</string>
+    <string name="tutorial_home_blocked_body">این پیام نارنجی وقتی دیده می‌شود که Kill switch روشن است و اتصال، بدون اینکه شما قطعش کنید، افتاده است. تا وقتی آنبار دوباره وصل شود، هیچ ترافیکی بیرون از تونل از گوشی خارج نمی‌شود، پس چیزی لو نمی‌رود. آنبار خودش مدام تلاش می‌کند وصل شود و اگر «تعویض خودکار» روشن باشد، اول سرور دیگری را امتحان می‌کند. اگر همین حالا اینترنت معمولی می‌خواهید، روی «قطع اتصال» بزنید.</string>
+    <string name="tutorial_settings_notification_title">اعلان</string>
+    <string name="tutorial_settings_notification_body">وقتی آنبار وصل است، اندروید همیشه اعلان آن را نشان می‌دهد. در اعلان، نامی که برای سرور گذاشته‌اید (هرگز آدرس آن) و سرعت لحظه‌ای نمایش داده می‌شود؛ اگر «سرعت در اعلان» را خاموش کنید، فقط وضعیت نشان داده می‌شود. وقتی Kill switch ترافیک را بسته باشد، اعلان این را هم می‌گوید.</string>
+    <string name="tutorial_settings_privacy_title">حریم خصوصی</string>
+    <string name="tutorial_settings_privacy_body">وقتی وصل هستید، بررسی به‌روزرسانی و اشتراک خود برنامه از داخل تونل انجام می‌شود، پس آن سایت‌ها IP سرور شما را می‌بینند، نه IP شما را. شبکه‌ها فقط با کدی که روی گوشی خودتان ساخته می‌شود شناخته می‌شوند، هرگز با نامشان، و هیچ داده‌ای از آنبار در پشتیبان‌گیری اندروید ذخیره نمی‌شود.</string>
+    <!-- (1.0.5) Downloaded geo lists -->
+    <string name="geo_files_update">به‌روزرسانی فایل‌های جغرافیایی</string>
+    <string name="geo_files_updating">در حال دانلود فهرست سایت‌ها و IPهای ایران…</string>
+    <string name="geo_files_version">نسخه: %1$s</string>
+    <string name="geo_files_updated">آخرین به‌روزرسانی: %1$s</string>
+    <string name="geo_files_none">فهرست‌ها هنوز دانلود نشده‌اند. وقتی با «عبور مستقیم ایران» روشن وصل هستید خودکار دانلود می‌شوند (حداکثر روزی یک بار)؛ تا آن موقع فقط سایت‌های .ir مستقیم می‌روند.</string>
+    <string name="geo_files_failed">آخرین به‌روزرسانی ناموفق بود: %1$s</string>
+    <string name="geo_error_timeout">زمان تمام شد؛ اتصال کند است</string>
+    <string name="geo_error_no_network">اینترنت در دسترس نیست</string>
+    <string name="geo_error_blocked">سرور فایل در دسترس نیست (شاید مسدود باشد)؛ اول وصل شو</string>
+    <string name="geo_error_bad_file">فایل دریافتی ناقص یا نامعتبر بود</string>
+    <string name="geo_error_storage">ذخیره روی گوشی نشد</string>
+    <string name="geo_error_unknown">خطای ناشناخته؛ جزئیات در لاگ</string>
+    <!-- (1.0.5) Network test -->
+    <string name="network_test">تست شبکه</string>
+    <string name="network_test_explanation">بررسی می‌کند تونل DNS روی این شبکه رد می‌شود یا نه و بهترین تنظیماتش را پیشنهاد می‌دهد.</string>
+    <string name="network_test_intro">بررسی می‌کند روی این شبکه چه چیزی رد می‌شود: DNS معمولی، رسیدن DNS به سرور شما، و یک دست‌دهی واقعی تونل. چیزی را تغییر نمی‌دهد و در حالت وصل و قطع کار می‌کند.</string>
+    <string name="network_test_start">شروع تست</string>
+    <string name="network_test_stop">توقف</string>
+    <string name="network_test_stage_1">بررسی DNS معمولی…</string>
+    <string name="network_test_stage_2">بررسی رسیدن DNS به سرور شما…</string>
+    <string name="network_test_stage_3">امتحان یک دست‌دهی واقعی تونل…</string>
+    <string name="network_test_verdict_ok">تونل DNS روی این شبکه کار می‌کند.</string>
+    <string name="network_test_verdict_tcp_only">تونل اینجا فقط از طریق TCP کار می‌کند.</string>
+    <string name="network_test_verdict_zone_blocked">DNS اینجا کار می‌کند، ولی به سرور شما نمی‌رسد.</string>
+    <string name="network_test_verdict_dns_blocked">DNS روی این شبکه بسته است.</string>
+    <string name="network_test_verdict_no_server">برای تست تونل یک سرور انتخاب کنید. فقط DNS معمولی بررسی شد.</string>
+    <string name="network_test_counts">%1$d ریزالور: DNS معمولی %2$d، رسیدن به سرور %3$d، تونل %4$d</string>
+    <string name="network_test_only_aaaa">پاسخ‌های TXT اینجا فیلتر می‌شوند؛ تونل به‌جایش از AAAA استفاده می‌کند.</string>
+    <string name="network_test_suggest">پیشنهاد برای این شبکه: TCP %1$s، اندازهٔ پاسخ %2$s</string>
+    <string name="network_test_tcp_on">روشن</string>
+    <string name="network_test_tcp_auto">خودکار</string>
+    <string name="network_test_size_auto">خودکار</string>
+    <string name="network_test_use">استفاده برای این شبکه</string>
+    <string name="network_test_saved">برای این شبکه ذخیره شد: TCP %1$s، اندازهٔ پاسخ %2$s. هر بار روی این شبکه وصل شوید استفاده می‌شود؛ شبکه‌های دیگر همان تنظیمات شما را دارند.</string>
+    <string name="network_test_forget">فراموش کن</string>
+    <string name="network_test_no_network">این شبکه قابل شناسایی نیست، برای همین نمی‌شود تنظیمات را برایش ذخیره کرد.</string>
+    <string name="network_test_share">اشتراک‌گذاری گزارش</string>
+    <string name="network_test_report_note">گزارش فقط آدرس ریزالورها را دارد، هیچ‌وقت آدرس یا کلید سرور شما را نه.</string>
+    <string name="network_test_network_dns">DNS شبکه</string>
+    <string name="network_test_canceled">قبل از پایان متوقف شد.</string>
+    <string name="network_test_not_started">تست شروع نشد: ریزالوری برای تست نیست یا اسکن ریزالورها در حال اجراست.</string>
+    <string name="network_test_row_plain">DNS معمولی: UDP %1$s، TCP %2$s</string>
+    <string name="network_test_row_server">رسیدن به سرور شما: UDP %1$s، TCP %2$s</string>
+    <string name="network_test_row_aaaa">، AAAA %1$s</string>
+    <string name="network_test_row_tunnel">تونل: %1$s، %2$s، %3$d بایت، %4$d میلی‌ثانیه</string>
+    <string name="network_test_row_tunnel_none">تونل: برقرار نشد</string>
+    <string name="network_test_st_ok">کار می‌کند</string>
+    <string name="network_test_st_timeout">بی‌پاسخ</string>
+    <string name="network_test_st_refused">رد شد</string>
+    <string name="network_test_st_servfail">خطای سرور</string>
+    <string name="network_test_st_error">خطا</string>
+    <string name="network_test_st_none">بررسی نشد</string>
+    <string name="tutorial_settings_nettest_title">تست شبکه</string>
+    <string name="tutorial_settings_nettest_body">قدم‌به‌قدم بررسی می‌کند چه چیزهایی روی شبکه‌ای که الان به آن وصل هستید کار می‌کند: DNS معمولی، رسیدن DNS به سرور شما و یک اتصال واقعی تونل. خودش چیزی را تغییر نمی‌دهد. اگر حالت TCP یا اندازهٔ پاسخ DNS را پیشنهاد دهد، با زدن «استفاده برای این شبکه»، آنبار هر وقت روی همین شبکه باشید از آن‌ها استفاده می‌کند و بقیهٔ شبکه‌ها تنظیمات معمول شما را نگه می‌دارند. «فراموش کردن» تنظیمات ذخیره‌شدهٔ این شبکه را حذف می‌کند. «اشتراک‌گذاری گزارش» آدرس و کلید سرور شما را حذف می‌کند.</string>
+    <!-- (1.0.5) guide: appearance, history, battery -->
+    <string name="tutorial_settings_appearance_title">ظاهر و زبان</string>
+    <string name="tutorial_settings_appearance_body">زبان (سیستم، English یا فارسی) و پوسته (سیستم، روشن یا تیره) را انتخاب کنید. گزینهٔ «سیستم» از تنظیمات گوشی پیروی می‌کند. فارسی خودکار با وزیرمتن و انگلیسی با Inter نمایش داده می‌شود. تغییرات بلافاصله اعمال می‌شوند.</string>
+    <string name="tutorial_settings_history_title">سابقهٔ اتصال</string>
+    <string name="tutorial_settings_history_body">نشست‌های قبلی شما: کدام سرور، چه زمانی، چه مدت و با چه حجمی. کارت بالا مجموع این ماه را نشان می‌دهد.</string>
+    <string name="tutorial_settings_battery_title">باتری و اعلان‌ها</string>
+    <string name="tutorial_settings_battery_body">اندروید ممکن است برای صرفه‌جویی در باتری، برنامه‌ها را در پس‌زمینه متوقف کند و این کار تونل را قطع کند. روی «غیرفعال‌سازی بهینه‌سازی باتری» بزنید؛ وقتی انجام شد، «معاف شده» نمایش داده می‌شود. دسترسی اعلان‌ها هم باید «مجاز» باشد، وگرنه وضعیت اتصال را نمی‌بینید.</string>
+    <string name="tutorial_home_start_title">از اینجا شروع کنید</string>
+    <string name="tutorial_home_start_body">آنبار وقتی اینترنت معمولی قطع است و فقط DNS کار می‌کند، شما را به اینترنت وصل می‌کند. ترافیک شما در قالب درخواست‌های معمولی DNS پنهان می‌شود، از سرورهای DNS (که به آن‌ها ریزالور می‌گوییم) می‌گذرد و به سرور آنبار شما می‌رسد، و سرور آن را به اینترنت آزاد می‌فرستد.\nبرای شروع:\n۱. به صفحهٔ سرورها بروید و یک سرور اضافه کنید: روی + بزنید و مشخصات را وارد کنید، یا لینک یا کد QR‌ای را که به شما داده‌اند وارد کنید. برنامه هیچ سرور پیش‌فرضی ندارد.\n۲. به خانه برگردید و روی «اتصال» بزنید. اولین اتصال ممکن است تا یک دقیقه طول بکشد، چون آنبار دنبال ریزالورهایی می‌گردد که روی شبکهٔ شما کار می‌کنند.\n۳. وقتی دکمه «قطع اتصال» شد، وصل هستید. بقیهٔ تنظیمات را روی پیش‌فرض بگذارید؛ هر وقت لازم شد، بخش‌های زیر هر قسمت را توضیح می‌دهند.</string>
+    <string name="tutorial_home_detectability_title">تونل چه چیزی را پنهان می‌کند — و چه چیزی را نه</string>
+    <string name="tutorial_home_detectability_body">ترافیکی که داخل تونل می‌رود رمزگذاری شده است، پس کسی که شبکه را زیر نظر دارد نمی‌تواند ببیند چه می‌فرستید یا چه می‌گیرید. اما می‌تواند بفهمد که دارید از یک تونل DNS استفاده می‌کنید: همهٔ درخواست‌های شما به یک دامنهٔ تونل می‌روند و شکل، زمان‌بندی و حجم آن‌ها با DNS معمولی فرق دارد. تا وقتی یک نشست ادامه دارد، می‌توان آن را بین ریزالورهای مختلف هم به هم پیوند داد. این ذات تونل DNS است، نه اشکال برنامه — هر کسی که ترافیک DNS شما را ببیند، مثل اپراتور شبکه‌تان، می‌تواند بفهمد تونلی در کار است، هرچند نمی‌تواند ببیند داخل آن چیست.</string>
+
+    <!-- (1.0.5-beta48) Former hard-coded UI text, now translated. -->
+    <string name="cd_open_menu">باز کردن منو</string>
+    <string name="cd_close_menu">بستن منو</string>
+    <string name="cd_theme_to_light">رفتن به پوستهٔ روشن</string>
+    <string name="cd_theme_to_dark">رفتن به پوستهٔ تیره</string>
+    <string name="cd_btb_logo">Break The Barriers</string>
+    <string name="cd_config_qr">کد QR تنظیمات</string>
+    <string name="socks_port_label">پورت (پیش‌فرض ۱۰۸۰)</string>
+    <string name="socks_auth_label">رمز عبور لازم باشد</string>
+    <string name="socks_auth_subtitle">برنامه‌ها برای استفاده از پراکسی باید وارد شوند</string>
+    <string name="socks_username_label">نام کاربری (اختیاری)</string>
+    <string name="socks_password_label">رمز (اختیاری، در Android Keystore ذخیره می‌شود)</string>
+    <string name="custom_bypass_list_label">%1$s (هر دامنه یا IP در یک خط)</string>
+    <string name="custom_bypass_list_hint">هر دامنه یا IP در یک خط.</string>
+    <string name="option_system">سیستم</string>
+    <string name="theme_label">پوسته</string>
+    <string name="theme_light">روشن</string>
+    <string name="theme_dark">تیره</string>
+    <string name="per_app_bypass_selected">همه به‌جز انتخاب‌شده‌ها</string>
+    <string name="per_app_only_selected">فقط انتخاب‌شده‌ها</string>
+    <string name="per_app_system_apps">سیستم</string>
+    <string name="per_app_search">جستجوی برنامه‌ها</string>
+    <string name="server_unreachable">در دسترس نیست</string>
+    <string name="logs_empty">هنوز لاگی ثبت نشده است.</string>
+    <string name="import_paste_hint">لینک unbar:// یا JSON خروجی تنظیمات را (از QR یا کلیپ‌بورد) بچسبانید.</string>
+    <string name="import_field_label">unbar://... یا JSON</string>
+    <!-- (1.0.5-beta51) export dialog: config / subscription link QR -->
+    <string name="qr_mode_config">کانفیگ</string>
+    <string name="cd_subscription_qr">کد QR لینک اشتراک</string>
+    <string name="subscription_qr_note">با اسکن این کد کل اشتراک اضافه می‌شود و سرورهایش به‌روز می‌مانند. فقط با افراد مورد اعتماد به اشتراک بگذارید.</string>
+    <string name="state_expanded">باز شده</string>
+    <string name="state_collapsed">بسته شده</string>
 </resources>

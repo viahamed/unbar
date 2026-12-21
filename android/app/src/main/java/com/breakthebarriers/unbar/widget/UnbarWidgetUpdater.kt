@@ -28,9 +28,14 @@ fun update(context: Context) {
         TunnelStatus.ERROR -> "error"
         TunnelStatus.DISCONNECTED -> "disconnected"
     }
+    // (1.0.5, F1) The display state, from the single source — the
+    // widget pill follows the home card pill.
+    val displayStatus = container.tunnelManager.displayStatus.value.name
     val connectedServerName = snapshot.connectedServerName
     val serverIp = snapshot.connectedServerIp
     val country = snapshot.stats.serverCountry
+    // (1.0.7) when the session started, for "Unbar · since HH:mm".
+    val sinceMs = snapshot.connectedSinceMs?.toString().orEmpty()
     scope.launch {
         runCatching {
             val serverName = connectedServerName.ifBlank {
@@ -48,9 +53,11 @@ fun update(context: Context) {
                 ) {
                     mutablePreferencesOf(
                         WIDGET_STATUS_KEY to status,
+                        WIDGET_DISPLAY_STATUS_KEY to displayStatus,
                         WIDGET_SERVER_NAME_KEY to serverName,
                         WIDGET_SERVER_IP_KEY to serverIp,
-                        WIDGET_COUNTRY_KEY to country
+                        WIDGET_COUNTRY_KEY to country,
+                        WIDGET_SINCE_MS_KEY to sinceMs
                     )
                 }
                 UnbarWidget().update(appContext, id)

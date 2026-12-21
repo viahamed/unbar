@@ -2,7 +2,7 @@ module github.com/viahamed/unbar/core
 
 go 1.26.0
 
-require github.com/getlantern/soar v0.2.5
+require github.com/getlantern/soar v0.2.6
 
 require (
 	golang.org/x/crypto v0.52.0 // indirect

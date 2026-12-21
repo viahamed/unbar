@@ -1,7 +1,7 @@
 # Unbar — iOS app
 
 SwiftUI app + Network Extension for iOS 14 and later. It uses the same
-shared Go core as the Android app (`../core`, Soar v0.2.5),
+shared Go core as the Android app (`../core`, Soar v0.2.6),
 compiled with gomobile as an `.xcframework`.
 
 ## Build
@@ -128,15 +128,26 @@ anywhere on the Swift side.
    the fd, so the socket end behaves exactly like a TUN fd to it.
 
 The path used is written to the log. Network settings: `10.8.0.2/32`,
-default route `0.0.0.0/0`, DNS `10.8.0.1` (all domains), MTU 1500.
+default route `0.0.0.0/0`, plus (VPN mode, 1.0.5 H4) `fd00::2/128` with
+default route `::/0` so IPv6 cannot leak around the tunnel (the core
+answers AAAA with no addresses and refuses IPv6 with a TCP RST / ICMPv6
+unreachable so apps fall back to IPv4 at once), DNS `10.8.0.1` (all
+domains), MTU 1500.
 
 ## iOS differences from Android (as agreed)
 
 * **No per-app routing.** iOS per-app VPN is
-  enterprise/MDM-only. The iOS equivalent of always-on is **on-demand
-  VPN** (`NEOnDemandRuleConnect`); the tunnel cancels with an error on
-  repeated health-check failure and the system restarts it when
-  on-demand is on.
+  enterprise/MDM-only.
+* **Protection (1.0.5, H5).** *Always-on* is on-demand VPN
+  (`NEOnDemandRuleConnect`, on for new installs); a user Disconnect
+  turns on-demand off first so iOS does not reconnect at once. *Kill
+  switch* (default on, VPN mode) sets `includeAllNetworks` +
+  `excludeLocalNetworks`; when the tunnel fails the extension does not
+  cancel: it keeps its routes up (traffic blocked), publishes stats
+  state `blocked` (Home: "Traffic blocked until reconnected") and
+  reconnects with backoff 5s/10s/20s/30s after automatic failover has
+  had its turn. With the kill switch off a failure cancels the tunnel
+  with an error, as before.
 * **SOCKS is secondary.** In SOCKS mode the extension starts the core
   with no included routes and runs the SOCKS5 listener on
   `127.0.0.1:port`. iOS backgrounding limits what other apps can do
@@ -146,7 +157,8 @@ default route `0.0.0.0/0`, DNS `10.8.0.1` (all domains), MTU 1500.
   `ResolverFileImport.swift`, stored separately from Custom). Custom
   and Import both send only their own list, with no discovery.
 * Everything else is the same: proxy
-  settings, bandwidth limits, Iran geo bypass, auto-select fastest,
+  settings, bandwidth limits, Iran geo bypass, the Fastest and Auto
+  switch chips on the Servers screen (automatic server failover),
   auto-reconnect + health checks, live stats, config import/export,
   capped logs, Persian RTL + dark mode, Model B dashboard with the
   connected server's IP in the status card.

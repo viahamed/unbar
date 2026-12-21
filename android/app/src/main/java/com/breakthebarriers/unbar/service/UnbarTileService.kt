@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.service
 
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -10,12 +11,15 @@ import android.service.quicksettings.TileService
 import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
+import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.TunnelStatus
+import com.breakthebarriers.unbar.model.stringRes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // (1.0.15, C1): Quick Settings tile — connect/disconnect from the
 // notification shade. In a blackout the single most-used action is
@@ -65,7 +69,9 @@ class UnbarTileService : TileService() {
                 status == TunnelStatus.CONNECTING ||
                 status == TunnelStatus.DISCONNECTING
             ) {
-                container.tunnelManager.requestDisconnect()
+                // Background start refused (service already gone):
+                // open the app instead of doing nothing.
+                if (!container.tunnelManager.requestDisconnect()) openApp()
                 return@launch
             }
             // Disconnected / error: connect, but only if a server is
@@ -81,7 +87,7 @@ class UnbarTileService : TileService() {
                 openApp()
                 return@launch
             }
-            container.tunnelManager.requestConnect()
+            if (!container.tunnelManager.requestConnect()) openApp()
         }
     }
 
@@ -89,21 +95,31 @@ class UnbarTileService : TileService() {
         val tile = qsTile ?: return
         val container = (application as UnbarApplication).container
         val snapshot = container.tunnelManager.snapshot.value
+        // (1.0.5, F1) The tile follows the same display state as the
+        // home card. Subtitle: the server name while the tunnel is
+        // healthy, the pill label while it is not (connecting,
+        // reconnecting, not answering, blocked) — so a problem is
+        // visible in the shade without opening the app.
+        val display = container.tunnelManager.displayStatus.value
         tile.icon = Icon.createWithResource(this, R.drawable.ic_notification_ub)
         tile.label = getString(R.string.tile_label)
         when (snapshot.status) {
             TunnelStatus.CONNECTED -> {
                 tile.state = Tile.STATE_ACTIVE
-                // Subtitle (API 29+): the connected server, so the
-                // shade shows at a glance which server is in use.
+                // Subtitle (API 29+): the connected server while
+                // healthy, the pill label while there is a problem.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = snapshot.connectedServerName.ifBlank { null }
+                    tile.subtitle = when (display) {
+                        DisplayStatus.PROTECTED, DisplayStatus.PROXY_READY ->
+                            snapshot.connectedServerName.ifBlank { null }
+                        else -> getString(display.stringRes())
+                    }
                 }
             }
             TunnelStatus.CONNECTING, TunnelStatus.DISCONNECTING -> {
                 tile.state = Tile.STATE_ACTIVE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = null
+                    tile.subtitle = getString(display.stringRes())
                 }
             }
             TunnelStatus.DISCONNECTED, TunnelStatus.ERROR -> {
@@ -116,11 +132,39 @@ class UnbarTileService : TileService() {
         tile.updateTile()
     }
 
-    private fun openApp() {
-        val intent = Intent(this, MainActivity::class.java).apply {
+    // Opens the app from the tile. A plain startActivity() from a
+    // TileService (off the main thread, after onClick returned) is
+    // blocked by background-activity-start rules, and on Android 14+
+    // (targetSdk 34+) startActivityAndCollapse(Intent) throws. So: on
+    // the main thread, startActivityAndCollapse(PendingIntent) on API
+    // 34+, the Intent overload below that, and through unlockAndRun
+    // when the device is locked (the user unlocks first).
+    private suspend fun openApp() = withContext(Dispatchers.Main) {
+        val intent = Intent(this@UnbarTileService, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        startActivity(intent)
+        val launch = Runnable { startActivityAndCollapseCompat(intent) }
+        if (isLocked) unlockAndRun(launch) else launch.run()
+    }
+
+    private fun startActivityAndCollapseCompat(intent: Intent) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val pending = PendingIntent.getActivity(
+                    this,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                startActivityAndCollapse(pending)
+            } else {
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(intent)
+            }
+        } catch (e: Exception) {
+            // Last resort; may be blocked, but must never crash the tile.
+            runCatching { startActivity(intent) }
+        }
     }
 
     override fun onDestroy() {

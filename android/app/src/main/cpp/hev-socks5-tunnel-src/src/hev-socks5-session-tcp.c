@@ -34,19 +34,29 @@
  * (and gate whether a diagnostic line is emitted, i.e. the log
  * rate-limit); they never influence control flow or program behavior.
  * hev tasks run cooperatively on one thread, so no locking is needed.
- * The stall tracker is keyed by session pointer: a stall is the run of
- * consecutive EAGAINs for one session, reset by any successful write.
+ * A stall is the run of consecutive EAGAINs for one session, reset by
+ * any successful write or real error (per-session since 1.0.5-beta48).
  */
-static HevSocks5SessionTCP *splice_f_stall_self;
-static long splice_f_stall_since_ms;
-static long splice_f_stall_last_log_ms;
+/* (1.0.5-beta48) The EAGAIN stall clock (stall since / last log) was
+ * three file-globals keyed by "the last stalled session": two
+ * sessions stalling at once kept resetting each other's start time and
+ * shared one 1/sec rate-limit. It is now per session
+ * (HevSocks5SessionTCP.stall_since_ms / stall_last_log_ms). */
 /* Local Unbar addition (1.0.38): the tcp_sent 1/sec rate-limit was
- * this file-global too; it is now per-session
+ * a file-global too; it is now per-session
  * (HevSocks5SessionTCP.sent_last_log_ms), so one busy session no
  * longer silences the diagnostic for every other session. */
 
 /* Local Unbar addition (1.0.14): LOG ONLY — monotonic clock in ms, so
  * the log shows stall durations without wall-clock jumps. */
+/* (1.0.5-beta49) EAGAIN run after which a TCP session is ended.
+ * (1.0.7-beta17) 180 s, was 60 s: Soar now holds an upload stream on purpose
+ * while another one's part goes (beta16 field log: every stall-kill was a
+ * held stream, age 61-62 s, eof=0), and killing it only made the app open a
+ * fresh connection that went ahead of the older ones. The server's idle
+ * timeout is 300 s. */
+#define STALL_KILL_MS 180000L
+
 static long
 diag_now_ms (void)
 {
@@ -102,25 +112,45 @@ tcp_splice_f (HevSocks5SessionTCP *self)
                  * queue is stalled. stalled_ms is the time since the
                  * first consecutive EAGAIN for this session. */
                 long now_ms = diag_now_ms ();
-                if (splice_f_stall_self != self) {
-                    splice_f_stall_self = self;
-                    splice_f_stall_since_ms = now_ms;
+                /* (1.0.5-beta48) Per-session stall clock. */
+                if (!self->stall_active) {
+                    self->stall_active = 1;
+                    self->stall_since_ms = now_ms;
                 }
-                if (now_ms - splice_f_stall_last_log_ms >= 1000) {
-                    splice_f_stall_last_log_ms = now_ms;
+                /* (1.0.5-beta49) A write side that has taken nothing for
+                 * STALL_KILL_MS is dead: the proxy behind it stopped
+                 * reading (its tunnel stream made no progress). End the
+                 * session so the app gets a reset and reconnects,
+                 * instead of holding it until the 5-minute io timeout. */
+                if (now_ms - self->stall_since_ms >= STALL_KILL_MS) {
+                    /* (1.0.7-beta15) age, app EOF and port tell a session
+                     * the app already closed (age past tgnet's 25 s, eof=1)
+                     * from one still waiting for its tunnel stream. */
+                    LOG_W ("%p socks5 session tcp splice_f stall-kill "
+                           "queue=%u stalled_ms=%ld age_ms=%ld eof=%d port=%d",
+                           self, self->queue ? self->queue->tot_len : 0,
+                           now_ms - self->stall_since_ms,
+                           self->born_ms ? now_ms - self->born_ms : -1,
+                           self->pcb_eof, self->dport);
+                    self->stall_active = 0;
+                    self->stall_killed = 1;
+                    return -1;
+                }
+                if (now_ms - self->stall_last_log_ms >= 1000) {
+                    self->stall_last_log_ms = now_ms;
                     LOG_W ("%p socks5 session tcp splice_f EAGAIN "
                            "errno=%d queue=%u stalled_ms=%ld",
                            self, werrno,
                            self->queue ? self->queue->tot_len : 0,
-                           now_ms - splice_f_stall_since_ms);
+                           now_ms - self->stall_since_ms);
                 }
                 res = 0;
             } else {
-                splice_f_stall_self = NULL;
+                self->stall_active = 0; /* (1.0.5-beta48) */
                 res = -1;
             }
         } else {
-            splice_f_stall_self = NULL;
+            self->stall_active = 0; /* (1.0.5-beta48) */
             hev_task_mutex_lock (self->mutex);
             while (s > 0) {
                 u16_t n = (s > 0xffff) ? 0xffff : s;
@@ -338,6 +368,10 @@ tcp_recv_handler (void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
     HevSocks5SessionTCP *self = arg;
 
     if (p) {
+        /* Don't delay the ACK, it stalls small writes with Nagle on. */
+        if (p->flags & PBUF_FLAG_PUSH)
+            tcp_set_flags (pcb, TF_ACK_NOW);
+
         if (self->queue)
             pbuf_cat (self->queue, p);
         else
@@ -434,14 +468,12 @@ hev_socks5_session_tcp_new (struct tcp_pcb *pcb, HevTaskMutex *mutex)
 }
 
 /*
- * Returns -1 when the session is done, otherwise it is idle: 0 if nothing was
- * transferred, 1 if something was.
+ * Returns -1 when the session is done, 0 when it is idle.
  */
 static __attribute__ ((noinline)) int
 tcp_splice_active (HevSocks5Session *base, int size, int *res_f, int *res_b)
 {
     HevSocks5SessionTCP *self = HEV_SOCKS5_SESSION_TCP (base);
-    int busy = 0;
 
     self->buffer = hev_ring_buffer_alloca (size);
     if (!self->buffer)
@@ -452,6 +484,14 @@ tcp_splice_active (HevSocks5Session *base, int size, int *res_f, int *res_b)
 
         if (*res_f >= 0)
             *res_f = tcp_splice_f (self);
+        /* (1.0.5-beta49) stall-kill ends both directions at once and
+         * skips the drain below: the session is dead, it is reset. */
+        if (self->stall_killed) {
+            *res_f = -1;
+            *res_b = -1;
+            self->buffer = NULL;
+            return -1;
+        }
         if (*res_b >= 0)
             *res_b = tcp_splice_b (self);
 
@@ -466,12 +506,11 @@ tcp_splice_active (HevSocks5Session *base, int size, int *res_f, int *res_b)
         if (type == HEV_TASK_WAITIO && self->pcb &&
             hev_ring_buffer_get_use_size (self->buffer) == 0) {
             self->buffer = NULL;
-            return busy;
+            return 0;
         }
 
         if (task_io_yielder (type, base) < 0)
             break;
-        busy = 1;
     }
 
     while (self->pcb) {
@@ -484,6 +523,23 @@ tcp_splice_active (HevSocks5Session *base, int size, int *res_f, int *res_b)
 
     self->buffer = NULL;
     return -1;
+}
+
+/*
+ * Whether tcp_splice_active has work, checked without entering it: its frames
+ * lie below the buffer and would touch the released stack. A pcb error needs
+ * no check, it sets the timeout to zero and the next wait ends.
+ */
+static int
+tcp_splice_pending (HevSocks5SessionTCP *self, int res_f, int res_b)
+{
+    if ((res_f >= 0) && (self->queue || self->pcb_eof))
+        return 1;
+
+    if ((res_b >= 0) && hev_socks5_session_readable (HEV_SOCKS5 (self)->fd))
+        return 1;
+
+    return 0;
 }
 
 static void
@@ -501,17 +557,21 @@ hev_socks5_session_tcp_splice (HevSocks5Session *base)
     if (!self->pcb)
         return;
 
+    res = hev_socks5_socket_set_nodelay (HEV_SOCKS5 (self)->fd);
+    if (res < 0)
+        LOG_D ("%p socks5 session tcp nodelay", self);
+
     /* Hold whole (super) segments, a full buffer is sent in full packets. */
     tcp_buffer_size = hev_config_get_misc_tcp_buffer_size ();
     if (tcp_buffer_size > self->pcb->mss)
         tcp_buffer_size -= tcp_buffer_size % self->pcb->mss;
 
     for (;;) {
-        res = tcp_splice_active (base, tcp_buffer_size, &res_f, &res_b);
-        if (res < 0)
-            break;
-        if (res > 0)
+        if (!released || tcp_splice_pending (self, res_f, res_b)) {
+            if (tcp_splice_active (base, tcp_buffer_size, &res_f, &res_b) < 0)
+                break;
             released = 0;
+        }
 
         released = hev_socks5_session_idle_wait (base, released);
         if (released < 0)
@@ -567,9 +627,13 @@ hev_socks5_session_tcp_construct (HevSocks5SessionTCP *self,
     tcp_sent (pcb, tcp_sent_handler);
     tcp_err (pcb, tcp_err_handler);
 
+    tcp_nagle_disable (pcb);
+
     self->pcb = pcb;
     self->mutex = mutex;
     self->data.self = self;
+    self->born_ms = diag_now_ms ();
+    self->dport = pcb->local_port;
 
     return 0;
 }

@@ -18,13 +18,32 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, ios-1.0.5-beta53]
     tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 jobs:
+  go-tests:
+    name: Go tests (core + vendored Soar)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.27"
+          cache-dependency-path: core/go.sum
+
+      - name: Test the shared core
+        run: cd core && go test ./... -count=1
+
+      - name: Test the vendored Soar client
+        run: cd core && go test github.com/getlantern/soar -count=1
+
   android:
     name: Android (debug APK)
     # Tag pushes run only the release job below.
@@ -64,7 +83,12 @@ jobs:
           # root has no go.mod (Go 1.27 reports GOMOD=/dev/null there,
           # so the check runs and fails instead of being skipped).
           cd core
-          gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
+          # (1.0.7) 16 KB page alignment for libgojni.so, like the other
+          # native libs: on 16 KB-page phones a 4 KB-aligned library can
+          # fail to load and the app closes when the core starts.
+          # (1.0.7) ARM only: arm64 + 32-bit arm (x86/x86_64 dropped).
+          gomobile bind -androidapi 21 -target android/arm64,android/arm \
+            -ldflags="-extldflags=-Wl,-z,max-page-size=16384" \
             -o ../android/app/libs/unbar-core.aar .
 
       # The fixed debug keystore lives in secrets, never in the repo —
@@ -101,8 +125,14 @@ jobs:
     # run per push to main. macOS runners cost 10x Linux, so this job runs
     # on main pushes only — never on tag pushes (the release job handles
     # those) and never on pull requests.
-    if: github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    # Paused 2026-12-03 at Hamed's request; re-enabled 2026-12-09 for the
+    # iOS 1.0.5 beta branch only (compile check, unsigned simulator build).
+    # Extended 2026-12-10 for the final 1.0.5 release: also runs on the
+    # v1.0.5 tag push so the release build is verified on iOS too.
+    if: github.ref == 'refs/heads/ios-1.0.5-beta53' || github.ref == 'refs/tags/v1.0.5'
+    # macos-15 (arm64) jobs were not acquired by a hosted runner (capacity);
+    # the Intel image builds the same unsigned simulator target.
+    runs-on: macos-15-intel
     steps:
       - name: Check out
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -178,7 +208,9 @@ jobs:
           export PATH="$PATH:$(go env GOPATH)/bin"
           gomobile init
           cd core
-          gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
+          # (1.0.7) 16 KB page alignment for libgojni.so (see the debug job).
+          gomobile bind -androidapi 21 -target android/arm64,android/arm \
+            -ldflags="-extldflags=-Wl,-z,max-page-size=16384" \
             -o ../android/app/libs/unbar-core.aar .
 
       - name: Restore release keystore
@@ -207,7 +239,6 @@ jobs:
           cp app-universal-release.apk "Unbar-${VERSION}-universal.apk"
           cp app-arm64-v8a-release.apk "Unbar-${VERSION}-arm64-v8a.apk"
           cp app-armeabi-v7a-release.apk "Unbar-${VERSION}-armeabi-v7a.apk"
-          cp app-x86_64-release.apk "Unbar-${VERSION}-x86_64.apk"
           # One .sha256 file per APK (H11) so a download can be verified
           # without trusting the release page alone.
           for apk in Unbar-"${VERSION}"-*.apk; do
@@ -244,7 +275,13 @@ jobs:
           VERSION="${{ github.ref_name }}"   # v1.0.0
           VERSION="${VERSION#v}"             # 1.0.0
           cd android/app/build/outputs/apk/release
-          gh release create "${{ github.ref_name }}" \
+          # A tag with a suffix (v1.0.5-beta1) is a private test build: it is
+          # published as a DRAFT, so it is hidden from the public releases
+          # page and from /releases/latest (the in-app update check).
+          # F-Droid's ^v[0-9.]+$ tag rule skips such tags as well.
+          EXTRA=""
+          case "${{ github.ref_name }}" in *-*) EXTRA="--draft --prerelease" ;; esac
+          gh release create "${{ github.ref_name }}" $EXTRA \
             --title "${{ github.ref_name }}" \
             --notes "Unbar ${{ github.ref_name }}. Verify a download with its .sha256 file; build provenance is attested (see \`gh attestation verify\`) and an SPDX SBOM is attached." \
             "Unbar-${VERSION}-universal.apk" \
@@ -253,8 +290,6 @@ jobs:
             "Unbar-${VERSION}-arm64-v8a.apk.sha256" \
             "Unbar-${VERSION}-armeabi-v7a.apk" \
             "Unbar-${VERSION}-armeabi-v7a.apk.sha256" \
-            "Unbar-${VERSION}-x86_64.apk" \
-            "Unbar-${VERSION}-x86_64.apk.sha256" \
             "Unbar-${{ github.ref_name }}-sbom.spdx.json"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

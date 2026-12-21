@@ -1,12 +1,25 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import androidx.annotation.StringRes
+import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,13 +39,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.LocalContentColor
+import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
@@ -43,7 +59,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,8 +67,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,12 +76,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -84,15 +100,13 @@ import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.data.db.SubscriptionEntity
 import com.breakthebarriers.unbar.data.subscription.SubscriptionErrorKind
 import com.breakthebarriers.unbar.data.subscription.SubscriptionStatus
-import com.breakthebarriers.unbar.ui.components.TutorialAccordion
-import com.breakthebarriers.unbar.ui.components.TutorialGroup
-import com.breakthebarriers.unbar.ui.components.TutorialTopic
+import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.ExportConfigDialog
 import com.breakthebarriers.unbar.ui.components.ImportConfigForm
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.DateFormat
 import java.util.Date
@@ -126,11 +140,20 @@ fun ServersScreen(
     onRefreshSubscription: (SubscriptionEntity) -> Unit,
     onDeleteSubscription: (SubscriptionEntity) -> Unit,
     onSetAutoUpdateSubscriptions: (Boolean) -> Unit,
-    onClearSubscriptionError: () -> Unit
+    onClearSubscriptionError: () -> Unit,
+    autoFailover: Boolean,
+    onSetAutoFailover: (Boolean) -> Unit,
+    autoSelectOnConnect: Boolean,
+    onSetAutoSelectOnConnect: (Boolean) -> Unit
 ) {
     var editingServer by remember { mutableStateOf<ServerEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showAddSheet by remember { mutableStateOf(false) }
+    // (1.0.5-beta5, H5) Server / subscription waiting for the user to
+    // confirm deletion (null: no dialog). Nothing is deleted until
+    // the dialog's Delete is tapped.
+    var serverPendingDelete by remember { mutableStateOf<ServerEntity?>(null) }
+    var subscriptionPendingDelete by remember { mutableStateOf<SubscriptionEntity?>(null) }
     var addSheetPage by remember { mutableStateOf(AddSheetPage.Cards) }
     var exportingServer by remember { mutableStateOf<ServerEntity?>(null) }
     // Text pre-filled into the Import page of the Add sheet (from a
@@ -142,14 +165,30 @@ fun ServersScreen(
     // when the sheet is adding a new one. Set by the pencil on a
     // subscription row; cleared when the sheet dismisses.
     var editingSubscriptionId by remember { mutableStateOf<Long?>(null) }
+    // Press sources for the FAB and the two delete dialogs below.
+    val deleteConfirmSource = remember { MutableInteractionSource() }
+    val deleteCancelSource = remember { MutableInteractionSource() }
+    val subDeleteConfirmSource = remember { MutableInteractionSource() }
+    val subDeleteCancelSource = remember { MutableInteractionSource() }
 
     // When the QR scanner returns a value, feed it into the Import
     // page of the Add sheet and open it there, then clear the shared
     // value.
     LaunchedEffect(scannedImportText) {
         if (scannedImportText != null) {
-            importPrefill = scannedImportText
-            addSheetPage = AddSheetPage.Import
+            // (1.0.5-beta51): a scanned subscription link (an HTTPS
+            // URL, as the export dialog's subscription QR carries)
+            // opens the Subscription page with the link filled in;
+            // the user still taps Add. Anything else is a config.
+            val scanned = scannedImportText.trim()
+            if (scanned.startsWith("https://", ignoreCase = true)) {
+                subscriptionUrl = scanned
+                editingSubscriptionId = null
+                addSheetPage = AddSheetPage.Subscription
+            } else {
+                importPrefill = scannedImportText
+                addSheetPage = AddSheetPage.Import
+            }
             showAddSheet = true
             onConsumeScannedImportText()
         }
@@ -162,20 +201,9 @@ fun ServersScreen(
         }
     }
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    addSheetPage = AddSheetPage.Cards
-                    showAddSheet = true
-                },
-                containerColor = UnbarOrange,
-                contentColor = Color.White
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.add_sheet_title))
-            }
-        }
-    ) { _ ->
+    // Adding a server is the orange + in the Fastest row at the top
+    // of the list; there is no bottom FAB.
+    Scaffold { _ ->
         // (Before-release #4): no .padding(innerPadding) here —
         // the parent Scaffold in UnbarApp already places this
         // content below the TopAppBar; applying the inner
@@ -185,27 +213,26 @@ fun ServersScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            // (1.0.5-beta51): starts below the translucent top bar.
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + LocalTopBarInset.current, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Tutorial — two-level accordion at the top of the Servers
-            // screen. Only the "Tutorial" header shows first; tapping it
-            // reveals the 5 Servers topics, and tapping a topic shows
-            // its short paragraph.
-            item(key = "tutorial") {
-                TutorialAccordion(
-                    groups = listOf(
-                        TutorialGroup(
-                            titleRes = null,
-                            topics = listOf(
-                                TutorialTopic(R.string.tutorial_servers_add_title, R.string.tutorial_servers_add_body),
-                                TutorialTopic(R.string.tutorial_servers_import_title, R.string.tutorial_servers_import_body),
-                                TutorialTopic(R.string.tutorial_servers_subscription_title, R.string.tutorial_servers_subscription_body),
-                                TutorialTopic(R.string.tutorial_servers_latency_title, R.string.tutorial_servers_latency_body),
-                                TutorialTopic(R.string.tutorial_servers_edit_title, R.string.tutorial_servers_edit_body)
-                            )
-                        )
-                    )
+            // (1.0.7) the Guide opens from the book icon in the top bar
+            // (GuidePopover); its topics are serversGuideGroups.
+            // Fastest | Auto switch | + at the top of the list,
+            // above the Subscription card. The orange + opens the
+            // same Add sheet the old bottom FAB opened.
+            item(key = "server_actions") {
+                ServerAutoToggleChips(
+                    autoSelectOnConnect = autoSelectOnConnect,
+                    isAutoSelecting = isAutoSelecting,
+                    onSetAutoSelectOnConnect = onSetAutoSelectOnConnect,
+                    autoFailover = autoFailover,
+                    onSetAutoFailover = onSetAutoFailover,
+                    onAddServer = {
+                        addSheetPage = AddSheetPage.Cards
+                        showAddSheet = true
+                    }
                 )
             }
 
@@ -235,46 +262,9 @@ fun ServersScreen(
                             addSheetPage = AddSheetPage.Subscription
                             showAddSheet = true
                         },
-                        onDelete = { onDeleteSubscription(subscription) },
+                        onDelete = { subscriptionPendingDelete = subscription },
                         modifier = Modifier.animateItemPlacement(tween(250))
                     )
-                }
-            }
-
-            item(key = "server_actions") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Auto-select (V1, button 2): solid blue pill,
-                    // white wand + white text. Same onClick, enabled
-                    // state and spinner state as before — the spinner
-                    // is white here, or it would vanish on the blue.
-                    Button(
-                        onClick = onAutoSelectFastest,
-                        enabled = servers.isNotEmpty() && !isAutoSelecting,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = UnbarBlue,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (isAutoSelecting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                        } else {
-                            Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.auto_select_fastest),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
 
@@ -311,7 +301,10 @@ fun ServersScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItemPlacement(tween(250))
-                            .clickable { onSelectServer(server.id) },
+                            .selectable(
+                                selected = isSelected,
+                                role = Role.RadioButton
+                            ) { onSelectServer(server.id) },
                         shape = RoundedCornerShape(OuterCardRadius),
                         border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -327,18 +320,19 @@ fun ServersScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        // Selection dot (V1): filled blue
-                                        // when selected, hollow grey
+                                        // Selection dot (V1): filled
+                                        // with the theme primary when
+                                        // selected, hollow grey
                                         // otherwise — replaces the
                                         // checkmark icon.
                                         Box(
                                             modifier = Modifier
                                                 .size(10.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isSelected) UnbarBlue else Color.Transparent)
+                                                .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
                                                 .border(
                                                     1.5.dp,
-                                                    if (isSelected) UnbarBlue else MaterialTheme.colorScheme.outline,
+                                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                                                     CircleShape
                                                 )
                                         )
@@ -352,32 +346,27 @@ fun ServersScreen(
                                         )
                                         if (server.subscriptionId != null) {
                                             Surface(
-                                                color = UnbarOrange.copy(alpha = 0.14f),
+                                                // (1.0.5-beta52): solid orange, white text.
+                                                color = UnbarOrange,
                                                 shape = RoundedCornerShape(6.dp)
                                             ) {
                                                 Text(
                                                     text = stringResource(R.string.subscription_badge),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = UnbarOrange,
+                                                    color = Color.White,
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
                                         }
                                     }
-                                    Text(
-                                        text = server.zone,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(start = 16.dp)
-                                    )
                                 }
 
                                 // Health / latency (1.0.15, C6): the ms is
-                                // the generate_204 probe — the same probe
-                                // the Home latency shows — so the two are
-                                // comparable. A dial-based fallback is
-                                // labelled "(dial)" so it is never
+                                // the live generate_204 ping while Home is
+                                // visible (persisted every 5 min); before
+                                // any live ping it is the connect-time dial
+                                // value, labelled "(dial)" so it is never
                                 // mistaken for a real RTT. Healthy +
                                 // measured shows as a light-blue pill (V1).
                                 Row(
@@ -392,7 +381,7 @@ fun ServersScreen(
                                         )
                                         server.lastHealthy == true && server.lastLatencyMs != null -> {
                                             Surface(
-                                                color = UnbarBlue.copy(alpha = 0.12f),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                                 shape = RoundedCornerShape(12.dp)
                                             ) {
                                                 Text(
@@ -400,7 +389,7 @@ fun ServersScreen(
                                                     text = "\u200E${server.lastLatencyMs} ms",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = UnbarBlue,
+                                                    color = MaterialTheme.colorScheme.primary,
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                                 )
@@ -414,7 +403,7 @@ fun ServersScreen(
                                             }
                                         }
                                         server.lastHealthy == false -> Text(
-                                            text = "Unreachable",
+                                            text = stringResource(R.string.server_unreachable), // (1.0.5-beta48)
                                             style = MaterialTheme.typography.labelMedium,
                                             color = UnbarOrange
                                         )
@@ -422,31 +411,52 @@ fun ServersScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             HorizontalDivider()
                             Spacer(modifier = Modifier.height(4.dp))
+                            val testSource = remember { MutableInteractionSource() }
+                            val exportSource = remember { MutableInteractionSource() }
+                            val editSource = remember { MutableInteractionSource() }
+                            val deleteSource = remember { MutableInteractionSource() }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(onClick = { onTestServer(server) }, enabled = !isTesting) {
+                                IconButton(
+                                    onClick = { onTestServer(server) },
+                                    enabled = !isTesting,
+                                    interactionSource = testSource,
+                                    modifier = Modifier.pressScale(testSource, 0.85f, enabled = !isTesting)
+                                ) {
                                     Icon(Icons.Rounded.Speed, contentDescription = stringResource(R.string.test))
                                 }
-                                IconButton(onClick = { exportingServer = server }) {
+                                IconButton(
+                                    onClick = { exportingServer = server },
+                                    interactionSource = exportSource,
+                                    modifier = Modifier.pressScale(exportSource, 0.85f)
+                                ) {
                                     Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.export_config))
                                 }
-                                IconButton(onClick = {
-                                    editingServer = server
-                                    showAddDialog = true
-                                }) {
+                                IconButton(
+                                    onClick = {
+                                        editingServer = server
+                                        showAddDialog = true
+                                    },
+                                    interactionSource = editSource,
+                                    modifier = Modifier.pressScale(editSource, 0.85f)
+                                ) {
                                     Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.edit))
                                 }
-                                IconButton(onClick = { onDeleteServer(server) }) {
+                                IconButton(
+                                    onClick = { serverPendingDelete = server },
+                                    interactionSource = deleteSource,
+                                    modifier = Modifier.pressScale(deleteSource, 0.85f)
+                                ) {
                                     Icon(
                                         Icons.Rounded.Delete,
                                         contentDescription = stringResource(R.string.delete),
-                                        tint = MaterialTheme.colorScheme.error
+                                        tint = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -457,6 +467,8 @@ fun ServersScreen(
 
             item(key = "bottom_spacer") {
                 Spacer(modifier = Modifier.height(72.dp))
+                // (1.0.5-beta51): plus the navigation bar, which the screen now runs behind.
+                Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
             }
         }
     }
@@ -508,12 +520,206 @@ fun ServersScreen(
         ExportConfigDialog(
             serverName = server.name,
             exportUri = onExportUri(server),
+            subscriptionUrl = server.subscriptionId?.let { sid ->
+                subscriptions.firstOrNull { it.id == sid }?.url
+            },
             onDismiss = { exportingServer = null }
+        )
+    }
+
+    // (1.0.5-beta5, H5) Delete confirmations. The server dialog names
+    // the server and says what happens to the active server (the
+    // ViewModel silently moves activeServerId to the first remaining
+    // server, or to none); the subscription dialog names the URL and
+    // the number of servers that go with it, and says so when the
+    // active server belongs to it.
+    serverPendingDelete?.let { server ->
+        val nextActive = servers.firstOrNull { it.id != server.id }
+        AlertDialog(
+            onDismissRequest = { serverPendingDelete = null },
+            title = { Text(stringResource(R.string.delete_server_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.delete_server_message, server.name))
+                    if (server.id == activeServerId) {
+                        Text(
+                            if (nextActive != null) {
+                                stringResource(R.string.delete_server_active_switch, nextActive.name)
+                            } else {
+                                stringResource(R.string.delete_server_active_last)
+                            }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        serverPendingDelete = null
+                        onDeleteServer(server)
+                    },
+                    interactionSource = deleteConfirmSource,
+                    modifier = Modifier.pressScale(deleteConfirmSource, 0.95f)
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { serverPendingDelete = null },
+                    interactionSource = deleteCancelSource,
+                    modifier = Modifier.pressScale(deleteCancelSource, 0.95f)
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
+    subscriptionPendingDelete?.let { subscription ->
+        val activeBelongsToSubscription = servers.any {
+            it.subscriptionId == subscription.id && it.id == activeServerId
+        }
+        AlertDialog(
+            onDismissRequest = { subscriptionPendingDelete = null },
+            title = { Text(stringResource(R.string.delete_subscription_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(
+                            R.string.delete_subscription_message,
+                            subscription.url,
+                            subscription.serverCount
+                        )
+                    )
+                    if (activeBelongsToSubscription) {
+                        Text(stringResource(R.string.delete_subscription_active_note))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        subscriptionPendingDelete = null
+                        onDeleteSubscription(subscription)
+                    },
+                    interactionSource = subDeleteConfirmSource,
+                    modifier = Modifier.pressScale(subDeleteConfirmSource, 0.95f)
+                ) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { subscriptionPendingDelete = null },
+                    interactionSource = subDeleteCancelSource,
+                    modifier = Modifier.pressScale(subDeleteCancelSource, 0.95f)
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
         )
     }
 }
 
 private enum class AddSheetPage { Cards, Import, Manual, Subscription }
+
+// (1.0.5) Two toggle chips, side by side, in the app's own chip
+// style (like VPN / SOCKS in Settings). "Fastest" picks the
+// fastest server on every connect (and once right away when
+// turned on); "Auto switch" is the automatic server switch.
+// Their explanations live in the tutorial. Selected fill = theme
+// primary (#1A5BAA light / #6E9FDB dark, like the 1.0.4
+// switches), onPrimary label (6.73:1 light / 6.10:1 dark);
+// unselected and shape (8dp) are the 1.0.4 UnbarFilterChip
+// defaults. Internal so the layout regression test can render
+// this row on its own.
+//
+// (1.0.6, approved compact preview): restore the exact 1.0.5
+// always-side-by-side row — equal halves, 10dp gap, 32dp visual
+// height, 8dp corners, 16dp icon and 4dp icon-to-label gap.
+// The short Persian label («سریع‌ترین») plus the tighter gap
+// keep check/icon + label inside the half without ellipsis.
+// Material's minimum interactive size keeps the touch target at
+// least 48dp high. The row never stacks.
+@Composable
+internal fun ServerAutoToggleChips(
+    autoSelectOnConnect: Boolean,
+    isAutoSelecting: Boolean,
+    onSetAutoSelectOnConnect: (Boolean) -> Unit,
+    autoFailover: Boolean,
+    onSetAutoFailover: (Boolean) -> Unit,
+    onAddServer: () -> Unit = {}
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        UnbarFilterChip(
+            selected = autoSelectOnConnect,
+            onClick = { onSetAutoSelectOnConnect(!autoSelectOnConnect) },
+            label = {
+                ChipLabel(
+                    selected = autoSelectOnConnect,
+                    busy = isAutoSelecting,
+                    icon = Icons.Rounded.AutoFixHigh,
+                    text = stringResource(R.string.auto_select_short)
+                )
+            },
+            modifier = Modifier
+                .weight(1f)
+                .height(32.dp),
+            selectedColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+        )
+        UnbarFilterChip(
+            selected = autoFailover,
+            onClick = { onSetAutoFailover(!autoFailover) },
+            label = {
+                ChipLabel(
+                    selected = autoFailover,
+                    busy = false,
+                    icon = Icons.Rounded.SwapHoriz,
+                    text = stringResource(R.string.auto_failover_short)
+                )
+            },
+            modifier = Modifier
+                .weight(1f)
+                .height(32.dp),
+            selectedColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+        )
+        // Orange + (approved row): 40dp wide, 32dp high, 8dp
+        // corners, 10dp gap from Auto switch; the touch target is
+        // 48dp high. Mirrors with the row in Persian (RTL).
+        val addSource = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .width(40.dp)
+                .height(48.dp)
+                .pressScale(addSource, 0.95f)
+                .clickable(
+                    interactionSource = addSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onAddServer
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                color = UnbarOrange,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.size(width = 40.dp, height = 32.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.add_server),
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun AddSheet(
@@ -548,7 +754,11 @@ private fun AddSheet(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .heightIn(max = 640.dp)
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
@@ -581,14 +791,15 @@ private fun AddSheet(
                             AddSheetBackButton(onClick = { onPageChange(AddSheetPage.Cards) })
                             ImportConfigForm(
                                 initialText = importPrefill,
-                                onImport = onImportConfig,
+                                // (1.0.5-beta48) ignore a second tap during the exit animation.
+                                onImport = { raw -> if (isClosing) null else onImportConfig(raw) },
                                 onScanQr = {
                                     // Close the sheet first so the
                                     // scanner opens cleanly; the
                                     // scanned value re-opens the sheet
                                     // on the Import page pre-filled.
-                                    dismiss()
-                                    onOpenQrScanner()
+                                    // (1.0.5-beta48) once per open.
+                                    confirm { onOpenQrScanner() }
                                 },
                                 onDismiss = dismiss
                             )
@@ -599,7 +810,8 @@ private fun AddSheet(
                                 initial = null,
                                 existingServers = servers,
                                 onSave = { name, zone, key ->
-                                    onSaveServer(null, name, zone, key)
+                                    // (1.0.5-beta48) once per open.
+                                    if (!isClosing) onSaveServer(null, name, zone, key)
                                 },
                                 onDismiss = dismiss
                             )
@@ -627,8 +839,13 @@ private fun AddSheet(
 
 @Composable
 private fun AddSheetBackButton(onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
-        Text(text = "‹ " + stringResource(R.string.back))
+    val backSource = remember { MutableInteractionSource() }
+    TextButton(
+        onClick = onClick,
+        interactionSource = backSource,
+        modifier = Modifier.pressScale(backSource, 0.95f)
+    ) {
+        Text(text = (if (LocalLayoutDirection.current == LayoutDirection.Rtl) "› " else "‹ ") + stringResource(R.string.back), maxLines = 1, softWrap = false)
     }
 }
 
@@ -654,10 +871,10 @@ private fun AddSheetCard(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = UnbarBlue,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp)
             )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleSmall,
@@ -687,6 +904,9 @@ private fun SubscriptionAddForm(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val pasteSource = remember { MutableInteractionSource() }
+    val addSource = remember { MutableInteractionSource() }
+    val cancelSource = remember { MutableInteractionSource() }
     // In edit mode the action updates the existing subscription by id
     // (its servers stay linked); otherwise it adds a new subscription.
     val submit: () -> Unit = {
@@ -702,7 +922,7 @@ private fun SubscriptionAddForm(
         OutlinedTextField(
             value = url,
             onValueChange = onUrlChange,
-            label = { Text(stringResource(R.string.subscription_url_label)) },
+            label = { Text(stringResource(R.string.subscription_url_label), maxLines = 1, softWrap = false) },
             placeholder = { Text("https://...") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(
@@ -730,7 +950,8 @@ private fun SubscriptionAddForm(
                         onUrlChange(pasted)
                     }
                 },
-                modifier = Modifier.weight(1f)
+                interactionSource = pasteSource,
+                modifier = Modifier.weight(1f).pressScale(pasteSource, 0.95f)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentPaste,
@@ -755,13 +976,14 @@ private fun SubscriptionAddForm(
                     containerColor = UnbarOrange,
                     contentColor = Color.White
                 ),
-                modifier = Modifier.weight(1f)
+                interactionSource = addSource,
+                modifier = Modifier.weight(1f).pressScale(addSource, 0.95f, enabled = url.isNotBlank() && !isUpdating)
             ) {
                 if (isUpdating) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = Color.White
+                        color = LocalContentColor.current
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
@@ -779,17 +1001,15 @@ private fun SubscriptionAddForm(
             status = effectiveSubscriptionStatus(subscriptionStatus, subscriptions)
         )
 
-        Text(
-            text = stringResource(R.string.subscription_https_note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.End
         ) {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                interactionSource = cancelSource,
+                modifier = Modifier.pressScale(cancelSource, 0.95f)
+            ) {
                 Text(stringResource(R.string.cancel))
             }
         }
@@ -822,6 +1042,7 @@ private fun SubscriptionCard(
     onSetAutoUpdate: (Boolean) -> Unit
 ) {
     val status = effectiveSubscriptionStatus(subscriptionStatus, subscriptions)
+    val autoUpdateSource = remember { MutableInteractionSource() }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(OuterCardRadius),
@@ -829,20 +1050,19 @@ private fun SubscriptionCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Header (V1 compact banner): book icon + "Subscription"
-            // + the status on the right. Updated shows as an orange
-            // pill; Updating a spinner + text; NeverUpdated muted
-            // text. Error is long, so it gets its own row below.
+            // (1.0.7) Header: icon + "Subscription" + status pill in one
+            // row. The title never shrinks; the status takes what is left
+            // on the right and ellipsizes at 320dp / large font.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    Icons.Rounded.MenuBook,
+                    painterResource(R.drawable.ic_subscription),
                     contentDescription = null,
                     tint = UnbarOrange,
                     modifier = Modifier.size(22.dp)
@@ -852,10 +1072,14 @@ private fun SubscriptionCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    softWrap = false
                 )
-                SubscriptionStatusTrailing(status = status)
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    SubscriptionStatusTrailing(status = status)
+                }
             }
 
             if (status is SubscriptionStatus.Error) {
@@ -867,7 +1091,17 @@ private fun SubscriptionCard(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 40.dp)
+                    .semantics(mergeDescendants = true) {}
+                    .toggleable(
+                        value = autoUpdateSubscriptions,
+                        onValueChange = onSetAutoUpdate,
+                        role = Role.Switch,
+                        interactionSource = autoUpdateSource,
+                        indication = null
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -878,30 +1112,18 @@ private fun SubscriptionCard(
                         .weight(1f)
                         .padding(end = 12.dp)
                 )
-                // The OFF state must still read as an interactive switch,
-                // not a greyed-out disabled control: a light-blue track
-                // and a white thumb with a blue border, like the TCP
-                // Mode switch. The ON state is the brand blue.
-                val blue = MaterialTheme.colorScheme.primary
-                Switch(
+                // (1.0.5-beta13) Switch model 2 blue (see
+                // UnbarSwitch): ON = brand blue, OFF = neutral
+                // grey by design.
+                UnbarSwitch(
                     checked = autoUpdateSubscriptions,
-                    onCheckedChange = onSetAutoUpdate,
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = blue,
-                        checkedThumbColor = Color.White,
-                        checkedBorderColor = blue,
-                        uncheckedTrackColor = blue.copy(alpha = 0.22f),
-                        uncheckedThumbColor = Color.White,
-                        uncheckedBorderColor = blue
-                    )
+                    onCheckedChange = null,
+                    modifier = Modifier.pressScale(autoUpdateSource, 0.95f),
+                    interactionSource = autoUpdateSource,
+                    interactive = false
                 )
             }
 
-            Text(
-                text = stringResource(R.string.subscription_https_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
@@ -951,7 +1173,8 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
                     fontWeight = FontWeight.Medium,
                     color = Color.White,
                     maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }
@@ -1023,7 +1246,7 @@ private fun SubscriptionStatusLine(status: SubscriptionStatus) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
-                color = UnbarBlue,
+                color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.Medium
             )
         }
@@ -1046,6 +1269,9 @@ private fun SubscriptionRowCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val rowRefreshSource = remember { MutableInteractionSource() }
+    val rowEditSource = remember { MutableInteractionSource() }
+    val rowDeleteSource = remember { MutableInteractionSource() }
     val updatedText = if (subscription.lastUpdatedMs != null) {
         val formatted = remember(subscription.lastUpdatedMs) {
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault())
@@ -1075,7 +1301,7 @@ private fun SubscriptionRowCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = subscription.url,
+                    text = "\u2066${subscription.url}\u2069",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1088,22 +1314,24 @@ private fun SubscriptionRowCard(
                         text = updatedText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     Text(
                         text = stringResource(R.string.subscription_server_count, subscription.serverCount),
                         style = MaterialTheme.typography.labelSmall,
-                        color = UnbarBlue,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onRefresh, enabled = !isUpdating) {
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = !isUpdating,
+                    interactionSource = rowRefreshSource,
+                    modifier = Modifier.pressScale(rowRefreshSource, 0.85f, enabled = !isUpdating)
+                ) {
                     if (isUpdating) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
@@ -1117,17 +1345,25 @@ private fun SubscriptionRowCard(
                         )
                     }
                 }
-                IconButton(onClick = onEdit) {
+                IconButton(
+                    onClick = onEdit,
+                    interactionSource = rowEditSource,
+                    modifier = Modifier.pressScale(rowEditSource, 0.85f)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = stringResource(R.string.edit)
                     )
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = onDelete,
+                    interactionSource = rowDeleteSource,
+                    modifier = Modifier.pressScale(rowDeleteSource, 0.85f)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Delete,
                         contentDescription = stringResource(R.string.delete),
-                        tint = MaterialTheme.colorScheme.error
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -1153,7 +1389,8 @@ private fun ServerEditorDialog(
                 ServerEditorForm(
                     initial = initial,
                     existingServers = existingServers,
-                    onSave = onSave,
+                    // (1.0.5-beta48) once per open.
+                    onSave = { name, zone, key -> if (!isClosing) onSave(name, zone, key) },
                     onDismiss = dismiss
                 )
             },
@@ -1173,6 +1410,8 @@ private fun ServerEditorForm(
     var name by remember(initial) { mutableStateOf(initial?.name ?: "") }
     var zone by remember(initial) { mutableStateOf(initial?.zone ?: "") }
     var pubKey by remember(initial) { mutableStateOf(initial?.publicKeyB64 ?: "") }
+    val editorCancelSource = remember { MutableInteractionSource() }
+    val editorSaveSource = remember { MutableInteractionSource() }
     // (B5, 1.0.15): entry validation — the key must be a 32-byte
     // Ed25519 base64 key, the zone a hostname, and the pair must not
     // duplicate another server. Invalid entries stay open with the
@@ -1183,21 +1422,21 @@ private fun ServerEditorForm(
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text(stringResource(R.string.server_name)) },
+            label = { Text(stringResource(R.string.server_name), maxLines = 1, softWrap = false) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = zone,
             onValueChange = { zone = it; errorText = null },
-            label = { Text(stringResource(R.string.server_zone)) },
+            label = { Text(stringResource(R.string.server_zone), maxLines = 1, softWrap = false) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
         OutlinedTextField(
             value = pubKey,
             onValueChange = { pubKey = it; errorText = null },
-            label = { Text(stringResource(R.string.server_pubkey)) },
+            label = { Text(stringResource(R.string.server_pubkey), maxLines = 1, softWrap = false) },
             minLines = 2,
             maxLines = 4,
             modifier = Modifier.fillMaxWidth()
@@ -1214,7 +1453,11 @@ private fun ServerEditorForm(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                interactionSource = editorCancelSource,
+                modifier = Modifier.pressScale(editorCancelSource, 0.95f)
+            ) {
                 Text(stringResource(R.string.cancel))
             }
             Spacer(modifier = Modifier.width(8.dp))
@@ -1230,10 +1473,44 @@ private fun ServerEditorForm(
                         onDismiss()
                     }
                 },
-                enabled = zone.isNotBlank() && pubKey.isNotBlank()
+                enabled = zone.isNotBlank() && pubKey.isNotBlank(),
+                interactionSource = editorSaveSource,
+                modifier = Modifier.pressScale(editorSaveSource, 0.95f, enabled = zone.isNotBlank() && pubKey.isNotBlank())
             ) {
                 Text(stringResource(R.string.save))
             }
         }
+    }
+}
+
+@Composable
+private fun ChipLabel(
+    selected: Boolean,
+    busy: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        when {
+            busy -> CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = LocalContentColor.current
+            )
+            selected -> Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+            else -> Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+        }
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = text,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
     }
 }

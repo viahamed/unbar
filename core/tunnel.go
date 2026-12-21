@@ -2,7 +2,7 @@
 // the Android app (gomobile .aar) and the iOS app (gomobile .xcframework).
 //
 // It wraps the DNS-tunnel client (see go.mod,
-// pinned to v0.2.5) and adds the data plane on top of it:
+// pinned to v0.2.6) and adds the data plane on top of it:
 //
 //   - SOCKS5 mode: a local SOCKS5 proxy on 127.0.0.1:port that dials through
 //     the tunnel. Used by the Android app as the SOCKS option.
@@ -37,12 +37,15 @@ import (
 	"io"
 	"log"
 	"math/rand"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/getlantern/soar"
@@ -70,11 +73,48 @@ var irResolversData string
 // (1.0.33): the merged file carries 33 duplicate IPs; the loader
 // dedupes them, so the list is 2391 entries, not 2424.
 // (1.0.35): 71 global/cloud resolvers removed (see the test comment);
-// the built-in list is Iranian-only.
-var bundledIRResolvers = func() []string {
+// this file is Iranian-only. (2026-12-04): public unfiltered resolvers
+// are kept in a separate file behind it — see bundledResolvers.
+var bundledIRResolvers = parseBundledResolverList(irResolversData)
+
+//go:embed public-resolvers.txt
+var publicResolversData string
+
+// bundledPublicResolvers (2026-12-04, Hamed's request) is the short list
+// of public, UNFILTERED resolvers (Google, Cloudflare, Quad9 unsecured,
+// AdGuard non-filtering, DNS.SB, Control D unfiltered), IPv4 and IPv6,
+// each checked against the provider's documentation (see the file). It
+// reverses the 1.0.35 "Iranian-only" rule on purpose, but only behind
+// the Iranian list: see bundledResolvers.
+var bundledPublicResolvers = parseBundledResolverList(publicResolversData)
+
+// bundledResolvers is the full built-in list: the Iranian list first (in
+// file order, so Iranian resolvers are still tried and scanned first),
+// then the public unfiltered resolvers. Entries in both lists appear
+// once, at their Iranian position. This is what Discovery-OFF mode and
+// the Test scan use as "the built-in list".
+var bundledResolvers = func() []string {
+	out := append([]string(nil), bundledIRResolvers...)
+	seen := make(map[string]struct{}, len(out))
+	for _, e := range out {
+		seen[e] = struct{}{}
+	}
+	for _, e := range bundledPublicResolvers {
+		if _, dup := seen[e]; !dup {
+			seen[e] = struct{}{}
+			out = append(out, e)
+		}
+	}
+	return out
+}()
+
+// parseBundledResolverList reads one embedded resolver file: one
+// "IP:port" (IPv6 as "[addr]:port") per line, "#" comments and blank
+// lines skipped, duplicates dropped (first occurrence wins).
+func parseBundledResolverList(data string) []string {
 	var out []string
 	seen := make(map[string]struct{})
-	for _, line := range strings.Split(irResolversData, "\n") {
+	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -92,15 +132,27 @@ var bundledIRResolvers = func() []string {
 		out = append(out, entry)
 	}
 	return out
-}()
+}
 
 // normalizeResolverEntry appends the default DNS port (:53) to a resolver
 // entry that has no port. Entries that already carry one (any ":" present,
 // e.g. "1.1.1.1:53" or an IPv6 "[::1]:53") are returned unchanged.
+//
+// (2026-12-04, IPv6): a bare IPv6 address ("2001:4860:4860::8888", which
+// also contains ":") or a bracketed one without a port ("[2a09::]") gets
+// brackets and :53 — "2001:4860:4860::8888" alone is not a valid UDP
+// address (net.ResolveUDPAddr: "too many colons"). A zone on a
+// link-local address ("fe80::1%wlan0") is kept.
 func normalizeResolverEntry(entry string) string {
 	entry = strings.TrimSpace(entry)
 	if entry == "" {
 		return entry
+	}
+	if strings.HasPrefix(entry, "[") && strings.HasSuffix(entry, "]") {
+		return entry + ":53"
+	}
+	if a, err := netip.ParseAddr(entry); err == nil {
+		return netip.AddrPortFrom(a, 53).String()
 	}
 	if strings.Contains(entry, ":") {
 		return entry
@@ -160,7 +212,9 @@ func expandResolverEntriesWarn(resolvers string) (out []string, warnings []strin
 			continue
 		}
 		if !strings.Contains(entry, "/") {
-			add(entry)
+			// (2026-12-04): normalized, so a bare IPv4/IPv6 address
+			// gets its :53 (IPv6 bracketed) like the Kotlin side does.
+			add(normalizeResolverEntry(entry))
 			continue
 		}
 		_, ipnet, err := net.ParseCIDR(entry)
@@ -194,7 +248,10 @@ func expandResolverEntriesWarn(resolvers string) (out []string, warnings []strin
 			if skipEdges && (ip[3] == 0 || ip[3] == 255) {
 				continue
 			}
-			add(ip.String() + ":53")
+			// JoinHostPort brackets IPv6 ("[2001:db8::1]:53"); plain
+			// concatenation produced "2001:db8::1:53", which is not
+			// a valid UDP address (2026-12-04).
+			add(net.JoinHostPort(ip.String(), "53"))
 		}
 	}
 	if cappedOut > 0 {
@@ -297,27 +354,34 @@ type Tunnel struct {
 	geoCacheZone    string
 	geoCacheCountry string
 	geoCacheAt      time.Time
-	// geoPrimaryBlockedUntil / geoFallbackBlockedUntil: hard
-	// backoff per geoip service (1.0.14). After a service answers
-	// HTTP 429/403 it is not retried until this time (minutes),
-	// so a rate-limited service is never hammered. Guarded by
-	// t.mu. Cleared when the process restarts (next session).
-	geoPrimaryBlockedUntil  time.Time
-	geoFallbackBlockedUntil time.Time
+	// geoBlockedUntil: hard backoff for the geoip service (1.0.14).
+	// After it answers HTTP 429/403 it is not retried until this time
+	// (minutes), so a rate-limited service is never hammered. Guarded
+	// by t.mu. Cleared when the process restarts (next session).
+	// (1.0.7, L9) One service now; ip-api.com (primary) was dropped.
+	geoBlockedUntil time.Time
 	// dohOnce/dohClient: a shared DNS-over-HTTPS client whose
 	// connections ride the DNS tunnel (see doh.go). Created lazily,
 	// once; shared by the TUN data plane and the SOCKS5 UDP relay.
 	dohOnce   sync.Once
 	dohClient *http.Client
+	// dohMu/dohCalls: DoH requests in flight, keyed by endpoint and
+	// ID-zeroed query, so identical concurrent queries share one
+	// request (1.0.5-beta48, doh.go dohDo).
+	dohMu    sync.Mutex
+	dohCalls map[string]*dohCall
 
 	// data plane
 	tun     *tunDevice
 	socks   *socksServer
 	socksOn bool
-	geoOn   bool
-	bypass  []string
-	geo     *geoBypass
-	limiter *limiter
+	// (1.0.5) Connection sharing over a hotspot/LAN (share.go).
+	share      *socksServer
+	shareAllow *shareAllowList
+	geoOn      bool
+	bypass     []string
+	geo        *geoBypass
+	limiter    *limiter
 	// mtu is the TUN interface MTU the user chose (default 1400). The
 	// Go tunstack (fallback data plane) sizes its TCP segments from it,
 	// and the Kotlin side passes the same value to the tunnel bridge and
@@ -325,8 +389,10 @@ type Tunnel struct {
 	// [1280, 1500]: 1280 is the IPv6 minimum, 1500 the Ethernet MTU.
 	mtu int
 	// maxAnswer is the DNS answer-size cap the user chose (1.0.28):
-	// 0 = Auto (the Soar default — paths probe up to 1232 bytes),
-	// otherwise a Soar class boundary 512+48k (see SetMaxAnswer). Start() passes it to the
+	// 0 = Auto (paths probe from 512 up to 1232 bytes), 1232 = manual
+	// top size (paths start and stay at 1232, guarded by the canary
+	// fallback), otherwise a Soar class boundary 512+48k (see
+	// SetMaxAnswer). Start() passes it to the
 	// Soar client as MaxAnswer. A manual value caps how much
 	// downstream data one DNS answer may carry; smaller answers are
 	// more likely to arrive on a lossy path, larger ones carry more
@@ -337,14 +403,20 @@ type Tunnel struct {
 	rttMs     atomic.Int64
 	// dialErrMu guards dialErrSeq and dialErrs.
 	// (1.0.4, H7): diagnostic logging switch, off by default.
-	// When off, recordDialError stores only the error text —
-	// never the destination — so Stats() (and the in-app log
-	// fed from it) cannot leak visited destinations. The
-	// app sets this from its Diagnostic logs setting via
-	// SetDiagnosticLogging before connecting.
+	// When off, recordDialError stores only a fixed error kind —
+	// never the destination and never the raw error text, which
+	// can carry it — so Stats() (and the in-app log fed from it)
+	// cannot leak visited destinations. The app sets this from
+	// its Diagnostic logs setting via SetDiagnosticLogging
+	// before connecting.
 	diagnosticLogs atomic.Bool
-	dialErrMu      sync.Mutex
-	dialErrSeq     int64
+	// (1.0.5-beta4, battery) screenOff is true while the phone's
+	// screen is off (SetScreenOn). The zero value means "screen on",
+	// so a host that never calls SetScreenOn (iOS, tests) keeps the
+	// screen-on behaviour. Read by probeResolversLoop.
+	screenOff  atomic.Bool
+	dialErrMu  sync.Mutex
+	dialErrSeq int64
 	// dialErrs is the last dialErrCap failed SOCKS dials (oldest
 	// first), each with a sequence number. DIAGNOSTIC (1.0.7): the
 	// SOCKS handler logs nothing, so without this the reason a dial
@@ -353,7 +425,8 @@ type Tunnel struct {
 	dialErrs []dialError
 	// maxStreams is the tunnel client stream cap set at Start (1.0.8).
 	// 0 until Start runs. Stats() reports it so the app can confirm
-	// the 256 cap is actually in effect.
+	// the cap is actually in effect. (1.0.5-beta48) the cap is
+	// soarMaxStreams, 128 now, not 256.
 	maxStreams int
 	// resolvers configured at Start (explicit list). Discovery mode with
 	// an empty list uses the tunnel client's bundled resolvers, whose count
@@ -366,7 +439,8 @@ type Tunnel struct {
 	// Iranian list in Built-in mode (discovery on), the custom list
 	// in Custom mode (discovery off). It is separate from
 	// `resolvers`, which is the working list handed to the client
-	// (the fast-start seed — top 16 by RTT — in Built-in mode, the custom list in
+	// (the fast-start seed — top 24 by quality (effective RTT) —
+	// in Built-in mode, the custom list in
 	// Custom mode, empty in Built-in mode with no memory — the
 	// client then uses its bundled lists via discovery). The
 	// background 30s loop NEVER probes this list (see
@@ -398,10 +472,18 @@ type Tunnel struct {
 	// discoveryCandidates is the rest of the remembered pool
 	// (pool minus the fast-start seed), handed to the Soar client
 	// as Discovery.Candidates at Start (1.0.53): Discovery vets
-	// them before the bundled lists and keeps Want=16 healthy,
+	// them before the bundled lists and keeps Want=24 healthy,
 	// replacing dead ones itself. Set via SetDiscoveryCandidates
 	// before Start, like setMaxAnswer.
 	discoveryCandidates []string
+	// userCandidates (1.0.5-beta51): Custom / Import mode with a
+	// verified pool — the rest of the pool and the user's whole raw
+	// list (ranges allowed). When set and Discovery is off, Start
+	// expands it, drops the explicit seed, and runs Soar Discovery
+	// over these alone (no country, so no bundled list): the session
+	// starts from the healthy pool and replaces dead paths from the
+	// user's own list, like Built-in. Set via SetUserCandidates.
+	userCandidates []string
 	// healthyProbeCursor is where the next 30s probe round starts
 	// in healthyProbeList (1.0.53 rotation): the list is now the
 	// whole pool (~600), so each round probes only the next 16.
@@ -425,7 +507,8 @@ type Tunnel struct {
 	probeResults map[string]resolverProbe
 	// scanVerified is the stage-2 result of the last full scan
 	// (1.0.33): the resolvers the scan itself Soar-vetted (addr
-	// + RTT), ranked by RTT. (1.0.35): no longer capped at 16 —
+	// + RTT + loss), ranked by effective RTT (RTT/(1-loss)).
+	// (1.0.35): no longer capped at 16 —
 	// the whole responding list is vetted and every verified
 	// path is kept. (1.0.36): published LIVE — vetResolvers
 	// stores the current list on every poll, so Stats() shows
@@ -461,9 +544,15 @@ type Tunnel struct {
 	// Stop still wins over a pause. Reset to false when a scan
 	// starts.
 	scanPaused atomic.Bool
-	state      atomic.Value // "stopped" | "connecting" | "connected"
-	stopCh     chan struct{}
-	stopOnce   sync.Once
+	// (1.0.7, H3) scanPauseMu guards pausing/resuming; scanResume is
+	// made on Pause and closed on Resume, so paused scan workers block
+	// on it instead of polling scanPaused every 100 ms (32 workers ×
+	// 10/s while the user left a scan paused).
+	scanPauseMu sync.Mutex
+	scanResume  chan struct{}
+	state       atomic.Value // "stopped" | "connecting" | "connected"
+	stopCh      chan struct{}
+	stopOnce    sync.Once
 	// startupSem bounds how many tunnel streams may be in their
 	// STARTUP phase at once (1.0.11). When ~124 streams open at
 	// once in VPN mode, none completes its connection preface
@@ -475,13 +564,52 @@ type Tunnel struct {
 	// released on first response, after startupSlotMaxHold, or on
 	// close — whichever comes first.
 	startupSem chan struct{}
+	// Network test (1.0.5, nettest.go): created on first use.
+	// Geo files (1.0.5, geofiles.go).
+	geoFiles    geoFilesState
+	netTestOnce sync.Once
+	netTest     *netTestState
+	// soarSnap (1.0.5) caches the last PathStats/Established/Liveness
+	// read from the Soar client. Those calls take the client's lock,
+	// which its send loop holds across a UDP write; on a congested
+	// network one write can block, and Stats() (polled by the UI and
+	// the failover policy) used to block with it. Stats now waits at
+	// most soarSnapWait for a fresh read and otherwise returns the
+	// last snapshot; one refresh runs at a time.
+	soarSnapMu     sync.Mutex
+	soarSnap       *soarSnapshot
+	soarRefreshing atomic.Bool
+	// IPv6 (2026-12-04, ipv6.go). ipv6State is whether IPv6
+	// destinations work THROUGH the tunnel (the server's IPv6 egress):
+	// ipv6StateUnknown until the first check, then ipv6StateOK or
+	// ipv6StateNo. Only OK lets the data planes hand out AAAA records
+	// and forward IPv6; Unknown and No keep the fast-fail behaviour.
+	// ipv6CheckedAt is the unix-ms time of the last verdict,
+	// ipv6Fails the run of IPv6 tunnel dials that failed while OK,
+	// ipv6Kick asks the check loop for an early re-check.
+	ipv6State     atomic.Int32
+	ipv6CheckedAt atomic.Int64
+	ipv6Fails     atomic.Int32
+	ipv6Kick      chan struct{}
+	// deviceIPv6 is whether the phone itself has a usable IPv6 route
+	// on its physical network (deviceHasIPv6), read at Start and by
+	// every background probe round: IPv6 resolvers are skipped without
+	// it, and geo-bypassed IPv6 destinations can only go direct with it.
+	deviceIPv6 atomic.Bool
+	// networkResolvers / networkResolversPreferred (2026-12-04) are the
+	// physical network's own DNS servers for THIS session only (see
+	// SetNetworkResolvers). Never part of the stored pool: Stats lists
+	// them under "networkResolvers" so the app can keep them out.
+	// Guarded by mu.
+	networkResolvers          []string
+	networkResolversPreferred []string
 }
 
 // NewTunnel creates a Tunnel. It is not started; call Start.
-// (1.0.4, M6): geo bypass defaults OFF — .ir traffic goes
+// (1.0.4, M6): the core starts with geo bypass off until the app applies the stored/fresh-install choice — .ir traffic goes
 // through the tunnel unless the user explicitly opts in.
 func NewTunnel() *Tunnel {
-	t := &Tunnel{geoOn: false, mtu: 1400, stopCh: make(chan struct{}), startupSem: make(chan struct{}, maxStartupStreams)}
+	t := &Tunnel{geoOn: false, mtu: 1400, stopCh: make(chan struct{}), startupSem: make(chan struct{}, maxStartupStreams), ipv6Kick: make(chan struct{}, 1)}
 	t.state.Store("stopped")
 	t.geo = newGeoBypass()
 	return t
@@ -494,16 +622,22 @@ func NewTunnel() *Tunnel {
 // so a scan in a fresh app session (before any connect) had no
 // credentials and vetting always returned empty. The app now calls
 // this from the selected server's config before TestResolvers, so
-// vetting works whether or not the tunnel ever started. Invalid
-// input (empty zone or a bad key) is ignored — vetting then
-// returns nil, exactly as before.
+// vetting works whether or not the tunnel ever started.
+// (1.0.5-beta5, claim 3): invalid input (empty zone or a bad key)
+// CLEARS the stored credentials instead of being ignored —
+// otherwise a test or scan with no server selected would run
+// stages 2-3 against the previous server's zone/key. The app must
+// call this with empty strings when no server is selected.
 func (t *Tunnel) SetVetCredentials(zone, serverKeyB64, country, tcpMode string) {
 	zone = strings.TrimSpace(zone)
-	if zone == "" {
-		return
-	}
 	keyBytes, err := base64.StdEncoding.DecodeString(serverKeyB64)
-	if err != nil || len(keyBytes) != ed25519.PublicKeySize {
+	if zone == "" || err != nil || len(keyBytes) != ed25519.PublicKeySize {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		t.zone = ""
+		t.serverKey = nil
+		t.vetCountry = ""
+		t.vetTCPMode = ""
 		return
 	}
 	t.mu.Lock()
@@ -519,7 +653,11 @@ func (t *Tunnel) SetVetCredentials(zone, serverKeyB64, country, tcpMode string) 
 // class when the path is created, from unexported config, and has no
 // API to change it on a running client).
 //
-// 0 = Auto (the Soar default — paths probe up to 1232 bytes).
+// 0 = Auto (paths probe from 512 up to 1232 bytes). 1232 is a
+// distinct manual choice: paths start at 1232 from the first query
+// and stay there unless the canary guard proves large answers are
+// being dropped, in which case they step down (see
+// soar.Config.StartAtMaxAnswer).
 // Soar only works in answer-size classes of 512+48k bytes (k = 0..15):
 // 512, 560, 608, 656, 704, 752, 800, 848, 896, 944, 992, 1040, 1088,
 // 1136, 1184, 1232. A class-boundary value is stored as is. The legacy
@@ -566,26 +704,75 @@ func (t *Tunnel) SetMTU(mtu int) {
 }
 
 // clientConfig builds the Soar client config for Start. MaxPathWindow
-// is deliberately left at the client's default (0): the reference
-// setup runs the defaults (window 32, answers up to 1232), and the
-// 1.0.26/1.0.27 forced cap (8) throttled single-path throughput to
-// ~1/10th of it. MaxAnswer is the user's setting (0 = Auto, the
-// Soar default; otherwise 512/768/1024/1232). MaxStreams stays 256
-// (1.0.8): a higher ceiling than the client's default 64 — headroom
+// is 64 (1.0.5-beta24, stage-1 window experiment): the client's default
+// is 32, and the 1.0.26/1.0.27 forced cap (8) throttled single-path
+// throughput to ~1/10th of it. A single path tops out at its window, so
+// 32 caps a single resolver at ~1 Mbps (32 x ~1000 B / ~250 ms RTT);
+// 64 should roughly double it if the resolver tolerates the wider
+// window. (1.0.5-beta48) Since the Soar client's stage-2 adaptive window
+// (soar 1.0.5-beta26/beta30/beta32) MaxPathWindow is NOT a cap: it only
+// seeds a new path's ceiling and ssthresh until the first fill pass,
+// after which the per-path winCap governs (start 64, floor 32, up to
+// pathWindowHigh 256 on a clean, full path), so a path's window can
+// reach 256. That ramp is field-proven (beta31/32), so it is left as is
+// rather than clamped to 64. MaxAnswer is the user's setting (0 = Auto, the
+// Soar default; otherwise 512/768/1024/1232). MaxStreams is
+// soarMaxStreams (1.0.8; 128 since 1.0.5-beta48, the stock server's
+// cap): a higher ceiling than the client's default 64 — headroom
 // against the "too many streams" wall, not a throttle. MaxInflight
 // is soarMaxInflight (1.0.49): the 1.0.48 field test showed the
 // upload query rate near the 128 default's ceiling (~700/s), so the
-// cap is raised to 512 — see the const's comment for why not 1024.
+// cap is raised from 128 to 256 — see the const's comment for why
+// not 512 (the adaptive cap may still rise to 512 under the loss
+// gate, 1.0.5-beta10).
 func clientConfig(zone string, key ed25519.PublicKey, res []string, discoveryEnabled bool, country, tcpMode string, maxAnswer int, candidates []string) soar.Config {
 	return soar.Config{
-		Zone:        zone,
-		ServerKey:   key,
-		Resolvers:   res,
-		Discovery:   soar.Discovery{Enabled: discoveryEnabled, Country: country, Candidates: candidates},
+		Zone:      zone,
+		ServerKey: key,
+		Resolvers: res,
+		Discovery: soar.Discovery{Enabled: discoveryEnabled, Country: country, Candidates: candidates,
+			// (1.0.5-beta13) Want 24 healthy paths, not the 16 default:
+			// the session keeps a deeper bench of carriers. At ~1-in-5
+			// clean (as the beta12 field log suggested), 24 gives
+			// ~89% odds of 3 clean carriers at once, vs ~65% at 16,
+			// for the same per-resolver load — the polls spread wider.
+			// Only read when Discovery is enabled; the vetting
+			// clients below pass discoveryEnabled=false and ignore it.
+			Want: 24},
 		TCP:         tcpMode,
 		MaxStreams:  soarMaxStreams, // 1.0.8: default 64 is too few for VPN mode
 		MaxInflight: soarMaxInflight,
-		MaxAnswer:   maxAnswer,
+		// (1.0.5-beta24) stage-1 window experiment: per-path window 32 -> 64.
+		// (1.0.5-beta48) only the initial ceiling now: the client's
+		// adaptive winCap may take a path to 256 (see the comment above).
+		MaxPathWindow:    64,
+		MaxAnswer:        maxAnswer,
+		StartAtMaxAnswer: maxAnswer == 1232,
+		// (1.0.5-beta35) session-wide upload budget: ~3 s of the
+		// measured ack rate, clamped to 128-512 KiB, instead of up to
+		// 64 KiB x every open stream (~2 MB queued in the beta32 log).
+		UpBudgetMin: 128 << 10,
+		UpBudgetMax: 512 << 10,
+		// (1.0.5-beta41) per-stream send buffer 64 -> 512 KiB. It caps a
+		// stream's unacked bytes, so at a 2-4 s DNS round trip one upload
+		// connection moved at most 16-32 KB/s: about the rate a 512 KB
+		// Telegram part needs to land inside tgnet's 25 s receive timeout,
+		// so parts timed out and were sent again (27.8 MB for 8.5 MB).
+		// The session budget above still bounds the total. Takes effect
+		// only with a server window to match (soar-server -stream-window).
+		SendBuffer: 512 << 10,
+		// (1.0.7) per-stream receive (download) window 256 KiB -> 1 MiB.
+		// One stream's download is capped near window / RTT: about
+		// 128 KB/s at a 2 s DNS round trip with 256 KiB, about 512 KB/s
+		// with 1 MiB. It only takes effect with a server whose per-stream
+		// send buffer is that large too (unbar-server 'set send-buffer
+		// 1048576'); a stock server sends at most 256 KiB ahead, so
+		// nothing changes there. Memory is used only while the
+		// receiving app reads slower than the tunnel delivers.
+		StreamWindow: 1 << 20,
+		// (1.0.5-beta35) stream data only on full-length, loss < 0.9
+		// paths while one is usable (soar.Config.DataGrade).
+		DataGrade: true,
 		// 1.0.3: larger UDP socket buffers (udpbuf.go).
 		ListenPacket: clientListenPacket,
 	}
@@ -604,6 +791,16 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	defer t.mu.Unlock()
 	if t.client != nil {
 		return errors.New("tunnel already started")
+	}
+	// (1.0.5-beta48) A stopped Tunnel is single-use: Stop closes stopCh
+	// once (stopOnce) and it is never reopened, so a restarted tunnel's
+	// background loops, limiter waits and startup gates would see it
+	// closed and quit at once. Refuse instead; the app makes a new
+	// Tunnel for every connect.
+	select {
+	case <-t.stopCh:
+		return errors.New("tunnel was stopped; create a new one")
+	default:
 	}
 	zone = strings.TrimSpace(zone)
 	if zone == "" {
@@ -626,9 +823,36 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// static mode needs its own copy). Discovery ON with an empty list
 	// keeps it empty — the tunnel client then uses its bundled lists via discovery.
 	if !discoveryEnabled && len(res) == 0 {
-		res = append([]string(nil), bundledIRResolvers...)
+		res = append([]string(nil), bundledResolvers...)
 	}
-	cfg := clientConfig(zone, ed25519.PublicKey(keyBytes), res, discoveryEnabled, country, tcpMode, t.maxAnswer, t.discoveryCandidates)
+	v6 := deviceHasIPv6()
+	t.deviceIPv6.Store(v6)
+	if !v6 {
+		log.Printf("event=ipv6_device available=false")
+	}
+	var candidates []string
+	res, candidates = t.sessionResolverListsLocked(res, discoveryEnabled, v6)
+	t.ipv6State.Store(ipv6StateUnknown)
+	t.ipv6CheckedAt.Store(0)
+	if netRes := t.sessionNetworkResolversLocked(); len(netRes) > 0 {
+		t.healthyProbeMu.Lock()
+		t.mergeNetworkProbeLocked(netRes)
+		t.healthyProbeMu.Unlock()
+	}
+	soarDiscovery, discCountry := discoveryEnabled, country
+	var userList []string
+	if !discoveryEnabled && len(t.userCandidates) > 0 {
+		var uw []string
+		var ud int
+		userList, uw, ud = expandResolverEntriesWarn(strings.Join(t.userCandidates, ","))
+		t.setResolverListWarningsLocked(uw, ud)
+		candidates = userCandidateList(res, userList, v6)
+		if len(candidates) > 0 {
+			soarDiscovery, discCountry = true, ""
+		}
+		log.Printf("event=user_pool seeds=%d candidates=%d", len(res), len(candidates))
+	}
+	cfg := clientConfig(zone, ed25519.PublicKey(keyBytes), res, soarDiscovery, discCountry, tcpMode, t.maxAnswer, candidates)
 	t.maxStreams = soarMaxStreams
 	// (1.0.33): keep the server credentials so a later scan can
 	// Soar-vet its responders even when this client is gone
@@ -640,20 +864,26 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// mode: the bundled Iranian list in Built-in mode, the custom list
 	// in Custom mode. It is separate from `res` (the working list for
 	// the client), so the Test button always scans the full list even
-	// when fast reconnect handed the client only the remembered 16.
+	// when fast reconnect handed the client only the remembered 24.
 	// Strictly per-mode (1.0.32): in Custom mode the probe list is
 	// the custom list even when it is empty (scan nothing) — it does
 	// NOT inherit `res`' bundled fallback, so Test never silently
-	// scans the built-in 2,462 in Custom mode.
+	// scans the built-in 2,486 (2,462 Iranian + 24 public) in Custom mode.
 	probeList := expanded
+	if len(userList) > 0 {
+		// (1.0.5-beta51): the full user list, not just the seed.
+		probeList = userList
+	}
 	if discoveryEnabled {
-		probeList = append([]string(nil), bundledIRResolvers...)
+		probeList = append([]string(nil), bundledResolvers...)
 	}
 	t.probeList = probeList
 	t.resolverTotal = len(probeList)
 	t.resolvers = append([]string(nil), res...)
 	t.healthyResolvers.Store(0)
 	t.state.Store("connecting")
+	// (1.0.7) DiagDst left unset: the per-stream "tg:" uplink records
+	// (beta29) are no longer produced or shown in the app Logs.
 	client, err := soar.NewClient(cfg)
 	if err != nil {
 		t.state.Store("stopped")
@@ -670,11 +900,19 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	// Find the server country alongside it; the IP display never
 	// waits on the geo lookup (see resolveServerCountry).
 	go t.resolveServerCountry()
-	// Re-probe the remembered healthy resolvers (top 16) with a
+	// Re-probe the remembered healthy resolvers (top 24) with a
 	// real DNS query, every 30s, so Resolver Health reflects
 	// reality instead of assuming all healthy. The full list is
 	// scanned ONLY by the manual Test button.
 	go t.probeResolversLoop()
+	// (2026-12-04) Is IPv6 usable through the tunnel? Checked once
+	// connected, then re-checked (ipv6.go).
+	go t.ipv6CheckLoop()
+	// (1.0.6) A connection can stay up for days: check hourly whether
+	// the geo lists have become a day old (maybeAutoUpdateGeo gates the
+	// actual download on geo bypass, connected state and its daily
+	// attempt limit).
+	go t.geoAutoUpdateLoop()
 	return nil
 }
 
@@ -691,36 +929,45 @@ func (t *Tunnel) probe() {
 	conn.Close()
 	t.rttMs.Store(time.Since(start).Milliseconds())
 	t.state.Store("connected")
+	// (1.0.5; daily refresh in 1.0.6): fetch missing or day-old geo
+	// lists (bypass on, at most one automatic attempt a day).
+	t.maybeAutoUpdateGeo()
 }
 
 // tunnelHTTPClient returns an HTTP client whose connections are dialled
 // through the DNS tunnel (t.Dial), so the request exits from the server.
 // Shared by the IP-echo, geo and latency lookups.
+//
+// (1.0.5-beta4, battery) Keep-alives are off: these are one-shot
+// requests, and an idle keep-alive connection held its tunnel stream
+// open until the far server closed it, which kept Soar in its busy
+// poll floor while the phone was otherwise idle.
 func (t *Tunnel) tunnelHTTPClient(timeout time.Duration) *http.Client {
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return t.Dial(ctx, network, addr)
 		},
 		TLSHandshakeTimeout: 15 * time.Second,
+		DisableKeepAlives:   true,
 	}
 	return &http.Client{Transport: tr, Timeout: timeout}
 }
 
-// geoipPrimary / geoipFallback are the two geoip endpoints the country
-// lookup alternates between. url is the HTTPS endpoint, host the :443
-// address NewRoundTripper pre-dials (and waits for OPENED) before the
-// first request.
+// geoipURL / geoipHost is the geoip endpoint the country lookup
+// asks. url is the HTTPS endpoint, host the :443 address
+// NewRoundTripper pre-dials (and waits for OPENED) before the first
+// request.
 //
-// (1.0.14) The 1.0.13 endpoints are retired: primary api.ip.sb
-// returned HTTP 403 and fallback ipapi.co HTTP 429 in the 1.0.13
-// test, so primary is now ip-api.com (JSON, `countryCode` field)
-// and fallback is the fallback trace endpoint (plain text,
-// `loc=XX` line). fetchCountryCode parses both formats.
+// (1.0.14) The 1.0.13 endpoints were retired (api.ip.sb 403, ipapi.co
+// 429). (1.0.7, L9) The 1.0.14 primary, https://ip-api.com/json/,
+// is removed too: its free tier answers every HTTPS request with
+// 403 "SSL unavailable for this endpoint", so each session spent a
+// tunnel stream on it and blocked it for 10 min before falling back.
+// The trace endpoint (plain text, `loc=XX` line) is now the only
+// service; fetchCountryCode still parses both formats.
 const (
-	geoipPrimaryURL   = "https://ip-api.com/json/"
-	geoipPrimaryHost  = "ip-api.com:443"
-	geoipFallbackURL  = "https://www.cloudflare.com/cdn-cgi/trace"
-	geoipFallbackHost = "www.cloudflare.com:443"
+	geoipURL  = "https://www.cloudflare.com/cdn-cgi/trace"
+	geoipHost = "www.cloudflare.com:443"
 )
 
 // geoRateLimitBlock is how long a geoip service is skipped after it
@@ -742,9 +989,10 @@ const geoCacheTTL = 24 * time.Hour
 // open to the geoip service (NewRoundTripper waits for OPENED): a
 // destination dial that fails on the server surfaces as a clean dial
 // error instead of a reset in the middle of the TLS handshake, and no
-// request bytes are spent on a stream that was never opened. The two
-// services alternate, and the loop keeps retrying with backoff for the
-// whole session instead of giving up after a fixed count: on this
+// request bytes are spent on a stream that was never opened. The loop
+// keeps retrying with backoff for the whole session (slowing to every
+// geoSlowRetry after geoFastRetries failures, 1.0.7 M7) instead of
+// giving up after a fixed count: on this
 // tunnel a failed destination dial fails FAST ("stream reset by
 // peer"), so the old fixed 20+5 retries burned out in ~100s even
 // though the tunnel may recover later. The latest failure reason is
@@ -772,49 +1020,19 @@ func (t *Tunnel) resolveServerCountry() {
 	t.mu.Unlock()
 	backoff := 3 * time.Second
 	const maxBackoff = 30 * time.Second
-	for round := 0; ; round++ {
+	for failures := 0; ; {
 		select {
 		case <-t.stopCh:
 			return
 		default:
 		}
-		// Alternate services, primary first on even rounds.
 		// (1.0.14) A service that answered HTTP 429/403 is skipped
-		// until its hard-backoff time passes; if both are blocked,
-		// wait until the earliest unblock instead of hammering.
-		now := time.Now()
+		// until its hard-backoff time passes: wait instead of
+		// hammering it.
 		t.mu.Lock()
-		primaryBlockedUntil := t.geoPrimaryBlockedUntil
-		fallbackBlockedUntil := t.geoFallbackBlockedUntil
+		blockedUntil := t.geoBlockedUntil
 		t.mu.Unlock()
-		type geoSvc struct {
-			url, host, name string
-			blockedUntil    time.Time
-		}
-		services := []geoSvc{
-			{geoipPrimaryURL, geoipPrimaryHost, "primary", primaryBlockedUntil},
-			{geoipFallbackURL, geoipFallbackHost, "fallback", fallbackBlockedUntil},
-		}
-		if round%2 == 1 {
-			services[0], services[1] = services[1], services[0]
-		}
-		var chosen *geoSvc
-		earliestUnblock := time.Time{}
-		for i := range services {
-			if now.Before(services[i].blockedUntil) {
-				if earliestUnblock.IsZero() || services[i].blockedUntil.Before(earliestUnblock) {
-					earliestUnblock = services[i].blockedUntil
-				}
-				continue
-			}
-			chosen = &services[i]
-			break
-		}
-		if chosen == nil {
-			wait := time.Until(earliestUnblock)
-			if wait <= 0 {
-				continue
-			}
+		if wait := time.Until(blockedUntil); wait > 0 {
 			select {
 			case <-t.stopCh:
 				return
@@ -822,8 +1040,7 @@ func (t *Tunnel) resolveServerCountry() {
 			}
 			continue
 		}
-		url, host, name := chosen.url, chosen.host, chosen.name
-		if cc, reason, status := fetchCountryCodeConfirmed(t, url, host); cc != "" {
+		if cc, reason, status := fetchCountryCodeConfirmed(t, geoipURL, geoipHost); cc != "" {
 			t.mu.Lock()
 			t.serverCountry = cc
 			t.geoError = ""
@@ -838,15 +1055,10 @@ func (t *Tunnel) resolveServerCountry() {
 			// for minutes.
 			if status == http.StatusTooManyRequests || status == http.StatusForbidden {
 				t.mu.Lock()
-				if name == "primary" {
-					t.geoPrimaryBlockedUntil = time.Now().Add(geoRateLimitBlock)
-				} else {
-					t.geoFallbackBlockedUntil = time.Now().Add(geoRateLimitBlock)
-				}
+				t.geoBlockedUntil = time.Now().Add(geoRateLimitBlock)
 				t.mu.Unlock()
 				reason += " (rate-limited, skipping service for 10m)"
 			}
-			reason = name + ": " + reason
 			if len(reason) > 200 {
 				reason = reason[:200]
 			}
@@ -854,10 +1066,20 @@ func (t *Tunnel) resolveServerCountry() {
 			t.geoError = reason
 			t.mu.Unlock()
 		}
+		failures++
+		wait := backoff
+		if failures >= geoFastRetries {
+			// (1.0.7, M7) After ~6 fast failures (about 1.5 min) the
+			// egress to the service is likely blocked: retry only
+			// every geoSlowRetry, not every 30 s for the whole
+			// session — each attempt opens a tunnel stream and
+			// keeps Soar out of idle.
+			wait = geoSlowRetry
+		}
 		select {
 		case <-t.stopCh:
 			return
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
 		if backoff < maxBackoff {
 			backoff *= 2
@@ -867,6 +1089,15 @@ func (t *Tunnel) resolveServerCountry() {
 		}
 	}
 }
+
+// geoFastRetries / geoSlowRetry (1.0.7, M7): the country lookup
+// retries with 3 s..30 s backoff for its first geoFastRetries
+// failures, then every geoSlowRetry until it succeeds or the tunnel
+// stops.
+const (
+	geoFastRetries = 6
+	geoSlowRetry   = 12 * time.Minute
+)
 
 // confirmedHTTPClient builds an HTTP client whose first request to
 // addr rides a tunnel stream the server has CONFIRMED open to addr:
@@ -920,7 +1151,8 @@ func fetchCountryCodeConfirmed(t *Tunnel, url, host string) (string, string, int
 
 // fetchCountryCode asks one geoip service for the egress country code
 // through the tunnel and parses the response. Two formats (1.0.14):
-// ip-api.com returns JSON with a `countryCode` field; the fallback service's
+// JSON with a `country_code`/`countryCode` field (kept for any JSON
+// service; ip-api.com was dropped in 1.0.7); the
 // trace endpoint returns plain text with a `loc=XX` line. The
 // request is bounded by the caller's ctx. Returns the upper-cased
 // code, or "" plus a short failure reason and the HTTP status code
@@ -942,7 +1174,7 @@ func fetchCountryCode(client *http.Client, url string, ctx context.Context) (str
 	if err != nil {
 		return "", "read: " + err.Error(), resp.StatusCode
 	}
-	// Plain-text trace format (fallback service): a `loc=XX` line.
+	// Plain-text trace format (the trace endpoint): a `loc=XX` line.
 	if cc := parseTraceLoc(body); cc != "" {
 		return cc, "", resp.StatusCode
 	}
@@ -1020,14 +1252,18 @@ func (t *Tunnel) TestLatency() int64 {
 // IP (the resolvers route the queries), which is why the zone has no such
 // records. The echo services are tried in order; the fetch retries until
 // the tunnel is up (Start launches this before the probe finishes). If
-// every echo service fails, it falls back to the NS lookup, which works
-// for zones that do publish NS records.
+// every echo service fails, the server IP simply stays blank — there is
+// no fallback that leaves the tunnel (the old NS lookup to 1.1.1.1 /
+// 8.8.8.8 was removed 1.0.5, item 2: it queried outside the tunnel and
+// could never answer for a zone with no NS records anyway).
 func (t *Tunnel) resolveServerIP() {
+	// (1.0.5-beta4, battery) No keep-alive: see tunnelHTTPClient.
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return t.Dial(ctx, network, addr)
 		},
 		TLSHandshakeTimeout: 15 * time.Second,
+		DisableKeepAlives:   true,
 	}
 	client := &http.Client{Transport: tr, Timeout: 20 * time.Second}
 	for i := 0; i < 20; i++ {
@@ -1048,9 +1284,8 @@ func (t *Tunnel) resolveServerIP() {
 		case <-time.After(3 * time.Second):
 		}
 	}
-	// Echo services all failed; try the NS lookup (works for zones that
-	// publish NS records).
-	t.resolveServerIPViaNS()
+	// Echo services all failed; the server IP stays blank (no
+	// out-of-tunnel fallback — see the doc comment above).
 }
 
 // fetchEgressIP asks an IP-echo service for the public IP as seen from the
@@ -1081,49 +1316,6 @@ func fetchEgressIP(client *http.Client) string {
 	return ""
 }
 
-// resolveServerIPViaNS is the old NS-lookup path, kept as a fallback for
-// zones that publish NS records. It queries a public resolver (1.1.1.1,
-// then 8.8.8.8) directly instead of the system resolver: the zone has no
-// public A record, so an A lookup of the zone itself returns nothing, and
-// the system resolver may be unhelpful while the VPN is up.
-func (t *Tunnel) resolveServerIPViaNS() {
-	for _, dnsServer := range []string{"1.1.1.1:53", "8.8.8.8:53"} {
-		r := &net.Resolver{
-			PreferGo: true,
-			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-				d := net.Dialer{Timeout: 5 * time.Second}
-				return d.DialContext(ctx, "udp", dnsServer)
-			},
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		ns, err := r.LookupNS(ctx, t.zone)
-		cancel()
-		if err != nil || len(ns) == 0 {
-			continue
-		}
-		for _, n := range ns {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			ips, err := r.LookupIP(ctx, "ip", n.Host)
-			cancel()
-			if err != nil || len(ips) == 0 {
-				continue
-			}
-			for _, ip := range ips {
-				if v4 := ip.To4(); v4 != nil {
-					t.mu.Lock()
-					t.serverIP = v4.String()
-					t.mu.Unlock()
-					return
-				}
-			}
-			t.mu.Lock()
-			t.serverIP = ips[0].String()
-			t.mu.Unlock()
-			return
-		}
-	}
-}
-
 // resolverProbe is one resolver's stage-1 (plain DNS + RTT) result
 // from the last full probe round.
 type resolverProbe struct {
@@ -1141,26 +1333,43 @@ type resolverProbe struct {
 const healthyProbeEvictMisses = 3
 
 // probeResolversLoop re-probes the remembered healthy resolvers
-// (top 16) with a real DNS query every 30s, so Resolver Health
+// (top 24) with a real DNS query every 30s, so Resolver Health
 // reflects reality instead of assuming all healthy. This is the
 // cheap permanent probe: 16 queries per round, not the full
 // 2,307. The full list is scanned ONLY by the manual Test button
 // (TestResolvers). A resolver that misses 3 probes in a row is
 // evicted from the healthy list, so the healthy count shrinks
 // and the user knows to re-run Test for replacements.
+//
+// (1.0.5-beta4, battery) With the screen off (SetScreenOn) a round
+// runs only every probeIntervalScreenOff (2 min) and over UDP only;
+// the 30s tick keeps running so the normal cadence resumes within
+// 30s of the screen turning on. Screen on is unchanged.
 func (t *Tunnel) probeResolversLoop() {
 	t.probeHealthyOnce()
-	ticker := time.NewTicker(30 * time.Second)
+	lastRound := time.Now()
+	ticker := time.NewTicker(probeIntervalScreenOn)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-t.stopCh:
 			return
 		case <-ticker.C:
+			if t.screenOff.Load() && time.Since(lastRound) < probeIntervalScreenOff-time.Second {
+				continue
+			}
+			lastRound = time.Now()
 			t.probeHealthyOnce()
 		}
 	}
 }
+
+// Background probe cadence (1.0.5-beta4): 30s with the screen on,
+// 2 min with it off. Vars so tests can shorten them.
+var (
+	probeIntervalScreenOn  = 30 * time.Second
+	probeIntervalScreenOff = 2 * time.Minute
+)
 
 // SetHealthyProbeResolvers sets the pool the background 30s
 // loop re-probes: the remembered verified resolvers (the whole
@@ -1172,7 +1381,13 @@ func (t *Tunnel) probeResolversLoop() {
 // means the loop has nothing to probe until a full scan supplies
 // one. It also resets every miss counter and the rotation cursor
 // to 0, since a fresh list is healthy by definition.
+//
+// (2026-12-04): the session's network DNS servers (SetNetworkResolvers)
+// are re-appended, so a handoff never drops them from the probe.
 func (t *Tunnel) SetHealthyProbeResolvers(addrsCsv string) {
+	t.mu.Lock()
+	netRes := t.sessionNetworkResolversLocked()
+	t.mu.Unlock()
 	t.healthyProbeMu.Lock()
 	defer t.healthyProbeMu.Unlock()
 	var addrs []string
@@ -1185,6 +1400,39 @@ func (t *Tunnel) SetHealthyProbeResolvers(addrsCsv string) {
 	t.healthyProbeMiss = make(map[string]int, len(addrs))
 	t.healthyProbeCursor = 0
 	t.healthyProbeGen++
+	t.mergeNetworkProbeLocked(netRes)
+}
+
+// SetUserCandidates (1.0.5-beta51) sets the Custom / Import user
+// candidates (see Tunnel.userCandidates): a comma-separated list of
+// resolvers and ranges. Must be called before Start; empty clears it.
+func (t *Tunnel) SetUserCandidates(csv string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []string
+	for _, a := range strings.Split(csv, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			out = append(out, a)
+		}
+	}
+	t.userCandidates = out
+}
+
+// userCandidateList (1.0.5-beta51) is list minus the seeds, deduped,
+// in order, with IPv6 dropped when the phone has no IPv6 route.
+func userCandidateList(seeds, list []string, v6 bool) []string {
+	seen := make(map[string]bool, len(seeds)+len(list))
+	for _, a := range seeds {
+		seen[a] = true
+	}
+	var out []string
+	for _, a := range list {
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	return dropIPv6Resolvers(out, v6)
 }
 
 // SetDiscoveryCandidates sets the extra resolvers the Soar client
@@ -1203,6 +1451,64 @@ func (t *Tunnel) SetDiscoveryCandidates(addrsCsv string) {
 		}
 	}
 	t.discoveryCandidates = addrs
+}
+
+// AddDiscoveryCandidates feeds fresh resolvers into the RUNNING client
+// (1.0.5-beta13, scan #1 live candidate feed): a scan that lands
+// mid-session Soar-verifies resolvers the session has never tried, and
+// without this they only reach the client on the next connect — the
+// candidate list is otherwise fixed at Start. The client dedups
+// against its paths and queued candidates and vets the new ones when
+// healthy < Want. Safe while disconnected: with no client the feed is
+// staged in discoveryCandidates for the next Start (1.0.5-beta13
+// review fix S6) instead of silently dropping it. Safe to call
+// repeatedly: re-feeding an already-known resolver is a no-op.
+// The tunnel pointer is snapshotted under t.mu and the client is
+// called after releasing it, like Stats (D1) — never hold t.mu
+// during a client call.
+func (t *Tunnel) AddDiscoveryCandidates(addrsCsv string) {
+	var addrs []string
+	for _, a := range strings.Split(addrsCsv, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			addrs = append(addrs, a)
+		}
+	}
+	if len(addrs) == 0 {
+		return
+	}
+	t.mu.Lock()
+	client := t.client
+	if client == nil {
+		// No running client (scan landed while disconnected, or
+		// before Start): stage the feed in discoveryCandidates so
+		// the next Start picks it up. SetDiscoveryCandidates at
+		// connect replaces this list, so staged entries never
+		// outlive the pool they came from (the scan already saved
+		// them there). Dedup against the staged list and the input.
+		seen := make(map[string]bool, len(t.discoveryCandidates))
+		for _, a := range t.discoveryCandidates {
+			seen[a] = true
+		}
+		added := 0
+		for _, a := range addrs {
+			if !seen[a] {
+				seen[a] = true
+				t.discoveryCandidates = append(t.discoveryCandidates, a)
+				added++
+			}
+		}
+		total := len(t.discoveryCandidates)
+		t.mu.Unlock()
+		if added > 0 {
+			log.Printf("event=discovery_candidates_staged added=%d total=%d", added, total)
+		}
+		return
+	}
+	t.mu.Unlock()
+	added := client.AddDiscoveryCandidates(addrs)
+	if added > 0 {
+		log.Printf("event=discovery_candidates_fed added=%d", added)
+	}
 }
 
 // probeHealthyOnce is the background 30s round: one real DNS
@@ -1241,9 +1547,24 @@ func (t *Tunnel) probeHealthyOnce() {
 	t.mu.Lock()
 	mode := normalizeScanTransport(t.scanTransport)
 	t.mu.Unlock()
+	// (1.0.5-beta4, battery) Screen off: UDP only, no TCP connects.
+	// A resolver that misses over UDP in a UDP+TCP-mode round like
+	// this is neither a hit nor a miss (it may answer only over TCP),
+	// so a screen-off spell never evicts a TCP-only resolver.
+	udpOnlyRound := mode == scanTransportUDPTCP && t.screenOff.Load()
+	if udpOnlyRound {
+		mode = scanTransportUDP
+	}
 	window := make([]string, 0, count)
+	// (2026-12-04, IPv6): without an IPv6 route on the phone an IPv6
+	// resolver is skipped this round — neither a hit nor a miss — so a
+	// spell on an IPv4-only network never evicts it from the pool.
+	v6 := deviceHasIPv6()
+	t.deviceIPv6.Store(v6)
 	for i := 0; i < count; i++ {
-		window = append(window, list[(start+i)%n])
+		if a := list[(start+i)%n]; v6 || !resolverIsIPv6(a) {
+			window = append(window, a)
+		}
 	}
 	// 1.0.3: the cursor is set AFTER the round, from the post-eviction
 	// list. It used to be advanced up front by count on the
@@ -1274,6 +1595,9 @@ func (t *Tunnel) probeHealthyOnce() {
 			if healthy {
 				t.healthyProbeMiss[addr] = 0
 				return
+			}
+			if udpOnlyRound {
+				return // UDP miss in a UDP-only round: not counted (see above)
 			}
 			t.healthyProbeMiss[addr]++
 			if t.healthyProbeMiss[addr] >= healthyProbeEvictMisses {
@@ -1322,7 +1646,7 @@ func nextHealthyCursor(prev []string, start, count int, cur []string) int {
 // per-mode (1.0.32): an empty custom list means an empty probe list
 // (the scan is a no-op) — it no longer falls back to the bundled
 // list, so Test in Custom mode never silently scans the built-in
-// 2,462. A fresh tunnel object has an empty probe list (only Start
+// 2,486. A fresh tunnel object has an empty probe list (only Start
 // sets it), so without this the Test button on a never-connected
 // tunnel would be a no-op.
 func (t *Tunnel) SetProbeResolvers(resolvers string, discoveryEnabled bool) {
@@ -1332,7 +1656,7 @@ func (t *Tunnel) SetProbeResolvers(resolvers string, discoveryEnabled bool) {
 	t.setResolverListWarningsLocked(listWarnings, listDropped)
 	probeList := res
 	if discoveryEnabled {
-		probeList = append([]string(nil), bundledIRResolvers...)
+		probeList = append([]string(nil), bundledResolvers...)
 	}
 	t.probeList = probeList
 	t.resolverTotal = len(probeList)
@@ -1342,7 +1666,7 @@ func (t *Tunnel) SetProbeResolvers(resolvers string, discoveryEnabled bool) {
 // configured resolvers in the background and returns immediately;
 // Stats reports "scanRunning": true while it runs. This is the
 // ONLY full-scan trigger — the background 30s loop probes only
-// the remembered healthy 16 (see probeResolversLoop). Safe to
+// the remembered healthy 24 (see probeResolversLoop). Safe to
 // call when the tunnel is not started: with no configured
 // resolver list it is a no-op, and it never blocks the caller.
 // If a scan is already in progress the call is a no-op.
@@ -1357,7 +1681,7 @@ func (t *Tunnel) TestResolvers() {
 }
 
 // scanWorkers is the full scan's fixed probe concurrency: with a 2s
-// per-probe deadline the worst case for the 2,462 built-in list is
+// per-probe deadline the worst case for the 2,486 built-in list is
 // ~2.5 min.
 const scanWorkers = 32
 
@@ -1369,14 +1693,41 @@ func (t *Tunnel) waitScanRunnable(ctx context.Context) bool {
 		if ctx.Err() != nil {
 			return false
 		}
+		t.scanPauseMu.Lock()
 		if !t.scanPaused.Load() {
+			t.scanPauseMu.Unlock()
 			return true
 		}
+		resume := t.scanResume
+		t.scanPauseMu.Unlock()
+		// (1.0.7, H3) Block until Resume closes the channel (or Stop
+		// cancels ctx) instead of a 100 ms poll.
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(100 * time.Millisecond):
+		case <-resume:
 		}
+	}
+}
+
+// setScanPaused (1.0.7, H3) sets the pause flag and, on resume, wakes
+// every worker blocked in waitScanRunnable.
+func (t *Tunnel) setScanPaused(paused bool) {
+	t.scanPauseMu.Lock()
+	defer t.scanPauseMu.Unlock()
+	if paused {
+		if !t.scanPaused.Load() {
+			t.scanResume = make(chan struct{})
+			t.scanPaused.Store(true)
+		}
+		return
+	}
+	if t.scanPaused.Load() {
+		t.scanPaused.Store(false)
+		if t.scanResume != nil {
+			close(t.scanResume)
+		}
+		t.scanResume = nil
 	}
 }
 
@@ -1390,7 +1741,7 @@ func (t *Tunnel) probeResolversOnce() {
 	defer t.scanRunning.Store(false)
 	t.testedResolvers.Store(0)
 	t.respondingResolvers.Store(0)
-	t.scanPaused.Store(false)
+	t.setScanPaused(false)
 	// (1.0.33): a new scan clears the previous scan's vetted
 	// list up front, so a stopped or empty scan never shows
 	// stale verified results.
@@ -1414,6 +1765,10 @@ func (t *Tunnel) probeResolversOnce() {
 	list := append([]string(nil), t.probeList...)
 	mode := normalizeScanTransport(t.scanTransport)
 	t.mu.Unlock()
+	// (1.0.7) The bundled list is sorted by address, so a scan that is
+	// stopped or paused early only ever saw the 2.x (TCI) block. Shuffle it so
+	// every part of the list, and every ISP, gets probed from the start.
+	mrand.Shuffle(len(list), func(i, j int) { list[i], list[j] = list[j], list[i] })
 	if len(list) == 0 {
 		t.probeMu.Lock()
 		t.probeResults = nil
@@ -1495,20 +1850,35 @@ func (t *Tunnel) probeResolversOnce() {
 	// would only time out, and TCP "auto" adds the TCP sibling too
 	// late for the vetting window.
 	tcpOnly := map[string]bool{}
+	// (1.0.5-beta51): resolvers that answered over BOTH in stage 1
+	// get a TCP path next to the UDP one in the vetting client, so a
+	// UDP + TCP scan verifies both transports whatever the TCP mode
+	// setting is. Before, with TCP "auto" the vetting client only
+	// opened TCP for a resolver whose UDP never answered, so every
+	// dual resolver was verified (and saved) as UDP only.
+	bothTCP := map[string]bool{}
 	for addr, r := range results {
 		if r.Responding {
 			responding = append(responding, verifiedResolver{Addr: addr, RTTMs: r.RTTMs, Transport: r.Transport})
-			if r.Transport == "tcp" {
+			switch r.Transport {
+			case "tcp":
 				tcpOnly[addr] = true
+			case "udp+tcp":
+				bothTCP[addr] = true
 			}
 		}
 	}
+	// (1.0.5-beta13) Stage 1 still ranks by raw RTT: one probe per
+	// resolver carries no loss rate, so there is nothing to rank by
+	// quality here. Quality ranking happens at stage 2, in
+	// verifiedResolversFrom, where the vetting client's PathStats
+	// carry a recent loss per path.
 	sort.Slice(responding, func(i, j int) bool { return responding[i].RTTMs < responding[j].RTTMs })
 	addrs := make([]string, 0, len(responding))
 	for _, vr := range responding {
 		addrs = append(addrs, vr.Addr)
 	}
-	verified := t.vetResolvers(ctx, addrs, tcpOnly)
+	verified := t.vetResolvers(ctx, addrs, tcpOnly, bothTCP)
 	t.probeMu.Lock()
 	t.scanVerified = verified
 	t.probeMu.Unlock()
@@ -1518,14 +1888,14 @@ func (t *Tunnel) probeResolversOnce() {
 // handshake (stage 2): it spins up a short-lived Soar client
 // with exactly these resolvers (discovery OFF), waits until
 // paths verify or vetTimeout, and returns ALL the verified
-// ones (addr + RTT), ranked by RTT. Returns nil when vetting
+// ones (addr + RTT + loss), ranked by effective RTT. Returns nil when vetting
 // is impossible (no server credentials yet — neither Start
 // nor SetVetCredentials has run), when nothing verified, or
 // when the scan was stopped (ctx done). The client is always
 // closed before returning. (1.0.35): no 16 cap — the whole
 // responding list is vetted and every verified path is
-// returned; the app ranks them and saves the top 16.
-func (t *Tunnel) vetResolvers(ctx context.Context, addrs []string, tcpOnly map[string]bool) []verifiedResolver {
+// returned; the app ranks them and saves the top 24.
+func (t *Tunnel) vetResolvers(ctx context.Context, addrs []string, tcpOnly, bothTCP map[string]bool) []verifiedResolver {
 	if len(addrs) == 0 {
 		return nil
 	}
@@ -1539,9 +1909,22 @@ func (t *Tunnel) vetResolvers(ctx context.Context, addrs []string, tcpOnly map[s
 	if zone == "" || len(key) == 0 {
 		return nil
 	}
+	if maxAnswer == 1232 {
+		// Manual 1232 forces the top size on the real connection; the
+		// scan still probes at Auto so vetting/ranking measure the
+		// network instead of assuming it is good.
+		maxAnswer = 0
+	}
 	cfg := clientConfig(zone, key, addrs, false, country, tcpMode, maxAnswer, nil)
 	if len(tcpOnly) > 0 {
 		cfg.StreamOnly = func(r string) bool { return tcpOnly[r] }
+	}
+	if len(bothTCP) > 0 {
+		// The scan asked for both: a TCP "off" setting doesn't stop it.
+		if cfg.TCP == "off" {
+			cfg.TCP = "auto"
+		}
+		cfg.AlsoTCP = func(r string) bool { return bothTCP[r] }
 	}
 	uniqueAddrs := countUnique(addrs)
 	vc, err := soar.NewClient(cfg)
@@ -1628,12 +2011,12 @@ func (t *Tunnel) StopScan() {
 // ResumeScan. Stop still wins over a pause. A no-op when no scan
 // is running.
 func (t *Tunnel) PauseScan() {
-	t.scanPaused.Store(true)
+	t.setScanPaused(true)
 }
 
 // ResumeScan resumes a paused full scan.
 func (t *Tunnel) ResumeScan() {
-	t.scanPaused.Store(false)
+	t.setScanPaused(false)
 }
 
 // LastScanResult returns a JSON string with the full result of the
@@ -1646,7 +2029,7 @@ func (t *Tunnel) ResumeScan() {
 // under probeMu, then sorted and marshalled outside the lock, so a
 // concurrent scan is never blocked by the (possibly large) marshal.
 // This is read-only: it never touches the connection logic or the
-// top-16 verified list.
+// verified list.
 func (t *Tunnel) LastScanResult() string {
 	t.probeMu.Lock()
 	total := len(t.probeResults)
@@ -1691,7 +2074,7 @@ func probeResolver(addr string) (bool, time.Duration) {
 	}
 	defer conn.Close()
 	// 2s deadline (was 3s): with 32 concurrent probes the worst
-	// case for the 2,462 built-in list is ~2.5 min instead of ~15.
+	// case for the 2,486 built-in list is ~2.5 min instead of ~15.
 	_ = conn.SetDeadline(time.Now().Add(probeResolverTimeout))
 	id := uint16(rand.Intn(0x10000))
 	query := buildDNSQuery(id, "example.com")
@@ -1990,7 +2373,11 @@ func (t *Tunnel) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, err
+		// (1.0.5-beta5, M1): never return the SplitHostPort error
+		// itself — it embeds the requested address ("address
+		// <addr>: missing port in address") and recordDialError
+		// would store it. A fixed string carries the same meaning.
+		return nil, errors.New("soar: bad address")
 	}
 	if t.shouldBypass(host, geoOn, bypass) {
 		// (1.0.34): geo-bypassed dials go direct first, but a
@@ -2005,9 +2392,27 @@ func (t *Tunnel) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 		if derr == nil {
 			return conn, nil
 		}
-		log.Printf("event=bypass_fallback direct_err=%v", derr)
+		// (1.0.5-beta5, M3): log only the error kind, never the
+		// error itself — derr is a *net.OpError shaped "dial tcp
+		// <dst-ip>:<port>: connect: ...", so %v would put the
+		// bypassed destination in the log on every fallback.
+		log.Printf("event=bypass_fallback direct_err_kind=%s", dialErrKind(derr))
 		// Fall through to the tunnel dial below.
 	}
+	// (2026-12-04, IPv6): an IPv6 destination while the IPv6 check
+	// says the server has no IPv6 egress fails at once, so the app
+	// falls back to IPv4 instead of waiting on a stream the server
+	// will refuse. Unknown (check still running) still tries.
+	if isIPv6Literal(host) && t.ipv6State.Load() == ipv6StateNo {
+		return nil, errIPv6Unavailable
+	}
+	return t.dialTunnel(ctx, client, network, addr)
+}
+
+// dialTunnel opens a stream to addr through the tunnel, never direct
+// (no geo bypass). Dial's tunnel half; the IPv6 check uses it directly
+// so its verdict is always about the tunnel.
+func (t *Tunnel) dialTunnel(ctx context.Context, client *soar.Client, network, addr string) (net.Conn, error) {
 	// Bound concurrent stream starts (1.0.11): acquire a startup
 	// slot before opening the stream. Direct (bypassed) dials never
 	// touch the tunnel, so they take no slot.
@@ -2021,20 +2426,37 @@ func (t *Tunnel) Dial(ctx context.Context, network, addr string) (net.Conn, erro
 	// Read()/Write() and the block duration of each first/slow
 	// Read/Write, so the next test shows whether the stall is in
 	// the dial, in the first byte, or in a later transfer.
-	release := t.acquireStartupSlot()
+	release, err := t.acquireStartupSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
 	dialID := streamAllocSeq.Add(1)
 	dialStart := time.Now()
-	log.Printf("event=stream_allocated dial_id=%d phase=dial_start", dialID)
+	// (1.0.7, M8) The D4 lines are logged only with diagnostic logging
+	// on (connOpLogEnabled), like D3 and the D2 socksLog lines.
+	diag := connOpLogEnabled.Load()
+	if diag {
+		log.Printf("event=stream_allocated dial_id=%d phase=dial_start", dialID)
+	}
 	conn, err := client.DialContext(ctx, network, addr)
 	dialMs := time.Since(dialStart).Milliseconds()
 	if err != nil {
 		release()
-		log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=%v", dialID, dialMs, err)
+		if diag {
+			log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=%v", dialID, dialMs, err)
+		}
 		return nil, err
 	}
-	log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=<nil>", dialID, dialMs)
+	if diag {
+		log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=<nil>", dialID, dialMs)
+	}
 	timed := newDialTimingConn(conn, dialID, dialStart)
-	return &countingConn{Conn: newStartupConn(timed, release), dialID: dialID, up: &t.up, down: &t.down, limiter: t.limiter}, nil
+	// (1.0.7, M6) SetBandwidthLimit replaces t.limiter under t.mu:
+	// read it under t.mu too (was an unlocked read, a data race).
+	t.mu.Lock()
+	lim := t.limiter
+	t.mu.Unlock()
+	return &countingConn{Conn: newStartupConn(timed, release), dialID: dialID, up: &t.up, down: &t.down, limiter: lim}, nil
 }
 
 // streamAllocSeq numbers stream_allocated diagnostics so concurrent
@@ -2065,7 +2487,14 @@ func newDialTimingConn(c net.Conn, dialID int64, dialStart time.Time) *dialTimin
 	return &dialTimingConn{Conn: c, dialID: dialID, dialStart: dialStart}
 }
 
+// Unwrap returns the wrapped connection (1.0.5-beta35), so the SOCKS
+// pipe watchdog can reach the Soar stream's AckedBytes (see ackedBytesOf).
+func (c *dialTimingConn) Unwrap() net.Conn { return c.Conn }
+
 func (c *dialTimingConn) Read(b []byte) (int, error) {
+	if !connOpLogEnabled.Load() { // (1.0.7, M8) D4 off with diagnostics off
+		return c.Conn.Read(b)
+	}
 	start := time.Now()
 	n, err := c.Conn.Read(b)
 	blockMs := time.Since(start).Milliseconds()
@@ -2081,6 +2510,9 @@ func (c *dialTimingConn) Read(b []byte) (int, error) {
 }
 
 func (c *dialTimingConn) Write(b []byte) (int, error) {
+	if !connOpLogEnabled.Load() { // (1.0.7, M8) D4 off with diagnostics off
+		return c.Conn.Write(b)
+	}
 	start := time.Now()
 	n, err := c.Conn.Write(b)
 	blockMs := time.Since(start).Milliseconds()
@@ -2120,18 +2552,32 @@ var startupSlotMaxHold = 5 * time.Second
 // that frees it exactly once (sync.Once). The caller must call the
 // release, or hand it to newStartupConn, which calls it on first
 // read / close / timeout.
-func (t *Tunnel) acquireStartupSlot() func() {
+//
+// (1.0.7, M1) It also gives up when ctx is done (the dial's session
+// closed) or the tunnel is stopped, instead of waiting up to
+// startupSlotAcquireTimeout and then dialling with a dead context.
+func (t *Tunnel) acquireStartupSlot(ctx context.Context) (func(), error) {
+	timer := time.NewTimer(startupSlotAcquireTimeout)
+	defer timer.Stop()
 	select {
 	case t.startupSem <- struct{}{}:
-	case <-time.After(startupSlotAcquireTimeout):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-t.stopCh:
+		return nil, errTunnelStopped
+	case <-timer.C:
 		// Timed out waiting: proceed anyway with a no-op release.
-		return func() {}
+		return func() {}, nil
 	}
 	var once sync.Once
 	return func() {
 		once.Do(func() { <-t.startupSem })
-	}
+	}, nil
 }
+
+// errTunnelStopped (1.0.7, M1) is returned by a dial that was waiting
+// for a startup slot when the tunnel stopped.
+var errTunnelStopped = errors.New("tunnel stopped")
 
 // startupConn wraps a tunnel connection and releases its startup slot
 // when the stream's startup phase ends: on the first successful Read
@@ -2149,6 +2595,10 @@ func newStartupConn(c net.Conn, release func()) *startupConn {
 	sc.timer = time.AfterFunc(startupSlotMaxHold, release)
 	return sc
 }
+
+// Unwrap returns the wrapped connection (1.0.5-beta35), so the SOCKS
+// pipe watchdog can reach the Soar stream's AckedBytes (see ackedBytesOf).
+func (c *startupConn) Unwrap() net.Conn { return c.Conn }
 
 func (c *startupConn) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
@@ -2278,18 +2728,36 @@ func (t *Tunnel) SetBandwidthLimit(upBytesPerSec, downBytesPerSec int64) {
 // SetDiagnosticLogging enables or disables diagnostic logging that
 // names destinations (1.0.4, H7). Off by default: the unconditional
 // Go log lines never carry a destination, and recordDialError keeps
-// only the error text. The app calls this from its Diagnostic logs
+// only a fixed error kind. The app calls this from its Diagnostic logs
 // setting before connecting; turning it on is what makes dial-error
 // entries in Stats() carry the destination again.
 func (t *Tunnel) SetDiagnosticLogging(enabled bool) {
 	t.diagnosticLogs.Store(enabled)
+	// (1.0.5-beta4, battery) The D3 per-op timing lines (logConnOp)
+	// follow the same switch. Package-wide: logConnOp has no tunnel.
+	connOpLogEnabled.Store(enabled)
+}
+
+// SetScreenOn tells the core whether the phone's screen is on
+// (1.0.5-beta4, battery). With the screen off the background resolver
+// probe runs every 2 min instead of 30s, over UDP only. The default is
+// on, so a host that never calls this keeps the screen-on behaviour.
+// Safe to call at any time, before or after Start.
+func (t *Tunnel) SetScreenOn(on bool) {
+	t.screenOff.Store(!on)
 }
 
 // SetGeoBypass enables or disables bypassing Iranian domains and IPs.
 func (t *Tunnel) SetGeoBypass(enabled bool) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	t.geoOn = enabled
+	t.mu.Unlock()
+	// (1.0.5-beta2; daily refresh in 1.0.6) Turned on while connected:
+	// fetch missing or day-old lists (subject to the once-a-day attempt
+	// limit in maybeAutoUpdateGeo).
+	if enabled {
+		t.maybeAutoUpdateGeo()
+	}
 }
 
 // SetBypassDomains sets additional comma-separated domains/IPs to bypass.
@@ -2322,10 +2790,15 @@ func (t *Tunnel) Stop() error {
 	socks := t.socks
 	t.socks = nil
 	t.socksOn = false
+	share := t.share
+	t.share, t.shareAllow = nil, nil
 	client := t.client
 	t.client = nil
 	t.mu.Unlock()
 	var err error
+	if share != nil {
+		_ = share.close()
+	}
 	if tun != nil {
 		if e := tun.close(); e != nil {
 			err = e
@@ -2379,6 +2852,16 @@ const soarMaxInflight = 256
 // (1.0.7 log), while SOCKS mode stayed under 64. 256 is the absolute
 // max the tunnel client allows; the server has its own cap (default 128), so the
 // effective limit is min(client, server).
+// (1.0.5-beta45) Back to 256, with the test server run at -max-streams 256:
+// the server resets a stream over its own cap at once, so both sides must
+// match (beta44 ran 128 on both).
+// (1.0.5-beta48) 128 again, the stock server's default: field uploads peak
+// near 50 streams, so 256 bought no speed, and a client above a stock
+// server's cap only gets its extra streams reset.
+// (1.0.7-beta12) 256 again, matching Unbar's servers (-max-streams 256). A
+// stock server at 128 no longer costs resets: the tunnel client reads a
+// server's cap off its first over-cap refusal and holds new dials for a
+// free slot from then on (soar notePeerCapLocked / DialContext).
 const soarMaxStreams = 256
 
 // Stage-2 vetting (1.0.33): after stage 1, the scan Soar-vets
@@ -2395,10 +2878,61 @@ const vetPollInterval = 500 * time.Millisecond
 const dialErrCap = 20
 
 // dialError is one failed SOCKS dial, kept so the app can show it in
-// View logs (destination address + the full dial error).
+// View logs (the reason the dial failed: timeout/DNS/refused). With
+// diagnostic logging off the message is only a fixed error kind —
+// never the destination or the raw error text, which can carry it
+// (1.0.5-beta5, M1). With diagnostic logging on it is the destination
+// plus the full dial error, as before.
 type dialError struct {
 	Seq int64  `json:"seq"`
 	Msg string `json:"msg"`
+}
+
+// dialErrKind classifies a dial failure without naming the
+// destination: dial errors embed it ("dial tcp <ip>:<port>: ...",
+// "address <addr>: missing port in address"), so no caller may log
+// or store err.Error() when diagnostic logging is off. Only these
+// fixed kinds are ever stored or logged.
+func dialErrKind(err error) string {
+	var addrErr *net.AddrError
+	if errors.As(err, &addrErr) {
+		return "invalid address"
+	}
+	if errors.Is(err, errIPv6Unavailable) {
+		return "ipv6 unavailable"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "timeout"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "dns"
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return "refused"
+	}
+	return "error"
+}
+
+// redactedDialError is the message recordDialError stores when
+// diagnostic logging is off: a fixed string for the error kind, with
+// no host, port or address anywhere in it.
+func redactedDialError(err error) string {
+	switch dialErrKind(err) {
+	case "invalid address":
+		return "invalid address"
+	case "ipv6 unavailable":
+		return "ipv6 unavailable"
+	case "timeout":
+		return "dial timeout"
+	case "dns":
+		return "dns error"
+	case "refused":
+		return "connection refused"
+	default:
+		return "dial error"
+	}
 }
 
 // recordDialError remembers one failed SOCKS dial. DIAGNOSTIC (1.0.7):
@@ -2406,14 +2940,17 @@ type dialError struct {
 // a dial failed (timeout/DNS/refused) is invisible. One entry per
 // failed dial; Stats() exposes the last dialErrCap and the app logs
 // each one exactly once in View logs.
-// (1.0.4, H7): when diagnostic logging is off (the default) the
-// destination is NOT stored — only the error text — so the Stats()
-// path can never leak visited destinations into the in-app log.
+// (1.0.4, H7; 1.0.5-beta5, M1): when diagnostic logging is off (the
+// default) neither the destination nor the raw error text is stored
+// — only the fixed error kind — so the Stats() path can never leak
+// visited destinations into the in-app log. err.Error() itself can
+// carry the destination (a *net.AddrError, or a *net.OpError from a
+// direct dial), so it is never stored with diagnostic logging off.
 func (t *Tunnel) recordDialError(addr string, err error) {
 	t.dialErrMu.Lock()
 	defer t.dialErrMu.Unlock()
 	t.dialErrSeq++
-	msg := err.Error()
+	msg := redactedDialError(err)
 	if t.diagnosticLogs.Load() {
 		msg = addr + ": " + err.Error()
 	}
@@ -2429,12 +2966,62 @@ func (t *Tunnel) recordDialError(addr string, err error) {
 type verifiedResolver struct {
 	Addr  string `json:"addr"`
 	RTTMs int64  `json:"rttMs"`
+	// Loss (1.0.5-beta13) is the share of the resolver's queries lost
+	// over the recent outcome window (PathStat.Loss), for quality
+	// ranking: a fast path that loses most queries ranks below a
+	// slower lossless one. Nil means UNKNOWN — the path had too few
+	// outcomes to measure (see lossMinOutcomes in
+	// verifiedResolversFrom) — and is omitted on the wire, so the
+	// Kotlin side can tell it from a measured clean 0.0, which IS
+	// emitted ("loss": 0). Unknown ranks by raw RTT, exactly like
+	// beta12. (1.0.5-beta13 review fix B2: a thin-sample loss must
+	// not overwrite a live-measured loss on the Kotlin side, and a
+	// measured clean 0 must still reset a stored lossy score.)
+	Loss *float64 `json:"loss,omitempty"`
 	// Transport (1.0.3) is which transports carried this resolver:
 	// "udp", "tcp" or "udp+tcp". For stage 2 it is the union of the
 	// resolver's verified Soar paths (PathStat.Transport); for the
 	// stage-1 LastScanResult list it is which probes answered.
 	// Omitted when unknown, so older readers see the old shape.
 	Transport string `json:"transport,omitempty"`
+}
+
+// effectiveRTTMs is the quality score a resolver is ranked by
+// (1.0.5-beta13): the measured RTT divided by the share of queries
+// that arrive, RTT/(1-loss) — the expected time per successful
+// answer. A 10ms path losing 90% of its queries scores 100ms, below
+// a lossless 50ms path, so the seed and the pool rank carriers by
+// delivered answers, not raw ping. Loss is clamped to [0, 0.95]: a
+// fully-lossy path scores 20x its RTT instead of infinity, and a
+// negative loss (never observed) counts as clean. Loss 0 scores
+// exactly the RTT, so clean pools rank as before.
+func effectiveRTTMs(rttMs int64, loss float64) float64 {
+	if loss < 0 {
+		loss = 0
+	}
+	if loss > 0.95 {
+		loss = 0.95
+	}
+	return float64(rttMs) / (1 - loss)
+}
+
+// lossMinOutcomes is the minimum number of outcomes (on-time +
+// late successes + expiries) a path needs before its Loss is
+// trusted for ranking (1.0.5-beta13 review fix B2). A vetting path
+// carries only a hello + a few probes, so a 2-outcome 0.5 loss
+// would demote a 50ms resolver below a lossless 90ms one on noise
+// — and a lucky 0 would erase a live-measured loss on the Kotlin
+// side. Below the floor the loss is unknown (nil on the wire),
+// and the resolver ranks by raw RTT.
+const lossMinOutcomes = 10
+
+// lossValue is the numeric loss for ranking: unknown (nil) counts as
+// clean (0), so a path without loss data ranks by raw RTT.
+func lossValue(loss *float64) float64 {
+	if loss == nil {
+		return 0
+	}
+	return *loss
 }
 
 // verifiedResolversFrom derives the Soar-verified resolver list from
@@ -2453,11 +3040,14 @@ type verifiedResolver struct {
 // from PathStat.RTT (the client's effective RTT for the path — the
 // on-time smoothed RTT, or the late-answer estimate when that is
 // slower). Paths with no usable address are skipped.
-// The list is ranked by RTT ascending. cap truncates it when > 0
-// (16 = the number of healthy paths the tunnel client spreads
-// traffic over, used for the live Stats healthy count); cap <= 0
-// returns the whole verified list (1.0.35: the scan's stage-2
-// vetting returns every verified path, not just 16). It is never
+// The list is ranked by effective RTT (RTT/(1-loss), see
+// effectiveRTTMs), not raw ping: a fast lossy resolver ranks below a
+// slower lossless one. Loss is only populated with at least
+// lossMinOutcomes outcomes (1.0.5-beta13 review fix B2); a thinner
+// path ranks by raw RTT (unknown loss, nil on the wire). cap truncates
+// it when > 0; cap <= 0 returns
+// the whole verified list (1.0.35: the scan's stage-2 vetting returns
+// every verified path). Both current callers pass 0. It is never
 // nil, so Stats always emits a JSON array.
 func verifiedResolversFrom(pathStats []soar.PathStat, cap int) []verifiedResolver {
 	verified := []verifiedResolver{}
@@ -2476,21 +3066,33 @@ func verifiedResolversFrom(pathStats []soar.PathStat, cap int) []verifiedResolve
 		// (or auto adding TCP siblings) a resolver has a UDP AND a
 		// TCP path; counting both double-counted healthy resolvers
 		// and broke vetResolvers' len(verified) >= len(addrs) early
-		// exit. Keep the faster path's RTT.
+		// exit. Keep the better path's RTT and loss (lowest
+		// effective RTT, 1.0.5-beta13 — not the fastest raw ping).
 		// The transport field carries which transports verified
 		// (union of the resolver's paths: udp, tcp or udp+tcp).
 		rtt := ps.RTT.Milliseconds()
+		// (1.0.5-beta13 review fix B2) Loss only with enough
+		// outcomes; below the floor it is unknown (nil), not 0.
+		var loss *float64
+		if ps.Succ+ps.Late+ps.Expired >= lossMinOutcomes {
+			v := ps.Loss
+			loss = &v
+		}
+		score := effectiveRTTMs(rtt, lossValue(loss))
 		if i, dup := index[ps.Resolver]; dup {
-			if rtt < verified[i].RTTMs {
+			if score < effectiveRTTMs(verified[i].RTTMs, lossValue(verified[i].Loss)) {
 				verified[i].RTTMs = rtt
+				verified[i].Loss = loss
 			}
 			verified[i].Transport = mergeTransport(verified[i].Transport, ps.Transport)
 			continue
 		}
 		index[ps.Resolver] = len(verified)
-		verified = append(verified, verifiedResolver{Addr: ps.Resolver, RTTMs: rtt, Transport: mergeTransport("", ps.Transport)})
+		verified = append(verified, verifiedResolver{Addr: ps.Resolver, RTTMs: rtt, Loss: loss, Transport: mergeTransport("", ps.Transport)})
 	}
-	sort.Slice(verified, func(i, j int) bool { return verified[i].RTTMs < verified[j].RTTMs })
+	sort.Slice(verified, func(i, j int) bool {
+		return effectiveRTTMs(verified[i].RTTMs, lossValue(verified[i].Loss)) < effectiveRTTMs(verified[j].RTTMs, lossValue(verified[j].Loss))
+	})
 	if cap > 0 && len(verified) > cap {
 		verified = verified[:cap]
 	}
@@ -2510,7 +3112,8 @@ func verifiedResolversFrom(pathStats []soar.PathStat, cap int) []verifiedResolve
 // respondingResolvers is the stage-1 count: how many of the explicit
 // resolvers answered a real DNS query on the last probe round.
 // verifiedResolvers is the Soar-verified path list (addr + the tunnel
-// client's own srtt in ms), ranked by RTT ascending, capped at 16;
+// client's own srtt in ms + recent loss), ranked by effective RTT
+// (RTT/(1-loss), 1.0.5-beta13), uncapped — both callers pass cap 0;
 // verifiedCount is its length. scanRunning is true while a stage-1
 // full scan is in progress. With no client (not connected),
 // verifiedResolvers is empty and verifiedCount is 0.
@@ -2533,14 +3136,26 @@ func (t *Tunnel) Stats() string {
 	// current rates can be read (under the limiter's own lock) and
 	// reported below.
 	limiter := t.limiter
+	// (1.0.5-beta53 iOS) DNS queries the TUN stack dropped over its cap.
+	tunDev := t.tun
 	t.mu.Unlock()
 	// Tunnel path health (1.0.14, D1). Nil client (not started) →
 	// empty list + not established.
 	pathStats := []soar.PathStat{}
 	established := false
+	// Server liveness (1.0.5, server failover): -1 means "no such event yet" (or no client).
+	// serverSilentMs runs from the first query sent since the last authenticated server
+	// answer (hellos included, so a server that never answers goes silent too); 0 when idle.
+	serverSilentMs, resolverErrAgoMs, clientAgeMs := int64(-1), int64(-1), int64(-1)
+	errAnswers := 0
+	everAuth := false
 	if client != nil {
-		pathStats = client.PathStats()
-		established = client.Established()
+		snap := t.readSoarSnapshot(client)
+		pathStats = snap.paths
+		established = snap.established
+		lv := snap.liveness
+		now := time.Now()
+		serverSilentMs, resolverErrAgoMs, clientAgeMs, errAnswers, everAuth = livenessMs(lv, now)
 	}
 	// Current limit rates (1.0.14, D5): 0/0 means unlimited, so the
 	// log proves the limiter's state in every test.
@@ -2571,16 +3186,24 @@ func (t *Tunnel) Stats() string {
 	// bypass dialled directly, holds no tunnel stream (yet).
 	activeStreams := 0
 	if socks != nil {
-		activeStreams = socks.activeConns()
+		activeStreams = socks.activeTCPConns()
 	}
 	// Pipe byte totals + stall flags (DIAGNOSTIC 1.0.12): how much
 	// data actually crossed the SOCKS bridge, and whether either
 	// direction has stalled. Read outside t.mu (atomics).
 	var socksUp, socksDown int64
 	var pipeStallUp, pipeStallDown bool
+	// (1.0.5-beta48) UDP datagrams dropped by the per-session inflight cap.
+	var udpDropped int64
 	if socks != nil {
 		socksUp, socksDown = socks.pipeTotals()
+		udpDropped = socks.udpDropped.Load()
 		pipeStallUp, pipeStallDown = socks.pipeStall()
+	}
+	// (1.0.5-beta53 iOS) Plus DNS queries the TUN stack (iOS VPN mode)
+	// dropped over its inflight cap (tunDevice.dnsSlots).
+	if tunDev != nil {
+		udpDropped += tunDev.dnsDropped.Load()
 	}
 	state, _ := t.state.Load().(string)
 	// Stage 2 (Soar vetting): the verified list is derived from the
@@ -2618,8 +3241,9 @@ func (t *Tunnel) Stats() string {
 	probeResolvers := append([]string{}, t.healthyProbeList...)
 	t.healthyProbeMu.Unlock()
 	// Stage-2 result of the last full scan (1.0.33): the
-	// resolvers the scan itself Soar-vetted, ranked by RTT,
-	// uncapped — every verified resolver lands in the pool.
+	// resolvers the scan itself Soar-vetted, ranked by effective
+	// RTT (RTT/(1-loss), 1.0.5-beta13), uncapped — every verified
+	// resolver lands in the pool.
 	// This is what the scan UI's stage 2 shows
 	// and what gets saved to the remembered list — it is
 	// independent of whether the tunnel is currently connected,
@@ -2628,6 +3252,9 @@ func (t *Tunnel) Stats() string {
 	t.probeMu.Lock()
 	scanVerified := append([]verifiedResolver{}, t.scanVerified...)
 	t.probeMu.Unlock()
+	t.mu.Lock()
+	networkResolvers := append([]string{}, t.sessionNetworkResolversLocked()...)
+	t.mu.Unlock()
 	b, _ := json.Marshal(map[string]interface{}{
 		"up":   t.up.Load(),
 		"down": t.down.Load(),
@@ -2667,15 +3294,33 @@ func (t *Tunnel) Stats() string {
 		"socksDown":       socksDown,
 		"pipeStallUp":     pipeStallUp,
 		"pipeStallDown":   pipeStallDown,
+		"udpDropped":      udpDropped,
 		// DIAGNOSTIC (1.0.14, D1): Tunnel resolver-path health
 		// (one entry per resolver path) + whether a session with
 		// the server is established.
 		"pathStats":   pathStats,
 		"established": established,
+		// (1.0.5) Server liveness for the app's automatic server failover.
+		"serverSilentMs":   serverSilentMs,
+		"serverEverAuth":   everAuth,
+		"resolverErrAgoMs": resolverErrAgoMs,
+		"errAnswers":       errAnswers,
+		"clientAgeMs":      clientAgeMs,
 		// DIAGNOSTIC (1.0.14, D5): active bandwidth limits in
 		// bytes/s (0 = unlimited).
 		"upLimit":   upLimit,
 		"downLimit": downLimit,
+		// (2026-12-04, IPv6) "ipv6": whether IPv6 works through the
+		// tunnel ("ok" | "no" | "unknown" until checked), "ipv6Ok"
+		// the same as a bool, "deviceIpv6" whether the phone has an
+		// IPv6 route, "ipv6CheckedAt" unix ms of the last verdict.
+		"ipv6":          ipv6StateName(t.ipv6State.Load()),
+		"ipv6Ok":        t.ipv6Usable(),
+		"deviceIpv6":    t.deviceIPv6.Load(),
+		"ipv6CheckedAt": t.ipv6CheckedAt.Load(),
+		// (2026-12-04) This session's network DNS servers
+		// (SetNetworkResolvers): never to be stored in the pool.
+		"networkResolvers": networkResolvers,
 	})
 	return string(b)
 }
@@ -2721,6 +3366,10 @@ type countingConn struct {
 	limiter *limiter
 }
 
+// Unwrap returns the wrapped connection (1.0.5-beta35), so the SOCKS
+// pipe watchdog can reach the Soar stream's AckedBytes (see ackedBytesOf).
+func (c *countingConn) Unwrap() net.Conn { return c.Conn }
+
 func (c *countingConn) Read(b []byte) (int, error) {
 	start := time.Now()
 	n, err := c.Conn.Read(b)
@@ -2763,4 +3412,68 @@ func (c *countingConn) Write(b []byte) (int, error) {
 	}
 	logConnOp(c.dialID, "write", len(b), limiterWait, soarDur, time.Since(start), n, err)
 	return n, err
+}
+
+// livenessMs turns a Soar liveness snapshot into the Stats() millisecond fields (1.0.5):
+// how long the server has left the client's queries unanswered (0 while nothing was asked
+// since the last authenticated answer: an idle client is not cut off), time since the last
+// unauthenticated error answer (-1: none), the client's age, the error-answer count, and
+// whether the server ever authenticated an answer.
+func livenessMs(lv soar.Liveness, now time.Time) (silent, errAgo, age int64, errAnswers int, everAuth bool) {
+	age = now.Sub(lv.Started).Milliseconds()
+	if !lv.AskingSince.IsZero() {
+		silent = max(0, now.Sub(lv.AskingSince).Milliseconds())
+	}
+	everAuth = !lv.LastAuth.IsZero()
+	errAgo = -1
+	if !lv.LastErrAnswer.IsZero() {
+		errAgo = max(0, now.Sub(lv.LastErrAnswer).Milliseconds())
+	}
+	return silent, errAgo, age, lv.ErrAnswers, everAuth
+}
+
+// DrainStreamLog (1.0.5-beta38, diagnostics) returns the Soar stream close
+// records since the last call, one per line, oldest first: each
+// upload-sized (or aborted) stream's age, bytes up/acked/down, the first
+// way it began to end (app-close, app-closew, peer-fin, abort:<err>, with
+// :wd-stall / :wd-trickle / :wd-grace / :up-err / :down-err when the core
+// closed it) and how many bytes were unacked then. A final
+// "dropped=N" line appears when the bounded buffer overflowed. Empty when
+// not connected or nothing ended.
+func (t *Tunnel) DrainStreamLog() string {
+	t.mu.Lock()
+	client := t.client
+	t.mu.Unlock()
+	if client == nil {
+		return ""
+	}
+	recs, dropped := client.DrainStreamCloses()
+	// (1.0.7, H1) Soar appends " dst=<host:port>" to every close record
+	// and the app writes these lines to its in-app Logs: destinations
+	// stay out of them unless diagnostic logging is on (H7/M1 rule).
+	if !t.diagnosticLogs.Load() {
+		for i, r := range recs {
+			recs[i] = stripDstField(r)
+		}
+	}
+	if dropped > 0 {
+		recs = append(recs, fmt.Sprintf("dropped=%d", dropped))
+	}
+	return strings.Join(recs, "\n")
+}
+
+// stripDstField (1.0.7, H1) removes every space-separated "dst=..."
+// field from a stream close record, keeping the rest in order.
+func stripDstField(rec string) string {
+	if !strings.Contains(rec, "dst=") {
+		return rec
+	}
+	f := strings.Fields(rec)
+	out := f[:0]
+	for _, x := range f {
+		if !strings.HasPrefix(x, "dst=") {
+			out = append(out, x)
+		}
+	}
+	return strings.Join(out, " ")
 }

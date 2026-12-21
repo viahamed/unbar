@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	mrand "math/rand/v2"
 	"net/netip"
-	"os"
 	"strings"
 	"time"
 )
@@ -67,23 +66,6 @@ func (d *Discovery) setDefaults() {
 		d.Pace = 20 * time.Millisecond
 	}
 	d.Country = strings.ToLower(strings.TrimSpace(d.Country))
-}
-
-// systemResolvers is the device's own resolvers; a variable so tests can isolate from the host.
-var systemResolvers = func() []string {
-	b, err := os.ReadFile("/etc/resolv.conf")
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, line := range strings.Split(string(b), "\n") {
-		if f := strings.Fields(line); len(f) >= 2 && f[0] == "nameserver" {
-			if a, err := netip.ParseAddr(f[1]); err == nil {
-				out = append(out, netip.AddrPortFrom(a, 53).String())
-			}
-		}
-	}
-	return out
 }
 
 // candidates lists resolvers to vet, in order: cached, extra, the country's
@@ -232,6 +214,89 @@ func (c *Client) wantsCandidateLocked(now time.Time) bool {
 	return healthy < d.Want && probing < d.Concurrency
 }
 
+// failed reports whether candidate p failed without ever answering in time (upstream Soar
+// v0.2.6, #20). One with no RTT estimate yet gets a lateGrace first: its queries may only have
+// expired too soon for it, and a late answer in that time verifies it and teaches it its round
+// trip (onLate, before onLateSuccess). A dead one is pruned that much later, however many probes it sends
+// meanwhile.
+func (p *path) failed(now time.Time) bool {
+	if p.outN < 3 {
+		p.doomed = time.Time{} // its losses were reset: judge it afresh
+		return false
+	}
+	// Once the grace has run out, a probe still in flight doesn't extend it.
+	if !p.hasRTT && !p.doomed.IsZero() && now.Sub(p.doomed) >= lateGrace {
+		return true
+	}
+	if p.inflight > 0 {
+		return false
+	}
+	if p.hasRTT {
+		return true
+	}
+	if p.doomed.IsZero() {
+		p.doomed = now
+	}
+	return false
+}
+
+// AddDiscoveryCandidates feeds fresh resolvers into the RUNNING client
+// (1.0.5-beta13, scan #1 live candidate feed): a scan that lands
+// mid-session Soar-verifies resolvers the session has never tried, and
+// without this they only reach the client on the next connect — the
+// candidate list is otherwise fixed at NewClient. Fed candidates jump
+// to the HEAD of the unconsumed queue (c.cands[candIdx:]), ahead of
+// the unvetted bundled backlog — appended at the tail they would sit
+// behind ~2,900 entries and not be tried for 10-17 minutes
+// (1.0.5-beta13 review fix S1). They are vetted by discoverLocked
+// like any other, as soon as healthy < Want, at the configured pace.
+// Caller must NOT hold c.mu.
+//
+// Dedup: an address already a path, or still queued unconsumed, is
+// skipped. A resolver consumed earlier and pruned as failed IS
+// re-admitted: the scan just re-verified it, so the fresh evidence
+// overrides the old failure. Unparseable addresses are skipped.
+// No-op (0) when Discovery is disabled. Returns how many were added.
+func (c *Client) AddDiscoveryCandidates(addrs []string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.cfg.Discovery.Enabled {
+		return 0
+	}
+	seen := make(map[string]bool, len(c.paths)+len(c.cands))
+	for _, p := range c.paths {
+		seen[p.addr.String()] = true
+	}
+	for _, r := range c.cands[c.candIdx:] {
+		seen[r] = true
+	}
+	var fresh []string
+	for _, s := range addrs {
+		ap, err := parseResolver(s)
+		if err != nil {
+			continue
+		}
+		key := ap.String()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		fresh = append(fresh, key)
+	}
+	if len(fresh) == 0 {
+		return 0
+	}
+	// Splice the fed candidates in front of the unconsumed queue
+	// (a fresh slice: appending to c.cands[:candIdx] would overwrite
+	// the tail in place).
+	next := make([]string, 0, len(c.cands)+len(fresh))
+	next = append(next, c.cands[:c.candIdx]...)
+	next = append(next, fresh...)
+	next = append(next, c.cands[c.candIdx:]...)
+	c.cands = next
+	return len(fresh)
+}
+
 // discoverLocked adds candidate paths at the configured pace while too few paths are healthy,
 // and prunes candidates that failed without ever answering.
 func (c *Client) discoverLocked(now time.Time) {
@@ -248,7 +313,7 @@ func (c *Client) discoverLocked(now time.Time) {
 			if p.healthy(now) {
 				healthy++
 			}
-		case p.candidate && (p.outN >= 3 && p.inflight == 0 || p.tcp != nil && now.Sub(p.created) > 10*time.Second):
+		case p.candidate && (p.failed(now) || p.tcp != nil && now.Sub(p.created) > 10*time.Second):
 			if p.tcp != nil {
 				p.tcp.stop()
 			}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 )
@@ -21,16 +22,35 @@ type stream struct {
 	s  *session
 
 	// Send side. sbuf holds bytes [sbase, sbase+len(sbuf)); everything below sbase is acked.
-	sbuf      []byte
-	sbase     uint64
-	spending  rangeSet // ranges to send or retransmit
-	sacked    rangeSet // acked ranges above sbase
-	smax      uint64   // the peer's flow-control limit
-	sfin      bool     // the app closed its write side
-	sfinSent  bool     // a FIN is in flight (pending acks or loss)
-	sfinAcked bool
-	saborted  bool // the peer reset our sending; acks and losses for old ranges are moot
-	scap      int  // bytes the app may buffer
+	sbuf  []byte
+	sbase uint64
+	// Client bulk uplink scheduling (1.0.5-beta41, see uplinkOrderLocked).
+	upLastDown      time.Time // when the app last got bytes on this stream (or it opened)
+	upSentAtDown    uint64    // upSentHi at the last reply
+	upSentHi        uint64    // highest offset put in a packet
+	reqAt           time.Time // (1.0.7-beta18) client: first app write since the last reply
+	ackedAtDown     uint64    // (beta25) sbase at the last reply
+	upWrittenAtDown uint64    // (1.0.7-beta9) send() at the last reply: what the app wrote since is its current request
+	upDeferred      bool      // left out of this packet's urgent set
+	upHeld          bool      // (1.0.7-beta16) deferred past restPrefetch: gets no bulk bytes
+	upPartAt        time.Time // (beta28) when a whole estimated part had been sent since the last reply
+	dst             string    // (beta29) the address dialed, for diagnostics
+	upFull          bool      // (1.0.5-beta50) granted the full send buffer: last placed in the urgent set; sticky until placed outside it (see deferredSendCap)
+	upUrgent        bool      // in the urgent set: writes past the session budget
+	// (1.0.7-beta27) Start offsets of the frames first sent at or above
+	// sbase, ascending: how many pieces the server may hold out of order for
+	// this stream (hole repair resends up to the next one). Trimmed below sbase on ack.
+	pieceStarts []uint64
+	holeBase    uint64    // (beta27) sbase when holeAt was set
+	holeAt      time.Time // (beta27) when the oldest unacked byte started waiting, or was last repaired
+	spending    rangeSet  // ranges to send or retransmit
+	sacked      rangeSet  // acked ranges above sbase
+	smax        uint64    // the peer's flow-control limit
+	sfin        bool      // the app closed its write side
+	sfinSent    bool      // a FIN is in flight (pending acks or loss)
+	sfinAcked   bool
+	saborted    bool // the peer reset our sending; acks and losses for old ranges are moot
+	scap        int  // bytes the app may buffer
 
 	// Receive side. rbuf holds contiguous bytes from rread; rooo out-of-order segments by offset.
 	rbuf    []byte
@@ -55,6 +75,31 @@ type stream struct {
 	openedClosed    bool
 	serving         bool // server: serveStream still owns it; it stays counted until done
 	rdl, wdl        deadline
+
+	// Close diagnostics (1.0.5-beta38, client only): when the stream was
+	// opened, the first way it began to end (app close, app half-close,
+	// peer FIN, peer reset, abort), when, and how many written bytes were
+	// still unacked at that moment. closeNote is set by the core before it
+	// closes a stream itself (a pipe watchdog), so the record says who did.
+	born       time.Time
+	endFirst   string
+	endAt      time.Time
+	endUnacked uint64
+	endSent    uint64
+	closeNote  string
+}
+
+// noteEnd records the first way the stream began to end. Caller holds s.mu.
+func (st *stream) noteEnd(kind string) {
+	if st.endFirst != "" || !st.s.client {
+		return
+	}
+	if st.closeNote != "" {
+		kind += ":" + st.closeNote
+	}
+	st.endFirst, st.endAt = kind, time.Now()
+	st.endSent = st.send()
+	st.endUnacked = st.endSent - st.sbase
 }
 
 func newStream(s *session, id uint64) *stream {
@@ -63,6 +108,7 @@ func newStream(s *session, id uint64) *stream {
 		smax: initialWindow, scap: s.cfg.SendBuffer,
 		rwin: s.cfg.StreamWindow, rmax: initialWindow,
 		readCh: make(chan struct{}, 1), writeCh: make(chan struct{}, 1), dead: make(chan struct{}), aborted: make(chan struct{}), opened: make(chan struct{}),
+		born: time.Now(),
 	}
 }
 
@@ -75,6 +121,30 @@ func (st *stream) advertise() {
 		st.rmax = st.rwin
 		st.s.queueCtrl(ctrl{typ: frMaxStream, id: st.id, val: st.rmax})
 	}
+}
+
+// deferredSendCap (1.0.5-beta49, beta50) is the send buffer of a client
+// stream the uplink scheduler has not placed in its urgent set. In the
+// beta48 field log Telegram closed upload connections while each still had
+// ~0.5 MB queued in a full 512 KiB buffer: parts accepted from the app that
+// could not go out in time and were sent again on a new connection. beta49
+// capped only streams already held back, but in its field log the first
+// three upload connections each took 512 KiB in their first write, before
+// the scheduler had seen them, and were reset at 30 s with all of it
+// unsent. So since beta50 every client stream starts at 64 KiB (well above
+// a light stream's bulkStreamBytes) and gets the full SendBuffer only once
+// it is placed in the urgent set (at most urgentMax at a time), which wakes
+// its writer (see uplinkOrderLocked). Never cap the served streams: beta46
+// held every stream to 128 KiB and each crawled at ~43 KB/s.
+const deferredSendCap = 64 << 10
+
+// sendCapLocked is how many bytes the app may buffer on this stream now.
+// Caller holds s.mu.
+func (st *stream) sendCapLocked() int {
+	if !st.upFull && !st.upUrgent && st.s != nil && st.s.client {
+		return min(st.scap, deferredSendCap)
+	}
+	return st.scap
 }
 
 func signal(ch chan struct{}) {
@@ -104,6 +174,7 @@ func (st *stream) onData(off uint64, data []byte, fin bool) error {
 			return errors.New("soar: inconsistent stream FIN")
 		}
 		st.rfin, st.rfinOff = true, end
+		st.noteEnd("peer-fin")
 	}
 	st.rhigh = max(st.rhigh, end)
 	if st.rclosed || st.reset {
@@ -168,10 +239,12 @@ const (
 	maxPieces = 4096
 )
 
-// onAcked records that the peer received [lo, hi) and maybe the FIN. Caller holds s.mu.
-func (st *stream) onAcked(lo, hi uint64, fin bool) {
+// onAcked records that the peer received [lo, hi) and maybe the FIN, and
+// returns how far that advanced the contiguously acked base (0 for a
+// duplicate or out-of-order ack). Caller holds s.mu.
+func (st *stream) onAcked(lo, hi uint64, fin bool) (newly uint64) {
 	if st.reset || st.saborted {
-		return
+		return 0
 	}
 	st.sacked.add(lo, hi)
 	st.spending.remove(lo, hi)
@@ -181,22 +254,35 @@ func (st *stream) onAcked(lo, hi uint64, fin bool) {
 		// a retransmitted range re-acks the same bytes, but
 		// sbase only advances over new ground. (1.0.51: the
 		// client's true upstream wire counter; see Client.upBytes.)
-		newly := base - st.sbase
+		newly = base - st.sbase
 		st.sbuf = st.sbuf[newly:]
 		if len(st.sbuf) == 0 {
 			st.sbuf = nil
 		}
 		st.sbase = base
 		st.sacked.trimBelow(base)
+		// (1.0.7-beta38) A requeued tail copy can put a range back in spending
+		// after part of it was acked out of order; once the base passes it, it
+		// must go, or build slices sbuf below sbase (beta37 crash).
+		st.spending.trimBelow(base)
+		if n := len(st.pieceStarts); n > 0 && st.pieceStarts[0] < base {
+			k, _ := slices.BinarySearch(st.pieceStarts, base)
+			st.pieceStarts = st.pieceStarts[k:]
+		}
 		signal(st.writeCh)
-		if st.s != nil && st.s.onAckedBytes != nil {
-			st.s.onAckedBytes(newly)
+		if st.s != nil {
+			// (1.0.5-beta35) feed the session upload budget.
+			st.s.noteAckedLocked(newly, time.Now())
+			if st.s.onAckedBytes != nil {
+				st.s.onAckedBytes(newly)
+			}
 		}
 	}
 	if fin {
 		st.sfinAcked = true
 	}
 	st.s.maybeRemove(st)
+	return newly
 }
 
 // onLost requeues [lo, hi) minus whatever has been acked since. Caller holds s.mu.
@@ -216,12 +302,27 @@ func (st *stream) onLost(lo, hi uint64, fin bool) {
 	}
 }
 
+// preOpenedBytes (1.0.7-beta28) is how much of a client stream may go up
+// before the server's OPENED says its dial to the destination succeeded. The
+// server dials only when the stream arrives and gives up after up to 30 s;
+// until then everything sent is thrown away. In the beta27 field log every
+// Telegram connection to [2001:67c:4e8:f004::a]:5222 (unreachable from the
+// server over IPv6) got 0.5 MB of upload before the server's reset at ~30 s,
+// while it held a place in the urgent set that live connections needed. 16 KiB
+// keeps a light request (a handshake, an API call) at full speed.
+const preOpenedBytes = 16 << 10
+
 // wantsSend reports whether the stream has something sendable now. Caller holds s.mu.
 func (st *stream) wantsSend() bool {
 	if st.reset || st.saborted {
 		return false
 	}
 	if len(st.spending) > 0 && st.spending[0].lo < st.smax {
+		// (1.0.7-beta28) Nothing past the first preOpenedBytes until the server
+		// reports its dial succeeded.
+		if st.s != nil && st.s.client && !st.openedClosed && st.spending[0].lo >= preOpenedBytes {
+			return false
+		}
 		return true
 	}
 	return st.sfin && !st.sfinSent && !st.sfinAcked && len(st.spending) == 0
@@ -238,6 +339,11 @@ func (st *stream) doneReceiving() bool {
 }
 
 func (st *stream) abort(err error) {
+	if err != nil {
+		st.noteEnd("abort:" + err.Error())
+	} else {
+		st.noteEnd("abort")
+	}
 	if !st.reset {
 		close(st.aborted)
 	}
@@ -356,13 +462,65 @@ func (c *Conn) Write(p []byte) (int, error) {
 			s.mu.Unlock()
 			return written, net.ErrClosed
 		}
-		if room := st.scap - len(st.sbuf); room > 0 {
+		room := st.sendCapLocked() - len(st.sbuf)
+		// (1.0.5-beta35) session-wide upload budget: see upBudgetLocked.
+		// A stream with nothing buffered may always write
+		// upBudgetFreeFirst, so a new connection's first request never
+		// waits behind a bulk upload.
+		// (1.0.5-beta42) Only a light stream gets the free first write; an
+		// urgent bulk stream (see uplinkOrderLocked) skips the budget.
+		// (1.0.7-beta9) A long-lived stream asking something small since its
+		// last reply (Telegram's main connection) keeps the free first write.
+		bulk := s.client && st.send() >= bulkStreamBytes && st.send()-st.upWrittenAtDown >= bulkStreamBytes
+		if budget := s.upBudgetLocked(); budget > 0 && room > 0 && !(bulk && st.upUrgent) {
+			// Urgent streams' bytes don't count against the others, so
+			// the rest keep a budget's worth moving (work-conserving).
+			left := budget - s.upBufferedNonUrgentLocked()
+			if len(st.sbuf) == 0 && !bulk {
+				left = max(left, upBudgetFreeFirst)
+			}
+			if left <= 0 {
+				if s.budgetWaiters == nil {
+					s.budgetWaiters = make(map[*stream]struct{})
+				}
+				s.budgetWaiters[st] = struct{}{}
+				room = 0
+			} else {
+				room = min(room, left)
+			}
+		}
+		if budget := s.upBudgetLocked(); budget > 0 && room > 0 && bulk && st.upUrgent {
+			// (1.0.7-beta7) An urgent stream skips the budget, but the urgent
+			// set rotates and a stream keeps what it buffered while urgent, so
+			// bound the whole session: at most urgentMax full send buffers plus
+			// the budget, however often the set turns over (beta5/6 field logs:
+			// ~5 MB taken from the app in 20 s while ~0.14 MB went out).
+			// (1.0.7-beta8) and the urgent share is itself capped at
+			// upUrgentSeconds of the measured ack rate: at ~70 KB/s the
+			// beta7 bound (2 x 512 KiB + budget) was 20-35 s of queue, past
+			// Telegram's 25 s timer, so every part went up about twice
+			// (beta7 field test: 3.7 MB file, 9.2 MB to Telegram over v4).
+			left := s.upUrgentCapLocked(st.scap) + budget - s.upBufferedLocked()
+			if left <= 0 {
+				if s.budgetWaiters == nil {
+					s.budgetWaiters = make(map[*stream]struct{})
+				}
+				s.budgetWaiters[st] = struct{}{}
+				room = 0
+			} else {
+				room = min(room, left)
+			}
+		}
+		if room > 0 {
 			n := min(room, len(p)-written)
 			start := st.send()
+			if s.client && st.reqAt.IsZero() {
+				st.reqAt = time.Now() // (1.0.7-beta18) request->reply latency start
+			}
 			st.sbuf = append(st.sbuf, p[written:written+n]...)
 			st.spending.add(start, start+uint64(n))
 			written += n
-			if written == len(p) && len(st.sbuf) < st.scap {
+			if written == len(p) && len(st.sbuf) < st.sendCapLocked() {
 				signal(st.writeCh) // room left: pass the wakeup on to another writer
 			}
 			s.mu.Unlock()
@@ -381,6 +539,7 @@ func (c *Conn) Write(p []byte) (int, error) {
 func (c *Conn) CloseWrite() error {
 	s := c.st.s
 	s.mu.Lock()
+	c.st.noteEnd("app-closew")
 	c.st.sfin = true
 	s.mu.Unlock()
 	s.wake()
@@ -391,6 +550,7 @@ func (c *Conn) CloseWrite() error {
 func (c *Conn) Close() error {
 	st, s := c.st, c.st.s
 	s.mu.Lock()
+	st.noteEnd("app-close")
 	st.sfin = true
 	if !st.doneReceiving() {
 		st.rclosed = true
@@ -409,6 +569,64 @@ func (c *Conn) Close() error {
 	s.mu.Unlock()
 	s.wake()
 	return nil
+}
+
+// AckedBytes is how many bytes written to this connection the peer has
+// acknowledged (contiguously, each byte once). (1.0.5-beta35) The SOCKS
+// pipe watchdog reads it as upload progress: a Write blocked on a full
+// send buffer is not idle while its earlier bytes are still being acked.
+// AbortBacklog (1.0.5-beta47) ends the stream at once, dropping every byte
+// not yet acknowledged, when at least min such bytes are still held. It is
+// for an app that has closed a connection whose pending data no longer
+// matters (Telegram resends an unanswered part on a new connection), so the
+// tunnel stops spending the uplink on it. It reports whether it aborted;
+// with less backlog the caller closes as usual.
+func (c *Conn) AbortBacklog(min int) bool {
+	st, s := c.st, c.st.s
+	s.mu.Lock()
+	if st.reset || len(st.sbuf) < min {
+		s.mu.Unlock()
+		return false
+	}
+	st.noteEnd("app-abort")
+	s.queueCtrl(ctrl{typ: frReset, id: st.id})
+	st.abort(net.ErrClosed)
+	s.maybeRemove(st)
+	s.mu.Unlock()
+	s.wake()
+	return true
+}
+
+// SetCloseNote (1.0.5-beta38) tags the stream's close record with who is
+// about to close it (for example "wd-stall"), when the caller is not the app.
+func (c *Conn) SetCloseNote(note string) {
+	s := c.st.s
+	s.mu.Lock()
+	if c.st.closeNote == "" {
+		c.st.closeNote = note
+	}
+	s.mu.Unlock()
+}
+
+// UplinkQueued (1.0.5-beta39, beta41) reports whether the stream has bytes
+// ready to send that the uplink scheduler is holding behind more urgent ones
+// (see uplinkOrderLocked). Its silence is the tunnel's queue, not the
+// destination, so a reaper should not judge it. A stream held by the peer's
+// flow control is not queued.
+func (c *Conn) UplinkQueued() bool {
+	s := c.st.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := c.st
+	_, blocked := s.budgetWaiters[st]
+	return s.client && st.upDeferred && st.send() >= bulkStreamBytes && (st.wantsSend() || blocked)
+}
+
+func (c *Conn) AckedBytes() uint64 {
+	s := c.st.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return c.st.sbase
 }
 
 func (c *Conn) LocalAddr() net.Addr  { return c.local }

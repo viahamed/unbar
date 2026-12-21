@@ -22,6 +22,14 @@
             buildForAnalyzing = "YES">
             <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="3B349027366F684A61204B00" BuildableName="UnbarTunnel.appex" BlueprintName="UnbarTunnel" ReferencedContainer="container:Unbar.xcodeproj"/>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="0661F517A86C8F5C87C0EDBA" BuildableName="UnbarWidget.appex" BlueprintName="UnbarWidget" ReferencedContainer="container:Unbar.xcodeproj"/>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

@@ -9,6 +9,7 @@ import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -21,10 +22,21 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
+import android.util.Base64
 import java.net.Inet6Address
-import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
-private val Context.resolverHealthDataStore: DataStore<Preferences> by preferencesDataStore(name = "resolver_health")
+private val Context.resolverHealthDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "resolver_health",
+    // (1.0.7) A damaged file (power loss mid-write) threw
+    // CorruptionException on every read and closed the app at launch;
+    // start from defaults instead.
+    corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+        androidx.datastore.preferences.core.emptyPreferences()
+    }
+)
 
 /**
  * One remembered healthy resolver (1.0.16, item 4, Model A): an
@@ -40,7 +52,15 @@ data class RememberedResolver(
     // (1.0.3): which transports verified this resolver — "udp",
     // "tcp" or "udp+tcp". "" = unknown (entries saved before
     // 1.0.3, or an older core); the UI then shows no tag.
-    val transport: String = ""
+    val transport: String = "",
+    // (1.0.5-beta13): share of the resolver's queries lost over
+    // the recent window when last verified; null = UNKNOWN (no
+    // loss data yet: entries saved before 1.0.5-beta13, a verdict
+    // without enough outcomes, or an older core). A measured clean
+    // path stores 0.0. Used only for quality ranking
+    // (qualityScoreMs — null ranks by raw RTT, exactly as
+    // before), never for display.
+    val loss: Double? = null
 )
 
 /**
@@ -48,13 +68,21 @@ data class RememberedResolver(
  * that works on one carrier is often dead on another (and on home
  * Wi-Fi), so the pool is remembered per network:
  *
- *  - cellular: "cell:<MCC-MNC>" from TelephonyManager.networkOperator
- *    (no permission needed; the default data SIM on API 24+).
- *  - Wi-Fi / Ethernet / other: "wifi:<hash>" / "net:<hash>" — a
- *    SHA-256 (first 16 hex chars) of the default-route gateway(s),
- *    the IPv6 /64 prefix(es) and the DNS search domains from
- *    LinkProperties. The SSID/BSSID are NEVER read (they need the
- *    location permission) and nothing raw is stored — only the hash.
+ *  - cellular: "cell:<hash>" of the MCC-MNC from
+ *    TelephonyManager.networkOperator (no permission needed; the
+ *    default data SIM on API 24+).
+ *  - Wi-Fi / Ethernet / other: "wifi:<hash>" / "net:<hash>" of the
+ *    default-route gateway(s), the IPv6 /64 prefix(es) and the DNS
+ *    search domains from LinkProperties. The SSID/BSSID are NEVER
+ *    read (they need the location permission).
+ *
+ *  (1.0.5, privacy) <hash> is HMAC-SHA256 (first 16 hex chars) under a
+ *  random 256-bit key made once per install and kept only in this
+ *  app's private storage (never backed up). Before 1.0.5 the cellular
+ *  key was the raw carrier code and the Wi-Fi key a plain SHA-256,
+ *  which a dictionary of common gateways (192.168.1.1, ...) reverses
+ *  at once; with the per-install key neither can be reversed or
+ *  matched across devices. Nothing raw is stored.
  *  - nothing usable (no gateway, no prefix, no operator): null ->
  *    the caller uses the global pool.
  *
@@ -70,7 +98,7 @@ object NetworkIdentity {
         val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return null
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
-            return cellularOperator(context)?.let { "cell:$it" }
+            return cellularOperator(context)?.let { cellKeyFor(context, it) }
         }
         val prefix = if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) "wifi" else "net"
         val lp = runCatching { cm.getLinkProperties(network) }.getOrNull() ?: return null
@@ -99,8 +127,11 @@ object NetworkIdentity {
         // An IPv4-only gateway like 192.168.1.1 alone is weak but
         // still better than nothing; with no part at all -> global.
         if (parts.isEmpty()) return null
-        return "$prefix:" + sha16(parts.joinToString("|"))
+        return "$prefix:" + hmac16(context, parts.joinToString("|"))
     }
+
+    /** (1.0.5) The key for a cellular network with operator [op] (MCC-MNC). */
+    fun cellKeyFor(context: Context, op: String): String = "cell:" + hmac16(context, "cell|$op")
 
     /**
      * The key of the device's current non-VPN network, for callers
@@ -141,9 +172,43 @@ object NetworkIdentity {
         return op.takeIf { it.length in 5..6 && it.all { c -> c.isDigit() } }
     }
 
-    private fun sha16(s: String): String {
-        val d = MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
+    private const val KEY_PREFS = "network_identity"
+    private const val KEY_NAME = "hmac_key_v1"
+
+    @Volatile
+    private var hmacKey: ByteArray? = null
+
+    // The per-install HMAC key: made on first use, then read back.
+    // commit() (not apply()) so two processes can't each keep a
+    // different key; the double-checked lock covers threads.
+    private fun key(context: Context): ByteArray {
+        hmacKey?.let { return it }
+        synchronized(this) {
+            hmacKey?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(KEY_PREFS, Context.MODE_PRIVATE)
+            val stored = prefs.getString(KEY_NAME, null)?.let {
+                runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull()
+            }?.takeIf { it.size == 32 }
+            val k = stored ?: ByteArray(32).also {
+                SecureRandom().nextBytes(it)
+                prefs.edit().putString(KEY_NAME, Base64.encodeToString(it, Base64.NO_WRAP)).commit()
+            }
+            hmacKey = k
+            return k
+        }
+    }
+
+    private fun hmac16(context: Context, s: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key(context), "HmacSHA256"))
+        val d = mac.doFinal(s.toByteArray(Charsets.UTF_8))
         return d.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    /** (1.0.5) A key in the pre-1.0.5 format: a raw carrier code. */
+    internal fun isLegacyCellKey(key: String): Boolean {
+        val rest = key.removePrefix("cell:")
+        return key.startsWith("cell:") && rest.length in 5..6 && rest.all { it.isDigit() }
     }
 }
 
@@ -164,14 +229,84 @@ object NetworkIdentity {
  * most MAX_NETWORK_POOLS networks are kept; the least recently used
  * is dropped.
  */
-class ResolverHealthStore(private val context: Context) {
+class ResolverHealthStore(
+    private val context: Context,
+    /**
+     * (1.0.5-beta51) Which pool this store reads and writes. "" is the
+     * Built-in pool (the original key names, unchanged). Custom and
+     * Import each get their own pool, keyed by the mode AND a hash of
+     * the list ("custom#<sig>|"), so editing the list or importing a
+     * new file starts an empty pool: a resolver kept for an old list
+     * never shows up, or gets used, under a new one. Same file, same
+     * per-network layout, same 7-day freshness as Built-in.
+     */
+    private val namespace: String = ""
+) {
 
     companion object {
-        /** Fast-start seed (1.0.53): the top 16 healthiest (lowest
-         * ping), handed to the Soar client as explicit Resolvers at
+        /**
+         * (1.0.5-beta51) The store for [mode]: Built-in -> the original
+         * pool; Custom / Import -> that mode's pool for [userEntries]
+         * (the raw list, normalized here exactly as TunnelManager and
+         * Settings normalize it, so both sides land on the same key).
+         * An empty list has no pool of its own: the namespace still
+         * isolates it, and it simply stays empty.
+         */
+        fun forMode(
+            context: Context,
+            mode: com.breakthebarriers.unbar.model.DiscoveryMode,
+            userEntries: List<String>,
+            networkKey: String? = null
+        ): ResolverHealthStore {
+            return when (mode) {
+                // Network mode: its own pool per network ("network#<key>|"),
+                // never mixed with Built-in. Writing it drops the other
+                // networks' Network-mode pools (dropOtherLists) — their
+                // DNS only ever work on that network anyway.
+                com.breakthebarriers.unbar.model.DiscoveryMode.NETWORK -> {
+                    val key = networkKey
+                        ?: currentNetworkKey.value
+                        ?: runCatching { NetworkIdentity.currentKey(context) }.getOrNull()
+                        ?: "none"
+                    ResolverHealthStore(context, "network#$key|")
+                }
+                com.breakthebarriers.unbar.model.DiscoveryMode.BUILTIN -> ResolverHealthStore(context)
+                com.breakthebarriers.unbar.model.DiscoveryMode.CUSTOM ->
+                    ResolverHealthStore(context, "custom#" + listSignature(userEntries) + "|")
+                com.breakthebarriers.unbar.model.DiscoveryMode.IMPORT ->
+                    ResolverHealthStore(context, "import#" + listSignature(userEntries) + "|")
+            }
+        }
+
+        /** (1.0.5-beta51) 16 hex chars of SHA-256 over the normalized, sorted list. */
+        fun listSignature(userEntries: List<String>): String {
+            val norm = normalizeResolvers(userEntries.joinToString(",")).sorted().joinToString(",")
+            val d = java.security.MessageDigest.getInstance("SHA-256").digest(norm.toByteArray(Charsets.UTF_8))
+            return d.take(8).joinToString("") { "%02x".format(it) }
+        }
+
+        /** Fast-start seed (1.0.53): the top 24 healthiest (lowest
+         * quality score — effective RTT, see qualityScoreMs),
+         * handed to the Soar client as explicit Resolvers at
          * connect; the rest of the pool goes as Discovery
-         * candidates. The store itself holds the whole pool. */
-        const val SEED_COUNT = 16
+         * candidates. The store itself holds the whole pool.
+         * (1.0.5-beta13): 16 -> 24, matching Discovery.Want 24. */
+        const val SEED_COUNT = 24
+
+        /**
+         * (1.0.5-beta13) Quality score a resolver is ranked by:
+         * the measured RTT divided by the share of queries that
+         * arrive, RTT/(1-loss) — the expected time per successful
+         * answer. A 10ms path losing 90% scores 100ms, below a
+         * lossless 50ms path. Loss is clamped to [0, 0.95]: a
+         * fully-lossy path scores 20x its RTT instead of infinity.
+         * Loss 0 scores exactly the RTT, so entries without loss
+         * data (older saves) rank exactly as before.
+         */
+        fun qualityScoreMs(rttMs: Int, loss: Double): Double {
+            val l = loss.coerceIn(0.0, 0.95)
+            return rttMs / (1.0 - l)
+        }
 
         /** Entries older than this are stale and re-tested before use. */
         const val STALE_AFTER_MS = 7L * 24L * 60L * 60L * 1000L
@@ -192,13 +327,62 @@ class ResolverHealthStore(private val context: Context) {
         }
     }
 
-    private object Keys {
-        val HEALTH_JSON = stringPreferencesKey("healthy_resolvers_json")
-        val LAST_TEST_MS = longPreferencesKey("last_test_ms")
-        val LAST_BACKGROUND_SCAN_MS = longPreferencesKey("last_background_scan_ms")
+    // (1.0.5-beta51) Key names are prefixed with the namespace; the
+    // Built-in namespace is "" so its keys are exactly the old ones.
+    private inner class KeySet {
+        val HEALTH_JSON = stringPreferencesKey(namespace + "healthy_resolvers_json")
+        val LAST_TEST_MS = longPreferencesKey(namespace + "last_test_ms")
+        val LAST_BACKGROUND_SCAN_MS = longPreferencesKey(namespace + "last_background_scan_ms")
         // (1.0.3): {"<networkKey>": lastUsedMs, ...}
-        val NETWORK_INDEX = stringPreferencesKey("network_pools_index")
-        fun pool(networkKey: String) = stringPreferencesKey("healthy_resolvers_json@$networkKey")
+        val NETWORK_INDEX = stringPreferencesKey(namespace + "network_pools_index")
+        fun pool(networkKey: String) = stringPreferencesKey(namespace + "healthy_resolvers_json@$networkKey")
+        // (1.0.5): set once the pools carry keyed-hash names (Built-in only).
+        val NETWORK_KEYS_V2 = booleanPreferencesKey("network_keys_v2")
+    }
+    private val Keys = KeySet()
+
+    /** (1.0.5-beta51) This store's pool id ("" = Built-in). */
+    val id: String get() = namespace
+
+    // (1.0.5-beta51) The mode part of a Custom/Import namespace
+    // ("custom#"), or null for Built-in.
+    private val modePrefix: String? = namespace.substringBefore('#', "").takeIf { it.isNotEmpty() }?.let { "$it#" }
+
+    // (1.0.5-beta51) Drop every key of this mode that belongs to an
+    // older list (another signature), so edited lists don't pile up.
+    private fun dropOtherLists(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        val mp = modePrefix ?: return
+        prefs.asMap().keys
+            .filter { it.name.startsWith(mp) && !it.name.startsWith(namespace) }
+            .forEach { prefs.remove(it) }
+    }
+
+    /**
+     * (1.0.5, privacy) One-time move of the pre-1.0.5 per-network pools
+     * to the keyed-hash names: a raw "cell:<MCC-MNC>" pool is renamed to
+     * its new key (the carrier code is right there), and an old
+     * "wifi:"/"net:" pool, whose plain hash can't be re-keyed, is
+     * dropped — that network falls back to the global pool and refills
+     * on its next connect. Safe to call on every start: it runs once.
+     */
+    suspend fun migrateLegacyNetworkKeys() {
+        if (namespace.isNotEmpty()) return
+        context.resolverHealthDataStore.edit { prefs ->
+            if (prefs[Keys.NETWORK_KEYS_V2] == true) return@edit
+            val index = parseIndex(prefs[Keys.NETWORK_INDEX])
+            val out = mutableMapOf<String, Long>()
+            for ((k, used) in index) {
+                val pool = prefs[Keys.pool(k)]
+                prefs.remove(Keys.pool(k))
+                if (NetworkIdentity.isLegacyCellKey(k) && pool != null) {
+                    val nk = NetworkIdentity.cellKeyFor(context, k.removePrefix("cell:"))
+                    prefs[Keys.pool(nk)] = pool
+                    out[nk] = used
+                }
+            }
+            prefs[Keys.NETWORK_INDEX] = JSONObject().apply { out.forEach { (k, v) -> put(k, v) } }.toString()
+            prefs[Keys.NETWORK_KEYS_V2] = true
+        }
     }
 
     /** (1.0.3): the key to use now — the service's, else computed. */
@@ -210,20 +394,21 @@ class ResolverHealthStore(private val context: Context) {
 
     /**
      * The effective remembered list (the current network's pool,
-     * else the global pool), fresh entries only, lowest ping first.
+     * else the global pool), fresh entries only, lowest quality
+     * score first.
      */
     val entriesFlow: Flow<List<RememberedResolver>> =
         combine(context.resolverHealthDataStore.data, currentNetworkKey) { prefs, key ->
             effective(prefs, key ?: runCatching { NetworkIdentity.currentKey(context) }.getOrNull())
         }
 
-    /** The effective remembered list, fresh entries only, lowest ping first. */
+    /** The effective remembered list, fresh entries only, lowest quality score first. */
     suspend fun load(): List<RememberedResolver> {
         val prefs = context.resolverHealthDataStore.data.first()
         return effective(prefs, networkKeyNow())
     }
 
-    /** (1.0.3): the global pool only, fresh entries, lowest ping first. */
+    /** (1.0.3): the global pool only, fresh entries, lowest quality score first. */
     suspend fun loadGlobal(): List<RememberedResolver> {
         val prefs = context.resolverHealthDataStore.data.first()
         return fresh(parse(prefs[Keys.HEALTH_JSON]))
@@ -245,7 +430,7 @@ class ResolverHealthStore(private val context: Context) {
 
     private fun fresh(list: List<RememberedResolver>): List<RememberedResolver> {
         val nowMs = System.currentTimeMillis()
-        return list.filter { isFresh(it, nowMs) }.sortedBy { it.rttMs }
+        return list.filter { isFresh(it, nowMs) }.sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
     }
 
     /** When the remembered list was last refreshed (0 = never). */
@@ -265,7 +450,7 @@ class ResolverHealthStore(private val context: Context) {
 
     /**
      * Replace the GLOBAL remembered list with [entries] (sorted by
-     * ping, uncapped — the whole verified pool, 1.0.53) and stamp
+     * quality score, uncapped — the whole verified pool, 1.0.53) and stamp
      * lastTestMs. Callers pass only Soar-verified entries — this
      * store never vets anything itself. Per-network pools are
      * updated with [mergeVerified].
@@ -273,7 +458,7 @@ class ResolverHealthStore(private val context: Context) {
     suspend fun save(entries: List<RememberedResolver>) {
         val nowMs = System.currentTimeMillis()
         val trimmed = entries
-            .sortedBy { it.rttMs }
+            .sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
             .map { if (it.checkedAtMs > 0L) it else it.copy(checkedAtMs = nowMs) }
         context.resolverHealthDataStore.edit {
             it[Keys.HEALTH_JSON] = toJson(trimmed)
@@ -303,12 +488,22 @@ class ResolverHealthStore(private val context: Context) {
                 // (1.0.3): a fresh verdict without a transport (older
                 // core) keeps the one already stored.
                 val transport = v.transport.ifBlank { byAddr[v.addr]?.transport.orEmpty() }
-                byAddr[v.addr] = RememberedResolver(v.addr, v.rttMs, nowMs, transport)
+                // (1.0.5-beta13, review fix B2): the fresh verdict's
+                // loss wins ONLY when measured — a verdict without
+                // loss data (null: too few outcomes on the Go side,
+                // or an older core) keeps the stored loss, so a lucky
+                // thin-sample 0 never erases a live-measured loss.
+                // A measured clean 0 DOES reset a previously lossy
+                // score to 0. Never min(stored, fresh): a resolver
+                // that genuinely got lossy would never rise.
+                val loss = v.loss ?: byAddr[v.addr]?.loss
+                byAddr[v.addr] = RememberedResolver(v.addr, v.rttMs, nowMs, transport, loss = loss)
             }
-            return byAddr.values.filter { it.rttMs > 0 && isFresh(it, nowMs) }.sortedBy { it.rttMs }
+            return byAddr.values.filter { it.rttMs > 0 && isFresh(it, nowMs) }.sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
         }
         var effective: List<RememberedResolver> = emptyList()
         context.resolverHealthDataStore.edit { prefs ->
+            dropOtherLists(prefs)
             val global = mergeInto(parse(prefs[Keys.HEALTH_JSON]))
             prefs[Keys.HEALTH_JSON] = toJson(global)
             prefs[Keys.LAST_TEST_MS] = nowMs
@@ -354,6 +549,12 @@ class ResolverHealthStore(private val context: Context) {
                     .put("rttMs", e.rttMs)
                     .put("checkedAtMs", e.checkedAtMs)
                     .apply { if (e.transport.isNotBlank()) put("transport", e.transport) }
+                    // (1.0.5-beta13): omitted when null or 0, like
+                    // transport — a clean or unknown entry keeps the
+                    // old shape. (Null and 0.0 are behaviourally the
+                    // same for a stored entry: both rank by raw RTT,
+                    // and a fresh verdict without loss keeps either.)
+                    .apply { e.loss?.takeIf { it > 0.0 }?.let { put("loss", it) } }
             )
         }
         return arr.toString()
@@ -373,7 +574,10 @@ class ResolverHealthStore(private val context: Context) {
                         rttMs = o.optInt("rttMs", 0),
                         checkedAtMs = o.optLong("checkedAtMs", 0L),
                         // (1.0.3): absent in older entries -> "".
-                        transport = o.optString("transport", "")
+                        transport = o.optString("transport", ""),
+                        // (1.0.5-beta13): absent in older entries ->
+                        // null (unknown / rank by raw RTT, as before).
+                        loss = if (o.has("loss")) o.optDouble("loss") else null
                     )
                 }.getOrNull()
             }

@@ -13,13 +13,17 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.google.zxing.BarcodeFormat
@@ -61,6 +67,7 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Full-screen QR code scanner for importing a server config.
 // Uses CameraX for the preview and ZXing (fully open source) for
@@ -85,6 +92,8 @@ fun QrScannerScreen(
     }
     var permissionDenied by remember { mutableStateOf(false) }
     var scanned by remember { mutableStateOf(false) }
+    val backSource = remember { MutableInteractionSource() }
+    val cancelSource = remember { MutableInteractionSource() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -102,8 +111,12 @@ fun QrScannerScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.scan_qr_code)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Rounded.ArrowBack, contentDescription = stringResource(R.string.cancel))
+                    IconButton(
+                        onClick = onBack,
+                        interactionSource = backSource,
+                        modifier = Modifier.pressScale(backSource, 0.85f)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -131,11 +144,13 @@ fun QrScannerScreen(
                 )
                 // Framing guide: a dashed orange rounded rect in the
                 // centre of the screen.
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.size(260.dp)) {
+                    val frameSize = minOf(260.dp, maxWidth - 48.dp, maxHeight - 160.dp)
+                        .coerceAtLeast(120.dp)
+                    Canvas(modifier = Modifier.size(frameSize)) {
                         val stroke = Stroke(
                             width = 6f,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(24f, 16f), 0f)
@@ -151,9 +166,12 @@ fun QrScannerScreen(
                     text = stringResource(R.string.scan_qr_hint),
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 48.dp)
+                        .padding(horizontal = 24.dp, vertical = 48.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             } else if (permissionDenied) {
                 Column(
@@ -170,9 +188,10 @@ fun QrScannerScreen(
                     Button(
                         onClick = onBack,
                         colors = ButtonDefaults.buttonColors(containerColor = UnbarOrange),
-                        modifier = Modifier.padding(top = 16.dp)
+                        modifier = Modifier.padding(top = 16.dp).pressScale(cancelSource, 0.95f),
+                        interactionSource = cancelSource
                     ) {
-                        Text(stringResource(R.string.cancel))
+                        Text(stringResource(R.string.cancel), maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -189,6 +208,20 @@ private fun CameraPreview(
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     DisposableEffect(Unit) {
         onDispose { cameraExecutor.shutdown() }
+    }
+    // The analyzer runs on cameraExecutor, but onQrFound navigates
+    // (popBackStack), which must run on the main thread. The latch
+    // lets exactly one decoded frame through; the result is then
+    // posted to the main executor.
+    val currentOnQrFound by rememberUpdatedState(onQrFound)
+    val foundLatch = remember { AtomicBoolean(false) }
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+    val onFrameDecoded: (String) -> Unit = remember(mainExecutor) {
+        { text: String ->
+            if (foundLatch.compareAndSet(false, true)) {
+                mainExecutor.execute { currentOnQrFound(text) }
+            }
+        }
     }
 
     AndroidView(
@@ -209,7 +242,7 @@ private fun CameraPreview(
                         .also { analysis ->
                             analysis.setAnalyzer(
                                 cameraExecutor,
-                                QrCodeAnalyzer(onQrFound)
+                                QrCodeAnalyzer(onFrameDecoded)
                             )
                         }
                     try {

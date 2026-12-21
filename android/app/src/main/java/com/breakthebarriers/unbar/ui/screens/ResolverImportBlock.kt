@@ -6,11 +6,14 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,12 +41,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.components.CompactFilledButton
+import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_IMPORT_MAX_BYTES
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_SCAN_CAP
 import com.breakthebarriers.unbar.data.datastore.ResolverImportResult
@@ -111,8 +124,13 @@ internal fun ResolverImportBlock(
         reading = true
         errorRes = null
         scope.launch {
-            val read = withContext(Dispatchers.IO) { readResolverFile(context, uri) }
-            reading = false
+            val read = try {
+                withContext(Dispatchers.IO) { readResolverFile(context, uri) }
+            } finally {
+                // Error or cancellation: never leave the button
+                // stuck in its reading state.
+                reading = false
+            }
             when (read) {
                 ImportReadResult.TooLarge -> errorRes = R.string.import_error_too_large
                 ImportReadResult.Unreadable -> errorRes = R.string.import_error_unreadable
@@ -144,9 +162,11 @@ internal fun ResolverImportBlock(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Button(onClick = pick, enabled = !reading) {
-            Text(stringResource(R.string.import_choose_file))
-        }
+        CompactFilledButton(
+            text = stringResource(R.string.import_choose_file),
+            onClick = pick,
+            enabled = !reading
+        )
     } else {
         val addresses = resolverAddressCount(importedResolvers)
         Card(
@@ -164,11 +184,13 @@ internal fun ResolverImportBlock(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(28.dp)
                 )
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = importFileName.ifBlank { "resolvers.txt" },
                         style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     val date = if (importedAtMs > 0L) {
                         DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(importedAtMs))
@@ -182,20 +204,27 @@ internal fun ResolverImportBlock(
                 }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = pick, enabled = !reading) {
-                Text(stringResource(R.string.import_replace_file))
-            }
-            OutlinedButton(onClick = { showList = !showList }) {
-                Text(stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list))
-            }
-            OutlinedButton(onClick = {
-                report = null
-                showList = false
-                onClear()
-            }) {
-                Text(stringResource(R.string.import_clear), color = MaterialTheme.colorScheme.error)
-            }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactOutlinedButton(
+                text = stringResource(R.string.import_replace_file),
+                onClick = pick,
+                enabled = !reading
+            )
+            CompactOutlinedButton(
+                text = stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list),
+                onClick = { showList = !showList },
+                enabled = !reading
+            )
+            CompactOutlinedButton(
+                text = stringResource(R.string.import_clear),
+                onClick = {
+                    report = null
+                    showList = false
+                    onClear()
+                },
+                enabled = !reading,
+                contentColor = UnbarOrange
+            )
         }
         if (showList) {
             Card(
@@ -206,6 +235,7 @@ internal fun ResolverImportBlock(
             ) {
                 // Only the first 200 entries are composed; the count
                 // of the rest is shown below them.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -224,13 +254,14 @@ internal fun ResolverImportBlock(
                         )
                     }
                 }
+                }
             }
         }
         if (addresses > RESOLVER_SCAN_CAP) {
             Text(
                 text = stringResource(R.string.import_over_cap, addresses, RESOLVER_SCAN_CAP),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = UnbarOrange
             )
         }
         val oversize = oversizeResolverRanges(importedResolvers.joinToString(","))
@@ -238,7 +269,7 @@ internal fun ResolverImportBlock(
             Text(
                 text = stringResource(R.string.custom_resolvers_range_too_large, oversize.joinToString(", ")),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = UnbarOrange
             )
         }
     }
@@ -250,7 +281,7 @@ internal fun ResolverImportBlock(
         }
     }
     errorRes?.let {
-        Text(text = stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Text(text = stringResource(it), style = MaterialTheme.typography.bodySmall, color = UnbarOrange)
     }
 
     // What the last import fixed (this session only).
@@ -277,7 +308,7 @@ internal fun ResolverImportBlock(
             Text(
                 text = stringResource(R.string.import_ignored, r.ignored.size, r.ignored.take(5).joinToString(", ")),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = UnbarOrange
             )
         }
     }

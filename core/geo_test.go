@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,6 +54,7 @@ func TestResolveServerCountryKeepsRetrying(t *testing.T) {
 // tunnel when the direct dial fails.)
 func TestIranianIPv6IsBypassed(t *testing.T) {
 	tun := NewTunnel()
+	tun.geo.setData(testGeoData())
 	tun.geoOn = true
 	if !tun.shouldBypass("2001:4188:2:600:10:10:34:35", true, nil) {
 		t.Fatal("2001:4188:2:600:10:10:34:35 must be bypassed (Iranian IPv6 range 2001:4188::/29)")
@@ -66,5 +68,50 @@ func TestIranianIPv6IsBypassed(t *testing.T) {
 	// SOCKS dial.
 	if bypassDirectDialTimeout != 5*time.Second {
 		t.Fatalf("bypassDirectDialTimeout = %v, want 5s", bypassDirectDialTimeout)
+	}
+}
+
+// (1.0.5): listed Iranian domains (not .ir) and their subdomains match;
+// look-alikes do not.
+func TestGeoIranianDomainList(t *testing.T) {
+	g := newGeoBypass()
+	g.setData(testGeoData())
+	for _, h := range []string{"digikala.com", "www.digikala.com", "aparat.com", "x.y.ir", "IR"} {
+		if !g.isIranian(h) {
+			t.Errorf("%s should be Iranian", h)
+		}
+	}
+	for _, h := range []string{"google.com", "notdigikala.com", "digikala.com.evil.net", "irx"} {
+		if g.isIranian(h) {
+			t.Errorf("%s should not be Iranian", h)
+		}
+	}
+}
+
+// (1.0.5): an A answer for a listed domain teaches its IP; other names do not.
+func TestGeoLearnFromDNS(t *testing.T) {
+	g := newGeoBypass()
+	g.setData(testGeoData())
+	mk := func(name string, ip [4]byte) (q, r []byte) {
+		q = []byte{0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0}
+		for _, l := range strings.Split(name, ".") {
+			q = append(q, byte(len(l)))
+			q = append(q, l...)
+		}
+		q = append(q, 0, 0, 1, 0, 1)
+		r = append([]byte(nil), q...)
+		r[2], r[3], r[7] = 0x81, 0x80, 1
+		r = append(r, 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, ip[0], ip[1], ip[2], ip[3])
+		return
+	}
+	q, r := mk("www.digikala.com", [4]byte{198, 51, 100, 7})
+	g.learnFromDNS(q, r)
+	if !g.isIranian("198.51.100.7") {
+		t.Fatal("IP of a listed domain should be learned")
+	}
+	q, r = mk("example.com", [4]byte{198, 51, 100, 8})
+	g.learnFromDNS(q, r)
+	if g.isIranian("198.51.100.8") {
+		t.Fatal("IP of a non-listed domain must not be learned")
 	}
 }

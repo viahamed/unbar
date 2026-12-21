@@ -1,7 +1,12 @@
 package com.breakthebarriers.unbar.ui.theme
 
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -11,10 +16,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.model.AppThemeMode
 
 // 1.0.2 "Cloud" palette: softer, cleaner light and dark themes.
@@ -23,6 +36,10 @@ val UnbarBlue = Color(0xFF1A5BAA)
 val UnbarBlueLight = Color(0xFF6E9FDB)
 val UnbarOrange = Color(0xFFF7853A)
 val UnbarOrangeDark = Color(0xFFF7954A)
+// Dark navy text on the light blue (#6E9FDB): white text on it is
+// too faint (~2.75:1). Same value as the dark theme's onPrimary,
+// which was chosen for exactly this fill.
+val UnbarNavyOnBlueLight = Color(0xFF0B1E36)
 val UnbarDarkBg = Color(0xFF101722)
 val UnbarDarkSurface = Color(0xFF18212E)
 val UnbarDarkSurfaceVariant = Color(0xFF202B3A)
@@ -31,17 +48,11 @@ val UnbarLightBg = Color(0xFFF2F6FB)
 val UnbarLightSplashBg = Color(0xFFF6F9FD)
 val UnbarLightSurface = Color(0xFFFFFFFF)
 val UnbarLightSurfaceVariant = Color(0xFFE9F0F8)
-// Connected status card and floating menu capsule, per theme.
-val UnbarHeroBlueDark = Color(0xFF26548F)
+// Floating menu capsule, per theme.
 val UnbarCapsuleLight = Color(0xFF173A6B)
 val UnbarCapsuleDark = Color(0xFF212C3C)
 
 private val LocalUnbarDark = staticCompositionLocalOf { false }
-
-val UnbarHeroBlue: Color
-    @Composable
-    @ReadOnlyComposable
-    get() = if (LocalUnbarDark.current) UnbarHeroBlueDark else UnbarBlue
 
 val UnbarCapsuleBlue: Color
     @Composable
@@ -85,7 +96,9 @@ private val LightColors = lightColorScheme(
 
 private val DarkColors = darkColorScheme(
     primary = UnbarBlueLight,
-    onPrimary = Color.White,
+    // (1.0.5) Dark navy on the light blue: white text on #6E9FDB was
+    // too faint on filled buttons.
+    onPrimary = Color(0xFF0B1E36),
     primaryContainer = Color(0xFF1E3352),
     onPrimaryContainer = Color.White,
     secondary = UnbarOrangeDark,
@@ -110,9 +123,11 @@ private val DarkColors = darkColorScheme(
     onError = Color(0xFF1F0C00)
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UnbarTheme(
     themeMode: AppThemeMode,
+    persian: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeMode) {
@@ -124,10 +139,20 @@ fun UnbarTheme(
     CompositionLocalProvider(LocalUnbarDark provides darkTheme) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
-            typography = UnbarTypography,
-            shapes = UnbarShapes,
-            content = content
-        )
+            typography = if (persian) UnbarTypographyFa else UnbarTypographyEn,
+            shapes = UnbarShapes
+        ) {
+            // (1.0.5) UX rule, app-wide: no touch ripple or grey press box on
+            // any button, menu item, row or icon. Material 3 components read
+            // LocalRippleConfiguration (null = no ripple); plain clickable()
+            // reads LocalIndication. Both must be set inside MaterialTheme,
+            // which provides the ripple defaults.
+            CompositionLocalProvider(
+                LocalRippleConfiguration provides null,
+                LocalIndication provides NoIndication,
+                content = content
+            )
+        }
     }
 }
 
@@ -139,27 +164,66 @@ private val CenteredLine = LineHeightStyle(
     trim = LineHeightStyle.Trim.None
 )
 
+// Control labels use the visible glyph box, not the font's full
+// ascent/descent box: Inter/Vazirmatn metrics otherwise make text
+// in small buttons, chips, badges and segmented controls look
+// off-centre. Body/title text keeps the centred line box above.
+private val ControlLine = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.Both
+)
+
 private fun TextStyle.centred(): TextStyle = copy(lineHeightStyle = CenteredLine)
 
-private val UnbarTypography: Typography = Typography().let { t ->
+private fun TextStyle.controlLabel(): TextStyle = copy(
+    lineHeight = (fontSize.value * 1.15f).sp,
+    lineHeightStyle = ControlLine,
+    platformStyle = PlatformTextStyle(includeFontPadding = false)
+)
+
+// (1.0.6) Embedded brand fonts: Vazirmatn for the Persian UI,
+// Inter for the English UI (same pairing as Unbar for Windows).
+// Both are SIL OFL 1.1 — see third_party/vazirmatn/OFL.txt and
+// third_party/inter/OFL.txt. Monospace spots (logs, addresses,
+// credentials) keep FontFamily.Monospace on purpose.
+private val Vazirmatn = FontFamily(
+    Font(R.font.vazirmatn_regular, FontWeight.Normal),
+    Font(R.font.vazirmatn_medium, FontWeight.Medium),
+    Font(R.font.vazirmatn_semibold, FontWeight.SemiBold),
+    Font(R.font.vazirmatn_bold, FontWeight.Bold),
+    Font(R.font.vazirmatn_extrabold, FontWeight.ExtraBold)
+)
+
+private val Inter = FontFamily(
+    Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
+    Font(R.font.inter_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_bold, FontWeight.Bold),
+    Font(R.font.inter_extrabold, FontWeight.ExtraBold)
+)
+
+private fun unbarTypography(family: FontFamily): Typography = Typography().let { t ->
     Typography(
-        displayLarge = t.displayLarge.centred(),
-        displayMedium = t.displayMedium.centred(),
-        displaySmall = t.displaySmall.centred(),
-        headlineLarge = t.headlineLarge.centred(),
-        headlineMedium = t.headlineMedium.centred(),
-        headlineSmall = t.headlineSmall.centred(),
-        titleLarge = t.titleLarge.centred(),
-        titleMedium = t.titleMedium.centred(),
-        titleSmall = t.titleSmall.centred(),
-        bodyLarge = t.bodyLarge.centred(),
-        bodyMedium = t.bodyMedium.centred(),
-        bodySmall = t.bodySmall.centred(),
-        labelLarge = t.labelLarge.centred(),
-        labelMedium = t.labelMedium.centred(),
-        labelSmall = t.labelSmall.centred()
+        displayLarge = t.displayLarge.centred().copy(fontFamily = family),
+        displayMedium = t.displayMedium.centred().copy(fontFamily = family),
+        displaySmall = t.displaySmall.centred().copy(fontFamily = family),
+        headlineLarge = t.headlineLarge.centred().copy(fontFamily = family),
+        headlineMedium = t.headlineMedium.centred().copy(fontFamily = family),
+        headlineSmall = t.headlineSmall.centred().copy(fontFamily = family),
+        titleLarge = t.titleLarge.centred().copy(fontFamily = family),
+        titleMedium = t.titleMedium.centred().copy(fontFamily = family),
+        titleSmall = t.titleSmall.centred().copy(fontFamily = family),
+        bodyLarge = t.bodyLarge.centred().copy(fontFamily = family),
+        bodyMedium = t.bodyMedium.centred().copy(fontFamily = family),
+        bodySmall = t.bodySmall.centred().copy(fontFamily = family),
+        labelLarge = t.labelLarge.controlLabel().copy(fontFamily = family),
+        labelMedium = t.labelMedium.controlLabel().copy(fontFamily = family),
+        labelSmall = t.labelSmall.controlLabel().copy(fontFamily = family)
     )
 }
+
+private val UnbarTypographyFa: Typography = unbarTypography(Vazirmatn)
+private val UnbarTypographyEn: Typography = unbarTypography(Inter)
 
 // (1.0.2) UX rule, app-wide: nested corner radius = outer radius -
 // padding. Top-level cards are 24dp with 16dp padding, so panels,
@@ -178,3 +242,12 @@ private val UnbarShapes = Shapes(
     // Dialogs: 24dp content inset + 8dp inner fields/boxes = 32dp.
     extraLarge = RoundedCornerShape(32.dp)
 )
+
+// (1.0.5) Indication that draws nothing: no ripple, no pressed overlay.
+private object NoIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        object : Modifier.Node() {}
+
+    override fun equals(other: Any?): Boolean = other === this
+    override fun hashCode(): Int = -1
+}

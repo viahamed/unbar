@@ -1,8 +1,11 @@
 package com.breakthebarriers.unbar.ui.components
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
@@ -58,16 +62,29 @@ fun TutorialAccordion(
     @StringRes titleRes: Int = R.string.tutorial_title
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val headerSource = remember { MutableInteractionSource() }
+    val headerPress = remember { mutableStateOf(false) }
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        // (1.0.6-beta11) Slimmer collapsed header: ~52dp instead of 80dp.
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            val headerState = stringResource(
+                if (expanded) R.string.state_expanded else R.string.state_collapsed
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { expanded = !expanded },
+                    .heightIn(min = 44.dp)
+                    .semantics { stateDescription = headerState }
+                    .plainClickable(
+                        // (1.0.5) No grey press box on expand headers;
+                        // the chevron turning is the feedback.
+                        interactionSource = headerSource,
+                        pressState = headerPress
+                    ) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
@@ -87,11 +104,12 @@ fun TutorialAccordion(
                 Icon(
                     if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = UnbarOrange
+                    tint = UnbarOrange,
+                    modifier = Modifier.pressScale(headerPress, 0.85f)
                 )
             }
             if (expanded) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(2.dp))
                 for (group in groups) {
                     val groupTitleRes = group.titleRes
                     if (groupTitleRes != null) {
@@ -107,19 +125,32 @@ fun TutorialAccordion(
                         TutorialTopicRow(topic = topic)
                     }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }
 }
 
 @Composable
-private fun TutorialTopicRow(topic: TutorialTopic) {
+internal fun TutorialTopicRow(topic: TutorialTopic) {
     var expanded by remember { mutableStateOf(false) }
+    val headerSource = remember { MutableInteractionSource() }
+    val headerPress = remember { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth()) {
+        val topicState = stringResource(
+            if (expanded) R.string.state_expanded else R.string.state_collapsed
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { expanded = !expanded }
+                .heightIn(min = 48.dp)
+                .semantics { stateDescription = topicState }
+                .plainClickable(
+                    // (1.0.5) No grey press box on expand headers;
+                    // the chevron turning is the feedback.
+                    interactionSource = headerSource,
+                    pressState = headerPress
+                ) { expanded = !expanded }
                 .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -133,7 +164,7 @@ private fun TutorialTopicRow(topic: TutorialTopic) {
                 if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(20.dp).pressScale(headerPress, 0.85f)
             )
         }
         if (expanded) {

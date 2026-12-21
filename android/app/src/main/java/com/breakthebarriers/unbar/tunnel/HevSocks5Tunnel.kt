@@ -15,13 +15,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The bridge is a widely used, battle-tested engine on
  * Android. Unbar vendors the upstream
- * release 2.20.0
+ * release 2.21.0 (1.0.5-beta47; 2.20.0 before)
  * with TWO local additions: the 1.0.13 ICMP reject (H1) — QUIC
  * (UDP/443) and non-DNS UDP are answered with ICMP Port Unreachable
  * so apps fall back to TCP at once (setRejectQuic /
  * setRejectNonDnsUdp below; both ON since 1.0.37, IPv6 included) — and the 1.0.14
  * LOG-ONLY instrumentation (E). Everything else is exactly
- * upstream 2.20.0 — the 1.0.9 GSO removal and netif->mtu fixes
+ * upstream 2.21.0 — the 1.0.9 GSO removal and netif->mtu fixes
  * were reverted in 1.0.10, and the 1.0.9 ICMP reject patch was
  * reverted then too; 1.0.13 brings back only the ICMP reject,
  * rewritten for the 2.20.0 layout.
@@ -180,10 +180,11 @@ object HevSocks5Tunnel {
 
         return try {
             val fd = tunFd.fd
+            HevStallCounter.reset() // (1.0.5-beta48) fresh stall count per start
             val result = nativeStart(config, fd)
             if (result == 0) {
                 Log.i(TAG, "Tunnel started successfully")
-                logSink?.invoke(LogLevel.INFO, "Tunnel bridge started (SOCKS5 $socksAddress:$socksPort, MTU $mtu)")
+                // (1.0.7) not logged here: UnbarVpnService logs the same start line.
                 if (logFilePath != null) {
                     startLogTailer(logFilePath)
                 }
@@ -336,12 +337,19 @@ object HevSocks5Tunnel {
 
         return try {
             val stats = nativeGetStats()
-            if (stats != null && stats.size == 4) {
+            if (stats != null && stats.size >= 4) {
                 TrafficStats(
                     txPackets = stats[0],
                     txBytes = stats[1],
                     rxPackets = stats[2],
-                    rxBytes = stats[3]
+                    rxBytes = stats[3],
+                    udpRejectPackets = if (stats.size >= 6) stats[4] else 0L,
+                    udpRejectBytes = if (stats.size >= 6) stats[5] else 0L,
+                    dupSeg = if (stats.size >= 11) stats[6] else 0L,
+                    oowSeg = if (stats.size >= 11) stats[7] else 0L,
+                    dropNoPcb = if (stats.size >= 11) stats[8] else 0L,
+                    dropErrMem = if (stats.size >= 11) stats[9] else 0L,
+                    dropOther = if (stats.size >= 11) stats[10] else 0L
                 )
             } else null
         } catch (e: Exception) {
@@ -425,7 +433,19 @@ object HevSocks5Tunnel {
         val txPackets: Long,
         val txBytes: Long,
         val rxPackets: Long,
-        val rxBytes: Long
+        val rxBytes: Long,
+        // (1.0.5-beta36) UDP the bridge rejected with ICMP (QUIC/non-DNS).
+        // Included in txPackets/txBytes; their ICMP replies are in rx.
+        val udpRejectPackets: Long = 0L,
+        val udpRejectBytes: Long = 0L,
+        // (1.0.5-beta38) lwIP TCP input counters (segments): fully
+        // duplicate, outside the window, and data dropped with no PCB
+        // (RST sent), on ooseq copy failure, or on other input paths.
+        val dupSeg: Long = 0L,
+        val oowSeg: Long = 0L,
+        val dropNoPcb: Long = 0L,
+        val dropErrMem: Long = 0L,
+        val dropOther: Long = 0L
     )
 
     // Native methods (hev_jni.c)

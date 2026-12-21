@@ -67,6 +67,22 @@ static int event_fds[2] = { -1, -1 };
 static size_t stat_tx_packets;
 static size_t stat_rx_packets;
 static size_t stat_tx_bytes;
+/* Local Unbar addition (1.0.5-beta36): UDP packets the local QUIC/non-DNS
+ * reject answered with ICMP. They are included in stat_tx_* (counted on TUN
+ * read) and their ICMP replies in stat_rx_*; counted separately so logs can
+ * tell rejected UDP from TCP traffic. */
+static size_t stat_udprej_packets;
+static size_t stat_udprej_bytes;
+
+/* Local Unbar addition (1.0.5-beta38): lwIP TCP input counters, defined
+ * in tcp_in.c (restored from 1.0.5-beta34): fully-duplicate segments,
+ * out-of-window data segments, and data segments dropped with no PCB
+ * (answered with RST), on ooseq copy failure, or on other input paths. */
+extern u32_t unbar_diag_dup_seg;
+extern u32_t unbar_diag_oow_seg;
+extern u32_t unbar_diag_drop_no_pcb;
+extern u32_t unbar_diag_drop_err_mem;
+extern u32_t unbar_diag_drop_other;
 static size_t stat_rx_bytes;
 
 /*
@@ -159,6 +175,12 @@ tunnel_udp_dst_port (const uint8_t *data, size_t len, unsigned int *ip_hlen)
     if ((data[0] >> 4) != 4)
         return 0;
     if (data[9] != IP_PROTO_UDP)
+        return 0;
+    /* (1.0.5-beta48) A non-first IPv4 fragment (fragment offset != 0)
+     * carries no UDP header: the bytes at ihl+2 are payload, not a
+     * port. Return 0 so it is never rejected on a bogus "port"; it goes
+     * to lwIP for reassembly like any other fragment. */
+    if ((((data[6] & 0x1f) << 8) | data[7]) != 0)
         return 0;
 
     ihl = (data[0] & 0x0f) * 4;
@@ -407,10 +429,10 @@ hev_socks5_tunnel_insert_session (HevListNode *node)
     session_count++;
 
     max_session_count = hev_config_get_misc_max_session_count ();
-    if (!max_session_count)
+    if (max_session_count <= 0)
         return;
 
-    while (session_count >= max_session_count)
+    while (session_count > max_session_count)
         hev_socks5_tunnel_evict_session (hev_list_first (&session_set));
 }
 
@@ -696,13 +718,25 @@ lwip_io_task_entry (void *data)
             unsigned int ip_hlen = 0;
             int dst_port;
 
-            dst_port = tunnel_udp_dst_port (data, buf->tot_len, &ip_hlen);
+            /* (1.0.5-beta48) Parse and quote with buf->len, the bytes
+             * actually contiguous at data (the first pbuf), not
+             * buf->tot_len (the whole chain): an MTU-sized read can be
+             * a pbuf chain (tunnel_compact_pbuf leaves chains as-is),
+             * and tot_len let the parser and the ICMP builder read past
+             * the first pbuf. The byte counter keeps tot_len, the real
+             * packet size. */
+            dst_port = tunnel_udp_dst_port (data, buf->len, &ip_hlen);
             if (dst_port && ((reject_non_dns_udp && (dst_port != 53)) ||
                              (reject_quic && (dst_port == 443)))) {
-                tunnel_send_icmp_port_unreachable (data, buf->tot_len,
-                                                   ip_hlen);
+                stat_udprej_packets++;
+                stat_udprej_bytes += buf->tot_len;
+                tunnel_send_icmp_port_unreachable (data, buf->len, ip_hlen);
                 pbuf_free (buf);
-                continue;
+                /* (1.0.5-beta48) Was "continue", which skipped the
+                 * TUN_READ_BATCH yield below: a flood of rejected UDP
+                 * (QUIC) never yielded and starved the sessions. Take
+                 * the same yield check as the normal path. */
+                goto batch_yield;
             }
         }
 
@@ -739,6 +773,7 @@ lwip_io_task_entry (void *data)
          * Let the UDP sessions forward what has been received so far, instead
          * of reading packets that will be dropped by full session queues.
          */
+    batch_yield: /* (1.0.5-beta48) reject path joins here */
         if (i >= TUN_READ_BATCH) {
             hev_task_yield (HEV_TASK_YIELD);
             i = 0;
@@ -1150,6 +1185,13 @@ retry:
     stat_tx_packets = 0;
     stat_rx_packets = 0;
     stat_tx_bytes = 0;
+    stat_udprej_packets = 0;
+    stat_udprej_bytes = 0;
+    unbar_diag_dup_seg = 0;
+    unbar_diag_oow_seg = 0;
+    unbar_diag_drop_no_pcb = 0;
+    unbar_diag_drop_err_mem = 0;
+    unbar_diag_drop_other = 0;
     stat_rx_bytes = 0;
 
     /* Local Unbar addition (1.0.13): reset the ICMP reject flags. */
@@ -1246,4 +1288,32 @@ EXPORT_SYMBOL void
 hev_socks5_tunnel_set_reject_non_dns_udp (int enabled)
 {
     reject_non_dns_udp = enabled ? 1 : 0;
+}
+
+/* Local Unbar addition (1.0.5-beta36): rejected-UDP counters (see above). */
+EXPORT_SYMBOL void
+hev_socks5_tunnel_udp_reject_stats (size_t *packets, size_t *bytes)
+{
+    if (packets)
+        *packets = stat_udprej_packets;
+    if (bytes)
+        *bytes = stat_udprej_bytes;
+}
+
+/* Local Unbar addition (1.0.5-beta38): lwIP TCP input counters (see above). */
+EXPORT_SYMBOL void
+hev_socks5_tunnel_tcp_diag_stats (size_t *dup_seg, size_t *oow_seg,
+                                  size_t *drop_no_pcb, size_t *drop_err_mem,
+                                  size_t *drop_other)
+{
+    if (dup_seg)
+        *dup_seg = unbar_diag_dup_seg;
+    if (oow_seg)
+        *oow_seg = unbar_diag_oow_seg;
+    if (drop_no_pcb)
+        *drop_no_pcb = unbar_diag_drop_no_pcb;
+    if (drop_err_mem)
+        *drop_err_mem = unbar_diag_drop_err_mem;
+    if (drop_other)
+        *drop_other = unbar_diag_drop_other;
 }

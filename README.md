@@ -31,23 +31,21 @@
 
 - وب‌سایت: [unbar.cc](https://unbar.cc).
 - کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp).
-- نسخهٔ فعلی: **1.0.6** — اندروید (iOS روی 1.0.5 مانده است).
+- نسخهٔ فعلی: **1.0.7** — اندروید (iOS روی 1.0.5 مانده است).
 
-### تازه‌های 1.0.6
+### تازه‌های 1.0.7
 
-- **توقف اسکن:** دکمهٔ اسکن حین اسکن به «توقف» تبدیل می‌شود.
-- **اندازهٔ جواب DNS هوشمند:** گزینه‌ها خودکار، ۵۱۲ و ۱۲۳۲ هستند. خودکار از ۵۱۲ شروع می‌کند و روی بزرگ‌ترین اندازه‌ای می‌ماند که واقعاً عبور می‌کند؛ فقط اندازهٔ ثابت‌شده نمایش داده می‌شود.
-- **MTU زنده:** MTU خودکار با شبکهٔ واقعی هماهنگ می‌شود و هنگام اتصال مقدار در حال استفاده را نشان می‌دهد.
-- **فایل‌های جغرافیایی همیشه تازه:** هنگام اتصال، در صورت نیاز خودکار و از داخل تونل به‌روز می‌شوند.
-- **فونت‌های وزیرمتن و Inter.**
-- **صفحهٔ شروع:** با تم انتخابی شما باز می‌شود و لوگو نرم روی جای خودش در بالای صفحه می‌نشیند.
+- **حالت ریزالور «شبکه»:** فقط DNSهای وای‌فای یا شبکهٔ موبایلی که به آن وصل هستید (IPv4 و IPv6) اسکن و استفاده می‌شوند و هر شبکه فهرست جداگانهٔ خودش را دارد. در حالت‌های دیگر، DNS شبکه دیگر خودکار اضافه نمی‌شود.
+- **Soar پایدارتر و سریع‌تر:** رفع یک کرش، رفع جواب‌های EDNS که نادیده گرفته می‌شدند، ۲۵۶ جریان هم‌زمان مثل سرور و بهبودهای کوچک دیگر.
+- **منوی پایین تازه و راهنما:** صفحه‌ها با کشیدن عوض می‌شوند و راهنما با آیکن کتاب در نوار بالا باز می‌شود.
+- **دربارهٔ تازه و «حمایت از آنبار»:** کارت بالای صفحهٔ دربارهٔ طراحی تازه دارد و دکمهٔ «حمایت از آنبار» آدرس‌های کمک را نشان می‌دهد.
 
 ### تغییرات و بهبودها
 
-- «سریع‌ترین» و «تعویض خودکار» مستقل شدند و سرور انتخابی شما دیگر خودکار عوض نمی‌شود.
-- صفحهٔ خانه فشرده‌تر شد و نشانگر اسکن به خط پرشونده تغییر کرد.
-- دکمه‌ها، کارت‌ها و منوی پایین کوچک‌تر و مرتب‌تر شدند؛ توضیح‌ها و راهنما کوتاه‌تر و به‌روز شدند.
-- چشمک صفحهٔ شروع، بریدگی نوشته‌ها با فونت بزرگ و خطاهای قطع و وصل برطرف شدند.
+- فهرست ریزالورهای ایران پاک‌سازی شد و اسکن فهرست را به ترتیب تصادفی می‌سنجد، پس اسکن کوتاه هم همهٔ اپراتورها را می‌بیند.
+- نصب به‌روزرسانی درست شد: بعد از دانلود، اثر انگشت SHA-256 بررسی می‌شود و نصب‌کنندهٔ اندروید خودش باز می‌شود.
+- فقط رنگ‌های آبی و نارنجی برند؛ لاگ مسیرها کوتاه‌تر؛ راهنما به‌روز شد.
+- فقط گوشی‌های ARM (arm64-v8a و armeabi-v7a)؛ نسخه‌های x86 حذف شدند.
 
 ## اسکرین‌شات‌ها
 
@@ -130,7 +128,7 @@
 
 آنبار در [F-Droid](https://f-droid.org/packages/com.breakthebarriers.unbar/) منتشر شده است. می‌توانید از آنجا نصب کنید و به‌روزرسانی‌ها را خودکار بگیرید، یا APK را از گیت‌هاب بگیرید:
 
-1. از صفحهٔ [Releases](https://github.com/viahamed/unbar/releases) آخرین فایل APK را دانلود کنید. فایل مناسب گوشی‌تان را بگیرید: `arm64-v8a` برای بیشتر گوشی‌های جدید، `armeabi-v7a` برای گوشی‌های قدیمی‌تر ۳۲ بیتی، `x86_64` برای دستگاه‌های اینتلی، یا `universal` که روی همه کار می‌کند ولی بزرگ‌تر است.
+1. از صفحهٔ [Releases](https://github.com/viahamed/unbar/releases) آخرین فایل APK را دانلود کنید. فایل مناسب گوشی‌تان را بگیرید: `arm64-v8a` برای بیشتر گوشی‌های جدید، `armeabi-v7a` برای گوشی‌های قدیمی‌تر ۳۲ بیتی، یا `universal` که روی همهٔ گوشی‌های ARM کار می‌کند ولی بزرگ‌تر است.
 2. آن را روی گوشی نصب کنید. آنبار به اندروید ۵٫۰ یا جدیدتر نیاز دارد.
 3. یک سرور اضافه کنید (بخش بعد) و وصل شوید.
 
@@ -193,7 +191,7 @@ curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/latest/instal
 
 - **اتصال:** حالت VPN یا SOCKS، حالت TCP، ‏MTU‏، اندازهٔ جواب DNS، تست شبکه؛ در iOS حالت فقط از تنظیمات عوض می‌شود.
 - **محافظت:** در اندروید ردیف «VPN همیشه روشن» (دکمهٔ باز کردن تنظیمات VPN سیستم) و کلید Kill switch؛ در iOS کلید «VPN همیشه روشن» و کلید Kill switch.
-- **ریزالورها:** حالت داخلی، سفارشی یا وارد کردن (فایل ‎.txt‎)، لیست ریزالورهای سفارشی، اسکن روی UDP یا UDP + TCP، اسکن ریزالورها، ریزالورهای سالم ذخیره‌شده (برای هر شبکه، با برچسب انتقال).
+- **ریزالورها:** حالت داخلی، سفارشی، وارد کردن (فایل ‎.txt‎) یا شبکه، لیست ریزالورهای سفارشی، اسکن روی UDP یا UDP + TCP، اسکن ریزالورها، ریزالورهای سالم ذخیره‌شده (برای هر شبکه، با برچسب انتقال).
 - **پراکسی SOCKS محلی:** پورت، نام کاربری و رمز (اختیاری).
 - **اشتراک اتصال (فقط اندروید):** روشن/خاموش، پورت، نام کاربری، رمز و کد QR.
 - **محدودیت پهنای باند:** سقف آپلود و دانلود.
@@ -246,7 +244,7 @@ cd unbar
 cd core
 go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 gomobile init
-gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
+gomobile bind -androidapi 21 -target android/arm64,android/arm \
   -o ../android/app/libs/unbar-core.aar .
 
 # ساخت APK
@@ -320,23 +318,21 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 
 - Website: [unbar.cc](https://unbar.cc).
 - Telegram channel: [@Unbarapp](https://t.me/Unbarapp).
-- Current version: **1.0.6** — Android (iOS stays on 1.0.5).
+- Current version: **1.0.7** — Android (iOS stays on 1.0.5).
 
-### What's new in 1.0.6
+### What's new in 1.0.7
 
-- **Stop a scan:** the Scan button turns into Stop while a scan runs.
-- **Smarter DNS answer size:** the choices are Auto, 512 and 1232. Auto starts at 512 and stays at the largest size that really gets through; only a settled size is shown.
-- **Live MTU:** Auto MTU follows your real network and shows the value in use while connected.
-- **Geo files stay fresh:** they update automatically through the tunnel on connect when needed.
-- **Vazirmatn and Inter fonts.**
-- **Splash screen:** opens in your chosen theme, and the logo glides into place at the top of Home.
+- **Network resolver mode:** scans and uses only the DNS servers of the Wi‑Fi or mobile network you are on (IPv4 and IPv6), with a saved list per network. The other modes no longer add your network's DNS by themselves.
+- **Steadier, faster Soar:** a crash fix, EDNS answers no longer dropped, 256 streams to match the server, and other quick wins.
+- **New tab bar and Guide:** swipe between pages; the Guide opens from the book icon in the top bar.
+- **New About and Support Unbar:** a redesigned About card, and a Support Unbar button with the donation addresses.
 
 ### Changes and improvements
 
-- "Fastest" and "Auto switch" are independent, and a server you picked is no longer switched by itself.
-- A more compact Home, with a filling-line scan progress indicator.
-- Smaller, tidier buttons, cards and bottom menu; shorter, updated notes and guide.
-- Fixed the splash flicker, clipped text at large font sizes, and quick reconnect errors.
+- The Iran resolver list is cleaned up, and scans probe it in random order, so even a short scan sees every ISP.
+- Update install fixed: after the download, Unbar checks the SHA-256 fingerprint and opens the Android installer by itself.
+- Brand colours only (blue and orange); shorter path logs; updated guide.
+- ARM phones only (arm64-v8a and armeabi-v7a); x86 builds dropped.
 
 ## Screenshots
 
@@ -419,7 +415,7 @@ The iOS version uses the same shared Go core and Soar tunnel, and most features 
 
 Unbar is available on [F-Droid](https://f-droid.org/packages/com.breakthebarriers.unbar/). Install it from there to get updates automatically, or download the APK from GitHub:
 
-1. Download the latest APK from the [Releases](https://github.com/viahamed/unbar/releases) page. Pick the APK for your device: `arm64-v8a` for most modern phones, `armeabi-v7a` for older 32-bit phones, `x86_64` for Intel-based devices, or `universal`, which works everywhere but is larger.
+1. Download the latest APK from the [Releases](https://github.com/viahamed/unbar/releases) page. Pick the APK for your device: `arm64-v8a` for most modern phones, `armeabi-v7a` for older 32-bit phones, or `universal`, which works on every ARM phone but is larger.
 2. Install it on your phone. Unbar requires Android 5.0 or newer.
 3. Add a server (next section) and connect.
 
@@ -482,7 +478,7 @@ This link never changes and always installs the latest release, and the script u
 
 - **Connection:** VPN or SOCKS mode, TCP mode, MTU, DNS answer size, Network test; on iOS the mode is switched from Settings only.
 - **Protection:** on Android an Always-on VPN row (a button that opens the system VPN settings) and a Kill switch toggle; on iOS an Always-on VPN toggle and a Kill switch toggle.
-- **Resolvers:** Built-in, Custom or Import (.txt file) mode, custom resolver list, scan over UDP or UDP + TCP, resolver scan, remembered healthy resolvers (per network, with transport tags).
+- **Resolvers:** Built-in, Custom, Import (.txt file) or Network mode, custom resolver list, scan over UDP or UDP + TCP, resolver scan, remembered healthy resolvers (per network, with transport tags).
 - **Local SOCKS proxy:** port, username and password (optional).
 - **Share connection (Android only):** on/off, port, username, password and QR code.
 - **Bandwidth limit:** upload and download caps.
@@ -535,7 +531,7 @@ cd unbar
 cd core
 go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
 gomobile init
-gomobile bind -androidapi 21 -target android/arm64,android/arm,android/amd64 \
+gomobile bind -androidapi 21 -target android/arm64,android/arm \
   -o ../android/app/libs/unbar-core.aar .
 
 # Build the APK
