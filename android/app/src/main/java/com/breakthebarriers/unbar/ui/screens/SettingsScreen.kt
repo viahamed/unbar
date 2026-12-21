@@ -82,7 +82,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -645,6 +644,20 @@ private fun ResolversSection(
                 },
                 label = { Text(stringResource(R.string.discovery_import), maxLines = 1, softWrap = false) }
             )
+            // Network: only the current network's own DNS servers
+            // (Wi-Fi or mobile); the Custom and Import lists are kept.
+            UnbarFilterChip(
+                selected = discoveryMode == DiscoveryMode.NETWORK,
+                onClick = {
+                    onSetResolverConfig(
+                        true,
+                        DiscoveryMode.NETWORK,
+                        normalizeResolvers(customText),
+                        "IR"
+                    )
+                },
+                label = { Text(stringResource(R.string.discovery_network), maxLines = 1, softWrap = false) }
+            )
         }
 
         if (discoveryMode == DiscoveryMode.CUSTOM) {
@@ -675,7 +688,7 @@ private fun ResolversSection(
                         dropped.joinToString(", ")
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = UnbarOrange
                 )
             }
             // (1.0.33): warn about ranges too large to scan
@@ -690,7 +703,7 @@ private fun ResolversSection(
                         oversize.joinToString(", ")
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = UnbarOrange
                 )
             }
             Text(
@@ -714,6 +727,27 @@ private fun ResolversSection(
                 onImport = onImportResolverList,
                 onClear = onClearImportedResolvers
             )
+        } else if (discoveryMode == DiscoveryMode.NETWORK) {
+            Text(
+                text = stringResource(R.string.discovery_network_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            // No network (or one without DNS servers): say so — Network
+            // mode never falls back to the built-in list. Re-checked
+            // when the underlying network changes.
+            val netKey by ResolverHealthStore.currentNetworkKey.collectAsStateWithLifecycle()
+            val appContext = LocalContext.current.applicationContext
+            val hasNetworkDns by produceState(initialValue = true, netKey) {
+                value = withContext(Dispatchers.Default) { networkHasDns(appContext) }
+            }
+            if (!hasNetworkDns) {
+                Text(
+                    text = stringResource(R.string.discovery_network_none),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = UnbarOrange
+                )
+            }
         } else {
             Text(
                 text = stringResource(R.string.discovery_builtin_note),
@@ -736,7 +770,7 @@ private fun ResolversSection(
             resolverListCsv = when (discoveryMode) {
                 DiscoveryMode.CUSTOM -> customResolversJoined
                 DiscoveryMode.IMPORT -> importedResolvers.joinToString(",")
-                DiscoveryMode.BUILTIN -> ""
+                DiscoveryMode.BUILTIN, DiscoveryMode.NETWORK -> ""
             }
         )
 
@@ -750,6 +784,18 @@ private fun ResolversSection(
 }
 
 private const val SOCKS_AUTH_ANIM_MS = 250
+
+// Network mode: whether a non-VPN network with internet lists any DNS
+// server (the same networks TunnelManager.networkDnsServers reads).
+private fun networkHasDns(context: android.content.Context): Boolean = runCatching {
+    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+    cm.allNetworks.any { n ->
+        val caps = cm.getNetworkCapabilities(n) ?: return@any false
+        !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            cm.getLinkProperties(n)?.dnsServers.orEmpty().isNotEmpty()
+    }
+}.getOrDefault(true)
 
 @Composable
 private fun ProxySection(
@@ -868,7 +914,7 @@ private fun ProxySection(
                     Text(
                         text = stringResource(R.string.socks_password_needs_username),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = UnbarOrange
                     )
                 }
             }
@@ -1196,15 +1242,20 @@ private fun ResolversHealthSection(
     // (1.0.5-beta51): each mode shows its own pool — Custom and
     // Import keep the resolvers a scan verified from their list, in
     // the same box as Built-in. A new list is a new (empty) pool.
-    val healthStore = remember(context.applicationContext, discoveryMode, resolverListCsv) {
+    // Network mode: that network's own pool, re-picked when the
+    // underlying network changes.
+    val currentNetKey by ResolverHealthStore.currentNetworkKey.collectAsStateWithLifecycle()
+    val poolNetKey = if (discoveryMode == DiscoveryMode.NETWORK) currentNetKey else null
+    val healthStore = remember(context.applicationContext, discoveryMode, resolverListCsv, poolNetKey) {
         ResolverHealthStore.forMode(
             context.applicationContext,
             discoveryMode,
-            if (discoveryMode == DiscoveryMode.BUILTIN) emptyList() else resolverListCsv.split(",")
+            if (discoveryMode == DiscoveryMode.BUILTIN || discoveryMode == DiscoveryMode.NETWORK) emptyList() else resolverListCsv.split(","),
+            poolNetKey
         )
     }
     val scanStatus by resolverScanStatusFlow.collectAsStateWithLifecycle()
-    val remembered by healthStore.entriesFlow.collectAsState(initial = emptyList())
+    val remembered by healthStore.entriesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val sortedRemembered = remember(remembered) { remembered.sortedBy { ResolverHealthStore.qualityScoreMs(it.rttMs, it.loss ?: 0.0) } }
 
     var isTesting by remember { mutableStateOf(false) }
@@ -1339,11 +1390,13 @@ private fun ResolversHealthSection(
     // in Custom / Import mode only (Built-in never trips it), and
     // only when the pre-scan check above is unavailable (it already
     // says the same thing).
-    if (discoveryMode != DiscoveryMode.BUILTIN && scanStatus.resolverListDropped > 0 && listCheck == null) {
+    if (discoveryMode != DiscoveryMode.BUILTIN && discoveryMode != DiscoveryMode.NETWORK &&
+        scanStatus.resolverListDropped > 0 && listCheck == null
+    ) {
         Text(
             text = stringResource(R.string.resolver_list_trimmed_warning, scanStatus.resolverListDropped),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error
+            color = UnbarOrange
         )
     }
 
@@ -1654,15 +1707,19 @@ private fun SystemDiagnosticsSection(
             AppUpdateChecker.openInstallUnknownAppsSettings(context)
             return
         }
-        if (AppUpdateChecker.installDownloadedApk(context, release)) return
-        val id = AppUpdateChecker.enqueueDownload(context, release)
-        if (id == -1L) {
-            showUpdateToast(R.string.update_download_failed, long = true)
-            return
+        // The APK hash check runs on Dispatchers.IO (inside
+        // installDownloadedApkAsync); the rest stays on Main.
+        updateScope.launch {
+            if (AppUpdateChecker.installDownloadedApkAsync(context, release)) return@launch
+            val id = AppUpdateChecker.enqueueDownload(context, release)
+            if (id == -1L) {
+                showUpdateToast(R.string.update_download_failed, long = true)
+                return@launch
+            }
+            pendingDownloadId = id
+            pendingRelease = release
+            showUpdateToast(R.string.update_downloading)
         }
-        pendingDownloadId = id
-        pendingRelease = release
-        showUpdateToast(R.string.update_downloading)
     }
 
 val lifecycleOwner = LocalLifecycleOwner.current
@@ -1701,28 +1758,41 @@ DisposableEffect(lifecycleOwner) {
                 // instead of installing it when the check fails.
                 val release = pendingRelease
                 pendingRelease = null
-                if (release != null && AppUpdateChecker.isDownloadSuccessful(c, id)) {
-                    if (!AppUpdateChecker.installDownloadedApk(c, release)) {
+                // The DownloadManager query and the APK hash check run
+                // on Dispatchers.IO; the installer and toasts on Main.
+                updateScope.launch {
+                    val downloaded = release != null && withContext(Dispatchers.IO) {
+                        AppUpdateChecker.isDownloadSuccessful(c, id)
+                    }
+                    if (release != null && downloaded) {
+                        if (!AppUpdateChecker.installDownloadedApkAsync(c, release)) {
+                            Toast.makeText(
+                                c,
+                                c.getString(R.string.update_hash_mismatch),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } else {
                         Toast.makeText(
                             c,
-                            c.getString(R.string.update_hash_mismatch),
+                            c.getString(R.string.update_download_failed),
                             Toast.LENGTH_LONG
                         ).show()
                     }
-                } else {
-                    Toast.makeText(
-                        c,
-                        c.getString(R.string.update_download_failed),
-                        Toast.LENGTH_LONG
-                    ).show()
                 }
             }
         }
+        // EXPORTED on purpose: ACTION_DOWNLOAD_COMPLETE is sent by
+        // DownloadProvider (neither this app's uid nor the system
+        // uid), so a NOT_EXPORTED receiver never gets it (dropped on
+        // API 33+; permission-guarded below that). Any other sender
+        // is harmless: the id must match the download started here,
+        // and the APK is verified against the release before install.
         ContextCompat.registerReceiver(
             context,
             receiver,
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_NOT_EXPORTED
+            ContextCompat.RECEIVER_EXPORTED
         )
         onDispose { context.unregisterReceiver(receiver) }
     }
@@ -1964,12 +2034,17 @@ private fun PathDiagnosticsPanel(
     var paths by remember { mutableStateOf<List<CoreTunnelBridge.SoarPathStat>>(emptyList()) }
     val headerSource = remember { MutableInteractionSource() }
     val headerPress = remember { mutableStateOf(false) }
-    LaunchedEffect(expanded) {
-        while (expanded) {
-            paths = withContext(Dispatchers.IO) {
-                runCatching { pathStatsProvider() }.getOrDefault(emptyList())
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(expanded, lifecycleOwner) {
+        if (!expanded) return@LaunchedEffect
+        // Poll only while Settings is RESUMED (as LiveAnswerSizeNote).
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                paths = withContext(Dispatchers.IO) {
+                    runCatching { pathStatsProvider() }.getOrDefault(emptyList())
+                }
+                delay(3_000L)
             }
-            delay(3_000L)
         }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -2439,7 +2514,7 @@ private fun ShareSection(
             Text(
                 text = status,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (error != null) UnbarOrange else MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (state.running) {
                 state.addresses.forEach { a ->
@@ -2604,12 +2679,23 @@ private fun GeoFilesRow(
     geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo?,
     onUpdateGeoFiles: () -> Boolean
 ) {
-    var info by remember { mutableStateOf(geoFilesInfo()) }
+    // geoFilesInfo() is a JNI call + JSON parse behind the bridge's
+    // @Synchronized ensureCreated(): never on the main thread, never
+    // during composition (start from null), and only while Settings is
+    // RESUMED (not while the app is in the background or this
+    // destination is stopped).
+    var info by remember { mutableStateOf<CoreTunnelBridge.GeoFilesInfo?>(null) }
     var kick by remember { mutableStateOf(0) }
-    LaunchedEffect(kick) {
-        while (true) {
-            info = geoFilesInfo()
-            delay(if (info?.updating == true) 1000L else 5000L)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(kick, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val fresh = withContext(Dispatchers.IO) {
+                    runCatching { geoFilesInfo() }.getOrNull()
+                }
+                info = fresh
+                delay(if (fresh?.updating == true) 1000L else 5000L)
+            }
         }
     }
     val i = info
@@ -2644,7 +2730,7 @@ private fun GeoFilesRow(
                 Text(
                     text = stringResource(R.string.geo_files_failed, stringResource(geoErrorRes(i.errorCode))),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = UnbarOrange
                 )
             }
         }

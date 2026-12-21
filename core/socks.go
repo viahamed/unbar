@@ -173,12 +173,6 @@ func (s *socksSession) setRemote(c net.Conn) {
 	s.remote = c
 }
 
-func (s *socksSession) isClosed() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.closed
-}
-
 func (s *socksSession) close() {
 	s.once.Do(func() {
 		s.mu.Lock()
@@ -546,7 +540,15 @@ func (t *timedWriter) Write(p []byte) (int, error) {
 // watchdog key=value style: ts=... conn_id=... event=... <fields>.
 // (Logcat-only: no Go→LogStore bridge, so D2 lines never reach the
 // in-app Logs screen.)
+//
+// (1.0.7, M8) Nothing is logged unless diagnostic logging is on
+// (connOpLogEnabled, set by SetDiagnosticLogging): about six lines per
+// connection went to logcat unconditionally, each with a Sprintf and
+// an RFC3339 timestamp.
 func socksLog(id uint64, event, fields string) {
+	if !connOpLogEnabled.Load() {
+		return
+	}
 	ts := time.Now().Format(time.RFC3339)
 	if fields == "" {
 		log.Printf("ts=%s conn_id=%d event=%s", ts, id, event)
@@ -863,7 +865,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 			closeWrite(remote)
 		}
 		if err != nil && id != 0 {
-			socksLog(id, "pipe_up_error", fmt.Sprintf("err=%v", err))
+			socksLog(id, "pipe_up_error", "err_kind="+dialErrKind(err)) // (1.0.7, M8) a bypassed direct conn's *net.OpError names the destination
 		}
 		upDone <- err
 	}()
@@ -871,7 +873,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 		_, err := io.Copy(&activityWriter{w: &timedWriter{w: local, total: &s.pipeDown, last: &s.lastDown, id: id, dir: "down"}, last: &downLast, total: &downBytes}, remote)
 		closeWrite(local)
 		if err != nil && id != 0 {
-			socksLog(id, "pipe_down_error", fmt.Sprintf("err=%v", err))
+			socksLog(id, "pipe_down_error", "err_kind="+dialErrKind(err)) // (1.0.7, M8) a bypassed direct conn's *net.OpError names the destination
 		}
 		downDone <- err
 	}()
@@ -925,10 +927,6 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 			case <-stallDone:
 				return
 			case now := <-ticker.C:
-				// (1.0.5-beta8): the grace is re-read every tick,
-				// so a link that degrades (or recovers) changes
-				// the stall verdict on LIVE pipes, no reconnect.
-				grace := s.effectivePipeGraceTimeout()
 				if ackedFn != nil {
 					if a := ackedFn(); a > ackedSeen {
 						ackedSeen = a
@@ -952,6 +950,13 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 				if telegram {
 					continue
 				}
+				// (1.0.5-beta8): the grace is re-read every tick,
+				// so a link that degrades (or recovers) changes
+				// the stall verdict on LIVE pipes, no reconnect.
+				// (1.0.7, H2) Read only after the Telegram skip: the
+				// grace takes t.mu and a Soar PathStats snapshot, which
+				// Telegram pipes (never reaped here) took every second.
+				grace := s.effectivePipeGraceTimeout()
 				if upLast.Load() > start && time.Since(time.UnixMilli(downLast.Load())) >= grace && time.Since(time.UnixMilli(ackLast)) >= grace {
 					if id != 0 {
 						socksLog(id, "pipe_downstream_stall", fmt.Sprintf("idle_ms=%d ack_idle_ms=%d acked=%d", time.Since(time.UnixMilli(downLast.Load())).Milliseconds(), time.Since(time.UnixMilli(ackLast)).Milliseconds(), ackedSeen))

@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -65,6 +67,45 @@ fun GuidePopover(
     anchor: Offset,
     bottomLimitPx: Float,
     onDismiss: () -> Unit
+) {
+    AnchoredPopover(
+        visible = visible,
+        icon = Icons.Rounded.MenuBook,
+        title = stringResource(R.string.guide_title),
+        anchor = anchor,
+        bottomLimitPx = bottomLimitPx,
+        onDismiss = onDismiss
+    ) {
+        for (group in groups) {
+            val groupTitleRes = group.titleRes
+            if (groupTitleRes != null) {
+                Text(
+                    text = stringResource(groupTitleRes),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = UnbarOrange,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                )
+            }
+            for (topic in group.topics) {
+                TutorialTopicRow(topic = topic)
+            }
+        }
+    }
+}
+
+// (1.0.7) The card the Guide opens, shared with Support Unbar on About:
+// grows out of its top-bar button, caret at the button, scrolls inside,
+// closes on an outside tap, Back or a page change.
+@Composable
+fun AnchoredPopover(
+    visible: Boolean,
+    icon: ImageVector,
+    title: String,
+    anchor: Offset,
+    bottomLimitPx: Float,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
 ) {
     BackHandler(enabled = visible) { onDismiss() }
     AnimatedVisibility(
@@ -140,33 +181,19 @@ fun GuidePopover(
                             modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
                         ) {
                             Icon(
-                                Icons.Rounded.MenuBook,
+                                icon,
                                 contentDescription = null,
                                 tint = UnbarOrange,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.size(8.dp))
                             Text(
-                                text = stringResource(R.string.guide_title),
+                                text = title,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        for (group in groups) {
-                            val groupTitleRes = group.titleRes
-                            if (groupTitleRes != null) {
-                                Text(
-                                    text = stringResource(groupTitleRes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = UnbarOrange,
-                                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
-                                )
-                            }
-                            for (topic in group.topics) {
-                                TutorialTopicRow(topic = topic)
-                            }
-                        }
+                        content()
                         Spacer(modifier = Modifier.height(4.dp))
                     }
                 }

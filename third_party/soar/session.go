@@ -107,19 +107,15 @@ type session struct {
 	// (beta18) diagnostics: light request->reply latency and leader rotations.
 	lightLatN, lightSlowN, leaderRots int
 	lightLatSum, lightLatMax          time.Duration
-	abandonedUp                       uint64 // (beta25) acked upload bytes with no reply after them, summed at stream close
 	fleetNote                         func() (alive, susp int32)
 	lightLat                          []time.Duration // (beta24) samples awaiting attribution to a path
 	lightEWMA                         time.Duration   // (beta20) smoothed light reply latency (1/4 weight)
-	lightAt                           time.Time       // (beta21) last light reply
 	lightSlowBulk                     uint64          // bulk unacked bytes at the worst slow reply
 	// (1.0.7-beta27) hole repair and wire counters.
 	repairs      []sentRange // client: oldest unacked ranges to resend first, on the fastest path
 	repairTok    float64
 	repairAt     time.Time
 	holeRepairs  int
-	sentUp       uint64 // stream payload bytes put in packets
-	retxUp       uint64 // of those, bytes below the stream's upSentHi: re-sent or duplicated
 	onWireUp     func(sent, retx uint64)
 	closeLog     []string // client: recent stream close records (1.0.5-beta38), capped
 	closeDropped int      // client: records dropped because closeLog was full
@@ -418,7 +414,6 @@ func (s *session) logCloseLocked(st *stream) {
 	if st.sbase > st.ackedAtDown {
 		abandoned = st.sbase - st.ackedAtDown
 	}
-	s.abandonedUp += abandoned
 	if s.onAbandoned != nil {
 		s.onAbandoned(abandoned)
 	}
@@ -516,7 +511,6 @@ func (s *session) closeLocked(err error) {
 				lost += st.sbase - st.ackedAtDown
 			}
 		}
-		s.abandonedUp += lost
 		if s.onAbandoned != nil {
 			s.onAbandoned(lost)
 		}
@@ -816,9 +810,11 @@ func (s *session) acked(p *sentPkt) {
 				// (1.0.7-beta15) The bulk uplink rate is goodput: bytes the
 				// server acked, not bytes built, which also counted
 				// retransmits and tail copies and so overstated what a part
-				// can get before tgnet's timer.
+				// can get before tgnet's timer. Only the advance of the
+				// acked range counts as before (1.0.7: a base-advance-only count was
+				// tried and slowed Telegram uploads in field sims, so it was reverted).
 				if s.client && !s.isLightLocked(r.id) {
-					s.noteUpBytesLocked(int(r.hi-r.lo), now)
+					s.noteUpBytesLocked(int(r.hi-r.lo), now) // (1.0.7) kept as before: counting only base advance slowed Telegram uploads in field sims; revisit with its own field test
 				}
 			}
 		}
@@ -872,7 +868,35 @@ func (s *session) declareLost(pn uint64) {
 			s.toAck.add(a.lo, a.hi)
 		}
 	}
-	s.lostQ = append(s.lostQ, p.lost...)
+	s.queueLostLocked(p.lost...)
+}
+
+// lostQCap (1.0.7) bounds the client's queue of upstream pns to report lost:
+// the newest are kept, and pns older than the replay window are dropped, the
+// server having long since timed their replies out itself.
+const lostQCap = 4 * maxLostPerPkt
+
+// queueLostLocked adds upstream pns to report lost, trimming the queue when
+// it has grown past twice its cap. Caller holds s.mu.
+func (s *session) queueLostLocked(pns ...uint64) {
+	s.lostQ = append(s.lostQ, pns...)
+	if len(s.lostQ) > 2*lostQCap {
+		s.trimLostLocked()
+	}
+}
+
+// trimLostLocked sorts lostQ ascending, drops duplicates and pns older than
+// the replay window, and keeps the newest lostQCap. Caller holds s.mu.
+func (s *session) trimLostLocked() {
+	slices.Sort(s.lostQ)
+	s.lostQ = slices.Compact(s.lostQ)
+	if s.nextPN > replayWindow {
+		k, _ := slices.BinarySearch(s.lostQ, s.nextPN-replayWindow)
+		s.lostQ = s.lostQ[k:]
+	}
+	if n := len(s.lostQ); n > lostQCap {
+		s.lostQ = s.lostQ[n-lostQCap:]
+	}
 }
 
 // requeue makes a just-built packet's stream data pending again so the next packet carries a
@@ -916,7 +940,15 @@ const lightReserveQ = 24
 
 // hasData reports whether anything other than acks is waiting to be sent. Caller holds s.mu.
 func (s *session) hasData() bool {
-	if len(s.ctrlQ) > 0 || len(s.lostQ) > 0 {
+	if len(s.ctrlQ) > 0 {
+		return true
+	}
+	// (1.0.7) Loss reports alone don't justify a query in an idle session:
+	// a lost report re-queued its own pn and the lost ones it carried, so
+	// on a dark path an idle session kept sending reports until it was
+	// declared dead. They ride the next idle poll instead; a session with
+	// streams or data in flight still sends them at once.
+	if len(s.lostQ) > 0 && (len(s.streams) > 0 || s.dataInFlight()) {
 		return true
 	}
 	held := false
@@ -948,8 +980,6 @@ func (s *session) pendingBytes() int {
 	return n
 }
 
-// build fills a packet's frames into b (up to budget bytes) and records it as sent. It always
-// produces at least minPlain bytes. Caller holds s.mu.
 // bulkStreamBytes: a client stream that has written at least this much is
 // bulk for uplink scheduling (see build).
 const bulkStreamBytes = 16 << 10
@@ -1133,7 +1163,6 @@ func (s *session) noteDownLocked(st *stream, now time.Time) {
 			}
 			s.lightLatN++
 			s.lightLatSum += lat
-			s.lightAt = now
 			if s.lightEWMA == 0 {
 				s.lightEWMA = lat
 			} else {
@@ -1427,6 +1456,8 @@ func st0(hi, lo uint64) uint64 {
 	return 0
 }
 
+// build fills a packet's frames into b (up to budget bytes) and records it as sent. It always
+// produces at least minPlain bytes. Caller holds s.mu.
 func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn uint64, out []byte, data bool, pkt *sentPkt) {
 	start := len(b)
 	room := func() int { return budget - (len(b) - start) }
@@ -1446,8 +1477,7 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 		data = true
 	}
 	if len(s.lostQ) > 0 && room() > 4 {
-		slices.Sort(s.lostQ)
-		s.lostQ = slices.Compact(s.lostQ)
+		s.trimLostLocked()
 		slices.Reverse(s.lostQ)
 		n := min(len(s.lostQ), maxLostPerPkt)
 		for n > 0 && len(appendLost(nil, s.lostQ[:n])) > room() {
@@ -1593,8 +1623,6 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 // noteWireLocked (1.0.7-beta27) counts stream payload put in a packet and the
 // part of it that was sent before. Caller holds s.mu.
 func (s *session) noteWireLocked(sent, retx uint64) {
-	s.sentUp += sent
-	s.retxUp += retx
 	if s.onWireUp != nil {
 		s.onWireUp(sent, retx)
 	}

@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
@@ -142,6 +144,7 @@ import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.ui.components.UnbarLogo
 import com.breakthebarriers.unbar.ui.components.GuidePopover
+import com.breakthebarriers.unbar.ui.components.SupportPopover
 import com.breakthebarriers.unbar.ui.components.homeGuideGroups
 import com.breakthebarriers.unbar.ui.components.serversGuideGroups
 import com.breakthebarriers.unbar.ui.components.settingsGuideGroups
@@ -282,6 +285,11 @@ UnbarTheme(
     var guideAnchor by remember { mutableStateOf(Offset.Zero) }
     var tabBarTopPx by remember { mutableStateOf(0f) }
     LaunchedEffect(currentRoute) { guideOpen = false }
+    // (1.0.7) Support Unbar: the About page's top-bar button opens the
+    // same kind of popover (the donation card left the page).
+    var supportOpen by rememberSaveable { mutableStateOf(false) }
+    var supportAnchor by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(currentRoute) { supportOpen = false }
     LaunchedEffect(currentRoute) {
         capsuleScroll.fadeJob?.cancel()
         capsuleScroll.faded = false
@@ -406,6 +414,7 @@ UnbarTheme(
                         val actionsKey = when (currentRoute) {
                             Routes.HOME -> 1
                             Routes.SERVERS, Routes.SETTINGS -> 2
+                            Routes.ABOUT -> 3
                             else -> 0
                         }
                         AnimatedContent(
@@ -417,7 +426,42 @@ UnbarTheme(
                             label = "topBarActions"
                         ) { key ->
                             val onHome = key == 1
-                            if (key != 0) {
+                            if (key == 3) {
+                                // (1.0.7) About: "Support Unbar" (orange heart +
+                                // label) in its own capsule, like the Guide icon.
+                                Row(
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .clickable { supportOpen = !supportOpen }
+                                        .onGloballyPositioned { c ->
+                                            val pos = c.positionInRoot()
+                                            supportAnchor = Offset(
+                                                pos.x + c.size.width / 2f,
+                                                pos.y + c.size.height
+                                            )
+                                        }
+                                        .heightIn(min = 48.dp)
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        tint = UnbarOrange,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.donate_title),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            } else if (key != 0) {
                                 // Debug shortcut (1.0.38): opens the logs
                                 // screen, next to the theme toggle.
                                 // (1.0.7) the actions sit in their own
@@ -1030,6 +1074,12 @@ UnbarTheme(
         anchor = guideAnchor,
         bottomLimitPx = tabBarTopPx,
         onDismiss = { guideOpen = false }
+    )
+    SupportPopover(
+        visible = supportOpen,
+        anchor = supportAnchor,
+        bottomLimitPx = tabBarTopPx,
+        onDismiss = { supportOpen = false }
     )
     } // Guide overlay Box
 

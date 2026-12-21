@@ -77,7 +77,7 @@ func TestDownlinkStillRoundRobin(t *testing.T) {
 	b := s.peerStream(4)
 	s.mu.Unlock()
 	if a == nil || b == nil {
-		t.Skip("peer stream ids differ in this build")
+		t.Fatal("peer streams 0 and 4 not accepted")
 	}
 	for _, st := range []*stream{a, b} {
 		st.wdl.set(time.Now().Add(50 * time.Millisecond))

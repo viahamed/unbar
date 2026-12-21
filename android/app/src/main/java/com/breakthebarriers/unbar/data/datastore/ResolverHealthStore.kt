@@ -252,8 +252,24 @@ class ResolverHealthStore(
          * An empty list has no pool of its own: the namespace still
          * isolates it, and it simply stays empty.
          */
-        fun forMode(context: Context, mode: com.breakthebarriers.unbar.model.DiscoveryMode, userEntries: List<String>): ResolverHealthStore {
+        fun forMode(
+            context: Context,
+            mode: com.breakthebarriers.unbar.model.DiscoveryMode,
+            userEntries: List<String>,
+            networkKey: String? = null
+        ): ResolverHealthStore {
             return when (mode) {
+                // Network mode: its own pool per network ("network#<key>|"),
+                // never mixed with Built-in. Writing it drops the other
+                // networks' Network-mode pools (dropOtherLists) — their
+                // DNS only ever work on that network anyway.
+                com.breakthebarriers.unbar.model.DiscoveryMode.NETWORK -> {
+                    val key = networkKey
+                        ?: currentNetworkKey.value
+                        ?: runCatching { NetworkIdentity.currentKey(context) }.getOrNull()
+                        ?: "none"
+                    ResolverHealthStore(context, "network#$key|")
+                }
                 com.breakthebarriers.unbar.model.DiscoveryMode.BUILTIN -> ResolverHealthStore(context)
                 com.breakthebarriers.unbar.model.DiscoveryMode.CUSTOM ->
                     ResolverHealthStore(context, "custom#" + listSignature(userEntries) + "|")

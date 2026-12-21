@@ -5,7 +5,6 @@ import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
 import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Base64
@@ -869,7 +868,7 @@ fun deleteSubscription(subscription: SubscriptionEntity) {
             _subscriptionStatus.value = null
         }
         UnbarWidgetUpdater.update(getApplication())
-        logStore.info("Subscription", "Deleted subscription ${subscription.url}")
+        logStore.info("Subscription", "Deleted subscription ${redactSubscriptionUrl(subscription.url)}")
     }
 }
 
@@ -939,7 +938,7 @@ private suspend fun refreshSubscriptionInternal(subscription: SubscriptionEntity
                     publishStatus(err)
                     logStore.info(
                         "Subscription",
-                        "Failed to update ${target.url}: ${fetchResult.kind} ${fetchResult.detail.orEmpty()}"
+                        "Failed to update ${redactSubscriptionUrl(target.url)}: ${fetchResult.kind} ${fetchResult.detail.orEmpty()}"
                     )
                     return err
                 }
@@ -1009,7 +1008,7 @@ private suspend fun refreshSubscriptionInternal(subscription: SubscriptionEntity
                 publishStatus(updatedStatus)
                 logStore.info(
                     "Subscription",
-                    "Updated ${target.url}: ${accepted.size} servers, $skipped skipped"
+                    "Updated ${redactSubscriptionUrl(target.url)}: ${accepted.size} servers, $skipped skipped"
                 )
                 return updatedStatus
                 }
@@ -1397,7 +1396,7 @@ fun loadInstalledApps() {
             val list = withContext(Dispatchers.IO) {
                 val pm = getApplication<Application>().packageManager
                 val selfPkg = getApplication<Application>().packageName
-                pm.getInstalledApplications(PackageManager.GET_META_DATA)
+                pm.getInstalledApplications(0)
                     .asSequence()
                     .filter { it.packageName != selfPkg }
                     .map { appInfo ->
@@ -1425,4 +1424,16 @@ fun loadInstalledApps() {
     }
 }
 
+}
+
+// Subscription URLs often carry an access token in the path or query,
+// and users share their logs publicly, so logs get only
+// scheme://host[:port]/… (no user info, path, query or fragment).
+internal fun redactSubscriptionUrl(raw: String): String {
+    val uri = runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return "<subscription>"
+    val scheme = uri.scheme
+    val host = uri.host
+    if (scheme.isNullOrEmpty() || host.isNullOrEmpty()) return "<subscription>"
+    val port = if (uri.port != -1) ":${uri.port}" else ""
+    return "$scheme://$host$port/\u2026"
 }

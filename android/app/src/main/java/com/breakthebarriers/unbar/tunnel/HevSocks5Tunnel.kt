@@ -184,7 +184,7 @@ object HevSocks5Tunnel {
             val result = nativeStart(config, fd)
             if (result == 0) {
                 Log.i(TAG, "Tunnel started successfully")
-                logSink?.invoke(LogLevel.INFO, "Tunnel bridge started (SOCKS5 $socksAddress:$socksPort, MTU $mtu)")
+                // (1.0.7) not logged here: UnbarVpnService logs the same start line.
                 if (logFilePath != null) {
                     startLogTailer(logFilePath)
                 }

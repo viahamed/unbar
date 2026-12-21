@@ -36,13 +36,14 @@ func TestHoleRepair(t *testing.T) {
 	if r.lo != st.sbase || r.hi != st.sbase+500 {
 		t.Fatalf("repair [%d,%d) sbase %d sentHi %d", r.lo, r.hi, st.sbase, st.upSentHi)
 	}
-	retx0 := s.retxUp
+	var retx uint64
+	s.onWireUp = func(_, r uint64) { retx += r }
 	_, _, _, pkt := s.build(nil, 400, later, 0)
 	if pkt == nil || len(pkt.streams) == 0 || pkt.streams[0].id != r.id || pkt.streams[0].lo != r.lo {
 		t.Fatalf("repair not first in packet: %+v", pkt)
 	}
-	if s.retxUp == retx0 || s.holeRepairs != int(repairBurst) {
-		t.Fatalf("retx %d repairs %d", s.retxUp-retx0, s.holeRepairs)
+	if retx == 0 || s.holeRepairs != int(repairBurst) {
+		t.Fatalf("retx %d repairs %d", retx, s.holeRepairs)
 	}
 	// The same hole is not repaired again before another 1.5 x srtt.
 	s.repairs = nil
@@ -53,7 +54,6 @@ func TestHoleRepair(t *testing.T) {
 			t.Fatalf("hole repaired again too soon")
 		}
 	}
-	_ = sts
 }
 
 // (1.0.7-beta28) Before OPENED a stream sends only its first preOpenedBytes;

@@ -48,17 +48,11 @@ val UnbarLightBg = Color(0xFFF2F6FB)
 val UnbarLightSplashBg = Color(0xFFF6F9FD)
 val UnbarLightSurface = Color(0xFFFFFFFF)
 val UnbarLightSurfaceVariant = Color(0xFFE9F0F8)
-// Connected status card and floating menu capsule, per theme.
-val UnbarHeroBlueDark = Color(0xFF26548F)
+// Floating menu capsule, per theme.
 val UnbarCapsuleLight = Color(0xFF173A6B)
 val UnbarCapsuleDark = Color(0xFF212C3C)
 
 private val LocalUnbarDark = staticCompositionLocalOf { false }
-
-val UnbarHeroBlue: Color
-    @Composable
-    @ReadOnlyComposable
-    get() = if (LocalUnbarDark.current) UnbarHeroBlueDark else UnbarBlue
 
 val UnbarCapsuleBlue: Color
     @Composable

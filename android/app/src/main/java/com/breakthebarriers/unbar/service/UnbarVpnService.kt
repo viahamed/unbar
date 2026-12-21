@@ -735,24 +735,28 @@ class UnbarVpnService : VpnService() {
                 bridge.setUserCandidates(container.tunnelManager.userCandidatesForSettings(settings))
 
                 // (2026-12-04): the underlying network's own DNS servers
-                // (IPv4 and IPv6) as extra resolvers for THIS session —
-                // also before start(). The ones a network test on this
-                // network found carrying the tunnel go first. The core
-                // keeps them out of the stored pool (session-only) and
-                // drops IPv6 ones when the phone has no IPv6 route. A
-                // network change reconnects, so this follows the network.
-                // (1.0.6) Only the selected underlying network is read;
-                // with none selected there is no scan of idle networks.
-                val networkDns = network?.let { container.tunnelManager.networkDnsServers(it) }
-                    ?: emptyList()
-                val networkDnsOk = container.tunnelManager.networkSettings.networkDnsOk(
-                    com.breakthebarriers.unbar.data.datastore.ResolverHealthStore.currentNetworkKey.value
-                )
-                bridge.setNetworkResolvers(networkDns, networkDns.filter { it in networkDnsOk })
-                if (networkDns.isNotEmpty()) {
+                // (IPv4 and IPv6) used to join every session as extra
+                // resolvers. Since Network mode they are used ONLY in
+                // Network mode: there they are the whole explicit list
+                // (resolveListForSettings, discovery off; the core drops
+                // IPv6 ones when the phone has no IPv6 route), so they
+                // are not also handed in as session-only resolvers —
+                // that would keep them out of Network mode's own
+                // per-network pool. Built-in / Custom / Import get none.
+                // (1.0.6) Only the selected underlying network is read.
+                bridge.setNetworkResolvers(emptyList(), emptyList())
+                if (settings.discoveryMode == com.breakthebarriers.unbar.model.DiscoveryMode.NETWORK) {
+                    val networkDns = network?.let { container.tunnelManager.networkDnsServers(it) }
+                        ?: emptyList()
+                    if (networkDns.isEmpty() || resolvers.isEmpty()) {
+                        // Never let the core substitute the bundled list
+                        // for an empty explicit list.
+                        container.logStore.warn(TAG, "Network DNS mode: no network DNS available")
+                        throw IllegalStateException("No network DNS available (Network mode)")
+                    }
                     container.logStore.info(
                         TAG,
-                        "Network DNS added for this session: ${networkDns.size} (${networkDns.count { it.startsWith("[") }} IPv6, ${networkDns.count { it in networkDnsOk }} tested OK)"
+                        "Network DNS mode: ${networkDns.size} resolvers (${networkDns.count { it.startsWith("[") }} IPv6)"
                     )
                 }
 
@@ -1776,12 +1780,11 @@ class UnbarVpnService : VpnService() {
                             // (1.0.5-beta48) Hide only a plain peer reset: the stream's
                             // first end must be the peer reset itself. A watchdog end
                             // that later also saw a reset (unacked=0) stays visible.
-                            // (1.0.7-beta5, upload diagnostics) An upload-sized stream
-                            // (64 KB or more written) always stays visible, peer reset or
-                            // not: those records show how each Telegram upload part ended.
-                            val upBytes = Regex("""\bup=(\d+)""").find(rec)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                            // (1.0.7) The beta5 exception that kept every upload-sized
+                            // stream (for watching Telegram upload parts) is gone; the
+                            // core no longer produces Telegram-only "tg:" records.
                             val routine = rec.contains("first=abort:soar: stream reset by peer@") &&
-                                rec.contains("unacked=0") && upBytes < 64L * 1024
+                                rec.contains("unacked=0")
                             if (!routine) container.logStore.info("SoarStream", rec)
                         }
                     }
@@ -1797,20 +1800,14 @@ class UnbarVpnService : VpnService() {
                             val suspended = paths.count { it.suspended }
                             val best = paths.maxByOrNull { it.window }
                             val first = paths.first()
-                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight} light=${first.lightN}/${first.lightSlow}slow mean=${first.lightLatMeanMs}ms max=${first.lightLatMaxMs}ms slowBulk=${first.slowBulk} leaderRots=${first.leaderRots} upRate=${first.upRate} lightEwma=${first.lightEwmaMs}ms collapseCap=${first.collapseCap} abandonedUp=${first.abandonedUp} ackedUp=${first.ackedUp} sentUp=${first.sentUp} retxUp=${first.retxUp} holeRepairs=${first.holeRepairs} sizes=${paths.groupingBy { it.answerLimit }.eachCount().toSortedMap().entries.joinToString(",") { "${it.key}:${it.value}" }} trials=${paths.count { it.sizeTest > 0 }} rateCap=${paths.filter { it.rateCap > 0 }.map { it.rateCap }.let { if (it.isEmpty()) "-" else "${it.min()}-${it.max()}" }}"
+                            // (1.0.7) the Telegram-upload investigation fields (light
+                            // latency, slowBulk, leaderRots, upRate, collapseCap,
+                            // abandonedUp, ackedUp/sentUp/retxUp, holeRepairs) are no
+                            // longer logged; the counters stay in the core stats.
+                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight} sizes=${paths.groupingBy { it.answerLimit }.eachCount().toSortedMap().entries.joinToString(",") { "${it.key}:${it.value}" }} trials=${paths.count { it.sizeTest > 0 }} rateCap=${paths.filter { it.rateCap > 0 }.map { it.rateCap }.let { if (it.isEmpty()) "-" else "${it.min()}-${it.max()}" }}"
                             if (summary != lastPathSummary) {
                                 lastPathSummary = summary
                                 container.logStore.info("SoarPath", summary)
-                                // (beta24) light reply latency by carrying path, top 10 by count
-                                val lp = paths.filter { it.lightPathN > 0 }.sortedByDescending { it.lightPathN }.take(10)
-                                if (lp.isNotEmpty()) {
-                                    container.logStore.info(
-                                        "SoarPath",
-                                        "lightByPath: " + lp.joinToString(" | ") { p ->
-                                            "${p.resolver} n=${p.lightPathN} mean=${p.lightPathMeanMs}ms slow=${p.lightPathSlow} rtt=${p.rttMs}ms nl=${p.nameLen}"
-                                        }
-                                    )
-                                }
                             }
                             val nowMs = System.currentTimeMillis()
                             if (nowMs - lastPathListMs >= 120_000L) {
@@ -2301,7 +2298,7 @@ class UnbarVpnService : VpnService() {
         val key = network?.let {
             runCatching { NetworkIdentity.keyFor(applicationContext, it) }.getOrNull()
         }
-        container.tunnelManager.onUnderlyingNetworkChanged(key)
+        container.tunnelManager.onUnderlyingNetworkChanged(key, network)
     }
 
     // Debounced reconnect onto [expected] (2s lets the network

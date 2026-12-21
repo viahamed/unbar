@@ -3,7 +3,6 @@ package com.breakthebarriers.unbar
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
-import androidx.multidex.MultiDexApplication
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.data.db.UnbarDatabase
 import com.breakthebarriers.unbar.data.logs.CrashReporter
@@ -44,7 +43,9 @@ class AppContainer(application: UnbarApplication) {
     )
 }
 
-class UnbarApplication : MultiDexApplication() {
+// minSdk 21: the platform loads every dex natively, so a plain
+// Application (no MultiDexApplication) is enough.
+class UnbarApplication : Application() {
     lateinit var container: AppContainer
         private set
 
@@ -91,9 +92,11 @@ class UnbarApplication : MultiDexApplication() {
         }
         // Apply the saved diagnostic-logging switch before anything logs.
         CoroutineScope(Dispatchers.IO).launch {
-            // (1.0.7) Read the switch FIRST: the crash-file and geo
-            // migrations below delayed it past the splash exit, so the
-            // "Splash exit" diagnostic line was dropped as disabled.
+            // (1.0.7) Read the switch FIRST, before the crash-file and
+            // geo migrations below, so early start-up lines are not
+            // dropped as disabled. (Splash diagnostics no longer use
+            // LogStore at all: MainActivity.splashLog writes them, and
+            // splash errors too, to logcat only, on purpose.)
             runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
                 // (1.0.4, H7): the Go core follows the same switch.

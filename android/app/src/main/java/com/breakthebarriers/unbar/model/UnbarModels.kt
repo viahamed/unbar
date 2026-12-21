@@ -16,10 +16,15 @@ enum class ResolverMode {
 // .txt file. Import behaves exactly like Custom (no discovery, only
 // its own list is scanned and used) but keeps its own stored list,
 // so switching between Custom and Import never loses either one.
+// NETWORK: only the current underlying network's own DNS servers
+// (Wi-Fi or mobile, read live from LinkProperties) — no bundled list,
+// no Custom/Import list. Like Custom it runs with discovery off; the
+// scan keeps only the ones that answer (own per-network pool).
 enum class DiscoveryMode {
     BUILTIN,
     CUSTOM,
-    IMPORT
+    IMPORT,
+    NETWORK
 }
 
 enum class AppThemeMode {
@@ -329,8 +334,10 @@ data class InstalledAppInfo(
 
 // (1.0.2): the user's own resolver list for the selected mode —
 // Custom's field or the imported file; empty in Built-in mode.
+// Empty in Network mode too: that list is the live network DNS, read by
+// TunnelManager (networkModeResolvers), never stored or shared.
 fun AppSettings.userResolvers(): List<String> = when (discoveryMode) {
-    DiscoveryMode.BUILTIN -> emptyList()
+    DiscoveryMode.BUILTIN, DiscoveryMode.NETWORK -> emptyList()
     DiscoveryMode.CUSTOM -> customResolvers
     DiscoveryMode.IMPORT -> importedResolvers
 }

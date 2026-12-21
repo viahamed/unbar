@@ -239,10 +239,12 @@ const (
 	maxPieces = 4096
 )
 
-// onAcked records that the peer received [lo, hi) and maybe the FIN. Caller holds s.mu.
-func (st *stream) onAcked(lo, hi uint64, fin bool) {
+// onAcked records that the peer received [lo, hi) and maybe the FIN, and
+// returns how far that advanced the contiguously acked base (0 for a
+// duplicate or out-of-order ack). Caller holds s.mu.
+func (st *stream) onAcked(lo, hi uint64, fin bool) (newly uint64) {
 	if st.reset || st.saborted {
-		return
+		return 0
 	}
 	st.sacked.add(lo, hi)
 	st.spending.remove(lo, hi)
@@ -252,7 +254,7 @@ func (st *stream) onAcked(lo, hi uint64, fin bool) {
 		// a retransmitted range re-acks the same bytes, but
 		// sbase only advances over new ground. (1.0.51: the
 		// client's true upstream wire counter; see Client.upBytes.)
-		newly := base - st.sbase
+		newly = base - st.sbase
 		st.sbuf = st.sbuf[newly:]
 		if len(st.sbuf) == 0 {
 			st.sbuf = nil
@@ -276,6 +278,7 @@ func (st *stream) onAcked(lo, hi uint64, fin bool) {
 		st.sfinAcked = true
 	}
 	st.s.maybeRemove(st)
+	return newly
 }
 
 // onLost requeues [lo, hi) minus whatever has been acked since. Caller holds s.mu.

@@ -101,7 +101,10 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.data.tunnel.ResolverScanStatus
@@ -823,11 +826,16 @@ private fun ConnectionTimeStatCard(
     connectedSinceMs: Long?
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(isConnected, connectedSinceMs) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(isConnected, connectedSinceMs, lifecycleOwner) {
         if (!isConnected) return@LaunchedEffect
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1000L)
+        // 1 Hz only while Home is at least STARTED: no wakeups with the
+        // app in the background or this destination stopped.
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(1000L)
+            }
         }
     }
     StatCard(

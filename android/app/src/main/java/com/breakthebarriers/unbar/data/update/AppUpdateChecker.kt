@@ -416,6 +416,22 @@ object AppUpdateChecker {
      */
     fun installDownloadedApk(context: Context, release: ReleaseInfo): Boolean {
         if (!verifyDownloadedApk(context, release)) return false
+        return launchInstaller(context, release)
+    }
+
+    /**
+     * Same as [installDownloadedApk], but the SHA-256 of the ~30 MB
+     * APK and the archive parse run on [Dispatchers.IO]; only the
+     * installer launch runs on the caller's (main) thread.
+     */
+    suspend fun installDownloadedApkAsync(context: Context, release: ReleaseInfo): Boolean {
+        val verified = withContext(Dispatchers.IO) { verifyDownloadedApk(context, release) }
+        if (!verified) return false
+        return launchInstaller(context, release)
+    }
+
+    /** Opens the package installer for an APK already verified by [verifyDownloadedApk]. */
+    private fun launchInstaller(context: Context, release: ReleaseInfo): Boolean {
         val file = downloadedApkFile(context, release.apkName) ?: return false
         val uri = runCatching {
             FileProvider.getUriForFile(

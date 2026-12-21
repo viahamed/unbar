@@ -145,7 +145,6 @@ func runTGE2E(t *testing.T, c *Client, origin string, o *tgOrigin, file, part, n
 		nc       net.Conn
 		pending  map[uint32]bool
 		lastRecv atomic.Int64
-		dead     atomic.Bool
 	}
 	var mu sync.Mutex
 	answered := map[uint32]bool{}

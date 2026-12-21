@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.service
 
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.drawable.Icon
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // (1.0.15, C1): Quick Settings tile — connect/disconnect from the
 // notification shade. In a blackout the single most-used action is
@@ -67,7 +69,9 @@ class UnbarTileService : TileService() {
                 status == TunnelStatus.CONNECTING ||
                 status == TunnelStatus.DISCONNECTING
             ) {
-                container.tunnelManager.requestDisconnect()
+                // Background start refused (service already gone):
+                // open the app instead of doing nothing.
+                if (!container.tunnelManager.requestDisconnect()) openApp()
                 return@launch
             }
             // Disconnected / error: connect, but only if a server is
@@ -83,7 +87,7 @@ class UnbarTileService : TileService() {
                 openApp()
                 return@launch
             }
-            container.tunnelManager.requestConnect()
+            if (!container.tunnelManager.requestConnect()) openApp()
         }
     }
 
@@ -128,11 +132,39 @@ class UnbarTileService : TileService() {
         tile.updateTile()
     }
 
-    private fun openApp() {
-        val intent = Intent(this, MainActivity::class.java).apply {
+    // Opens the app from the tile. A plain startActivity() from a
+    // TileService (off the main thread, after onClick returned) is
+    // blocked by background-activity-start rules, and on Android 14+
+    // (targetSdk 34+) startActivityAndCollapse(Intent) throws. So: on
+    // the main thread, startActivityAndCollapse(PendingIntent) on API
+    // 34+, the Intent overload below that, and through unlockAndRun
+    // when the device is locked (the user unlocks first).
+    private suspend fun openApp() = withContext(Dispatchers.Main) {
+        val intent = Intent(this@UnbarTileService, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        startActivity(intent)
+        val launch = Runnable { startActivityAndCollapseCompat(intent) }
+        if (isLocked) unlockAndRun(launch) else launch.run()
+    }
+
+    private fun startActivityAndCollapseCompat(intent: Intent) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val pending = PendingIntent.getActivity(
+                    this,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                startActivityAndCollapse(pending)
+            } else {
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(intent)
+            }
+        } catch (e: Exception) {
+            // Last resort; may be blocked, but must never crash the tile.
+            runCatching { startActivity(intent) }
+        }
     }
 
     override fun onDestroy() {

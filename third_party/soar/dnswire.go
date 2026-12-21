@@ -45,8 +45,6 @@ var b32Rev = func() (t [256]byte) {
 	return t
 }()
 
-func b32EncLen(n int) int { return (n*8 + 4) / 5 }
-
 func b32Append(dst, src []byte) []byte {
 	var acc uint64
 	var bits uint

@@ -353,13 +353,12 @@ type Tunnel struct {
 	geoCacheZone    string
 	geoCacheCountry string
 	geoCacheAt      time.Time
-	// geoPrimaryBlockedUntil / geoFallbackBlockedUntil: hard
-	// backoff per geoip service (1.0.14). After a service answers
-	// HTTP 429/403 it is not retried until this time (minutes),
-	// so a rate-limited service is never hammered. Guarded by
-	// t.mu. Cleared when the process restarts (next session).
-	geoPrimaryBlockedUntil  time.Time
-	geoFallbackBlockedUntil time.Time
+	// geoBlockedUntil: hard backoff for the geoip service (1.0.14).
+	// After it answers HTTP 429/403 it is not retried until this time
+	// (minutes), so a rate-limited service is never hammered. Guarded
+	// by t.mu. Cleared when the process restarts (next session).
+	// (1.0.7, L9) One service now; ip-api.com (primary) was dropped.
+	geoBlockedUntil time.Time
 	// dohOnce/dohClient: a shared DNS-over-HTTPS client whose
 	// connections ride the DNS tunnel (see doh.go). Created lazily,
 	// once; shared by the TUN data plane and the SOCKS5 UDP relay.
@@ -544,9 +543,15 @@ type Tunnel struct {
 	// Stop still wins over a pause. Reset to false when a scan
 	// starts.
 	scanPaused atomic.Bool
-	state      atomic.Value // "stopped" | "connecting" | "connected"
-	stopCh     chan struct{}
-	stopOnce   sync.Once
+	// (1.0.7, H3) scanPauseMu guards pausing/resuming; scanResume is
+	// made on Pause and closed on Resume, so paused scan workers block
+	// on it instead of polling scanPaused every 100 ms (32 workers ×
+	// 10/s while the user left a scan paused).
+	scanPauseMu sync.Mutex
+	scanResume  chan struct{}
+	state       atomic.Value // "stopped" | "connecting" | "connected"
+	stopCh      chan struct{}
+	stopOnce    sync.Once
 	// startupSem bounds how many tunnel streams may be in their
 	// STARTUP phase at once (1.0.11). When ~124 streams open at
 	// once in VPN mode, none completes its connection preface
@@ -876,7 +881,8 @@ func (t *Tunnel) Start(zone, serverKeyB64, resolvers string, discoveryEnabled bo
 	t.resolvers = append([]string(nil), res...)
 	t.healthyResolvers.Store(0)
 	t.state.Store("connecting")
-	cfg.DiagDst = isTelegramHost // (beta29) per-stream uplink records for Telegram
+	// (1.0.7) DiagDst left unset: the per-stream "tg:" uplink records
+	// (beta29) are no longer produced or shown in the app Logs.
 	client, err := soar.NewClient(cfg)
 	if err != nil {
 		t.state.Store("stopped")
@@ -946,21 +952,21 @@ func (t *Tunnel) tunnelHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{Transport: tr, Timeout: timeout}
 }
 
-// geoipPrimary / geoipFallback are the two geoip endpoints the country
-// lookup alternates between. url is the HTTPS endpoint, host the :443
-// address NewRoundTripper pre-dials (and waits for OPENED) before the
-// first request.
+// geoipURL / geoipHost is the geoip endpoint the country lookup
+// asks. url is the HTTPS endpoint, host the :443 address
+// NewRoundTripper pre-dials (and waits for OPENED) before the first
+// request.
 //
-// (1.0.14) The 1.0.13 endpoints are retired: primary api.ip.sb
-// returned HTTP 403 and fallback ipapi.co HTTP 429 in the 1.0.13
-// test, so primary is now ip-api.com (JSON, `countryCode` field)
-// and fallback is the fallback trace endpoint (plain text,
-// `loc=XX` line). fetchCountryCode parses both formats.
+// (1.0.14) The 1.0.13 endpoints were retired (api.ip.sb 403, ipapi.co
+// 429). (1.0.7, L9) The 1.0.14 primary, https://ip-api.com/json/,
+// is removed too: its free tier answers every HTTPS request with
+// 403 "SSL unavailable for this endpoint", so each session spent a
+// tunnel stream on it and blocked it for 10 min before falling back.
+// The trace endpoint (plain text, `loc=XX` line) is now the only
+// service; fetchCountryCode still parses both formats.
 const (
-	geoipPrimaryURL   = "https://ip-api.com/json/"
-	geoipPrimaryHost  = "ip-api.com:443"
-	geoipFallbackURL  = "https://www.cloudflare.com/cdn-cgi/trace"
-	geoipFallbackHost = "www.cloudflare.com:443"
+	geoipURL  = "https://www.cloudflare.com/cdn-cgi/trace"
+	geoipHost = "www.cloudflare.com:443"
 )
 
 // geoRateLimitBlock is how long a geoip service is skipped after it
@@ -982,9 +988,10 @@ const geoCacheTTL = 24 * time.Hour
 // open to the geoip service (NewRoundTripper waits for OPENED): a
 // destination dial that fails on the server surfaces as a clean dial
 // error instead of a reset in the middle of the TLS handshake, and no
-// request bytes are spent on a stream that was never opened. The two
-// services alternate, and the loop keeps retrying with backoff for the
-// whole session instead of giving up after a fixed count: on this
+// request bytes are spent on a stream that was never opened. The loop
+// keeps retrying with backoff for the whole session (slowing to every
+// geoSlowRetry after geoFastRetries failures, 1.0.7 M7) instead of
+// giving up after a fixed count: on this
 // tunnel a failed destination dial fails FAST ("stream reset by
 // peer"), so the old fixed 20+5 retries burned out in ~100s even
 // though the tunnel may recover later. The latest failure reason is
@@ -1012,49 +1019,19 @@ func (t *Tunnel) resolveServerCountry() {
 	t.mu.Unlock()
 	backoff := 3 * time.Second
 	const maxBackoff = 30 * time.Second
-	for round := 0; ; round++ {
+	for failures := 0; ; {
 		select {
 		case <-t.stopCh:
 			return
 		default:
 		}
-		// Alternate services, primary first on even rounds.
 		// (1.0.14) A service that answered HTTP 429/403 is skipped
-		// until its hard-backoff time passes; if both are blocked,
-		// wait until the earliest unblock instead of hammering.
-		now := time.Now()
+		// until its hard-backoff time passes: wait instead of
+		// hammering it.
 		t.mu.Lock()
-		primaryBlockedUntil := t.geoPrimaryBlockedUntil
-		fallbackBlockedUntil := t.geoFallbackBlockedUntil
+		blockedUntil := t.geoBlockedUntil
 		t.mu.Unlock()
-		type geoSvc struct {
-			url, host, name string
-			blockedUntil    time.Time
-		}
-		services := []geoSvc{
-			{geoipPrimaryURL, geoipPrimaryHost, "primary", primaryBlockedUntil},
-			{geoipFallbackURL, geoipFallbackHost, "fallback", fallbackBlockedUntil},
-		}
-		if round%2 == 1 {
-			services[0], services[1] = services[1], services[0]
-		}
-		var chosen *geoSvc
-		earliestUnblock := time.Time{}
-		for i := range services {
-			if now.Before(services[i].blockedUntil) {
-				if earliestUnblock.IsZero() || services[i].blockedUntil.Before(earliestUnblock) {
-					earliestUnblock = services[i].blockedUntil
-				}
-				continue
-			}
-			chosen = &services[i]
-			break
-		}
-		if chosen == nil {
-			wait := time.Until(earliestUnblock)
-			if wait <= 0 {
-				continue
-			}
+		if wait := time.Until(blockedUntil); wait > 0 {
 			select {
 			case <-t.stopCh:
 				return
@@ -1062,8 +1039,7 @@ func (t *Tunnel) resolveServerCountry() {
 			}
 			continue
 		}
-		url, host, name := chosen.url, chosen.host, chosen.name
-		if cc, reason, status := fetchCountryCodeConfirmed(t, url, host); cc != "" {
+		if cc, reason, status := fetchCountryCodeConfirmed(t, geoipURL, geoipHost); cc != "" {
 			t.mu.Lock()
 			t.serverCountry = cc
 			t.geoError = ""
@@ -1078,15 +1054,10 @@ func (t *Tunnel) resolveServerCountry() {
 			// for minutes.
 			if status == http.StatusTooManyRequests || status == http.StatusForbidden {
 				t.mu.Lock()
-				if name == "primary" {
-					t.geoPrimaryBlockedUntil = time.Now().Add(geoRateLimitBlock)
-				} else {
-					t.geoFallbackBlockedUntil = time.Now().Add(geoRateLimitBlock)
-				}
+				t.geoBlockedUntil = time.Now().Add(geoRateLimitBlock)
 				t.mu.Unlock()
 				reason += " (rate-limited, skipping service for 10m)"
 			}
-			reason = name + ": " + reason
 			if len(reason) > 200 {
 				reason = reason[:200]
 			}
@@ -1094,10 +1065,20 @@ func (t *Tunnel) resolveServerCountry() {
 			t.geoError = reason
 			t.mu.Unlock()
 		}
+		failures++
+		wait := backoff
+		if failures >= geoFastRetries {
+			// (1.0.7, M7) After ~6 fast failures (about 1.5 min) the
+			// egress to the service is likely blocked: retry only
+			// every geoSlowRetry, not every 30 s for the whole
+			// session — each attempt opens a tunnel stream and
+			// keeps Soar out of idle.
+			wait = geoSlowRetry
+		}
 		select {
 		case <-t.stopCh:
 			return
-		case <-time.After(backoff):
+		case <-time.After(wait):
 		}
 		if backoff < maxBackoff {
 			backoff *= 2
@@ -1107,6 +1088,15 @@ func (t *Tunnel) resolveServerCountry() {
 		}
 	}
 }
+
+// geoFastRetries / geoSlowRetry (1.0.7, M7): the country lookup
+// retries with 3 s..30 s backoff for its first geoFastRetries
+// failures, then every geoSlowRetry until it succeeds or the tunnel
+// stops.
+const (
+	geoFastRetries = 6
+	geoSlowRetry   = 12 * time.Minute
+)
 
 // confirmedHTTPClient builds an HTTP client whose first request to
 // addr rides a tunnel stream the server has CONFIRMED open to addr:
@@ -1160,7 +1150,8 @@ func fetchCountryCodeConfirmed(t *Tunnel, url, host string) (string, string, int
 
 // fetchCountryCode asks one geoip service for the egress country code
 // through the tunnel and parses the response. Two formats (1.0.14):
-// ip-api.com returns JSON with a `countryCode` field; the fallback service's
+// JSON with a `country_code`/`countryCode` field (kept for any JSON
+// service; ip-api.com was dropped in 1.0.7); the
 // trace endpoint returns plain text with a `loc=XX` line. The
 // request is bounded by the caller's ctx. Returns the upper-cased
 // code, or "" plus a short failure reason and the HTTP status code
@@ -1182,7 +1173,7 @@ func fetchCountryCode(client *http.Client, url string, ctx context.Context) (str
 	if err != nil {
 		return "", "read: " + err.Error(), resp.StatusCode
 	}
-	// Plain-text trace format (fallback service): a `loc=XX` line.
+	// Plain-text trace format (the trace endpoint): a `loc=XX` line.
 	if cc := parseTraceLoc(body); cc != "" {
 		return cc, "", resp.StatusCode
 	}
@@ -1701,14 +1692,41 @@ func (t *Tunnel) waitScanRunnable(ctx context.Context) bool {
 		if ctx.Err() != nil {
 			return false
 		}
+		t.scanPauseMu.Lock()
 		if !t.scanPaused.Load() {
+			t.scanPauseMu.Unlock()
 			return true
 		}
+		resume := t.scanResume
+		t.scanPauseMu.Unlock()
+		// (1.0.7, H3) Block until Resume closes the channel (or Stop
+		// cancels ctx) instead of a 100 ms poll.
 		select {
 		case <-ctx.Done():
 			return false
-		case <-time.After(100 * time.Millisecond):
+		case <-resume:
 		}
+	}
+}
+
+// setScanPaused (1.0.7, H3) sets the pause flag and, on resume, wakes
+// every worker blocked in waitScanRunnable.
+func (t *Tunnel) setScanPaused(paused bool) {
+	t.scanPauseMu.Lock()
+	defer t.scanPauseMu.Unlock()
+	if paused {
+		if !t.scanPaused.Load() {
+			t.scanResume = make(chan struct{})
+			t.scanPaused.Store(true)
+		}
+		return
+	}
+	if t.scanPaused.Load() {
+		t.scanPaused.Store(false)
+		if t.scanResume != nil {
+			close(t.scanResume)
+		}
+		t.scanResume = nil
 	}
 }
 
@@ -1722,7 +1740,7 @@ func (t *Tunnel) probeResolversOnce() {
 	defer t.scanRunning.Store(false)
 	t.testedResolvers.Store(0)
 	t.respondingResolvers.Store(0)
-	t.scanPaused.Store(false)
+	t.setScanPaused(false)
 	// (1.0.33): a new scan clears the previous scan's vetted
 	// list up front, so a stopped or empty scan never shows
 	// stale verified results.
@@ -1988,12 +2006,12 @@ func (t *Tunnel) StopScan() {
 // ResumeScan. Stop still wins over a pause. A no-op when no scan
 // is running.
 func (t *Tunnel) PauseScan() {
-	t.scanPaused.Store(true)
+	t.setScanPaused(true)
 }
 
 // ResumeScan resumes a paused full scan.
 func (t *Tunnel) ResumeScan() {
-	t.scanPaused.Store(false)
+	t.setScanPaused(false)
 }
 
 // LastScanResult returns a JSON string with the full result of the
@@ -2403,20 +2421,37 @@ func (t *Tunnel) dialTunnel(ctx context.Context, client *soar.Client, network, a
 	// Read()/Write() and the block duration of each first/slow
 	// Read/Write, so the next test shows whether the stall is in
 	// the dial, in the first byte, or in a later transfer.
-	release := t.acquireStartupSlot()
+	release, err := t.acquireStartupSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
 	dialID := streamAllocSeq.Add(1)
 	dialStart := time.Now()
-	log.Printf("event=stream_allocated dial_id=%d phase=dial_start", dialID)
+	// (1.0.7, M8) The D4 lines are logged only with diagnostic logging
+	// on (connOpLogEnabled), like D3 and the D2 socksLog lines.
+	diag := connOpLogEnabled.Load()
+	if diag {
+		log.Printf("event=stream_allocated dial_id=%d phase=dial_start", dialID)
+	}
 	conn, err := client.DialContext(ctx, network, addr)
 	dialMs := time.Since(dialStart).Milliseconds()
 	if err != nil {
 		release()
-		log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=%v", dialID, dialMs, err)
+		if diag {
+			log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=%v", dialID, dialMs, err)
+		}
 		return nil, err
 	}
-	log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=<nil>", dialID, dialMs)
+	if diag {
+		log.Printf("event=stream_allocated dial_id=%d phase=dial_return dial_ms=%d err=<nil>", dialID, dialMs)
+	}
 	timed := newDialTimingConn(conn, dialID, dialStart)
-	return &countingConn{Conn: newStartupConn(timed, release), dialID: dialID, up: &t.up, down: &t.down, limiter: t.limiter}, nil
+	// (1.0.7, M6) SetBandwidthLimit replaces t.limiter under t.mu:
+	// read it under t.mu too (was an unlocked read, a data race).
+	t.mu.Lock()
+	lim := t.limiter
+	t.mu.Unlock()
+	return &countingConn{Conn: newStartupConn(timed, release), dialID: dialID, up: &t.up, down: &t.down, limiter: lim}, nil
 }
 
 // streamAllocSeq numbers stream_allocated diagnostics so concurrent
@@ -2452,6 +2487,9 @@ func newDialTimingConn(c net.Conn, dialID int64, dialStart time.Time) *dialTimin
 func (c *dialTimingConn) Unwrap() net.Conn { return c.Conn }
 
 func (c *dialTimingConn) Read(b []byte) (int, error) {
+	if !connOpLogEnabled.Load() { // (1.0.7, M8) D4 off with diagnostics off
+		return c.Conn.Read(b)
+	}
 	start := time.Now()
 	n, err := c.Conn.Read(b)
 	blockMs := time.Since(start).Milliseconds()
@@ -2467,6 +2505,9 @@ func (c *dialTimingConn) Read(b []byte) (int, error) {
 }
 
 func (c *dialTimingConn) Write(b []byte) (int, error) {
+	if !connOpLogEnabled.Load() { // (1.0.7, M8) D4 off with diagnostics off
+		return c.Conn.Write(b)
+	}
 	start := time.Now()
 	n, err := c.Conn.Write(b)
 	blockMs := time.Since(start).Milliseconds()
@@ -2506,18 +2547,32 @@ var startupSlotMaxHold = 5 * time.Second
 // that frees it exactly once (sync.Once). The caller must call the
 // release, or hand it to newStartupConn, which calls it on first
 // read / close / timeout.
-func (t *Tunnel) acquireStartupSlot() func() {
+//
+// (1.0.7, M1) It also gives up when ctx is done (the dial's session
+// closed) or the tunnel is stopped, instead of waiting up to
+// startupSlotAcquireTimeout and then dialling with a dead context.
+func (t *Tunnel) acquireStartupSlot(ctx context.Context) (func(), error) {
+	timer := time.NewTimer(startupSlotAcquireTimeout)
+	defer timer.Stop()
 	select {
 	case t.startupSem <- struct{}{}:
-	case <-time.After(startupSlotAcquireTimeout):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-t.stopCh:
+		return nil, errTunnelStopped
+	case <-timer.C:
 		// Timed out waiting: proceed anyway with a no-op release.
-		return func() {}
+		return func() {}, nil
 	}
 	var once sync.Once
 	return func() {
 		once.Do(func() { <-t.startupSem })
-	}
+	}, nil
 }
+
+// errTunnelStopped (1.0.7, M1) is returned by a dial that was waiting
+// for a startup slot when the tunnel stopped.
+var errTunnelStopped = errors.New("tunnel stopped")
 
 // startupConn wraps a tunnel connection and releases its startup slot
 // when the stream's startup phase ends: on the first successful Read
@@ -3388,8 +3443,32 @@ func (t *Tunnel) DrainStreamLog() string {
 		return ""
 	}
 	recs, dropped := client.DrainStreamCloses()
+	// (1.0.7, H1) Soar appends " dst=<host:port>" to every close record
+	// and the app writes these lines to its in-app Logs: destinations
+	// stay out of them unless diagnostic logging is on (H7/M1 rule).
+	if !t.diagnosticLogs.Load() {
+		for i, r := range recs {
+			recs[i] = stripDstField(r)
+		}
+	}
 	if dropped > 0 {
 		recs = append(recs, fmt.Sprintf("dropped=%d", dropped))
 	}
 	return strings.Join(recs, "\n")
+}
+
+// stripDstField (1.0.7, H1) removes every space-separated "dst=..."
+// field from a stream close record, keeping the rest in order.
+func stripDstField(rec string) string {
+	if !strings.Contains(rec, "dst=") {
+		return rec
+	}
+	f := strings.Fields(rec)
+	out := f[:0]
+	for _, x := range f {
+		if !strings.HasPrefix(x, "dst=") {
+			out = append(out, x)
+		}
+	}
+	return strings.Join(out, " ")
 }

@@ -69,6 +69,11 @@ class MainActivity : AppCompatActivity() {
     // the ~0.5s solid black flash.
     private var appliedLanguage: AppLanguage? = null
 
+    // Main-thread handler for the splash watchdog and the 3 s
+    // invalidate; its callbacks are dropped in onDestroy so they can
+    // never run on a destroyed activity.
+    private val splashHandler = Handler(Looper.getMainLooper())
+
 
     // Apply the stored app language BEFORE the activity is created.
     // The LaunchedEffect in onCreate applies the language via
@@ -169,7 +174,7 @@ class MainActivity : AppCompatActivity() {
             // listener never fires and Home stayed invisible until the
             // 4 s safety. Once Home is ready and its header measured,
             // give the listener a short grace, then reveal Home at once.
-            val main = Handler(Looper.getMainLooper())
+            val main = splashHandler
             val startMs = SystemClock.uptimeMillis()
             var readyAtMs = 0L
             val watch = object : Runnable {
@@ -208,10 +213,17 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         // Wake a frame at the safety cap so the condition is
         // re-evaluated even if nothing recomposes.
-        Handler(Looper.getMainLooper()).postDelayed(
+        splashHandler.postDelayed(
             { window.decorView.invalidate() }, 3050
         )
-        handleIncomingUri(intent)
+        // A deep link is imported once: not again when the activity is
+        // recreated (language change, rotation, process restore), and
+        // not when the user relaunches the task from Recents, which
+        // replays the original VIEW intent.
+        val fromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !fromHistory) {
+            handleIncomingUri(intent)
+        }
         // (1.0.5-beta51): edge to edge. The navigation bar (Android's
         // home / back buttons) is transparent, like Telegram: the app
         // draws behind it. The status bar is transparent too, with
@@ -285,16 +297,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // (1.0.7) Splash diagnostics reach the Logs screen. The switch
-    // is applied asynchronously at start, so INFO lines are written
-    // 2 s later (after it is set); failures are ERROR (always kept).
+    // (1.0.7) Splash diagnostics go to logcat only: they are no use to
+    // the people reading the in-app Logs screen, so they no longer
+    // reach it (user's request 2026-12-21).
     private fun splashLog(message: String, error: Boolean = false) {
-        val store = runCatching { (application as UnbarApplication).container.logStore }.getOrNull() ?: return
-        if (error) {
-            store.error("Splash", message)
-        } else {
-            Handler(Looper.getMainLooper()).postDelayed({ store.info("Splash", message) }, 2000)
-        }
+        if (error) android.util.Log.e("UnbarSplash", message) else android.util.Log.i("UnbarSplash", message)
     }
 
     // (1.0.7) Any failure in the custom exit animation must never
@@ -436,11 +443,10 @@ class MainActivity : AppCompatActivity() {
                 header = header
             )
         } else null
-        // Diagnostics: which branch ran (Logs screen + logcat).
+        // Diagnostics: which branch ran (logcat only).
         val diag = "exit api=${Build.VERSION.SDK_INT} icon=${iconView?.javaClass?.simpleName}" +
             " ${iconView?.width}x${iconView?.height} header=$header attempt=$attempt" +
             " reducedMotion=$reducedMotion landing=${landing != null}"
-        android.util.Log.i("UnbarSplash", diag)
         splashLog(diag)
         // Fade only the splash background; the icon keeps travelling.
         val bgColor = if (dark) 0xFF101722.toInt() else 0xFFF6F9FD.toInt()
@@ -593,6 +599,11 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
+    }
+
+    override fun onDestroy() {
+        splashHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -371,36 +371,33 @@ type Client struct {
 	fleetAlive, fleetSusp atomic.Int32  // (beta25) published for close records
 	abandonedUp           atomic.Uint64 // (beta26) across sessions
 	sentUp, retxUp        atomic.Uint64 // (beta27) stream payload put on the wire, and the re-sent part, across sessions
-	lastDiag              time.Time     // (beta27) last 20 s diagnostics record
 	endLogMu              sync.Mutex    // (beta26) guards endLog
 	endLog                []string      // (beta26) session-end records, drained with the stream closes
 	lastStreamDiag        time.Time     // (beta29)
-	// DiagDst (beta29), when set before the first Dial, picks the streams
-	// (by dialed address) whose uplink state is logged every streamDiagEvery.
-	DiagDst        func(addr string) bool
-	collapseAt     time.Time
-	collapseStepAt time.Time
-	// winCapActive is whether the stage-2 adaptive per-path window is
-	// governing right now: set by updateWinCapLocked once per fill pass.
-	// Since 1.0.5-beta30 it is always true — the ≥3-carrier freeze is
-	// removed and the adaptation governs in every regime. Guarded by
-	// Client.mu. (1.0.5-beta26)
-	winCapActive bool
+	collapseAt            time.Time
+	collapseStepAt        time.Time
 	// lastIdleSweep is the last run() pass that closed idle streams; the sweep runs at
 	// most once every 10 s. Guarded by Client.mu.
 	lastIdleSweep time.Time
 	// lastAdapt is the last fillLocked pass that ran the adapt hooks
 	// (1.0.5-beta48); they run at most once per adaptEvery.
 	lastAdapt time.Time
+	// (1.0.7) Per-pass snapshot for fillLocked's send loop, valid while
+	// passOn: the loss-penalty cap, each path's live (unexpired) queries, and
+	// the queries sent since the loop last counted. Only sendLocked adds to
+	// c.pending while a pass runs (answers and expiry need c.mu), so the
+	// counts kept from these stay exact. Guarded by Client.mu.
+	passOn      bool
+	passLossCap float64
+	passLive    map[*path]int
+	passAdded   []*pendingQuery
 
 	// 1.0.43 diagnostics (counters only, no behaviour): authenticated answers
-	// split data vs empty, late vs on time, and downstream stream bytes, so the
+	// split data vs empty, and downstream stream bytes, so the
 	// loss rate can be checked against what actually arrived. All guarded by
 	// Client.mu; see onAnswer, expireLocked, failLocked and onLateSuccess.
-	ansTotal  int
 	ansData   int
 	ansEmpty  int
-	ansLate   int
 	downBytes uint64 // payload bytes (len(plain)-2) of data-carrying answers
 	// upBytes counts upstream payload bytes the server acknowledged,
 	// each byte once (session.onAckedBytes / stream.onAcked). Unlike
@@ -521,9 +518,10 @@ type path struct {
 
 	// (1.0.7-beta23) Backoff for a path that has never answered: after
 	// unverifiedFreeFails failed queries, its next vetting probe waits
-	// unvNext (2 s doubling to 60 s). The beta22 field log had ten dead
-	// resolvers probed ~82 times each in 3 min. Never removed: a private
-	// or recovering resolver still gets a probe every minute at worst.
+	// unvNext (5 s doubling to 5 min, see unverifiedBackoff). The beta22
+	// field log had ten dead resolvers probed ~82 times each in 3 min.
+	// Never removed: a private or recovering resolver still gets a probe
+	// every 5 minutes at worst.
 	unvFails int
 	unvNext  time.Time
 
@@ -623,7 +621,8 @@ type pendingQuery struct {
 type clientSession struct {
 	*session
 	sid         uint16
-	eph         *ecdh.PrivateKey
+	eph         *ecdh.PrivateKey // cleared once the handshake completes (1.0.7)
+	ephPub      []byte           // eph's public key, kept to check late hello replies
 	ready       chan struct{}
 	established bool
 	backlog     int
@@ -956,10 +955,6 @@ func (c *Client) run() {
 			c.sess.session.closeIdleStreams(now)
 			c.sess.mu.Unlock()
 		}
-		if now.Sub(c.lastDiag) >= diagEvery {
-			c.lastDiag = now
-			c.diagRecordLocked(now)
-		}
 		if c.cfg.DiagDst != nil && now.Sub(c.lastStreamDiag) >= streamDiagEvery {
 			c.lastStreamDiag = now
 			c.streamDiagLocked(now)
@@ -1002,8 +997,44 @@ func (c *Client) run() {
 	}
 }
 
+// idleWake is how long run() sleeps, unless woken, when quietLocked finds
+// nothing that needs the one-second floor (1.0.7: the floor used to hold
+// forever, waking the radio-idle client once a second all night).
+const idleWake = 30 * time.Second
+
+// quietLocked reports whether nothing in the client needs a periodic pass:
+// no queries pending, no handshake or busy session, no idle poll overdue and
+// no collapse cap regrowing. Every timed event left (an idle poll, a
+// suspension ending, a candidate's pace or pruning) has its own deadline in
+// nextDeadlineLocked, and anything new (a Dial, a write, an answer) wakes
+// run() at once. Caller holds c.mu.
+func (c *Client) quietLocked(now time.Time) bool {
+	if len(c.pending) > 0 || c.collapseCap > 0 || debugOn || c.cfg.DiagDst != nil {
+		return false
+	}
+	cs := c.sess
+	if cs == nil {
+		return true
+	}
+	if !cs.established || cs.session == nil {
+		return false // handshaking: hellos are retried on the floor
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.closed {
+		return true
+	}
+	// An idle session is quiet only while its next idle poll is scheduled:
+	// a poll that is due but found no path is retried on the floor.
+	return !cs.busyLocked() && cs.unanswered.IsZero() && cs.backlog == 0 &&
+		!cs.idleAt.IsZero() && cs.idleAt.After(now)
+}
+
 func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 	next := now.Add(time.Second)
+	if c.quietLocked(now) {
+		next = now.Add(idleWake)
+	}
 	for _, q := range c.pending {
 		d := q.deadline
 		if q.expired {
@@ -1026,14 +1057,22 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 				next = t
 			}
 		}
+		// (1.0.7) An unverified TCP candidate is pruned 10 s after it was
+		// added (discoverLocked); wake for it now that an idle client
+		// sleeps past the one-second floor.
+		if p.candidate && !p.verified && p.tcp != nil {
+			if t := p.created.Add(10*time.Second + time.Millisecond); t.After(now) && t.Before(next) {
+				next = t
+			}
+		}
 	}
 	// 1.0.44: wake for the next idle poll, or the slow poll would wait out the
-	// one-second default below and poll slower than its gap.
+	// default above and poll slower than its gap.
 	if c.sess != nil && c.sess.session != nil && !c.sess.idleAt.IsZero() && c.sess.idleAt.After(now) && c.sess.idleAt.Before(next) {
 		next = c.sess.idleAt
 	}
 	// Discovery adds one candidate per pass: wake when the pace allows the next, or on a
-	// network where nothing answers it would decay to this one-second default.
+	// network where nothing answers it would decay to the default above.
 	if c.wantsCandidateLocked(now) {
 		if t := c.lastCand.Add(c.cfg.Discovery.Pace); t.Before(next) {
 			next = t
@@ -1394,6 +1433,7 @@ func (p *path) onLate(sent time.Time, rtt time.Duration) {
 		if first && p.hasRTT && !p.verified {
 			p.outN, p.outIdx, p.consec = 0, 0, 0
 			p.lastRate, p.lastAt = 0, time.Time{} // the losses were timeouts, not loss
+			p.outEpoch++                          // the window was reset: any outstanding loss slot is stale
 		}
 	}
 }
@@ -1820,19 +1860,6 @@ func (o *outcomes) record(lost bool) (int, uint64) {
 	return idx, seq
 }
 
-func (o *outcomes) rate() float64 {
-	if o.n == 0 {
-		return 0
-	}
-	k := 0
-	for j := range o.n {
-		if o.lost[j] {
-			k++
-		}
-	}
-	return float64(k) / float64(o.n)
-}
-
 // sizeTruncated: an answer of this class came back truncated (TC), so it's too big here.
 func (p *path) sizeTruncated(class int, now time.Time) {
 	if class > 0 {
@@ -1988,7 +2015,7 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 	cs.mu.Lock()
 	cs.declareLost(q.pn)
 	if refused || !q.expired {
-		cs.lostQ = append(cs.lostQ, q.pn)
+		cs.queueLostLocked(q.pn)
 	} else {
 		// (beta36) The server re-sends a reply the moment it hears the
 		// query was lost, so a late answer then arrives twice. In the
@@ -2014,7 +2041,7 @@ func (c *Client) reportLostLocked(q *pendingQuery) {
 		return
 	}
 	cs.mu.Lock()
-	cs.lostQ = append(cs.lostQ, q.pn)
+	cs.queueLostLocked(q.pn)
 	cs.mu.Unlock()
 }
 
@@ -2147,7 +2174,6 @@ func (c *Client) updateWantBonusLocked() {
 // effectiveMaxInflight cap (256/512) still sits above everything and is
 // unchanged.
 func (c *Client) updateWinCapLocked(now time.Time) {
-	c.winCapActive = true
 	for _, p := range c.paths {
 		if p.dropWinCapLocked(now) {
 			p.capWin = p.winCap
@@ -2312,28 +2338,45 @@ func (c *Client) fillLocked(now time.Time) {
 		}
 	}
 	lightFastUsed := false // (beta20) one fast-path light query per pass
-	for {
-		inflight, polls, livePolls, dataOut := 0, 0, 0, 0
-		for _, q := range c.pending {
-			if !q.expired {
-				inflight++
-				if !q.scout {
-					polls++
-					if q.poll {
-						livePolls++
-					} else {
-						dataOut++
-					}
+	// (1.0.7) Count the live queries and take the loss cap once per pass;
+	// each send below then adds its own query to the counts instead of the
+	// loop rescanning c.pending (up to maxPending) per query.
+	c.beginPassLocked()
+	defer c.endPassLocked()
+	inflight, polls, livePolls, dataOut := 0, 0, 0, 0
+	count := func(q *pendingQuery) {
+		if !q.expired {
+			inflight++
+			if !q.scout {
+				polls++
+				if q.poll {
+					livePolls++
+				} else {
+					dataOut++
 				}
 			}
 		}
+	}
+	for _, q := range c.pending {
+		count(q)
+	}
+	// (1.0.7) Holes are scanned once per pass: within one pass the clock
+	// doesn't move, so a rescan finds no hole past its wait that the first
+	// didn't (or had no token for).
+	cs.mu.Lock()
+	cs.scanHolesLocked(now)
+	cs.mu.Unlock()
+	for {
+		for _, q := range c.passAdded {
+			count(q)
+		}
+		c.passAdded = c.passAdded[:0]
 		// 1.0.5-beta8: keep the last pass's live poll count for the SOAR_DEBUG dump.
 		c.lastLivePolls = livePolls
 		if inflight >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			return
 		}
 		cs.mu.Lock()
-		cs.scanHolesLocked(now)
 		repair := len(cs.repairs) > 0
 		hasData := cs.hasData() || repair
 		// (1.0.7-beta27) a hole repair rides the fast path like light data.
@@ -2482,7 +2525,7 @@ func (c *Client) effectiveMaxInflightLocked() int {
 // (1.0.7-beta20) Collapse guard. In the beta19 field log 15-20 unrelated
 // resolvers lost everything together about every 2 minutes (the server
 // dropped nothing: 157 of 12M datagrams), and right after each collapse the
-// cap jumped back to 512, and the upload boost to 816, so the next one
+// cap jumped back to 512 (and the since-removed upload boost to 816), so the next one
 // followed. When at least collapseFrac of the paths are suspended at once,
 // the in-flight total is halved (not below collapseMinCap) and then grows
 // back by collapseStep every collapseStepEvery.
@@ -2689,8 +2732,34 @@ func (c *Client) pickDataPathLocked(now time.Time) (p *path, gated bool) {
 	return c.pickPathFilteredLocked(now, nil, c.isDataGradeLocked), true
 }
 
+// beginPassLocked takes fillLocked's per-pass snapshot (see passOn).
+func (c *Client) beginPassLocked() {
+	c.passOn = true
+	c.passLossCap = c.adaptiveLossCapLocked()
+	if c.passLive == nil {
+		c.passLive = make(map[*path]int)
+	}
+	clear(c.passLive)
+	for _, q := range c.pending {
+		if !q.expired {
+			c.passLive[q.p]++
+		}
+	}
+	c.passAdded = c.passAdded[:0]
+}
+
+func (c *Client) endPassLocked() {
+	c.passOn = false
+	c.passAdded = c.passAdded[:0]
+}
+
 func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func(*path) bool) *path {
-	capLoss := c.adaptiveLossCapLocked()
+	var capLoss float64
+	if c.passOn {
+		capLoss = c.passLossCap
+	} else {
+		capLoss = c.adaptiveLossCapLocked()
+	}
 	type cand struct {
 		p     *path
 		score float64
@@ -2750,16 +2819,25 @@ func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func
 		return best.p
 	}
 	isProbe := func(cd cand) bool { return cd.loss >= 0.5 || cd.p != best.p }
-	probeSet := make(map[*path]bool, len(cands))
-	for _, cd := range cands {
-		if isProbe(cd) {
-			probeSet[cd.p] = true
-		}
-	}
 	probeInflight := 0
-	for _, q := range c.pending {
-		if !q.expired && probeSet[q.p] {
-			probeInflight++
+	if c.passOn {
+		// (1.0.7) from the pass snapshot: each path appears once in cands.
+		for _, cd := range cands {
+			if isProbe(cd) {
+				probeInflight += c.passLive[cd.p]
+			}
+		}
+	} else {
+		probeSet := make(map[*path]bool, len(cands))
+		for _, cd := range cands {
+			if isProbe(cd) {
+				probeSet[cd.p] = true
+			}
+		}
+		for _, q := range c.pending {
+			if !q.expired && probeSet[q.p] {
+				probeInflight++
+			}
 		}
 	}
 	if probeInflight < probeBudget {
@@ -2968,6 +3046,10 @@ func (c *Client) sendLocked(p *path, q *pendingQuery, payload []byte, now time.T
 
 	p.nextSeq++
 	c.pending[q.txn] = q
+	if c.passOn {
+		c.passAdded = append(c.passAdded, q)
+		c.passLive[p]++
+	}
 	p.inflight++
 	p.rlTokens-- // (1.0.7-beta19) per-resolver rate cap
 	if p.tcp != nil {
@@ -3007,8 +3089,48 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	now := time.Now()
 	c.mu.Lock()
-	defer c.wake()
-	defer c.mu.Unlock()
+	u := c.onAnswerLocked(a, now)
+	c.mu.Unlock()
+	// (1.0.7) The signature on a "no such session" answer is checked
+	// outside c.mu: an injector that matches txn and question could
+	// otherwise stall run() and every Dial with one verify per packet.
+	// The query is looked up again afterwards.
+	if u != nil && ed25519.Verify(c.cfg.ServerKey, unknownSessionMsg(u.q.question), u.sig) {
+		c.mu.Lock()
+		c.onUnknownSessionLocked(u, now)
+		c.mu.Unlock()
+	}
+	c.wake()
+}
+
+// unknownSessionCheck is a "no such session" answer awaiting its signature check.
+type unknownSessionCheck struct {
+	q   *pendingQuery
+	txn uint16
+	sig []byte
+}
+
+// onUnknownSessionLocked acts on a signed "no such session" answer: the
+// session ends, and the query fails unless it had already expired. Nothing
+// happens if the query was retired, or the session closed, meanwhile.
+// Caller holds c.mu.
+func (c *Client) onUnknownSessionLocked(u *unknownSessionCheck, now time.Time) {
+	q := u.q
+	cs := q.sess
+	if c.pending[u.txn] != q || cs == nil || !cs.established {
+		return
+	}
+	cs.close(errors.New("soar: server lost the session"))
+	if !q.expired {
+		delete(c.pending, u.txn)
+		c.failLocked(q, now, false)
+	}
+}
+
+// onAnswerLocked handles a parsed answer; a "no such session" answer that
+// needs its signature checked is returned instead, for the caller to verify
+// outside c.mu. Caller holds c.mu.
+func (c *Client) onAnswerLocked(a *answer, now time.Time) (unknown *unknownSessionCheck) {
 	q := c.pending[a.txn]
 	// Off-path injectors can't match the question; on-path ones fail authentication below.
 	if q == nil || !bytes.EqualFold(a.question, q.question) {
@@ -3027,13 +3149,8 @@ func (c *Client) onAnswer(msg []byte) {
 			// Only a reply the server signed over this question ends the session; an unsigned
 			// NXDOMAIN may be injected, so it's ignored like a forged NOERROR.
 			cs := q.sess
-			if !q.hello && cs != nil && cs.established && len(a.txt) == sigLen &&
-				ed25519.Verify(c.cfg.ServerKey, unknownSessionMsg(q.question), a.txt) {
-				cs.close(errors.New("soar: server lost the session"))
-				if !late {
-					delete(c.pending, a.txn)
-					c.failLocked(q, now, false)
-				}
+			if !q.hello && cs != nil && cs.established && len(a.txt) == sigLen {
+				return &unknownSessionCheck{q: q, txn: a.txn, sig: bytes.Clone(a.txt)}
 			}
 			return
 		}
@@ -3103,10 +3220,6 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	cs.lightLat = cs.lightLat[:0]
 	data := cs.rxData
-	c.ansTotal++
-	if late {
-		c.ansLate++
-	}
 	if data {
 		c.ansData++
 		c.downBytes += uint64(max(len(plain)-2-cs.rxPad, 0))
@@ -3165,12 +3278,23 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	p.onSuccess(now, now.Sub(q.sent)-held)
 	p.sizeOutcome(q.class, false, a.size, now)
+	return nil
 }
 
 func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now time.Time) {
 	cs := q.sess
 	p := q.p
-	sid, up, down, err := clientFinish(c.cfg.ServerKey, cs.eph, reply)
+	var sid uint16
+	var up, down *packetCipher
+	var err error
+	if cs.eph == nil {
+		// (1.0.7) Established, the private key is gone: a late reply to a
+		// retried hello is only authenticated, for the path's liveness, and
+		// returns below before any key would be derived.
+		_, _, err = verifyHelloReply(c.cfg.ServerKey, cs.ephPub, reply)
+	} else {
+		sid, up, down, err = clientFinish(c.cfg.ServerKey, cs.eph, reply)
+	}
 	if err != nil {
 		return // forged
 	}
@@ -3214,28 +3338,9 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	cs.established = true
 	cs.lastAuth = now
 	close(cs.ready)
-}
-
-// diagEvery (1.0.7-beta27) is the period of the diagnostics record.
-const diagEvery = 20 * time.Second
-
-// diagRecordLocked (1.0.7-beta27) appends one diagnostics record to the
-// session-end log (drained with the stream closes): the wire counters that
-// split waste between Soar re-sends and the app's own. Caller holds c.mu.
-func (c *Client) diagRecordLocked(now time.Time) {
-	cs := c.sess
-	if cs == nil || cs.session == nil {
-		return
-	}
-	cs.mu.Lock()
-	rec := fmt.Sprintf("diag: wire ackedUp=%d sentUp=%d retxUp=%d sessSent=%d sessRetx=%d holeRepairs=%d upRate=%.0f",
-		c.upBytes.Load(), c.sentUp.Load(), c.retxUp.Load(), cs.sentUp, cs.retxUp, cs.holeRepairs, cs.upRate)
-	cs.mu.Unlock()
-	c.endLogMu.Lock()
-	if len(c.endLog) < 16+streamDiagCap { // (beta29) room beside the tg: records
-		c.endLog = append(c.endLog, rec)
-	}
-	c.endLogMu.Unlock()
+	// (1.0.7) The X25519 private key is not needed past the handshake.
+	cs.ephPub = cs.eph.PublicKey().Bytes()
+	cs.eph = nil
 }
 
 // streamDiagEvery (beta29) is the period of the per-stream uplink records.

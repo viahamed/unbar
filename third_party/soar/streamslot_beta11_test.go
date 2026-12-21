@@ -11,7 +11,9 @@ import (
 // still fails when the caller's context ends first.
 func TestDialWaitsForStreamSlot(t *testing.T) {
 	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
+	c.mu.Lock()        // run() reads c.sess
 	cs := establish(c) // MaxStreams 4
+	c.mu.Unlock()
 	cs.mu.Lock()
 	var held []*stream
 	for range 4 {
@@ -51,7 +53,9 @@ func TestDialWaitsForStreamSlot(t *testing.T) {
 // A refused dial (value 1) teaches nothing.
 func TestClientLearnsServerStreamCap(t *testing.T) {
 	c := gapClient(t, Config{Resolvers: []string{"192.0.2.1:53"}, TCP: "off"})
+	c.mu.Lock() // run() reads c.sess
 	cs := establish(c)
+	c.mu.Unlock()
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 	cs.cfg.MaxStreams = 256

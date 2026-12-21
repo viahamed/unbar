@@ -19,10 +19,8 @@ android {
         applicationId = "com.breakthebarriers.unbar"
         minSdk = 21
         targetSdk = 35
-        versionCode = 115
-        versionName = "1.0.7-beta36"
-
-        multiDexEnabled = true
+        versionCode = 116
+        versionName = "1.0.7-beta37"
 
         // F-Droid builds pass -Pfdroid: the in-app GitHub update check
         // is hidden there, since F-Droid delivers updates itself.
@@ -165,7 +163,6 @@ dependencies {
     implementation(files("libs/unbar-core.aar"))
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)
-    implementation(libs.androidx.multidex)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
@@ -188,6 +185,11 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
+    // Kept on purpose: Glance 1.1.0 (androidx.glance:glance, pulled in by
+    // glance-appwidget) runs its widget
+    // sessions on WorkManager and pulls in work-runtime 2.7.1 at
+    // runtime scope; without this line WorkManager would silently
+    // downgrade to 2.7.1. The app itself schedules no workers.
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

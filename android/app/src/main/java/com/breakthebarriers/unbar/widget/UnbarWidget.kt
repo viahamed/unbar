@@ -159,7 +159,13 @@ class ToggleWidgetAction : ActionCallback {
             status == TunnelStatus.CONNECTING ||
             status == TunnelStatus.DISCONNECTING
         ) {
-            container.tunnelManager.requestDisconnect()
+            if (!container.tunnelManager.requestDisconnect()) {
+                // Background start refused: open the app instead.
+                val intent = Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }
+            }
             return
         }
         val servers = runCatching { container.dao.getAllServers() }.getOrDefault(emptyList())
