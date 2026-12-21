@@ -45,6 +45,7 @@
 - فهرست ریزالورهای ایران پاک‌سازی شد و اسکن فهرست را به ترتیب تصادفی می‌سنجد، پس اسکن کوتاه هم همهٔ اپراتورها را می‌بیند.
 - نصب به‌روزرسانی درست شد: بعد از دانلود، اثر انگشت SHA-256 بررسی می‌شود و نصب‌کنندهٔ اندروید خودش باز می‌شود.
 - فقط رنگ‌های آبی و نارنجی برند؛ لاگ مسیرها کوتاه‌تر؛ راهنما به‌روز شد.
+- گزارش کرش روی خود گوشی: اگر برنامه کرش کند، گزارشش روی گوشی ذخیره می‌شود و دفعهٔ بعد که برنامه را باز کنید یک بار با دکمه‌های کپی و اشتراک‌گذاری نشان داده می‌شود؛ هیچ چیزی خودکار فرستاده نمی‌شود. لاگ‌ها ۱۰۰۰ خط آخر را نگه می‌دارند و آن‌ها را هم می‌شود به اشتراک گذاشت.
 - فقط گوشی‌های ARM (arm64-v8a و armeabi-v7a)؛ نسخه‌های x86 حذف شدند.
 
 ## اسکرین‌شات‌ها
@@ -82,19 +83,20 @@
 
 - **حالت VPN:** همهٔ ترافیک گوشی از تونل عبور می‌کند.
 - **حالت SOCKS (پراکسی):** فقط برنامه‌هایی که پراکسی را تنظیم کرده‌اند از تونل استفاده می‌کنند. پراکسی SOCKS محلی روی `127.0.0.1:1080` (قابل تغییر) اجرا می‌شود و نام کاربری و رمز اختیاری دارد که پشت یک کلید در تنظیمات پنهان شده‌اند.
-- **صفحهٔ خانهٔ فشرده:** همهٔ کارت‌ها هم‌قدند، دکمهٔ اسکن کنار عنوان ریزالورها است و زمان اتصال و استریم‌ها در کپسول نمایش داده می‌شوند.
+- **نوار پایین و راهنما:** «خانه»، «سرورها»، «تنظیمات» و «درباره» در نوار پایینی هستند که همیشه سر جایش می‌ماند؛ روی هر کدام بزنید یا با کشیدن به چپ و راست صفحه را عوض کنید. آیکن کتاب در نوار بالا راهنمای همان صفحه (خانه، سرورها یا تنظیمات) را باز می‌کند.
+- **صفحهٔ خانهٔ فشرده:** کارت وضعیت با دکمهٔ اتصال/قطع و کشور و IP سرور در یک برچسب، و زیرش کارت‌های کوچک سرعت، تأخیر، کیفیت اتصال، ریزالورهای فعال (با دکمهٔ اسکن)، مصرف امروز، مجموع نشست، زمان اتصال و جریان‌ها.
 - **برچسب وضعیت:** کنار نام سرور در صفحهٔ خانه، وضعیت واقعی اتصال دیده می‌شود: «محافظت‌شده» وقتی تونل احراز هویت شده، «در حال اتصال» وقتی هنوز وصل نشده، و «ترافیک مسدود است» وقتی Kill switch ترافیک را مسدود کرده است.
-- **اسکن ریزالورها:** ریزالورهای DNS را در سه مرحله بررسی می‌کند — غربال DNS و RTT، هندشیک Soar روی جواب‌دهنده‌ها، و رتبه‌بندی و ذخیرهٔ موارد تأییدشده در یک استخر. فقط ریزالورهایی که هندشیک Soar را با موفقیت پشت سر بگذارند «سالم» محسوب می‌شوند؛ ریزالورهای ازکارافتاده به‌صورت خودکار جایگزین می‌شوند. اسکن روی UDP (پیش‌فرض) یا UDP + TCP (ریزالورهای فقط-TCP را هم نگه می‌دارد)؛ کنار هر ریزالور ذخیره‌شده برچسب UDP، ‏TCP یا UDP·TCP دیده می‌شود. مکث، ادامه و توقف در هر لحظه؛ در صفحهٔ خانه دکمهٔ اسکن حین اسکن به «توقف» تبدیل می‌شود و پیشرفت با خط پرشونده نمایش داده می‌شود.
+- **اسکن ریزالورها:** ریزالورهای DNS را در سه مرحله بررسی می‌کند — غربال DNS و RTT، هندشیک Soar روی جواب‌دهنده‌ها، و رتبه‌بندی و ذخیرهٔ موارد تأییدشده در یک استخر. فقط ریزالورهایی که هندشیک Soar را با موفقیت پشت سر بگذارند «سالم» محسوب می‌شوند؛ ریزالورهای ازکارافتاده به‌صورت خودکار جایگزین می‌شوند. اسکن روی UDP (پیش‌فرض) یا UDP + TCP (ریزالورهای فقط-TCP را هم نگه می‌دارد)؛ کنار هر ریزالور ذخیره‌شده برچسب UDP، ‏TCP یا UDP·TCP دیده می‌شود. مکث، ادامه و توقف در هر لحظه؛ در صفحهٔ خانه دکمهٔ اسکن حین اسکن به «توقف» تبدیل می‌شود. فهرست داخلی به ترتیب تصادفی سنجیده می‌شود، پس حتی اسکن کوتاه هم به ریزالورهای همهٔ اپراتورها می‌رسد.
 - **تست شبکه:** در تنظیمات > اتصال، قدم‌به‌قدم بررسی می‌کند روی شبکهٔ فعلی چه چیزی رد می‌شود (DNS معمولی، رسیدن DNS به سرور از UDP و TCP، و دست‌دهی واقعی تونل) و چیزی را تغییر نمی‌دهد. اگر تنظیماتی پیدا کند که کار می‌کند، اندازهٔ پاسخ پیشنهادی دقیقاً همان پله‌ای است که تونل به آن رسید (پله‌های ۴۸ بایتی از ۵۱۲ تا ۱۲۳۲، مثلاً ۱۰۸۸؛ نتیجهٔ ۱۲۳۲ یعنی پیشنهاد «خودکار»، نه ۱۲۳۲ دستی). با «استفاده برای این شبکه» حالت TCP و اندازهٔ پاسخ فقط برای همان شبکه ذخیره می‌شود (حداکثر ۱۶ شبکه، با «فراموش کن»)؛ شبکه‌های دیگر همان تنظیمات عمومی را دارند. گزارش بدون آدرس و کلید سرور هم‌رسانی (اندروید) یا کپی (iOS) می‌شود. DNSهای خود شبکه اول تست می‌شوند و با برچسب «DNS شبکه» مشخص‌اند؛ در iOS در حالت وصل، همان DNSهایی تست می‌شوند که آخرین بار در حالت قطع روی همین شبکه دیده شدند (فقط آدرس‌ها، برای حداکثر ۱۶ شبکه)، و اگر هنوز نباشند برنامه می‌گوید یک بار قطع کنید و دوباره تست کنید.
 - **حافظهٔ ریزالور برای هر شبکه:** ریزالورهای سالم برای هر اپراتور موبایل و هر وای‌فای جدا به خاطر سپرده می‌شوند و استخر کلی پشتیبان است. دسترسی موقعیت مکانی لازم نیست و نام وای‌فای هرگز ذخیره نمی‌شود.
-- **لیست داخلی ریزالورهای ایرانی:** در حالت داخلی، از لیست داخلی ریزالورهای ایران استفاده می‌شود؛ در حالت سفارشی فقط ریزالورهایی که خودتان وارد کرده‌اید به کار می‌روند. بازه‌های CIDR هم پشتیبانی می‌شوند. پیش از اسکن، لیست سفارشی و واردشده نشان می‌دهد چند ریزالور می‌دهد و اگر رنجی بزرگ‌تر از ‎/20‎ کنار برود یا لیست به ۵۰۰۰ محدود شود، هشدار می‌دهد.
+- **چهار حالت ریزالور:** **داخلی** از فهرست پاک‌سازی‌شدهٔ ۲٬۴۵۲ ریزالور ایرانی همراه برنامه (`core/ir-resolvers.txt`) استفاده می‌کند؛ **سفارشی** فقط ریزالورهایی را به کار می‌برد که خودتان وارد کرده‌اید (با پشتیبانی از رنج CIDR)؛ **وارد کردن** از فهرستی استفاده می‌کند که از فایل ‎.txt‎ بارگذاری شده؛ و **شبکه** فقط DNSهای وای‌فای یا شبکهٔ موبایلی را به کار می‌برد که به آن وصل هستید (IPv4 و IPv6)، آن‌ها را مثل هر فهرست دیگری اسکن می‌کند، جواب‌دهنده‌ها را در فهرستی جدا برای هر شبکه نگه می‌دارد و هیچ‌وقت به فهرست داخلی برنمی‌گردد. سه حالت داخلی، سفارشی و وارد کردن دیگر DNS شبکه را خودشان اضافه نمی‌کنند؛ برای استفاده از آن، «شبکه» را انتخاب کنید یا آن را در «سفارشی» وارد کنید. پیش از اسکن، لیست سفارشی و واردشده نشان می‌دهد چند ریزالور می‌دهد و اگر رنجی بزرگ‌تر از ‎/20‎ کنار برود یا لیست به ۵۰۰۰ محدود شود، هشدار می‌دهد.
 - **وارد کردن لیست ریزالور (Import):** یک فایل ‎.txt‎ با آی‌پی تکی و رنج (CIDR یا خط‌تیره‌دار) انتخاب کنید. برنامه لیست را خودکار تمیز می‌کند (عدد فارسی، فاصله و متن اضافه، ‎:53‎، تکراری‌ها، رنج‌های تودرتو)، مرتب می‌کند و گزارش اصلاحات را نشان می‌دهد. این لیست جدا از لیست سفارشی ذخیره می‌شود و دقیقاً مثل آن اسکن می‌شود. حداکثر ۱ مگابایت.
 - **ایمپورت و اشتراک‌گذاری کانفیگ:** لینک `unbar://`، فایل JSON، یا اسکن کد QR. خروجی کانفیگ هم به‌صورت لینک یا QR صادر می‌شود؛ رمز پراکسی SOCKS محلی هرگز در خروجی قرار نمی‌گیرد.
 - **اشتراک (Subscription):** با وارد کردن یک لینک HTTPS، لیست سرورها به‌صورت خودکار از آن لینک به‌روز می‌شود. سرورهایی که دستی اضافه کرده‌اید دست نمی‌خورند. فقط لینک‌های HTTPS پذیرفته می‌شوند. لینک اشتراک اعتبار ورود به سرور است: هر کس آن را داشته باشد می‌تواند از سرور شما استفاده کند، پس آن را با کسی به اشتراک نگذارید و اگر لو رفت کلید سرور را بچرخانید.
 - **تست تأخیر و «انتخاب سریع‌ترین»:** تأخیر هر سرور از داخل تونل اندازه‌گیری می‌شود. در صفحهٔ سرورها دو دکمه کنار هم هست: «انتخاب سریع‌ترین» (پیش‌فرض خاموش) که هر بار که خودتان وصل می‌شوید سرورها را تست می‌کند و سریع‌ترین را به کار می‌برد (روشن کردنش همان لحظه هم یک بار سریع‌ترین را انتخاب می‌کند)، و «تعویض خودکار». این دو مستقل از هم کار می‌کنند و وقتی «انتخاب سریع‌ترین» خاموش است، سرور انتخابی شما خودکار عوض نمی‌شود.
 - **تعویض خودکار سرور (Auto switch):** دکمهٔ «تعویض خودکار» در صفحهٔ سرورها، پیش‌فرض روشن. اگر سرور متصل حدود ۴۵ ثانیه پاسخ امضاشده ندهد، آنبار دوباره وصل می‌شود یا به سریع‌ترین سرور سالم دیگر می‌رود؛ سرور ازکارافتاده مدتی کنار گذاشته می‌شود. به دو سرور یا بیشتر نیاز دارد.
 - **محافظت (VPN همیشه روشن و Kill switch):** Kill switch (پیش‌فرض روشن، فقط حالت VPN) اگر تونلی که دست‌کم یک بار وصل شده بدون قطع شما از کار بیفتد، همهٔ ترافیک را مسدود می‌کند و بعد از تعویض خودکار، با فاصلهٔ ۵، ۱۰، ۲۰ و سپس هر ۳۰ ثانیه دوباره وصل می‌شود؛ صفحهٔ خانه با رنگ نارنجی «ترافیک مسدود است تا اتصال برقرار شود» را نشان می‌دهد. در اندروید، «VPN همیشه روشن» و «مسدود کردن اتصال‌های بدون VPN» فقط در تنظیمات VPN خود سیستم روشن و خاموش می‌شوند (دکمهٔ «باز کردن تنظیمات VPN» در تنظیمات > محافظت؛ مثلاً در شیائومی: تنظیمات > اتصال و اشتراک‌گذاری > VPN > چرخ‌دنده کنار آنبار). در iOS «VPN همیشه روشن» یک کلید در خود برنامه است (برای نصب‌های تازه پیش‌فرض روشن؛ «قطع اتصال» آن را تا اتصال بعدی خاموش می‌کند)، و اگر Kill switch خاموش باشد و VPN پس از خطا متوقف شود، صفحهٔ خانه «ترافیک محافظت نمی‌شود» را نشان می‌دهد.
-- **اشتراک اتصال (فقط اندروید):** لپ‌تاپ، تلویزیون یا گوشی دیگری روی هات‌اسپات یا Wi‑Fi شما بدون روت از آنبار استفاده می‌کند: SOCKS5 و HTTP روی یک پورت (پیش‌فرض 8090)، رمز همیشه لازم، و کد QR برای تلگرام، لینک socks5 یا تنظیم دستی. فقط از شبکهٔ محلی در دسترس است.
+- **اشتراک اتصال (فقط اندروید):** لپ‌تاپ، تلویزیون یا گوشی دیگری روی هات‌اسپات یا Wi‑Fi شما بدون روت از آنبار استفاده می‌کند: SOCKS5 و HTTP روی یک پورت (پیش‌فرض 8090)، نام کاربری و رمز به‌طور پیش‌فرض لازم (گزینهٔ «نام کاربری و رمز عبور لازم باشد»؛ اگر خاموشش کنید هر کسی روی آن شبکه از اتصال شما استفاده می‌کند و تنظیمات تا وقتی خاموش است هشدار می‌دهد)، و کد QR برای تلگرام، لینک socks5 یا تنظیم دستی. فقط از شبکهٔ محلی در دسترس است.
 - **اعلان (اندروید):** نام سروری که خودتان داده‌اید (هرگز IP) و سرعت زندهٔ آپلود و دانلود.
 - **عبور مستقیم ایران (در نصب تازه روشن؛ انتخاب قبلی حفظ می‌شود):** وقتی روشن باشد، دامنه‌های `.ir`، دیگر سایت‌های ایرانیِ فهرست و IPهای ایران مستقیم وصل می‌شوند و از تونل رد نمی‌شوند تا سایت‌های داخلی سریع‌تر باز شوند — یعنی شبکه مقصد، زمان و (برای ترافیک غیر-HTTPS) محتوای آن اتصال‌ها را می‌بیند و IP واقعی شما برای آن سایت‌ها آشکار می‌شود. اگر اتصال مستقیم در ۵ ثانیه جواب ندهد، به تونل برمی‌گردد. فهرست سایت‌ها و IPها همراه اپ نیست: وقتی عبور مستقیم ایران روشن و اتصال برقرار است از داخل تونل دانلود و وقتی یک روز از عمرش بگذرد خودکار به‌روز می‌شود؛ دکمهٔ «به‌روزرسانی فایل‌های جغرافیایی» هم برای به‌روزرسانی دستی هست (نسخه و تاریخ آخرین به‌روزرسانی در همان بخش دیده می‌شود). لیست عبور سفارشی و مسیریابی به‌ازای هر برنامه هم پشتیبانی می‌شود.
 - **حالت TCP:** برای هر ریزالور کنار UDP یک مسیر TCP/53 هم اضافه می‌کند؛ وقتی UDP مسدود است کمک می‌کند، ولی باتری بیشتری مصرف می‌کند. در حالت خاموش، TCP فقط جایی به کار می‌رود که UDP جواب ندهد.
@@ -103,12 +105,13 @@
 - **اندازهٔ جواب DNS:** خودکار، ۵۱۲ یا ۱۲۳۲ بایت (با اتصال بعدی اعمال می‌شود). در حالت خودکار هر مسیر از ۵۱۲ شروع می‌کند، اندازه‌های میانی را هم می‌سنجد و روی بزرگ‌ترین اندازه‌ای که واقعاً عبور می‌کند می‌ماند، تا ۱۲۳۲؛ در حالت وصل فقط اندازهٔ ثابت‌شده زیر گزینه‌ها دیده می‌شود. گزینهٔ دستی ۱۲۳۲ از همان ابتدا روی بالاترین اندازه می‌ماند و فقط اگر جواب‌های بزرگ حذف شوند پله‌ای پایین می‌آید.
 - **کش مشترک DNS:** یک کش برای حالت VPN و SOCKS؛ اگر تونل لحظه‌ای قطع شود، نام‌هایی که در یک روز گذشته پیدا شده‌اند همچنان جواب می‌گیرند.
 - **عیب‌یابی مسیرها:** وضعیت زندهٔ هر مسیر ریزالور (وضعیت، انتقال، RTT، اتلاف، پنجره، سقف پاسخ) با دکمهٔ کپی.
-- **آمار زنده:** سرعت واقعی روی سیم، تأخیر از داخل تونل، امتیاز کیفیت اتصال (۰ تا ۱۰۰)، تعداد ریزالورهای فعال، مصرف امروز و این ماه، زمان اتصال، مجموع نشست و تعداد استریم‌ها. کارت وضعیت IP و کشور سرور را هم نشان می‌دهد.
+- **آمار زنده:** سرعت واقعی روی سیم، تأخیر از داخل تونل، کیفیت اتصال با پنج نوار، تعداد ریزالورهای فعال، مصرف امروز و این ماه، زمان اتصال، مجموع نشست و جریان‌های در حال استفاده از ۲۵۶. در حالت وصل، کارت وضعیت نام کامل کشور و IP سرور را نشان می‌دهد.
 - **سابقهٔ اتصال**؛ در اندروید: کاشی تنظیمات سریع و ویجت صفحهٔ اصلی.
-- **فارسی و انگلیسی با فونت‌های وزیرمتن و Inter، تم روشن و تیرهٔ «ابری».**
+- **فارسی و انگلیسی با فونت‌های وزیرمتن و Inter، تم روشن و تیره فقط با رنگ‌های برند (آبی و نارنجی).**
 - **صفحهٔ شروع:** با تم انتخابی شما باز می‌شود و لوگو نرم به جای خودش در بالای صفحهٔ خانه می‌رود.
-- **صفحهٔ «درباره»:** نسخهٔ برنامه و هستهٔ Soar، لایسنس GPL-3.0، لینک وب‌سایت، کانال تلگرام و کد منبع، و بخش حمایت مالی جمع‌شونده.
-- **بررسی به‌روزرسانی:** از صفحهٔ تنظیمات می‌توانید بررسی کنید نسخهٔ جدیدی منتشر شده یا نه. APK به‌روزرسانی پیش از نصب با SHA-256 بررسی می‌شود؛ اگر هش منتشرشده نباشد یا با دانلود نخورد، نصب رد می‌شود. در iOS صفحهٔ ریلیز در سافاری باز می‌شود؛ نصب از داخل برنامه ممکن نیست.
+- **صفحهٔ «درباره»:** کارتی با طراحی تازه که نسخهٔ برنامه و هستهٔ Soar ‏(v0.2.6) را نشان می‌دهد، لینک وب‌سایت، کانال تلگرام و کد منبع، و دکمهٔ «حمایت از آنبار» در بالای صفحه که کارتی با آدرس‌های کمک مالی باز می‌کند.
+- **لاگ و گزارش کرش:** لاگ‌های عیب‌یابی (پیش‌فرض خاموش) ۱۰۰۰ خط آخر را نگه می‌دارند و کپی و اشتراک‌گذاری می‌شوند. اگر برنامه یا هسته‌اش کرش کند، گزارش روی گوشی ذخیره می‌شود و دفعهٔ بعد یک بار با دکمه‌های کپی و اشتراک‌گذاری نشان داده می‌شود؛ هیچ چیزی خودکار فرستاده نمی‌شود.
+- **بررسی به‌روزرسانی:** از صفحهٔ تنظیمات می‌توانید بررسی کنید نسخهٔ جدیدی منتشر شده یا نه. وقتی دانلود تمام شد، APK با هش SHA-256 منتشرشده بررسی می‌شود و نصب‌کنندهٔ اندروید خودش باز می‌شود؛ اگر هش منتشرشده نباشد یا با فایل نخواند، نصب رد می‌شود. در iOS صفحهٔ ریلیز در سافاری باز می‌شود؛ نصب از داخل برنامه ممکن نیست.
 - همهٔ تنظیمات به‌صورت خودکار ذخیره می‌شوند؛ دکمهٔ ذخیرهٔ جداگانه‌ای وجود ندارد.
 
 ## تفاوت‌های iOS
@@ -120,7 +123,7 @@
 - **VPN همیشه روشن داخل برنامه:** در iOS یک کلید در تنظیمات > محافظت است (VPN درخواستی سیستم)؛ در حالت VPN ترافیک IPv6 هم داخل تونل می‌رود و بیرون نشت نمی‌کند.
 - **مسیریابی به‌ازای هر برنامه ندارد:** VPN به‌ازای هر برنامه در iOS فقط با مدیریت سازمانی ممکن است.
 - **حالت SOCKS ثانویه است:** در iOS محدودیت‌های پس‌زمینه کار با پراکسی محلی را محدود می‌کند؛ حالت اصلی VPN است.
-- **راهنما / آموزش:** صفحهٔ اصلی آکاردئون «راهنما» دارد و تنظیمات و سرورها آکاردئون «آموزش»؛ مثل اندروید.
+- **راهنما / آموزش:** iOS هنوز روی 1.0.5 است، پس صفحهٔ اصلی‌اش آکاردئون «راهنما» دارد و تنظیمات و سرورها آکاردئون «آموزش»؛ در اندروید 1.0.7 راهنما با آیکن کتاب در نوار بالا باز می‌شود. نوار پایین تازه، حالت ریزالور «شبکه» و صفحهٔ «درباره»ٔ تازه فعلاً فقط در اندروید هستند.
 
 ## نصب
 
@@ -131,6 +134,16 @@
 1. از صفحهٔ [Releases](https://github.com/viahamed/unbar/releases) آخرین فایل APK را دانلود کنید. فایل مناسب گوشی‌تان را بگیرید: `arm64-v8a` برای بیشتر گوشی‌های جدید، `armeabi-v7a` برای گوشی‌های قدیمی‌تر ۳۲ بیتی، یا `universal` که روی همهٔ گوشی‌های ARM کار می‌کند ولی بزرگ‌تر است.
 2. آن را روی گوشی نصب کنید. آنبار به اندروید ۵٫۰ یا جدیدتر نیاز دارد.
 3. یک سرور اضافه کنید (بخش بعد) و وصل شوید.
+
+فایل‌های نسخهٔ 1.0.7 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.0.7)):
+
+| فایل | مناسب برای | SHA-256 |
+|---|---|---|
+| `Unbar-1.0.7-universal.apk` (۱۱٫۹ مگابایت) | نمی‌دانید کدام؟ همین را بگیرید | `16707110427e5041c74d353c0de81de2e58e094ddfefb9ec72bf0ee892234e03` |
+| `Unbar-1.0.7-arm64-v8a.apk` (۸٫۵ مگابایت) | بیشتر گوشی‌های جدید | `995212ba97ddccced4c006feb809f173f305162106b637a9dd35d8171596769b` |
+| `Unbar-1.0.7-armeabi-v7a.apk` (۸٫۶ مگابایت) | گوشی‌های قدیمی‌تر ۳۲ بیتی | `b684560582cd777a53f47a5c55a51b443162f38f3e6378c6d621687e06442f73` |
+
+از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.0.7 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
 
 نسخه‌های منتشرشده با کلید ریلیز پروژه امضا می‌شوند. نسخهٔ F-Droid با کلید F-Droid امضا می‌شود، پس نسخهٔ گیت‌هاب و F-Droid روی هم نصب نمی‌شوند؛ یکی را انتخاب کنید و به‌روزرسانی را از همان منبع بگیرید.
 
@@ -167,8 +180,9 @@
 ```
 
 - `pubkey` کلید عمومی Ed25519 سرور است (Base64، بدون کلید خصوصی).
-- `resolverMode` یا `DISCOVERY` است (استفاده از لیست داخلی و اسکن) یا `CUSTOM` (فقط ریزالورهای فهرست `resolvers`).
-- `country` کد کشوری است که در کارت وضعیت نمایش داده می‌شود؛ در صورت خالی بودن، از روی IP سرور حدس زده می‌شود.
+- `resolverMode` همیشه `DISCOVERY` نوشته می‌شود و برای سازگاری نگه داشته شده است.
+- `resolvers` (اختیاری) ریزالورهای سفارشی یا واردشدهٔ فرستنده را دارد. اگر خالی نباشد، با تأیید ایمپورت فهرست سفارشی شما می‌شود؛ اگر خالی باشد، تنظیمات ریزالور شما دست نمی‌خورد.
+- `country` کشور فهرست ریزالورهاست (پیش‌فرض `IR`). کشوری که کارت وضعیت نشان می‌دهد، در حالت وصل از روی IP سرور به دست می‌آید.
 
 ## راه‌اندازی سرور خودتان
 
@@ -198,7 +212,7 @@ curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/latest/instal
 - **مسیریابی:** عبور مستقیم ایران، لیست عبور سفارشی، مسیریابی به‌ازای هر برنامه.
 - **ظاهر و زبان:** فارسی / انگلیسی / سیستم؛ روشن / تیره / سیستم.
 - **سیستم و عیب‌یابی:** سرعت در اعلان، دسترسی اعلان‌ها، معافیت از بهینه‌سازی باتری، لاگ‌های عیب‌یابی (اختیاری)، مشاهدهٔ لاگ‌ها، سابقهٔ اتصال، عیب‌یابی مسیرها.
-- **به‌روزرسانی:** بررسی نسخهٔ جدید از صفحهٔ تنظیمات (در iOS صفحهٔ ریلیز در سافاری باز می‌شود).
+- **به‌روزرسانی:** بررسی نسخهٔ جدید از صفحهٔ تنظیمات؛ در اندروید APK بررسی‌شده نصب‌کنندهٔ سیستم را باز می‌کند (در iOS صفحهٔ ریلیز در سافاری باز می‌شود).
 
 تغییرات اتصال با اتصال بعدی اعمال می‌شوند.
 
@@ -208,6 +222,7 @@ curl -fsSL https://raw.githubusercontent.com/viahamed/unbar-server/latest/instal
 - **بدون سرور پیش‌فرض:** آنبار بدون هیچ سروری عرضه می‌شود؛ فقط به سروری وصل می‌شوید که خودتان اضافه کرده‌اید.
 - **بدون ردیابی:** هیچ SDK تحلیل، تبلیغات یا گزارش خطا در برنامه نیست و هیچ داده‌ای به سازندهٔ برنامه فرستاده نمی‌شود.
 - **لاگ‌های عیب‌یابی** به‌صورت پیش‌فرض خاموش‌اند و فقط روی گوشی شما ذخیره می‌شوند.
+- **گزارش کرش روی گوشی می‌ماند:** اگر برنامه کرش کند، گزارش روی خود گوشی ذخیره و دفعهٔ بعد یک بار نشان داده می‌شود؛ فقط اگر خودتان کپی یا ارسالش کنید از گوشی بیرون می‌رود.
 - **سرور مقصدها را می‌بیند:** مثل هر VPN، سروری که به آن وصل می‌شوید مقصد نهایی ترافیک شما را می‌بیند. فقط به سروری وصل شوید که به گرداننده‌اش اعتماد دارید.
 - **شبکه zone و حجم/زمان کوئری‌ها را می‌بیند:** تونل DNS ترافیک را به‌صورت کوئری‌های DNS به zone سرور شما می‌فرستد؛ هر کسی که شبکه را ببیند نام zone و تعداد و زمان کوئری‌ها را می‌بیند، حتی اگر محتوای داخل تونل را نبیند.
 - **عبور مستقیم ایران:** در نصب تازه روشن است و انتخاب قبلی شما تغییر نمی‌کند. وقتی روشن باشد، سایت‌های ایرانی مستقیم می‌روند و آی‌پی واقعی شما برایشان دیده می‌شود؛ برای گذر همه‌چیز از تونل خاموشش کنید.
@@ -332,6 +347,7 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 - The Iran resolver list is cleaned up, and scans probe it in random order, so even a short scan sees every ISP.
 - Update install fixed: after the download, Unbar checks the SHA-256 fingerprint and opens the Android installer by itself.
 - Brand colours only (blue and orange); shorter path logs; updated guide.
+- Local crash report: if the app crashes, a report is saved on the phone and shown once on the next start, with Copy and Share; nothing is sent automatically. Logs keep the latest 1000 lines and can be shared too.
 - ARM phones only (arm64-v8a and armeabi-v7a); x86 builds dropped.
 
 ## Screenshots
@@ -369,19 +385,20 @@ Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About
 
 - **VPN mode:** all of the phone's traffic goes through the tunnel.
 - **SOCKS (proxy) mode:** only apps configured to use the proxy use the tunnel. A local SOCKS proxy runs on `127.0.0.1:1080` (changeable) with optional username and password, hidden behind a toggle in Settings.
-- **Compact Home:** all cards share one height, Scan sits next to the Resolvers title, and connection time and streams are shown in capsules.
+- **Tab bar and Guide:** Home, Servers, Settings and About sit in a tab bar that always stays in place; tap a tab or swipe left and right between pages. The book icon in the top bar opens the Guide for the page you are on (Home, Servers or Settings).
+- **Compact Home:** a status card with Connect/Disconnect and the server's country and IP in one chip, then small cards for speeds, latency, connection quality, active resolvers (with Scan), today's usage, session total, connection time and streams.
 - **Status tag:** next to the server name on Home, the real state of the connection is shown: Protected when the tunnel has authenticated, Connecting while it has not, and Traffic blocked when the Kill switch is holding traffic.
-- **Resolver scan:** checks DNS resolvers in three stages — DNS and RTT screening, a Soar handshake with every responder, then ranking and saving the verified ones into one pool. Only resolvers that pass the Soar handshake count as healthy; dead ones are replaced automatically. Scan over UDP (default) or UDP + TCP (also keeps TCP-only resolvers); each remembered resolver is tagged UDP, TCP or UDP·TCP. Pause, Resume and Stop at any time; on Home the Scan button turns into Stop while a scan runs, with a filling-line progress indicator.
+- **Resolver scan:** checks DNS resolvers in three stages — DNS and RTT screening, a Soar handshake with every responder, then ranking and saving the verified ones into one pool. Only resolvers that pass the Soar handshake count as healthy; dead ones are replaced automatically. Scan over UDP (default) or UDP + TCP (also keeps TCP-only resolvers); each remembered resolver is tagged UDP, TCP or UDP·TCP. Pause, Resume and Stop at any time; on Home the Scan button turns into Stop while a scan runs. The built-in list is probed in random order, so even a short scan reaches resolvers of every ISP.
 - **Network test:** in Settings > Connection, checks step by step what gets through on the current network (plain DNS, DNS reaching your server over UDP and TCP, and a real tunnel handshake) and changes nothing. The suggested answer size is the exact step the tunnel reached (48-byte steps from 512 to 1232, for example 1088; a 1232 result suggests Auto, not manual 1232). When it finds settings that work, Use for this network saves that TCP mode and answer size for that network only (up to 16 networks, with Forget); other networks keep your global Settings. The report can be shared (Android) or copied (iOS) without your server's address or key. The network's own DNS servers are tested first and marked "network DNS"; on iOS while connected, the ones seen by the last test on the same network while disconnected are used (addresses only, up to 16 networks), and if there are none yet the app asks you to disconnect and test once.
 - **Per-network resolver memory:** healthy resolvers are remembered separately for each mobile carrier and each Wi-Fi network, with the global pool as fallback. No location permission is needed and the Wi-Fi name is never stored.
-- **Built-in Iranian resolver list:** in Built-in mode the built-in list of Iranian resolvers is used; in Custom mode only the resolvers you entered are used. CIDR ranges are supported. Before a scan, Custom and Import lists show how many resolvers they give, with a warning when a range wider than /20 is skipped or the list is capped at 5000.
+- **Four resolver modes:** **Built-in** uses the bundled, cleaned list of 2,452 Iranian resolvers (`core/ir-resolvers.txt`); **Custom** uses only the resolvers you type in (CIDR ranges supported); **Import** uses a list loaded from a .txt file; **Network** uses only the DNS servers of the Wi‑Fi or mobile network you are on (IPv4 and IPv6), scans them like any other list, keeps the ones that answer in a saved list per network, and never falls back to the built-in list. Built-in, Custom and Import no longer add your network's DNS by themselves; to use it, pick Network or type it into Custom. Before a scan, Custom and Import lists show how many resolvers they give, with a warning when a range wider than /20 is skipped or the list is capped at 5000.
 - **Resolver import:** pick a .txt file of single IPs and ranges (CIDR or dash ranges). The app cleans it automatically (Persian digits, stray spaces and text, `:53`, duplicates, nested ranges), sorts it and shows a report of what it fixed. The imported list is stored separately from your Custom list and scanned exactly like it. Max 1 MB.
 - **Config import and sharing:** `unbar://` links, pasted JSON, or QR code scanning. Configs can also be exported as a link or QR code; local SOCKS proxy credentials are never included in exports.
 - **Subscriptions:** enter an HTTPS subscription link and the server list updates from it automatically. Manually added servers are left untouched. Only HTTPS links are accepted. A subscription link is a bearer credential for your server: anyone who has it can fetch your servers and use the server, so never share it, and rotate the server key if it leaks.
 - **Latency test and "Fastest":** each server's latency is measured through the tunnel. The Servers screen has two chips side by side: "Fastest" (off by default) tests your servers on every connect you start and uses the fastest one (turning it on also picks the fastest once, right away), and "Auto switch". The two work independently, and with Fastest off the server you picked is never switched by itself.
 - **Automatic server switch (Auto switch):** the "Auto switch" chip on the Servers screen, on by default. If the connected server stops sending signed answers for about 45 seconds, Unbar reconnects or moves to the fastest other healthy server; a failed server rests for a while. Needs two or more servers.
 - **Protection (Always-on VPN and Kill switch):** the Kill switch (on by default, VPN mode only) blocks all traffic if a tunnel that has connected at least once fails without you disconnecting, and reconnects after automatic switching has had its turn, at 5, 10, 20, then every 30 seconds; Home shows "Traffic blocked until reconnected" in orange. On Android, "Always-on VPN" and "Block connections without VPN" can only be turned on or off in the system VPN settings (the Open VPN settings button in Settings > Protection; on Xiaomi, for example: Settings > Connection & sharing > VPN > gear next to Unbar). On iOS, Always-on VPN is an in-app toggle (on by default for new installs; Disconnect turns it off until the next connect), and with the Kill switch off, Home shows "Traffic is not protected" if the VPN stops after an error.
-- **Connection sharing (Android only):** a laptop, TV or another phone on your hotspot or Wi-Fi uses Unbar without root: SOCKS5 and HTTP on one port (default 8090), a password always required, and a QR code for Telegram, a socks5 link, or manual setup. Reachable from the local network only.
+- **Connection sharing (Android only):** a laptop, TV or another phone on your hotspot or Wi-Fi uses Unbar without root: SOCKS5 and HTTP on one port (default 8090), username and password required by default (Require username & password; turning it off lets anyone on that network use your connection, and Settings warns while it is off), and a QR code for Telegram, a socks5 link, or manual setup. Reachable from the local network only.
 - **Notification (Android):** the name you gave the server (never its IP) plus live upload and download speeds.
 - **Iran geo bypass (on for a fresh install; an existing choice is kept):** when it is on, `.ir` domains, other listed Iranian sites and Iranian IPs connect directly, bypassing the tunnel so domestic sites open faster — which means the network sees the destination, timing and (for non-HTTPS traffic) content of those connections, and your real IP is visible to those sites. If the direct connection fails within 5 seconds, it falls back to the tunnel. The site and IP lists are not bundled: they download through the tunnel while connected with Iran geo bypass on and refresh automatically when they are a day old; Update geo files is also available for a manual refresh (the same section shows their version and last update). A custom bypass list and per-app routing are also supported.
 - **TCP mode:** adds a TCP/53 path for every resolver next to UDP. Helps when UDP is blocked, but uses more battery. When off, TCP is used only where UDP fails.
@@ -390,12 +407,13 @@ Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About
 - **DNS answer size:** Auto, 512 or 1232 bytes (applied on the next connect). On Auto each path starts at 512, tests the middle sizes too, and stays at the largest size that really gets through, up to 1232; while connected only a settled size is shown under the chips. Manual 1232 starts and stays at the top size, stepping down only if large answers are dropped.
 - **Shared DNS cache:** one cache for VPN and SOCKS mode; if the tunnel drops for a moment, names resolved in the last day still answer.
 - **Path diagnostics:** the live state of every resolver path (state, transport, RTT, loss, window, answer limit), with Copy.
-- **Live stats:** true wire speed, latency measured through the tunnel, a connection quality score (0–100), active resolver count, today and this-month usage, connection time, session total, and stream count. The status card also shows the server's IP and country.
+- **Live stats:** true wire speed, latency measured through the tunnel, connection quality as five bars, active resolver count, today and this-month usage, connection time, session total, and streams in use out of 256. While connected, the status card shows the server's country (full name) and IP.
 - **Connection history**; on Android: a Quick Settings tile and a home-screen widget.
-- **English and Persian with Inter and Vazirmatn fonts, light and dark "Cloud" themes.**
+- **English and Persian with Inter and Vazirmatn fonts, light and dark themes in the brand colours only (blue and orange).**
 - **Splash screen:** opens in your chosen theme, and the logo glides into place at the top of Home.
-- **About screen:** app and Soar core versions, the GPL-3.0 license, links to the website, Telegram channel and source code, and a collapsible donation section.
-- **Check for update:** check for a newer release from the Settings page. An update APK is verified against its published SHA-256 before install; a download with no published hash, or one whose hash does not match, is refused. On iOS the release page opens in Safari; installing from inside the app is not possible.
+- **About screen:** a redesigned card with the app and Soar core versions (Soar v0.2.6), links to the website, Telegram channel and source code, and a Support Unbar button at the top that opens a card with the donation addresses.
+- **Logs and crash report:** diagnostic logs (off by default) keep the latest 1000 lines, with Copy and Share. If the app or its core crashes, a report is saved on the phone and shown once on the next start, with Copy and Share; nothing is sent automatically.
+- **Check for update:** check for a newer release from the Settings page. When the download finishes, the APK is verified against its published SHA-256 and the Android installer opens by itself; a download with no published hash, or one whose hash does not match, is refused. On iOS the release page opens in Safari; installing from inside the app is not possible.
 - Every setting saves automatically; there is no separate Save button.
 
 ## iOS differences
@@ -407,7 +425,7 @@ The iOS version uses the same shared Go core and Soar tunnel, and most features 
 - **Always-on VPN is in the app:** on iOS it is a toggle in Settings > Protection (the system's on-demand VPN); in VPN mode IPv6 also goes inside the tunnel, so it cannot leak around it.
 - **No per-app routing:** per-app VPN on iOS is only possible with enterprise management.
 - **SOCKS mode is secondary:** on iOS, backgrounding limits what other apps can do with a local proxy; VPN is the primary mode.
-- **Guide / Tutorials:** the Home page has a Guide accordion; Settings and Servers have Tutorial accordions, as on Android.
+- **Guide / Tutorials:** iOS is still on 1.0.5, so its Home page has a Guide accordion and Settings and Servers have Tutorial accordions; on Android 1.0.7 the Guide opens from the book icon in the top bar. The tab bar, the Network resolver mode and the new About screen are Android only for now.
 
 ## Installation
 
@@ -418,6 +436,16 @@ Unbar is available on [F-Droid](https://f-droid.org/packages/com.breakthebarrier
 1. Download the latest APK from the [Releases](https://github.com/viahamed/unbar/releases) page. Pick the APK for your device: `arm64-v8a` for most modern phones, `armeabi-v7a` for older 32-bit phones, or `universal`, which works on every ARM phone but is larger.
 2. Install it on your phone. Unbar requires Android 5.0 or newer.
 3. Add a server (next section) and connect.
+
+Release 1.0.7 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.0.7)):
+
+| File | For | SHA-256 |
+|---|---|---|
+| `Unbar-1.0.7-universal.apk` (11.9 MB) | not sure? take this one | `16707110427e5041c74d353c0de81de2e58e094ddfefb9ec72bf0ee892234e03` |
+| `Unbar-1.0.7-arm64-v8a.apk` (8.5 MB) | most newer phones | `995212ba97ddccced4c006feb809f173f305162106b637a9dd35d8171596769b` |
+| `Unbar-1.0.7-armeabi-v7a.apk` (8.6 MB) | older 32-bit phones | `b684560582cd777a53f47a5c55a51b443162f38f3e6378c6d621687e06442f73` |
+
+From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.0.7 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
 
 Published releases are signed with the project's release key. The F-Droid build is signed with F-Droid's key, so GitHub and F-Droid installs can't update each other; pick one and keep updating from the same source.
 
@@ -454,8 +482,9 @@ Config format (JSON):
 ```
 
 - `pubkey` is the server's Ed25519 public key (Base64; no private key).
-- `resolverMode` is either `DISCOVERY` (built-in list and scanning) or `CUSTOM` (only the resolvers in `resolvers`).
-- `country` is the country code shown on the status card; when empty, it is guessed from the server's IP.
+- `resolverMode` is written as `DISCOVERY` and kept for compatibility.
+- `resolvers` (optional) carries the sender's Custom or Import resolvers. When it is not empty, confirming the import makes it your Custom list; when it is empty, your resolver settings are left untouched.
+- `country` is the resolver-list country (`IR` by default). The country on the status card comes from the server's IP while connected.
 
 ## Running your own server
 
@@ -485,7 +514,7 @@ This link never changes and always installs the latest release, and the script u
 - **Routing:** Iran geo bypass, custom bypass list, per-app routing.
 - **Appearance & language:** English / Persian / System; Light / Dark / System.
 - **System & diagnostics:** speeds in notification, notification permission, battery optimization exemption, diagnostic logs (optional), view logs, connection history, path diagnostics.
-- **Update:** check for a new version from the Settings page (on iOS the release page opens in Safari).
+- **Update:** check for a new version from the Settings page; on Android the verified APK opens the system installer (on iOS the release page opens in Safari).
 
 Connection changes apply on the next connect.
 
@@ -495,6 +524,7 @@ Connection changes apply on the next connect.
 - **No built-in server:** Unbar ships with no server; you only connect to a server you added yourself.
 - **No tracking:** the app contains no analytics, advertising, or crash-reporting SDKs, and sends no data to the app's author.
 - **Diagnostic logs** are off by default and stored only on your phone.
+- **Crash reports stay on the phone:** if the app crashes, a report is saved locally and shown once on the next start; it leaves the phone only if you copy or share it.
 - **The server sees your destinations:** like any VPN, the server you connect to sees the final destinations of your traffic. Only connect to a server whose operator you trust.
 - **The network sees your zone and the volume/timing of your queries:** the DNS tunnel carries traffic as DNS queries to your server's zone; anyone watching the network sees the zone name and how many queries you make and when, even though they cannot see inside the tunnel.
 - **Iran geo bypass:** on for a fresh install, and your previous choice is not changed. When it is on, Iranian sites connect directly and your real IP is visible to them; turn it off to send everything through the tunnel.
