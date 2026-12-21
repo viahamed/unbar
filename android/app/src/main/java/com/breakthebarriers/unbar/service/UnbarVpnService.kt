@@ -1672,6 +1672,11 @@ class UnbarVpnService : VpnService() {
             var lastPathSummary = ""
             var lastPathListMs = 0L
             var unhealthyResolvers: Set<String> = emptySet()
+            // (1.0.7-beta39) resolver health changes are gathered and logged as
+            // one line at most once a minute: which went bad and which came back.
+            val pendingDown = LinkedHashMap<String, String>()
+            val pendingUp = LinkedHashSet<String>()
+            var lastHealthLogMs = 0L
             // (1.0.38, c): consecutive failed health checks —
             // teardown needs two in a row (see below).
             var consecutiveFailures = 0
@@ -1810,26 +1815,46 @@ class UnbarVpnService : VpnService() {
                                 container.logStore.info("SoarPath", summary)
                             }
                             val nowMs = System.currentTimeMillis()
+                            // (1.0.7-beta39) the path list is short: every 2 minutes,
+                            // only the 8 widest paths, plus how many are left out.
                             if (nowMs - lastPathListMs >= 120_000L) {
                                 lastPathListMs = nowMs
-                                val compact = paths.joinToString(" | ") { p ->
-                                    "${p.resolver} w${p.window} l${"%.2f".format(java.util.Locale.US, p.loss)} s${p.succ}/l${p.late}/n${p.never}/e${p.expired} nl=${p.nameLen}"
+                                val top = paths.sortedByDescending { it.window }.take(8)
+                                val compact = top.joinToString(" | ") { p ->
+                                    "${p.resolver} w${p.window} l${"%.2f".format(java.util.Locale.US, p.loss)}"
                                 }
-                                container.logStore.info("SoarPath", "paths: $compact")
+                                val rest = paths.size - top.size
+                                container.logStore.info("SoarPath", "top paths: $compact" + if (rest > 0) " (+$rest more)" else "")
                             }
+                            // (1.0.7-beta39) resolvers flap in and out of "unhealthy";
+                            // changes are collected and logged as one line at most
+                            // once a minute ("down" with why, "back" when recovered),
+                            // and a flap inside the minute cancels out.
                             val unhealthyNow = paths.filter { it.suspended || it.loss > 0.5 || it.window <= 1.0 || !it.verified }
                             val nowSet = unhealthyNow.map { it.resolver }.toSet()
                             unhealthyNow.filter { it.resolver !in unhealthyResolvers }.forEach { p ->
-                                container.logStore.info(
-                                    "SoarPath",
-                                    "unhealthy resolver=${p.resolver} transport=${p.transport} verified=${p.verified} suspended=${p.suspended} rtt=${p.rttMs}ms loss=${"%.2f".format(java.util.Locale.US, p.loss)} window=${p.window} name_len=${p.nameLen} answer_limit=${p.answerLimit} trial=${p.sizeTest} ceil=${p.sizeCeil} succ=${p.succ} late=${p.late} exp=${p.expired} never=${p.never} held=${p.heldMeanMs}/${p.heldMaxMs}ms"
-                                )
+                                if (!pendingUp.remove(p.resolver)) {
+                                    pendingDown[p.resolver] = "${p.resolver} " + when {
+                                        p.suspended -> "suspended"
+                                        !p.verified -> "unverified"
+                                        else -> "loss=${"%.2f".format(java.util.Locale.US, p.loss)} rtt=${p.rttMs}ms"
+                                    }
+                                }
                             }
-                            val recovered = unhealthyResolvers.filter { it !in nowSet && paths.any { p -> p.resolver == it } }
-                            if (recovered.isNotEmpty()) {
-                                container.logStore.info("SoarPath", "recovered: ${recovered.joinToString(", ")}")
+                            unhealthyResolvers.filter { it !in nowSet && paths.any { p -> p.resolver == it } }.forEach { r ->
+                                if (pendingDown.remove(r) == null) pendingUp.add(r)
                             }
                             unhealthyResolvers = nowSet
+                            if ((pendingDown.isNotEmpty() || pendingUp.isNotEmpty()) && nowMs - lastHealthLogMs >= 60_000L) {
+                                lastHealthLogMs = nowMs
+                                fun <T> clip(xs: Collection<T>, f: (T) -> String) =
+                                    xs.take(6).joinToString(", ", transform = f) + if (xs.size > 6) " (+${xs.size - 6})" else ""
+                                val parts = mutableListOf("${paths.size - nowSet.size}/${paths.size} healthy")
+                                if (pendingDown.isNotEmpty()) parts += "down: " + clip(pendingDown.values) { it }
+                                if (pendingUp.isNotEmpty()) parts += "back: " + clip(pendingUp) { it }
+                                container.logStore.info("SoarPath", "health " + parts.joinToString(" | "))
+                                pendingDown.clear(); pendingUp.clear()
+                            }
                         }
                     }
                 }
