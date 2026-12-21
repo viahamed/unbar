@@ -1756,7 +1756,7 @@ class UnbarVpnService : VpnService() {
                             "bridge tx=${hs.txBytes} rx=${hs.rxBytes} pkts=${hs.txPackets}/${hs.rxPackets} udpRej=${hs.udpRejectBytes}B/${hs.udpRejectPackets} tcp dup=${hs.dupSeg} oow=${hs.oowSeg} drop=${hs.dropNoPcb}/${hs.dropErrMem}/${hs.dropOther}"
                         } else "bridge -"
                         val streams = if (s.maxStreams > 0) "${s.activeStreams}/${s.maxStreams}" else "${s.activeStreams}"
-                        val core = "streams=$streams | $bridge | go up=${s.bytesUpSession} down=${s.bytesDownSession} wireUp=${s.wireUpSession} wireDown=${s.wireDownSession} | pipe up=${s.socksUpSession} down=${s.socksDownSession} udpDrop=${s.udpDropped} tgDup=${s.tgDupFrames}/${s.tgDupBytes}"
+                        val core = "streams=$streams | $bridge | go up=${s.bytesUpSession} down=${s.bytesDownSession} wireUp=${s.wireUpSession} wireDown=${s.wireDownSession} | pipe up=${s.socksUpSession} down=${s.socksDownSession} udpDrop=${s.udpDropped}"
                         val stall = HevStallCounter.drain()
                         if (core != lastStatsLine || stall != null) {
                             lastStatsLine = core
@@ -1797,7 +1797,7 @@ class UnbarVpnService : VpnService() {
                             val suspended = paths.count { it.suspended }
                             val best = paths.maxByOrNull { it.window }
                             val first = paths.first()
-                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight} light=${first.lightN}/${first.lightSlow}slow mean=${first.lightLatMeanMs}ms max=${first.lightLatMaxMs}ms slowBulk=${first.slowBulk} leaderRots=${first.leaderRots} upRate=${first.upRate} lightEwma=${first.lightEwmaMs}ms collapseCap=${first.collapseCap} bulkCap=${first.bulkCapKBs}KB/s abandonedUp=${first.abandonedUp} ackedUp=${first.ackedUp} sentUp=${first.sentUp} retxUp=${first.retxUp} holeRepairs=${first.holeRepairs} pieceMax=${first.pieceMax} rateCap=${paths.filter { it.rateCap > 0 }.map { it.rateCap }.let { if (it.isEmpty()) "-" else "${it.min()}-${it.max()}" }}"
+                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight} light=${first.lightN}/${first.lightSlow}slow mean=${first.lightLatMeanMs}ms max=${first.lightLatMaxMs}ms slowBulk=${first.slowBulk} leaderRots=${first.leaderRots} upRate=${first.upRate} lightEwma=${first.lightEwmaMs}ms collapseCap=${first.collapseCap} abandonedUp=${first.abandonedUp} ackedUp=${first.ackedUp} sentUp=${first.sentUp} retxUp=${first.retxUp} holeRepairs=${first.holeRepairs} pieceMax=${first.pieceMax} rateCap=${paths.filter { it.rateCap > 0 }.map { it.rateCap }.let { if (it.isEmpty()) "-" else "${it.min()}-${it.max()}" }}"
                             if (summary != lastPathSummary) {
                                 lastPathSummary = summary
                                 container.logStore.info("SoarPath", summary)

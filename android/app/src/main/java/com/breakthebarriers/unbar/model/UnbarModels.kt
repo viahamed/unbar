@@ -100,9 +100,6 @@ data class TunnelStats(
     // (1.0.5-beta48) UDP datagrams the core dropped at its per-session
     // inflight cap of 32. Missing on an older core -> 0.
     val udpDropped: Long = 0L,
-    // (1.0.7-beta33) Telegram upload repeats the core dropped.
-    val tgDupFrames: Long = 0L,
-    val tgDupBytes: Long = 0L,
     val pipeStallUp: Boolean = false,
     // (1.0.5) Server liveness for automatic server failover (Go
     // Stats() "serverSilentMs", "resolverErrAgoMs", "serverEverAuth").

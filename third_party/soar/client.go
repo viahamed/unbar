@@ -167,29 +167,6 @@ const (
 	// on a clean network), and falls back at once when the median loss
 	// spikes. (1.0.5-beta10)
 	adaptedMaxInflightHigh = 512
-	// (1.0.7-beta6) Upload boost. During a bulk upload the session-wide cap,
-	// not the per-path windows, is what binds: in the beta5 field log
-	// (Telegram video upload, 55-56 healthy paths) liveQ sat at 511 of 512
-	// for minutes and the wire moved ~59 KB/s, i.e. 512 queries over a ~1 s
-	// RTT carrying ~127 B each. Upstream bytes only ride in query names, so
-	// the only way to move more is more queries in flight. The boost adds
-	// upBoostStep above 512, at most once per upBoostEvery, up to
-	// upBoostPerCarrier x carriers (so each resolver still sees about as
-	// many queries as at 512 over ~20 paths, far below the ~240/s per
-	// resolver the 1.0.49 note warns about) and never past maxInflightCap.
-	// It needs the same clean-carrier signal as the 256 -> 512 rise plus at
-	// least upBoostMinCarriers carriers and a live bulk upload, and it is
-	// dropped at once when the carrier median crosses adaptFallLoss (the
-	// existing fall to the base cap), when suspensions mount, or when the
-	// upload ends.
-	upBoostStep        = 128
-	upBoostEvery       = 3 * time.Second
-	upBoostPerCarrier  = 24
-	upBoostMinCarriers = 24
-	// upBoostMaxSuspended drops the boost when this many paths are
-	// suspended at once: the rate-limit signature (mass consecutive losses)
-	// shows there before the carrier median moves.
-	upBoostMaxSuspended = 8
 	// adaptRiseLoss / adaptFallLoss are the median-loss thresholds for the
 	// adaptive MaxInflight cap and the want bonus: rise only below 0.15,
 	// fall at once above 0.30. The median is over CARRIER paths (see
@@ -387,10 +364,6 @@ type Client struct {
 	// updateAdaptedMaxInflightLocked). Guarded by Client.mu.
 	// (1.0.5-beta10)
 	adaptedMaxInflight int
-	// upBoost (1.0.7-beta6) is the upload boost above adaptedMaxInflightHigh;
-	// upBoostAt is when it last rose. Guarded by Client.mu.
-	upBoost   int
-	upBoostAt time.Time
 	// (1.0.7-beta20) collapse guard: collapseCap (0 = off) caps the
 	// in-flight total after many paths were suspended at once; it rises by
 	// collapseStep every collapseStepEvery. Guarded by Client.mu.
@@ -2223,8 +2196,6 @@ func (c *Client) fillLocked(now time.Time) {
 		// (1.0.5-beta10) Adapt the MaxInflight cap, before any send
 		// decision reads it below.
 		c.updateAdaptedMaxInflightLocked()
-		// (1.0.7-beta6) The upload boost above 512, right after it.
-		c.updateUpBoostLocked(now)
 		// (1.0.7-beta20) collapse guard, after both.
 		c.updateCollapseLocked(now)
 		// (1.0.5-beta26) Adapt the per-path window caps on the same cadence.
@@ -2326,7 +2297,6 @@ func (c *Client) fillLocked(now time.Time) {
 		hasData := cs.hasData() || repair
 		// (1.0.7-beta27) a hole repair rides the fast path like light data.
 		light := cs.lightWaitingLocked() || repair
-		bulkOK := light || cs.bulkAllowedLocked(now)
 		want := cs.wantQueries()
 		backlog := cs.backlog
 		cs.mu.Unlock()
@@ -2340,12 +2310,6 @@ func (c *Client) fillLocked(now time.Time) {
 		// at once. In the beta18 field log liveQ sat at 511-512 of 512 for
 		// ~3.5 min and light replies took 4 s on average, up to 147 s.
 		if hasData && !light && polls >= want && inflight >= c.effectiveMaxInflightLocked()-lightReserveQ {
-			return
-		}
-		// (1.0.7-beta21) Only bulk waiting and its byte budget spent: the
-		// pass ends like the reserve above (polls still go out while short
-		// of want).
-		if hasData && !light && !bulkOK && polls >= want {
 			return
 		}
 		// This send is a poll (nothing to send): it goes out only if warm-up still
@@ -2480,18 +2444,13 @@ func (c *Client) effectiveMaxInflightLocked() int {
 // cap jumped back to 512, and the upload boost to 816, so the next one
 // followed. When at least collapseFrac of the paths are suspended at once,
 // the in-flight total is halved (not below collapseMinCap) and then grows
-// back by collapseStep every collapseStepEvery; the upload boost stays off
-// for collapseBoostHold after a collapse.
+// back by collapseStep every collapseStepEvery.
 const (
 	collapseFrac      = 0.25
 	collapseMinPaths  = 8
 	collapseMinCap    = 128
 	collapseStep      = 32
 	collapseStepEvery = 2 * time.Second
-	collapseBoostHold = 60 * time.Second
-	// lightBoostMax: the upload boost stays off while light replies
-	// (Telegram's main connection) average more than this.
-	lightBoostMax = 3 * time.Second
 )
 
 // updateCollapseLocked runs on the adapt cadence, under Client.mu.
@@ -2515,7 +2474,6 @@ func (c *Client) updateCollapseLocked(now time.Time) {
 			}
 			c.collapseCap = max(base/2, collapseMinCap)
 			c.collapseAt, c.collapseStepAt = now, now
-			c.upBoost = 0
 		}
 		return
 	}
@@ -2534,40 +2492,7 @@ func (c *Client) rawMaxInflightLocked() int {
 		return c.cfg.MaxInflight
 	}
 	eff := min(max(c.adaptedMaxInflight, c.cfg.MaxInflight), adaptedMaxInflightHigh)
-	if eff == adaptedMaxInflightHigh && c.upBoost > 0 {
-		eff = min(eff+c.upBoost, maxInflightCap)
-	}
 	return eff
-}
-
-// uploadingLocked reports whether the session has a bulk upload stream with
-// bytes still to send. Caller holds Client.mu (the session lock is taken
-// inside, the same order as sendDataLocked). (1.0.7-beta6)
-func (c *Client) uploadingLocked() bool {
-	cs := c.sess
-	if cs == nil || cs.session == nil {
-		return false
-	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	for _, st := range cs.streams {
-		if st.send() >= bulkStreamBytes && len(st.spending) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// lightSlowLocked reports whether light replies average over lightBoostMax.
-// Caller holds Client.mu. (1.0.7-beta20)
-func (c *Client) lightSlowLocked() bool {
-	cs := c.sess
-	if cs == nil || cs.session == nil {
-		return false
-	}
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-	return cs.lightEWMA > lightBoostMax
 }
 
 // suspendedPathsLocked counts paths suspended right now. Caller holds Client.mu.
@@ -2579,42 +2504,6 @@ func (c *Client) suspendedPathsLocked(now time.Time) int {
 		}
 	}
 	return n
-}
-
-// updateUpBoostLocked moves the upload boost (see upBoostStep). Called after
-// updateAdaptedMaxInflightLocked, under Client.mu. (1.0.7-beta6)
-func (c *Client) updateUpBoostLocked(now time.Time) {
-	if c.cfg.MaxInflight >= adaptedMaxInflightHigh || c.adaptedMaxInflight < adaptedMaxInflightHigh {
-		c.upBoost = 0
-		return
-	}
-	if !c.collapseAt.IsZero() && now.Sub(c.collapseAt) < collapseBoostHold {
-		c.upBoost = 0 // (beta20) no boost right after a collapse
-		return
-	}
-	if c.lightSlowLocked() {
-		c.upBoost = 0 // (beta20) no boost while light replies are slow
-		return
-	}
-	median, n := c.medianCarrierLossRateLocked()
-	if (n >= 3 && median > adaptFallLoss) || c.suspendedPathsLocked(now) >= upBoostMaxSuspended || !c.uploadingLocked() {
-		c.upBoost = 0
-		return
-	}
-	ceiling := min(max(upBoostPerCarrier*n, adaptedMaxInflightHigh), maxInflightCap) - adaptedMaxInflightHigh
-	if c.upBoost > ceiling {
-		c.upBoost = ceiling
-	}
-	if n < upBoostMinCarriers || median >= adaptRiseLoss || now.Sub(c.upBoostAt) < upBoostEvery {
-		return
-	}
-	if float64(c.liveQueriesLocked()) < adaptRiseFrac*float64(c.effectiveMaxInflightLocked()) {
-		return
-	}
-	if c.upBoost < ceiling {
-		c.upBoost = min(c.upBoost+upBoostStep, ceiling)
-		c.upBoostAt = now
-	}
 }
 
 // updateAdaptedMaxInflightLocked moves the adapted cap once per fill pass
@@ -2972,9 +2861,6 @@ func (c *Client) sendDataLocked(cs *clientSession, p *path, now time.Time, allow
 
 	cs.mu.Lock()
 	pn, plain, data, pkt := cs.build(prefix, budget, now, 0)
-	if data {
-		cs.spendBulkLocked(len(plain)) // (beta21) bulk byte budget
-	}
 	if pkt != nil {
 		// Floor for session-level loss declaration (see onAck): this packet may not be
 		// declared lost before its own path's RTO has passed, whatever the global ACK
@@ -3301,8 +3187,7 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 const diagEvery = 20 * time.Second
 
 // diagRecordLocked (1.0.7-beta27) appends one diagnostics record to the
-// session-end log (drained with the stream closes): what the bulk budget would
-// do and why (log only; bulkBudgetOn stays off), and the wire counters that
+// session-end log (drained with the stream closes): the wire counters that
 // split waste between Soar re-sends and the app's own. Caller holds c.mu.
 func (c *Client) diagRecordLocked(now time.Time) {
 	cs := c.sess
@@ -3310,24 +3195,11 @@ func (c *Client) diagRecordLocked(now time.Time) {
 		return
 	}
 	cs.mu.Lock()
-	stale := cs.lightAt.IsZero() || now.Sub(cs.lightAt) > bulkLightStale
-	would := "hold"
-	switch {
-	case !stale && cs.lightEWMA > bulkBadLat:
-		would = "cut"
-	case stale || cs.lightEWMA < bulkGoodLat:
-		would = "grow"
-	}
-	age := time.Duration(-1)
-	if !cs.lightAt.IsZero() {
-		age = now.Sub(cs.lightAt).Round(time.Second)
-	}
 	limit := pieceCapDefault
 	if cs.pieceCap > 0 {
 		limit = cs.pieceCap
 	}
-	rec := fmt.Sprintf("diag: bulkCap why: lightEwma=%dms lightAge=%v bad>%dms good<%dms stale=%v would=%s budgetOn=%v cap=%dKB/s | wire ackedUp=%d sentUp=%d retxUp=%d sessSent=%d sessRetx=%d holeRepairs=%d pieceMax=%d/%d srtt=%dms upRate=%.0f",
-		cs.lightEWMA.Milliseconds(), age, bulkBadLat.Milliseconds(), bulkGoodLat.Milliseconds(), stale, would, bulkBudgetOn, int(cs.bulkCap/1024),
+	rec := fmt.Sprintf("diag: wire ackedUp=%d sentUp=%d retxUp=%d sessSent=%d sessRetx=%d holeRepairs=%d pieceMax=%d/%d srtt=%dms upRate=%.0f",
 		c.upBytes.Load(), c.sentUp.Load(), c.retxUp.Load(), cs.sentUp, cs.retxUp, cs.holeRepairs, cs.maxPiecesLocked(), limit, cs.ackRTT.Milliseconds(), cs.upRate)
 	cs.mu.Unlock()
 	c.endLogMu.Lock()

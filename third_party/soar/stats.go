@@ -42,7 +42,6 @@ type PathStat struct {
 	RateCap         int    `json:"rateCap"`         // (beta19) this path's query rate cap, q/s (0: TCP or unused)
 	CollapseCap     int    `json:"collapseCap"`     // (beta20) in-flight cap after a mass suspension, 0 = off
 	LightEWMAMs     int64  `json:"lightEwmaMs"`     // (beta20) smoothed light reply latency
-	BulkCapKBs      int    `json:"bulkCapKBs"`      // (beta21) bulk upload byte budget, KB/s
 	LightN          int    `json:"lightN"`          // light request->reply samples
 	LightSlow       int    `json:"lightSlow"`       // of those, slower than 8 s
 	LightLatMeanMs  int64  `json:"lightLatMeanMs"`  // mean light request->reply latency
@@ -78,7 +77,6 @@ func (c *Client) PathStats() []PathStat {
 		want, backlog = cs.wantQueries(), cs.backlog
 		d.LightN, d.LightSlow, d.LeaderRots = cs.lightLatN, cs.lightSlowN, cs.leaderRots
 		d.LightEWMAMs = cs.lightEWMA.Milliseconds()
-		d.BulkCapKBs = int(cs.bulkCap / 1024)
 		if cs.lightLatN > 0 {
 			d.LightLatMeanMs = (cs.lightLatSum / time.Duration(cs.lightLatN)).Milliseconds()
 		}
@@ -130,7 +128,7 @@ func (c *Client) PathStats() []PathStat {
 			AbandonedUp: int64(c.abandonedUp.Load()),
 			AckedUp:     int64(c.upBytes.Load()), SentUp: int64(c.sentUp.Load()), RetxUp: int64(c.retxUp.Load()),
 			HoleRepairs: d.HoleRepairs, PieceMax: d.PieceMax,
-			CollapseCap: c.collapseCap, LightEWMAMs: d.LightEWMAMs, BulkCapKBs: d.BulkCapKBs,
+			CollapseCap: c.collapseCap, LightEWMAMs: d.LightEWMAMs,
 		}
 		s.LightPathN, s.LightPathSlow = p.lightN, p.lightSlowN
 		if p.lightN > 0 {

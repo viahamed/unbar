@@ -404,7 +404,6 @@ class CoreTunnelBridge {
         val slowBulk: Long = 0,
         val leaderRots: Int = 0,
         val collapseCap: Int = 0, // (beta20)
-        val bulkCapKBs: Int = 0, // (beta21)
         val lightEwmaMs: Long = 0L, // (beta20)
         val rateCap: Int = 0, // (beta19) per-resolver q/s cap
         val upRate: Long = 0,
@@ -500,7 +499,6 @@ class CoreTunnelBridge {
                         slowBulk = long("slowBulk"),
                         leaderRots = int("leaderRots"),
                         collapseCap = int("collapseCap"),
-                        bulkCapKBs = int("bulkCapKBs"),
                         lightEwmaMs = long("lightEwmaMs"),
                         rateCap = int("rateCap"),
                         upRate = long("upRate"),
@@ -898,8 +896,6 @@ class CoreTunnelBridge {
                 socksUpSession = longOf("socksUp", "socks_up"),
                 socksDownSession = longOf("socksDown", "socks_down"),
                 udpDropped = longOf("udpDropped"),
-                tgDupFrames = longOf("tgDupFrames"),
-                tgDupBytes = longOf("tgDupBytes"),
                 pipeStallUp = boolOf("pipeStallUp", "pipe_stall_up"),
                 // (1.0.5) Server liveness (server failover). An
                 // older core has none: 0 / -1 / false never trigger.

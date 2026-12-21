@@ -88,9 +88,6 @@ type socksServer struct {
 	// udpDropped (1.0.5-beta48) counts UDP datagrams dropped because
 	// their session already had udpMaxInflight lookups running.
 	udpDropped atomic.Int64
-	// tgFilters (1.0.7-beta33): session id -> Telegram upload replay
-	// filter, set at the CONNECT request and picked up by pipeConn.
-	tgFilters sync.Map
 	// dialFn replaces tunnel.Dial in tests; nil in the app.
 	dialFn func(ctx context.Context, network, addr string) (net.Conn, error)
 }
@@ -429,12 +426,6 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 		reason = "fwd_udp_closed"
 		return
 	}
-	// (1.0.7-beta33) Telegram upload replay filter: the connect time is
-	// what siblings' replays are measured from (see tgdedupe.go).
-	if tgDedupeOn && cmd == 0x01 && isTelegramHost(addr) {
-		s.tgFilters.Store(sess.id, newTgUpFilter(addr, time.Now()))
-		defer s.tgFilters.Delete(sess.id)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	// Register the Dial cancel with the session so close() can
@@ -476,13 +467,6 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 		return
 	}
 	socksLog(sess.id, "socks_reply", "code=0")
-	// (1.0.7-beta34) tgnet's "connected" (which triggers its replays on
-	// the sibling sockets) follows this reply, not the CONNECT request:
-	// it opens all 8 upload sockets at once, so the requests all land
-	// before any part was sent and measured nothing.
-	if v, ok := s.tgFilters.Load(sess.id); ok {
-		v.(*tgUpFilter).setOpened(time.Now())
-	}
 	// Proxy both directions (see pipe): half-close the far side when
 	// one direction finishes so the tunnel stream's FIN goes out
 	// promptly, and wait for BOTH directions so a response is never
@@ -865,16 +849,8 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 	telegram := remote != nil && remote.RemoteAddr() != nil && isTelegramHost(remote.RemoteAddr().String())
 	var ackedSeen uint64
 	ackLast := start
-	var upW io.Writer = &activityWriter{w: &timedWriter{w: remote, total: &s.pipeUp, last: &s.lastUp, id: id, dir: "up"}, last: &upLast, total: &upBytes}
-	var downW io.Writer = &activityWriter{w: &timedWriter{w: local, total: &s.pipeDown, last: &s.lastDown, id: id, dir: "down"}, last: &downLast, total: &downBytes}
-	if v, ok := s.tgFilters.Load(id); ok && id != 0 {
-		tf := v.(*tgUpFilter)
-		upW = tf.wrap(upW)
-		downW = &tgDownNotify{w: downW, f: tf}
-		defer tf.close()
-	}
 	go func() {
-		_, err := io.Copy(upW, local)
+		_, err := io.Copy(&activityWriter{w: &timedWriter{w: remote, total: &s.pipeUp, last: &s.lastUp, id: id, dir: "up"}, last: &upLast, total: &upBytes}, local)
 		if err == nil && abortTelegramBacklog(remote) {
 			// (1.0.5-beta47) Telegram closed this connection with an
 			// upload still queued: it resends the part elsewhere, so
@@ -892,7 +868,7 @@ func (s *socksServer) pipeConn(id uint64, local, remote net.Conn) {
 		upDone <- err
 	}()
 	go func() {
-		_, err := io.Copy(downW, remote)
+		_, err := io.Copy(&activityWriter{w: &timedWriter{w: local, total: &s.pipeDown, last: &s.lastDown, id: id, dir: "down"}, last: &downLast, total: &downBytes}, remote)
 		closeWrite(local)
 		if err != nil && id != 0 {
 			socksLog(id, "pipe_down_error", fmt.Sprintf("err=%v", err))
