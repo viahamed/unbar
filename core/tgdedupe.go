@@ -100,6 +100,13 @@ func newTgUpFilter(hostport string, openedAt time.Time) *tgUpFilter {
 	return &tgUpFilter{key: tgGroupKey(hostport), openedAt: openedAt}
 }
 
+// setOpened marks when the app saw this socket connect (the SOCKS reply).
+func (f *tgUpFilter) setOpened(t time.Time) {
+	tgMu.Lock()
+	f.openedAt = t
+	tgMu.Unlock()
+}
+
 // wrap returns the writer the upstream copy writes into.
 func (f *tgUpFilter) wrap(w io.Writer) io.Writer {
 	f.w = w

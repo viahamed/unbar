@@ -217,3 +217,33 @@ func TestTgDedupePassesOtherProtocols(t *testing.T) {
 	f.close()
 	f2.close()
 }
+
+// (beta34) tgnet opens all upload sockets at once: every CONNECT request
+// lands before any part is sent. The reply (setOpened) is what counts.
+func TestTgDedupeParallelConnects(t *testing.T) {
+	const dc = "149.154.167.93:443"
+	oldHold := tgHold
+	tgHold = 200 * time.Millisecond
+	defer func() { tgHold = oldHold }()
+	req := time.Now()
+	ca, cb := newTgClient(t, 0xef), newTgClient(t, 0xef)
+	fa, fb := newTgUpFilter(dc, req), newTgUpFilter(dc, req)
+	wa, wb := &syncBuf{}, &syncBuf{}
+	fa.wrap(wa)
+	fb.wrap(wb)
+	time.Sleep(5 * time.Millisecond)
+	fa.setOpened(time.Now())
+	writeChunks(t, fa, append(append([]byte(nil), ca.hdr...), ca.frame(part(1, 131072))...))
+	time.Sleep(5 * time.Millisecond)
+	fb.setOpened(time.Now())
+	done := make(chan struct{})
+	go func() { writeChunks(t, fa, ca.frame(part(1, 131072))); close(done) }()
+	time.Sleep(10 * time.Millisecond)
+	writeChunks(t, fb, append(append([]byte(nil), cb.hdr...), cb.frame(part(2, 131072))...))
+	<-done
+	if got := tgServerPayloads(t, ca, wa.Bytes()); len(got) != 1 {
+		t.Fatalf("server got %d packets on A, want 1 (replay dropped)", len(got))
+	}
+	fa.close()
+	fb.close()
+}

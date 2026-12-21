@@ -476,6 +476,13 @@ func (s *socksServer) handle(sess *socksSession, c net.Conn) {
 		return
 	}
 	socksLog(sess.id, "socks_reply", "code=0")
+	// (1.0.7-beta34) tgnet's "connected" (which triggers its replays on
+	// the sibling sockets) follows this reply, not the CONNECT request:
+	// it opens all 8 upload sockets at once, so the requests all land
+	// before any part was sent and measured nothing.
+	if v, ok := s.tgFilters.Load(sess.id); ok {
+		v.(*tgUpFilter).setOpened(time.Now())
+	}
 	// Proxy both directions (see pipe): half-close the far side when
 	// one direction finishes so the tunnel stream's FIN goes out
 	// promptly, and wait for BOTH directions so a response is never
