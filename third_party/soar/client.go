@@ -588,8 +588,11 @@ type pendingQuery struct {
 	hello    bool
 	probe    bool
 	expired  bool
-	seq      uint64 // per-path send order
-	scout    bool   // carries no data: a hello or a probe of an unverified path
+	// lostDue (beta36): when an expired query's loss is reported to the
+	// server (frLost), unless its answer arrives late first.
+	lostDue time.Time
+	seq     uint64 // per-path send order
+	scout   bool   // carries no data: a hello or a probe of an unverified path
 	// poll: carries no stream or control frames, so the server may hold it (SPEC §7.2) while
 	// it answers later data queries at once.
 	poll     bool
@@ -1005,6 +1008,9 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 		d := q.deadline
 		if q.expired {
 			d = d.Add(lateGrace)
+			if !q.lostDue.IsZero() && q.lostDue.Before(d) {
+				d = q.lostDue
+			}
 		}
 		if d.Before(next) {
 			next = d
@@ -1630,7 +1636,12 @@ func (p *path) sizeTrialVerdict(now time.Time) {
 	switch {
 	case blatant(&p.testWin, &p.baseWin) || full && worse(&p.testWin, &p.baseWin):
 		p.sizeFailed(p.test, p.sizeOK, now)
-	case full && p.testWin.lostCount()*2 <= p.testWin.n && p.testProven >= trialSamples:
+	case full && p.testProven >= trialSamples:
+		// (beta36) No absolute loss bar: worse() above already fails a
+		// size that loses clearly more than sizeOK. On Iranian resolvers
+		// with 45-90% loss the old "at most half lost" rule meant the
+		// trial could never pass, so 22 of 48 paths in the beta35 log sat
+		// at 512 bytes.
 		// Not measurably worse, and large answers really arrived: keep
 		// the larger size. A retest pass (the trial class was the
 		// settled ceiling) proves the ceiling evidence stale, so the
@@ -1832,6 +1843,9 @@ func (p *path) sizeTruncated(class int, now time.Time) {
 func (c *Client) expireLocked(now time.Time) {
 	for txn, q := range c.pending {
 		if q.expired {
+			if !q.lostDue.IsZero() && !now.Before(q.lostDue) {
+				c.reportLostLocked(q)
+			}
 			if now.After(q.deadline.Add(lateGrace)) {
 				// 1.0.43 diagnostic: expired and still unanswered after the late
 				// grace — the answer never arrived, as opposed to arriving late.
@@ -1973,6 +1987,33 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 	cs := q.sess
 	cs.mu.Lock()
 	cs.declareLost(q.pn)
+	if refused || !q.expired {
+		cs.lostQ = append(cs.lostQ, q.pn)
+	} else {
+		// (beta36) The server re-sends a reply the moment it hears the
+		// query was lost, so a late answer then arrives twice. In the
+		// beta35 download log about 20% of queries expired and almost
+		// half of those were answered late; their replies went out again
+		// (20 MB delivered, 33 MB on the wire). Report the loss only if
+		// no late answer came within lostReportDelay.
+		q.lostDue = now.Add(lostReportDelay)
+	}
+	cs.mu.Unlock()
+}
+
+// lostReportDelay (beta36) is how long an expired query waits for a late
+// answer before its loss is reported to the server.
+const lostReportDelay = 1200 * time.Millisecond
+
+// reportLostLocked sends the deferred loss report of an expired query.
+// Caller holds Client.mu.
+func (c *Client) reportLostLocked(q *pendingQuery) {
+	q.lostDue = time.Time{}
+	cs := q.sess
+	if cs == nil || cs.session == nil {
+		return
+	}
+	cs.mu.Lock()
 	cs.lostQ = append(cs.lostQ, q.pn)
 	cs.mu.Unlock()
 }
@@ -3087,14 +3128,6 @@ func (c *Client) onAnswer(msg []byte) {
 	p.heldN++
 	p.heldMax = max(p.heldMax, held)
 	if sp := cs.sent[q.pn]; sp != nil {
-		// (1.0.7-beta31) The client's ack RTT: the answer acks the query's
-		// packet. Only the server sampled it before (onAck), so the client's
-		// was 0 in every field log (diag srtt=0): the deadline slack, the
-		// part reply wait and the hole repair wait all ran on their floors.
-		// The server's hold is not the path's: take it off.
-		if rtt := now.Sub(sp.at) - held; rtt > 0 && clientRTTOn {
-			cs.sampleAckRTT(min(rtt, maxLateSample))
-		}
 		cs.acked(sp)
 	}
 	cs.mu.Unlock()
@@ -3195,12 +3228,8 @@ func (c *Client) diagRecordLocked(now time.Time) {
 		return
 	}
 	cs.mu.Lock()
-	limit := pieceCapDefault
-	if cs.pieceCap > 0 {
-		limit = cs.pieceCap
-	}
-	rec := fmt.Sprintf("diag: wire ackedUp=%d sentUp=%d retxUp=%d sessSent=%d sessRetx=%d holeRepairs=%d pieceMax=%d/%d srtt=%dms upRate=%.0f",
-		c.upBytes.Load(), c.sentUp.Load(), c.retxUp.Load(), cs.sentUp, cs.retxUp, cs.holeRepairs, cs.maxPiecesLocked(), limit, cs.ackRTT.Milliseconds(), cs.upRate)
+	rec := fmt.Sprintf("diag: wire ackedUp=%d sentUp=%d retxUp=%d sessSent=%d sessRetx=%d holeRepairs=%d upRate=%.0f",
+		c.upBytes.Load(), c.sentUp.Load(), c.retxUp.Load(), cs.sentUp, cs.retxUp, cs.holeRepairs, cs.upRate)
 	cs.mu.Unlock()
 	c.endLogMu.Lock()
 	if len(c.endLog) < 16+streamDiagCap { // (beta29) room beside the tg: records

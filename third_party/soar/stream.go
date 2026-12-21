@@ -39,7 +39,7 @@ type stream struct {
 	upUrgent        bool      // in the urgent set: writes past the session budget
 	// (1.0.7-beta27) Start offsets of the frames first sent at or above
 	// sbase, ascending: how many pieces the server may hold out of order for
-	// this stream (see pieceCapLocked). Trimmed below sbase on ack.
+	// this stream (hole repair resends up to the next one). Trimmed below sbase on ack.
 	pieceStarts []uint64
 	holeBase    uint64    // (beta27) sbase when holeAt was set
 	holeAt      time.Time // (beta27) when the oldest unacked byte started waiting, or was last repaired
@@ -305,33 +305,12 @@ func (st *stream) onLost(lo, hi uint64, fin bool) {
 // keeps a light request (a handshake, an API call) at full speed.
 const preOpenedBytes = 16 << 10
 
-// pieceCapDefault (1.0.7-beta27) bounds how many frames a client stream may
-// have sent at or above its oldest unacked byte. The server refuses a stream
-// whose reassembly holds more than maxGaps gaps or maxPieces pieces, and ends
-// the whole session (old servers: 1024 / 4096). With ~30% loss the gaps run
-// about 0.21 x the pieces, so 2500 pieces stays under 1024 gaps whatever the
-// payload size (101 or 253 bytes). Counted in frames, not bytes.
-const pieceCapDefault = 2500
-
-func (st *stream) pieceCappedLocked() bool {
-	limit := pieceCapDefault
-	if st.s != nil && st.s.pieceCap > 0 {
-		limit = st.s.pieceCap
-	}
-	return len(st.pieceStarts) >= limit
-}
-
 // wantsSend reports whether the stream has something sendable now. Caller holds s.mu.
 func (st *stream) wantsSend() bool {
 	if st.reset || st.saborted {
 		return false
 	}
 	if len(st.spending) > 0 && st.spending[0].lo < st.smax {
-		// (1.0.7-beta27) Only new ground waits and the piece cap is full:
-		// nothing to send until acks free pieces (holes still go out).
-		if st.s != nil && st.s.client && st.spending[0].lo >= st.upSentHi && st.pieceCappedLocked() {
-			return false
-		}
 		// (1.0.7-beta28) Nothing past the first preOpenedBytes until the server
 		// reports its dial succeeded.
 		if st.s != nil && st.s.client && !st.openedClosed && st.spending[0].lo >= preOpenedBytes {

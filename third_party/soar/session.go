@@ -113,9 +113,7 @@ type session struct {
 	lightEWMA                         time.Duration   // (beta20) smoothed light reply latency (1/4 weight)
 	lightAt                           time.Time       // (beta21) last light reply
 	lightSlowBulk                     uint64          // bulk unacked bytes at the worst slow reply
-	// (1.0.7-beta27) piece cap (0: pieceCapDefault; a server-announced cap
-	// replaces it), hole repair and wire counters.
-	pieceCap     int
+	// (1.0.7-beta27) hole repair and wire counters.
 	repairs      []sentRange // client: oldest unacked ranges to resend first, on the fastest path
 	repairTok    float64
 	repairAt     time.Time
@@ -1190,15 +1188,6 @@ func (s *session) uplinkOrderLocked(now time.Time) []uint64 {
 		if !st.wantsSend() && !blocked {
 			continue
 		}
-		// (beta30) Bytes sent before and lost go first, whatever the
-		// stream's place: a part's reply waits on its last byte. In the
-		// beta29 field log a stream that had sent its whole part waited
-		// last (beta28 order) with its lost 25-37 KB tail queued behind
-		// every other stream's copies until tgnet's 25 s ran out.
-		if retxFirstOn && len(st.spending) > 0 && st.spending[0].lo < st.upSentHi {
-			order = append(order, id)
-			continue
-		}
 		c := cand{st: st, deadline: st.upLastDown.Add(tgRecvTimeout - slack)}
 		// Bytes left to the end of the part being sent. Past one part
 		// with no reply yet, the part is bigger than estimated, or the next
@@ -1554,13 +1543,6 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 				}
 				hi = preOpenedBytes
 			}
-			if s.client && hi > st.upSentHi && st.pieceCappedLocked() {
-				// (1.0.7-beta27) piece cap full: holes only.
-				if r.lo >= st.upSentHi {
-					break
-				}
-				hi = st.upSentHi
-			}
 			if s.client && s.needsFirstChunkLocked(st) {
 				// Only its first chunk goes with the light streams.
 				if r.lo >= firstChunkBytes {
@@ -1627,7 +1609,6 @@ const (
 	repairRate     = 4.0
 	repairBurst    = 4.0
 	repairMinWait  = 500 * time.Millisecond
-	repairMaxWait  = 3 * time.Second
 	repairMaxBytes = 1024
 )
 
@@ -1646,10 +1627,7 @@ func (s *session) scanHolesLocked(now time.Time) {
 	if srtt <= 0 {
 		srtt = 2 * time.Second
 	}
-	// (1.0.7-beta31) Capped at the 3 s the unmeasured (0) RTT gave: a slow
-	// path mix must not make a hole wait longer than before. In the tgstorm
-	// sim a 4 s loss detection cost x2.4 at 45 KB/s and 2 s cost x1.4.
-	wait := min(max(srtt*3/2, repairMinWait), repairMaxWait)
+	wait := max(srtt*3/2, repairMinWait)
 	for _, id := range s.rr {
 		st := s.streams[id]
 		if st == nil || st.reset || st.saborted {
@@ -1688,21 +1666,3 @@ func (s *session) scanHolesLocked(now time.Time) {
 		st.holeAt = now
 	}
 }
-
-// maxPiecesLocked is the most pieces any stream holds ahead of its oldest
-// unacked byte. Caller holds s.mu.
-func (s *session) maxPiecesLocked() int {
-	n := 0
-	for _, st := range s.streams {
-		n = max(n, len(st.pieceStarts))
-	}
-	return n
-}
-
-// retxFirstOn (beta30): lost bytes of a bulk stream go before everyone's new
-// bytes (see uplinkOrderLocked). A var so tests can compare.
-var retxFirstOn = true
-
-// clientRTTOn (beta31): the client samples its ack RTT from answers (see
-// Client's answer handling). A var so tests can compare.
-var clientRTTOn = true

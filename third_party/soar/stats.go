@@ -15,10 +15,12 @@ type PathStat struct {
 	Loss        float64       `json:"loss"` // fraction lost over the recent outcome window
 	Inflight    int           `json:"inflight"`
 	Window      float64       `json:"window"`
-	NameLen     int           `json:"name_len"`     // current query-name cap
-	AnswerLimit int           `json:"answer_limit"` // answer size cap sizing has proven for this path; 0 until verified at that size
-	SizeFailed  bool          `json:"size_failed"`  // a bigger answer size failed on this path, so its ceiling is real (1.0.5-beta5)
-	SizeSettled bool          `json:"size_settled"` // no size trial open and the size search is done: top class proven, or one class below a failed ceiling (Unbar 1.0.7)
+	NameLen     int           `json:"name_len"`            // current query-name cap
+	AnswerLimit int           `json:"answer_limit"`        // answer size cap sizing has proven for this path; 0 until verified at that size
+	SizeFailed  bool          `json:"size_failed"`         // a bigger answer size failed on this path, so its ceiling is real (1.0.5-beta5)
+	SizeTest    int           `json:"size_test,omitempty"` // (beta36) answer size on trial now, bytes (0: none)
+	SizeCeil    int           `json:"size_ceil,omitempty"` // (beta36) the failed size this path settled below, bytes (0: none)
+	SizeSettled bool          `json:"size_settled"`        // no size trial open and the size search is done: top class proven, or one class below a failed ceiling (Unbar 1.0.7)
 	RecordType  string        `json:"record_type"`
 	Successes   int           `json:"successes"`
 	LastSuccess time.Time     `json:"last_success,omitzero"`
@@ -57,7 +59,6 @@ type PathStat struct {
 	SentUp          int64  `json:"sentUp"`          // (beta27) stream payload put on the wire, across sessions
 	RetxUp          int64  `json:"retxUp"`          // (beta27) of sentUp, bytes re-sent or duplicated
 	HoleRepairs     int    `json:"holeRepairs"`     // (beta27) oldest-hole resends this session
-	PieceMax        int    `json:"pieceMax"`        // (beta27) most frames any stream has ahead of its oldest unacked byte
 	MaxInflight     int    `json:"maxInflight"`     // effective (adapted) MaxInflight cap the want is bounded by (1.0.5-beta10: rises to 512 when pinned on a clean network, falls back at once on loss)
 }
 
@@ -81,7 +82,7 @@ func (c *Client) PathStats() []PathStat {
 			d.LightLatMeanMs = (cs.lightLatSum / time.Duration(cs.lightLatN)).Milliseconds()
 		}
 		d.LightLatMaxMs, d.SlowBulk, d.UpRate = cs.lightLatMax.Milliseconds(), cs.lightSlowBulk, int64(cs.upRate)
-		d.HoleRepairs, d.PieceMax = cs.holeRepairs, cs.maxPiecesLocked()
+		d.HoleRepairs = cs.holeRepairs
 		cs.mu.Unlock()
 	}
 	now := time.Now()
@@ -127,7 +128,7 @@ func (c *Client) PathStats() []PathStat {
 			LightLatMaxMs: d.LightLatMaxMs, SlowBulk: d.SlowBulk, LeaderRots: d.LeaderRots, UpRate: d.UpRate,
 			AbandonedUp: int64(c.abandonedUp.Load()),
 			AckedUp:     int64(c.upBytes.Load()), SentUp: int64(c.sentUp.Load()), RetxUp: int64(c.retxUp.Load()),
-			HoleRepairs: d.HoleRepairs, PieceMax: d.PieceMax,
+			HoleRepairs: d.HoleRepairs,
 			CollapseCap: c.collapseCap, LightEWMAMs: d.LightEWMAMs,
 		}
 		s.LightPathN, s.LightPathSlow = p.lightN, p.lightSlowN
@@ -154,6 +155,12 @@ func (c *Client) PathStats() []PathStat {
 		// "the vet ended before any size trial ran" (1.0.5-beta5,
 		// 512 bug).
 		s.SizeFailed = p.sizeFailedEver
+		if p.test > 0 {
+			s.SizeTest = 512 + 48*p.test
+		}
+		if p.sizeCeil <= p.maxClass {
+			s.SizeCeil = 512 + 48*p.sizeCeil
+		}
 		// (Unbar 1.0.7) The network test keeps its vet running until the
 		// size search has finished on each path (with a padding server
 		// the trials prove themselves within seconds), instead of

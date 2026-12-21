@@ -279,12 +279,12 @@ func TestTelegramStormSim(t *testing.T) {
 }
 
 // TestTelegramStormLossSim (beta30): the storm sim with chunk loss, at the
-// field's ~120 KB/s, with and without retransmissions served first.
+// field's ~120 KB/s.
 func TestTelegramStormLossSim(t *testing.T) {
-	defer func() { stormLoss, retxFirstOn = 0, true }()
+	defer func() { stormLoss = 0 }()
 	for _, loss := range []float64{0, 0.02, 0.05, 0.10} {
-		for _, rf := range []bool{false, true} {
-			stormLoss, retxFirstOn = loss, rf
+		{
+			stormLoss = loss
 			var tot, file float64
 			fin, storms := 0, 0
 			for seed := int64(1); seed <= 4; seed++ {
@@ -300,7 +300,7 @@ func TestTelegramStormLossSim(t *testing.T) {
 					fin++
 				}
 			}
-			t.Logf("loss=%.2f retxFirst=%v x%.2f finished=%d/4 storms=%d", loss, rf, tot/file, fin, storms)
+			t.Logf("loss=%.2f x%.2f finished=%d/4 storms=%d", loss, tot/file, fin, storms)
 		}
 	}
 }

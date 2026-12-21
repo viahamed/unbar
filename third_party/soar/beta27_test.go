@@ -5,48 +5,6 @@ import (
 	"time"
 )
 
-// (1.0.7-beta27) A stream stops sending new ground once it has pieceCap frames
-// ahead of its oldest unacked byte, and resumes as acks free pieces.
-func TestPieceCapBoundsFramesAhead(t *testing.T) {
-	s, sts := newBulkSession(t, 1, 512<<10)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pieceCap = 50
-	st := sts[0]
-	now := time.Now()
-	for i := 0; i < 400; i++ {
-		_, _, data, _ := s.build(nil, 220, now, 0)
-		if !data {
-			break
-		}
-	}
-	if n := len(st.pieceStarts); n != 50 {
-		t.Fatalf("pieces ahead %d, want 50", n)
-	}
-	if st.wantsSend() {
-		t.Fatalf("capped stream still wants to send")
-	}
-	st.onAcked(st.sbase, st.pieceStarts[10], false)
-	if n := len(st.pieceStarts); n != 40 {
-		t.Fatalf("after ack %d pieces, want 40", n)
-	}
-	if !st.wantsSend() {
-		t.Fatalf("stream should resume after acks")
-	}
-	// A lost hole is still re-sent while capped.
-	s.pieceCap = 40
-	lo, hi := st.pieceStarts[0], st.pieceStarts[1]
-	st.onLost(lo, hi, false)
-	if !st.wantsSend() {
-		t.Fatalf("hole must stay sendable at the cap")
-	}
-	sent0, retx0 := s.sentUp, s.retxUp
-	s.build(nil, 220, now, 0)
-	if s.retxUp-retx0 != hi-lo || s.sentUp-sent0 != hi-lo {
-		t.Fatalf("retx %d sent %d, want %d each", s.retxUp-retx0, s.sentUp-sent0, hi-lo)
-	}
-}
-
 // (1.0.7-beta27) The oldest unacked piece is repaired after 1.5 x srtt, at the
 // head of the next packet, and repairs are rate-capped.
 func TestHoleRepair(t *testing.T) {

@@ -369,6 +369,8 @@ class CoreTunnelBridge {
         val window: Double = 0.0,
         val nameLen: Int = 0,
         val answerLimit: Int = 0,
+        val sizeTest: Int = 0, // (beta36) answer size on trial, bytes
+        val sizeCeil: Int = 0, // (beta36) failed size this path settled below, bytes
         val successes: Int = 0,
         val lastSuccess: String = "",
         // (1.0.44, P0-4): per-path outcome breakdown from the Go
@@ -416,7 +418,6 @@ class CoreTunnelBridge {
         val sentUp: Long = 0L, // (beta27) stream payload put on the wire
         val retxUp: Long = 0L, // (beta27) of sentUp, re-sent or duplicated
         val holeRepairs: Int = 0, // (beta27) oldest-hole resends this session
-        val pieceMax: Int = 0 // (beta27) most frames a stream has ahead of its oldest unacked byte
     )
 
     // DIAGNOSTIC (1.0.14, D1): parse the "pathStats" array out of
@@ -470,6 +471,8 @@ class CoreTunnelBridge {
                         window = double("window"),
                         nameLen = int("name_len"),
                         answerLimit = int("answer_limit"),
+                        sizeTest = int("size_test"),
+                        sizeCeil = int("size_ceil"),
                         successes = int("successes"),
                         lastSuccess = lastSuccess,
                         // (1.0.44, P0-4): outcome breakdown — keys
@@ -510,7 +513,6 @@ class CoreTunnelBridge {
                         sentUp = long("sentUp"),
                         retxUp = long("retxUp"),
                         holeRepairs = long("holeRepairs").toInt(),
-                        pieceMax = long("pieceMax").toInt()
                     )
                 }.getOrNull()
             }

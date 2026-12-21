@@ -260,10 +260,6 @@ func fieldFleet(t *testing.T, srv string, seed uint64) []string {
 }
 
 func TestTelegramE2EField(t *testing.T) {
-	if os.Getenv("SOAR_NORETXFIRST") == "1" {
-		retxFirstOn = false
-		defer func() { retxFirstOn = true }()
-	}
 	if os.Getenv("SOAR_TGE2E") == "" {
 		t.Skip("set SOAR_TGE2E=1")
 	}
