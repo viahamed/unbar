@@ -113,6 +113,8 @@ class Node:
         self.selected = e.get("selected") == "true"
         self.clickable = e.get("clickable") == "true"
         self.scrollable = e.get("scrollable") == "true"
+        self.rid = e.get("resource-id", "")
+        self.pkg = e.get("package", "")
         m = re.findall(r"\d+", e.get("bounds", "[0,0][0,0]"))
         self.x1, self.y1, self.x2, self.y2 = map(int, m)
 
@@ -206,11 +208,23 @@ def drag(dy, x=540, dur=900):
         time.sleep(0.6)
 
 
-def scroll_top(n=6):
-    for _ in range(n):
-        shell(f"input swipe 540 700 540 2000 150")
-        time.sleep(0.3)
-    time.sleep(0.8)
+def _sig(nodes):
+    return "|".join(f"{n.text}@{n.y1}" for n in nodes if n.text)[:4000]
+
+
+def scroll_top(n=30):
+    """Fling to the top until the screen stops changing."""
+    prev = None
+    for i in range(n):
+        for _ in range(3):
+            shell("input swipe 540 650 540 1900 120")
+            time.sleep(0.25)
+        time.sleep(1.0)
+        sig = _sig(dump())
+        if sig == prev:
+            break
+        prev = sig
+    time.sleep(0.5)
 
 
 def scroll_to(target_y, max_swipes=14, **kw):
@@ -393,9 +407,22 @@ def status_text():
     return None
 
 
+def vpn_dialog():
+    """Accept the system VPN consent dialog if it is up."""
+    nodes = dump()
+    if any("vpndialogs" in n.pkg for n in nodes):
+        b = [n for n in nodes if n.rid == "android:id/button1"]
+        if b:
+            tap(b[0].cx, b[0].cy, 2)
+            log("accepted VPN consent dialog")
+            return True
+    return False
+
+
 def wait_connected(target="status_pill_protected", timeout=420):
     end = time.time() + timeout
     while time.time() < end:
+        vpn_dialog()
         st = status_text()
         log("status", st)
         if st == target:
@@ -430,13 +457,16 @@ def disconnect():
 
 
 TRAFFIC = r"""#!/system/bin/sh
-dl() { while true; do (printf 'GET /%s HTTP/1.0\r\nHost: %s\r\n\r\n' "$2" "$1"; sleep 240) | nc -w 90 "$1" 80 > /dev/null 2>&1; sleep 1; done; }
-up() { while true; do (printf 'POST /upload.php HTTP/1.0\r\nHost: speedtest.tele2.net\r\nContent-Type: application/octet-stream\r\nContent-Length: 20000000\r\n\r\n'; head -c 20000000 /dev/zero) | nc -w 90 speedtest.tele2.net 80 > /dev/null 2>&1; sleep 1; done; }
-dl speedtest.tele2.net 100MB.zip &
-dl proof.ovh.net files/100Mb.dat &
+dl() { while true; do (printf 'GET %s HTTP/1.0\r\nHost: %s\r\n\r\n' "$2" "$1"; sleep 240) | nc -w 90 "$1" 80 > /dev/null 2>&1; sleep 1; done; }
+up() { while true; do (printf 'POST /post HTTP/1.0\r\nHost: httpbin.org\r\nContent-Type: application/octet-stream\r\nContent-Length: 400000\r\n\r\n'; head -c 400000 /dev/zero) | nc -w 60 httpbin.org 80 > /dev/null 2>&1; sleep 1; done; }
+dl ash-speed.hetzner.com /1GB.bin &
+dl ipv4.download.thinkbroadband.com /1GB.zip &
+dl cachefly.cachefly.net /100mb.test &
+up &
 up &
 wait
 """
+_dev_traffic = []
 
 
 def traffic_on():
@@ -444,11 +474,16 @@ def traffic_on():
         f.write(TRAFFIC)
     adb("push", "/tmp/traffic.sh", "/data/local/tmp/traffic.sh")
     shell("chmod 755 /data/local/tmp/traffic.sh")
-    subprocess.Popen(["adb", "shell", "setsid nohup /data/local/tmp/traffic.sh >/dev/null 2>&1 </dev/null &"])
+    log("nc check:", shell("which nc toybox; (printf 'GET / HTTP/1.0\\r\\nHost: example.com\\r\\n\\r\\n'; sleep 5) | nc -w 10 example.com 80 | head -1").strip())
+    _dev_traffic.append(subprocess.Popen(["adb", "shell", "/data/local/tmp/traffic.sh"],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     time.sleep(2)
 
 
 def traffic_off():
+    for p in _dev_traffic:
+        p.kill()
+    _dev_traffic.clear()
     shell("pkill -f traffic.sh; pkill nc; pkill sleep")
 
 
@@ -458,7 +493,8 @@ _host_traffic = []
 
 def host_proxy_traffic_on():
     adb("forward", "tcp:11080", "tcp:1080")
-    for url in ("http://speedtest.tele2.net/100MB.zip", "http://proof.ovh.net/files/100Mb.dat"):
+    for url in ("http://ash-speed.hetzner.com/1GB.bin", "http://ipv4.download.thinkbroadband.com/1GB.zip",
+                "http://cachefly.cachefly.net/100mb.test"):
         _host_traffic.append(subprocess.Popen(
             ["bash", "-c", f"while true; do curl -s -o /dev/null --max-time 120 --socks5-hostname 127.0.0.1:11080 --proxy-user unbar:{PROXY_PASS} {url}; sleep 1; done"]))
 
@@ -546,6 +582,22 @@ def scan_resolvers():
     debug("scan-done")
 
 
+def wait_scan_idle(timeout=900):
+    """Wait until no resolver scan runs (Home card shows Scan, not Stop)."""
+    nav("nav_home")
+    scroll_top()
+    end = time.time() + timeout
+    while time.time() < end:
+        nodes = dump()
+        stop = find(text=S("stop_scan"), nodes=nodes)
+        scan = find(text=S("test_resolvers_button"), nodes=nodes)
+        log("scan wait", "stop" if stop else "", "scan" if scan else "")
+        if scan and not stop:
+            return True
+        time.sleep(10)
+    return False
+
+
 def update_geo():
     nav("nav_settings")
     scroll_top()
@@ -557,7 +609,7 @@ def update_geo():
 
 
 # ---------------------------------------------------------------- captures
-Y_SECTION = 506  # raw y of a section title, matching the old shots
+Y_SECTION = 420  # raw y of a section title: card top just under the top bar
 
 
 def cap_settings():
@@ -566,10 +618,15 @@ def cap_settings():
     shot("06")  # Connection section at top
     scroll_to(Y_SECTION, text=S("section_protection"))
     shot("09")
-    scroll_to(Y_SECTION - 10, text=S("remembered_resolvers_title"))
+    scroll_to(Y_SECTION, text=S("remembered_resolvers_title"))
     shot("10")
     scroll_to(Y_SECTION, text=S("section_proxy"))
     shot("07")
+    scroll_to(Y_SECTION + 300, text=S("share_section"))
+    set_switch(S("share_enable"), True)
+    time.sleep(5)
+    set_switch(S("share_require_auth"), True)
+    time.sleep(2)
     scroll_to(Y_SECTION, text=S("share_section"))
     shot("11")
     n = tap_text(S("share_show_qr"), wait=2.5)
@@ -662,8 +719,9 @@ def kill_switch_on():
 
 def run_captures():
     step(connect)
+    step(wait_scan_idle)
     step(traffic_on)
-    time.sleep(45)
+    time.sleep(60)
     step(cap_home, "01")
     step(cap_dark_home)
     step(cap_settings)
@@ -708,6 +766,8 @@ def to_persian():
         time.sleep(3)
     time.sleep(15)
     shell("input keyevent 82")
+    shell(f"appops set {PKG} ACTIVATE_VPN allow")
+    shell(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
     demo_status_bar()
     launch()
     LANG = "fa"  # system locale is fa now; the app follows it until set
@@ -732,8 +792,8 @@ def main():
         step(setup_servers)
         step(test_latencies)
         step(setup_settings)
-        step(scan_resolvers)
         step(connect)
+        step(wait_scan_idle)
         step(update_geo)
         step(kill_switch_on)
         step(test_latencies)
