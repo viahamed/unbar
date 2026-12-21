@@ -228,6 +228,7 @@ def scroll_top(n=30):
 
 
 def scroll_to(target_y, max_swipes=14, **kw):
+    hide_ime()
     """Scroll down until a node matches, then align its centre to target_y."""
     for i in range(max_swipes):
         r = find(**kw)
@@ -320,7 +321,9 @@ def demo_status_bar():
 
 
 def shot(name, settle=1.5):
+    hide_ime()
     time.sleep(settle)
+    hide_ime()
     path = os.path.join(OUT, LANG, f"{name}.png")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
@@ -383,6 +386,7 @@ def open_link(url):
 
 
 def nav(tab):
+    hide_ime()
     # Tab bar labels sit in the bottom pill.
     r = [n for n in find(text=S(tab)) if n.cy > 1800]
     if not r:
