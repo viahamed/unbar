@@ -6,4 +6,5 @@
     <color name="widget_title">#FFFFFF</color>
     <color name="widget_body">#E3EAF3</color>
     <color name="widget_muted">#8FA0B6</color>
+    <color name="widget_power_off">#3A4658</color>
 </resources>

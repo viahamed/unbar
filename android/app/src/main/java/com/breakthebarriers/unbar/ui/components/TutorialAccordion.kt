@@ -132,7 +132,7 @@ fun TutorialAccordion(
 }
 
 @Composable
-private fun TutorialTopicRow(topic: TutorialTopic) {
+internal fun TutorialTopicRow(topic: TutorialTopic) {
     var expanded by remember { mutableStateOf(false) }
     val headerSource = remember { MutableInteractionSource() }
     val headerPress = remember { mutableStateOf(false) }

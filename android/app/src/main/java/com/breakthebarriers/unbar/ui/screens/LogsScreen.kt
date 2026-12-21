@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,11 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.model.LogEntry
 import com.breakthebarriers.unbar.model.LogLevel
 import com.breakthebarriers.unbar.ui.components.pressScale
@@ -62,6 +66,8 @@ fun LogsScreen(
     onBack: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val shareSource = remember { MutableInteractionSource() }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
     var showDetails by remember { mutableStateOf(false) }
     val backSource = remember { MutableInteractionSource() }
@@ -81,7 +87,7 @@ fun LogsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/500)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/${LogStore.MAX_ENTRIES})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -92,6 +98,23 @@ fun LogsScreen(
                     }
                 },
                 actions = {
+                    // (1.0.7) Share the full log as text (same content as
+                    // Copy), so it can go straight to Telegram or mail.
+                    IconButton(
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Unbar logs")
+                                putExtra(Intent.EXTRA_TEXT, onExportText())
+                            }
+                            runCatching { context.startActivity(Intent.createChooser(send, null)) }
+                        },
+                        enabled = logs.isNotEmpty(),
+                        interactionSource = shareSource,
+                        modifier = Modifier.pressScale(shareSource, 0.85f)
+                    ) {
+                        Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.share_logs))
+                    }
                     IconButton(
                         onClick = { clipboard.setText(AnnotatedString(onExportText())) },
                         interactionSource = copySource,

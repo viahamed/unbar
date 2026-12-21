@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
@@ -64,14 +65,20 @@ fun PerAppRoutingScreen(
     var showSystemApps by remember { mutableStateOf(false) }
     val backSource = remember { MutableInteractionSource() }
 
-    val filtered = remember(apps, query, showSystemApps) {
+    val filtered = remember(apps, query, showSystemApps, selectedPackages) {
         apps.filter { app ->
-            (showSystemApps || !app.isSystemApp) &&
+            // (1.0.7) A selected app always shows, even a system app
+            // with System off, so the selected group is complete.
+            (showSystemApps || !app.isSystemApp || selectedPackages.contains(app.packageName)) &&
                 (query.isBlank() ||
                     app.label.contains(query, ignoreCase = true) ||
                     app.packageName.contains(query, ignoreCase = true))
         }
     }
+    // (1.0.7) Selected apps first, then a divider, then the rest; each
+    // group keeps the list's own order.
+    val selectedApps = remember(filtered, selectedPackages) { filtered.filter { selectedPackages.contains(it.packageName) } }
+    val otherApps = remember(filtered, selectedPackages) { filtered.filterNot { selectedPackages.contains(it.packageName) } }
 
     Scaffold(
         topBar = {
@@ -128,47 +135,60 @@ fun PerAppRoutingScreen(
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(filtered, key = { it.packageName }) { app ->
-                        val checked = selectedPackages.contains(app.packageName)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .animateItemPlacement(tween(250))
-                                .semantics(mergeDescendants = true) {}
-                                .toggleable(
-                                    value = checked,
-                                    onValueChange = { isChecked ->
-                                        val next = if (isChecked) {
-                                            selectedPackages + app.packageName
-                                        } else {
-                                            selectedPackages - app.packageName
-                                        }
-                                        onUpdate(mode, next)
-                                    },
-                                    role = Role.Checkbox,
-                                    indication = null,
-                                    interactionSource = remember { MutableInteractionSource() }
-                                )
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = null
+                    items(selectedApps, key = { it.packageName }) { app ->
+                        AppRow(app, true, Modifier.animateItemPlacement(tween(250))) { isChecked ->
+                            onUpdate(mode, if (isChecked) selectedPackages + app.packageName else selectedPackages - app.packageName)
+                        }
+                    }
+                    if (selectedApps.isNotEmpty() && otherApps.isNotEmpty()) {
+                        item(key = "selected-divider") {
+                            HorizontalDivider(
+                                modifier = Modifier
+                                    .animateItemPlacement(tween(250))
+                                    .padding(vertical = 8.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(text = app.label, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    text = app.packageName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        }
+                    }
+                    items(otherApps, key = { it.packageName }) { app ->
+                        AppRow(app, false, Modifier.animateItemPlacement(tween(250))) { isChecked ->
+                            onUpdate(mode, if (isChecked) selectedPackages + app.packageName else selectedPackages - app.packageName)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AppRow(app: InstalledAppInfo, checked: Boolean, modifier: Modifier, onToggle: (Boolean) -> Unit) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) {}
+            .toggleable(
+                value = checked,
+                onValueChange = onToggle,
+                role = Role.Checkbox,
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() }
+            )
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = null
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = app.label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = app.packageName,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

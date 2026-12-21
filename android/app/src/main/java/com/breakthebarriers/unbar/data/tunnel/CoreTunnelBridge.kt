@@ -369,6 +369,8 @@ class CoreTunnelBridge {
         val window: Double = 0.0,
         val nameLen: Int = 0,
         val answerLimit: Int = 0,
+        val sizeTest: Int = 0, // (beta36) answer size on trial, bytes
+        val sizeCeil: Int = 0, // (beta36) failed size this path settled below, bytes
         val successes: Int = 0,
         val lastSuccess: String = "",
         // (1.0.44, P0-4): per-path outcome breakdown from the Go
@@ -395,7 +397,27 @@ class CoreTunnelBridge {
         val liveQueries: Int = 0,
         val wantQueries: Int = 0,
         val backlog: Int = 0,
-        val maxInflight: Int = 0
+        val maxInflight: Int = 0,
+        // (1.0.7-beta18) upload scheduling diagnostics (session-wide).
+        val lightN: Int = 0,
+        val lightSlow: Int = 0,
+        val lightLatMeanMs: Long = 0,
+        val lightLatMaxMs: Long = 0,
+        val slowBulk: Long = 0,
+        val leaderRots: Int = 0,
+        val collapseCap: Int = 0, // (beta20)
+        val lightEwmaMs: Long = 0L, // (beta20)
+        val rateCap: Int = 0, // (beta19) per-resolver q/s cap
+        val upRate: Long = 0,
+        // (beta24) light replies this path carried, their mean latency, slow count
+        val lightPathN: Int = 0,
+        val lightPathMeanMs: Long = 0L,
+        val lightPathSlow: Int = 0,
+        val abandonedUp: Long = 0L, // (beta25) acked upload with no reply after it
+        val ackedUp: Long = 0L, // (beta27) acked stream bytes, each once
+        val sentUp: Long = 0L, // (beta27) stream payload put on the wire
+        val retxUp: Long = 0L, // (beta27) of sentUp, re-sent or duplicated
+        val holeRepairs: Int = 0, // (beta27) oldest-hole resends this session
     )
 
     // DIAGNOSTIC (1.0.14, D1): parse the "pathStats" array out of
@@ -449,6 +471,8 @@ class CoreTunnelBridge {
                         window = double("window"),
                         nameLen = int("name_len"),
                         answerLimit = int("answer_limit"),
+                        sizeTest = int("size_test"),
+                        sizeCeil = int("size_ceil"),
                         successes = int("successes"),
                         lastSuccess = lastSuccess,
                         // (1.0.44, P0-4): outcome breakdown — keys
@@ -470,7 +494,25 @@ class CoreTunnelBridge {
                         liveQueries = int("liveQueries"),
                         wantQueries = int("wantQueries"),
                         backlog = int("backlog"),
-                        maxInflight = int("maxInflight")
+                        maxInflight = int("maxInflight"),
+                        lightN = int("lightN"),
+                        lightSlow = int("lightSlow"),
+                        lightLatMeanMs = long("lightLatMeanMs"),
+                        lightLatMaxMs = long("lightLatMaxMs"),
+                        slowBulk = long("slowBulk"),
+                        leaderRots = int("leaderRots"),
+                        collapseCap = int("collapseCap"),
+                        lightEwmaMs = long("lightEwmaMs"),
+                        rateCap = int("rateCap"),
+                        upRate = long("upRate"),
+                        lightPathN = int("lightPathN"),
+                        lightPathMeanMs = long("lightPathMeanMs"),
+                        lightPathSlow = int("lightPathSlow"),
+                        abandonedUp = long("abandonedUp"),
+                        ackedUp = long("ackedUp"),
+                        sentUp = long("sentUp"),
+                        retxUp = long("retxUp"),
+                        holeRepairs = long("holeRepairs").toInt(),
                     )
                 }.getOrNull()
             }

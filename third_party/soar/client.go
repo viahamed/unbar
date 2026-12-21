@@ -13,6 +13,7 @@ import (
 	"math"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +21,9 @@ import (
 
 // Config configures a tunnel client.
 type Config struct {
+	// DiagDst (beta29), when set, picks the streams (by dialed address) whose
+	// uplink state is logged every streamDiagEvery with the stream closes.
+	DiagDst   func(addr string) bool
 	Zone      string
 	ServerKey ed25519.PublicKey
 	// Resolvers are recursive resolvers (host:port) to tunnel through. All are used at once.
@@ -360,27 +364,40 @@ type Client struct {
 	// updateAdaptedMaxInflightLocked). Guarded by Client.mu.
 	// (1.0.5-beta10)
 	adaptedMaxInflight int
-	// winCapActive is whether the stage-2 adaptive per-path window is
-	// governing right now: set by updateWinCapLocked once per fill pass.
-	// Since 1.0.5-beta30 it is always true — the ≥3-carrier freeze is
-	// removed and the adaptation governs in every regime. Guarded by
-	// Client.mu. (1.0.5-beta26)
-	winCapActive bool
+	// (1.0.7-beta20) collapse guard: collapseCap (0 = off) caps the
+	// in-flight total after many paths were suspended at once; it rises by
+	// collapseStep every collapseStepEvery. Guarded by Client.mu.
+	collapseCap           int
+	fleetAlive, fleetSusp atomic.Int32  // (beta25) published for close records
+	abandonedUp           atomic.Uint64 // (beta26) across sessions
+	sentUp, retxUp        atomic.Uint64 // (beta27) stream payload put on the wire, and the re-sent part, across sessions
+	endLogMu              sync.Mutex    // (beta26) guards endLog
+	endLog                []string      // (beta26) session-end records, drained with the stream closes
+	lastStreamDiag        time.Time     // (beta29)
+	collapseAt            time.Time
+	collapseStepAt        time.Time
 	// lastIdleSweep is the last run() pass that closed idle streams; the sweep runs at
 	// most once every 10 s. Guarded by Client.mu.
 	lastIdleSweep time.Time
 	// lastAdapt is the last fillLocked pass that ran the adapt hooks
 	// (1.0.5-beta48); they run at most once per adaptEvery.
 	lastAdapt time.Time
+	// (1.0.7) Per-pass snapshot for fillLocked's send loop, valid while
+	// passOn: the loss-penalty cap, each path's live (unexpired) queries, and
+	// the queries sent since the loop last counted. Only sendLocked adds to
+	// c.pending while a pass runs (answers and expiry need c.mu), so the
+	// counts kept from these stay exact. Guarded by Client.mu.
+	passOn      bool
+	passLossCap float64
+	passLive    map[*path]int
+	passAdded   []*pendingQuery
 
 	// 1.0.43 diagnostics (counters only, no behaviour): authenticated answers
-	// split data vs empty, late vs on time, and downstream stream bytes, so the
+	// split data vs empty, and downstream stream bytes, so the
 	// loss rate can be checked against what actually arrived. All guarded by
 	// Client.mu; see onAnswer, expireLocked, failLocked and onLateSuccess.
-	ansTotal  int
 	ansData   int
 	ansEmpty  int
-	ansLate   int
 	downBytes uint64 // payload bytes (len(plain)-2) of data-carrying answers
 	// upBytes counts upstream payload bytes the server acknowledged,
 	// each byte once (session.onAckedBytes / stream.onAcked). Unlike
@@ -389,6 +406,7 @@ type Client struct {
 	// ack hook runs under the session lock, outside Client.mu.
 	// (1.0.51)
 	upBytes atomic.Uint64
+	peerCap atomic.Int64 // (1.0.7-beta12) server stream cap learned from a refusal, 0 unknown
 
 	// Server liveness for the app's server failover (unbar 1.0.5), guarded by Client.mu.
 	// lastServerAuth is the last answer the server authenticated (data, poll or hello) on any
@@ -407,10 +425,16 @@ type Client struct {
 }
 
 type path struct {
+	// (1.0.7-beta19) per-resolver query rate cap (see rateOKLocked).
+	rlRate    float64 // queries/s allowed now (0: not started)
+	rlTokens  float64
+	rlAt      time.Time // last token refill
+	rlAdjAt   time.Time // last rate adjustment
 	addr      *net.UDPAddr
-	tcp       *tcpLink // nil for UDP
-	sibling   bool     // a TCP path was added for this UDP path
-	candidate bool     // added by discovery; pruned if it never answers
+	lastAnsAt time.Time // (beta29) when any answer last came back on this path
+	tcp       *tcpLink  // nil for UDP
+	sibling   bool      // a TCP path was added for this UDP path
+	candidate bool      // added by discovery; pruned if it never answers
 	created   time.Time
 	// doomed: when a candidate with no RTT estimate first looked failed; it is pruned only
 	// lateGrace later, so a late answer can still teach it its round trip (upstream v0.2.6, #20).
@@ -492,6 +516,21 @@ type path struct {
 	cwndAtSuspend float64
 	dead          bool
 
+	// (1.0.7-beta23) Backoff for a path that has never answered: after
+	// unverifiedFreeFails failed queries, its next vetting probe waits
+	// unvNext (5 s doubling to 5 min, see unverifiedBackoff). The beta22
+	// field log had ten dead resolvers probed ~82 times each in 3 min.
+	// Never removed: a private or recovering resolver still gets a probe
+	// every 5 minutes at worst.
+	unvFails int
+	unvNext  time.Time
+
+	// (1.0.7-beta24) Light reply latency by the path whose answer carried
+	// the first downstream bytes after a light request: tests whether the
+	// slow light replies ride slow (bulk) paths.
+	lightN, lightSlowN int
+	lightSum           time.Duration
+
 	nameLen    int // current QNAME cap
 	probeFails int // consecutive failed name-length probes (reset by any success at MaxQName)
 	probing    bool
@@ -515,8 +554,8 @@ type path struct {
 	sizeEpoch      uint64    // bumped whenever the size windows reset; invalidates late-loss refs
 	testWin        outcomes  // outcomes at the class on trial (or at sizeOK, when guarding it)
 	baseWin        outcomes  // outcomes of the comparison queries sent alongside
-	alt         int
-	lastHello   time.Time
+	alt            int
+	lastHello      time.Time
 
 	verified    bool // has answered at least once
 	lastSuccess time.Time
@@ -547,8 +586,11 @@ type pendingQuery struct {
 	hello    bool
 	probe    bool
 	expired  bool
-	seq      uint64 // per-path send order
-	scout    bool   // carries no data: a hello or a probe of an unverified path
+	// lostDue (beta36): when an expired query's loss is reported to the
+	// server (frLost), unless its answer arrives late first.
+	lostDue time.Time
+	seq     uint64 // per-path send order
+	scout   bool   // carries no data: a hello or a probe of an unverified path
 	// poll: carries no stream or control frames, so the server may hold it (SPEC §7.2) while
 	// it answers later data queries at once.
 	poll     bool
@@ -579,7 +621,8 @@ type pendingQuery struct {
 type clientSession struct {
 	*session
 	sid         uint16
-	eph         *ecdh.PrivateKey
+	eph         *ecdh.PrivateKey // cleared once the handshake completes (1.0.7)
+	ephPub      []byte           // eph's public key, kept to check late hello replies
 	ready       chan struct{}
 	established bool
 	backlog     int
@@ -793,6 +836,8 @@ func (c *Client) DialContext(ctx context.Context, network, addr string) (net.Con
 	}
 	var cs *clientSession
 	var st *stream
+	var waited int
+	var deadline time.Time
 	for {
 		var err error
 		if cs, err = c.session(ctx); err != nil {
@@ -805,6 +850,28 @@ func (c *Client) DialContext(ctx context.Context, network, addr string) (net.Con
 			break
 		}
 		cs.mu.Unlock()
+		// (1.0.7-beta11) At the stream cap, wait for a slot instead of failing at once. Apps
+		// answer a failed connect by dialing again right away, so a burst (Telegram reopening
+		// every connection to a DC, the field log of 2026-12-19 22:27:45-48: 52 dials failed
+		// in 3 s, Telegram's own among them, and the tunnel health check with them) kept the
+		// cap full. Streams free up as closes are acked, a round trip or two away.
+		if errors.Is(err, errTooManyStreams) {
+			if waited == 0 {
+				deadline = time.Now().Add(streamSlotWait)
+			}
+			if time.Now().After(deadline) {
+				return nil, err
+			}
+			waited++
+			t := time.NewTimer(streamSlotPoll)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return nil, err
+			case <-t.C:
+			}
+			continue
+		}
 		// Another Dial retired the session as idle between our getting it and opening a stream:
 		// the next call handshakes afresh.
 		if !errors.Is(err, errSessionIdle) {
@@ -813,10 +880,18 @@ func (c *Client) DialContext(ctx context.Context, network, addr string) (net.Con
 	}
 	st.sbuf = append(append(st.sbuf, byte(len(addr))), addr...)
 	st.spending.add(0, uint64(len(st.sbuf)))
+	st.dst = addr
 	cs.mu.Unlock()
 	c.wake()
 	return &Conn{st: st, local: c.pc.LocalAddr(), remote: tunnelAddr(addr)}, nil
 }
+
+// streamSlotWait bounds how long a dial waits for a free stream at the cap, and
+// streamSlotPoll how often it looks.
+const (
+	streamSlotWait = 10 * time.Second
+	streamSlotPoll = 100 * time.Millisecond
+)
 
 type tunnelAddr string
 
@@ -880,6 +955,10 @@ func (c *Client) run() {
 			c.sess.session.closeIdleStreams(now)
 			c.sess.mu.Unlock()
 		}
+		if c.cfg.DiagDst != nil && now.Sub(c.lastStreamDiag) >= streamDiagEvery {
+			c.lastStreamDiag = now
+			c.streamDiagLocked(now)
+		}
 		if debugOn && now.Sub(c.lastDump) > 250*time.Millisecond {
 			c.lastDump = now
 			line := ""
@@ -918,12 +997,51 @@ func (c *Client) run() {
 	}
 }
 
+// idleWake is how long run() sleeps, unless woken, when quietLocked finds
+// nothing that needs the one-second floor (1.0.7: the floor used to hold
+// forever, waking the radio-idle client once a second all night).
+const idleWake = 30 * time.Second
+
+// quietLocked reports whether nothing in the client needs a periodic pass:
+// no queries pending, no handshake or busy session, no idle poll overdue and
+// no collapse cap regrowing. Every timed event left (an idle poll, a
+// suspension ending, a candidate's pace or pruning) has its own deadline in
+// nextDeadlineLocked, and anything new (a Dial, a write, an answer) wakes
+// run() at once. Caller holds c.mu.
+func (c *Client) quietLocked(now time.Time) bool {
+	if len(c.pending) > 0 || c.collapseCap > 0 || debugOn || c.cfg.DiagDst != nil {
+		return false
+	}
+	cs := c.sess
+	if cs == nil {
+		return true
+	}
+	if !cs.established || cs.session == nil {
+		return false // handshaking: hellos are retried on the floor
+	}
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.closed {
+		return true
+	}
+	// An idle session is quiet only while its next idle poll is scheduled:
+	// a poll that is due but found no path is retried on the floor.
+	return !cs.busyLocked() && cs.unanswered.IsZero() && cs.backlog == 0 &&
+		!cs.idleAt.IsZero() && cs.idleAt.After(now)
+}
+
 func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 	next := now.Add(time.Second)
+	if c.quietLocked(now) {
+		next = now.Add(idleWake)
+	}
 	for _, q := range c.pending {
 		d := q.deadline
 		if q.expired {
 			d = d.Add(lateGrace)
+			if !q.lostDue.IsZero() && q.lostDue.Before(d) {
+				d = q.lostDue
+			}
 		}
 		if d.Before(next) {
 			next = d
@@ -939,14 +1057,22 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 				next = t
 			}
 		}
+		// (1.0.7) An unverified TCP candidate is pruned 10 s after it was
+		// added (discoverLocked); wake for it now that an idle client
+		// sleeps past the one-second floor.
+		if p.candidate && !p.verified && p.tcp != nil {
+			if t := p.created.Add(10*time.Second + time.Millisecond); t.After(now) && t.Before(next) {
+				next = t
+			}
+		}
 	}
 	// 1.0.44: wake for the next idle poll, or the slow poll would wait out the
-	// one-second default below and poll slower than its gap.
+	// default above and poll slower than its gap.
 	if c.sess != nil && c.sess.session != nil && !c.sess.idleAt.IsZero() && c.sess.idleAt.After(now) && c.sess.idleAt.Before(next) {
 		next = c.sess.idleAt
 	}
 	// Discovery adds one candidate per pass: wake when the pace allows the next, or on a
-	// network where nothing answers it would decay to this one-second default.
+	// network where nothing answers it would decay to the default above.
 	if c.wantsCandidateLocked(now) {
 		if t := c.lastCand.Add(c.cfg.Discovery.Pace); t.Before(next) {
 			next = t
@@ -954,6 +1080,72 @@ func (c *Client) nextDeadlineLocked(now time.Time) time.Duration {
 	}
 	return max(next.Sub(now), time.Millisecond)
 }
+
+// (1.0.7-beta19) Per-resolver query rate cap. A public resolver rate-limits a
+// client that sends it hundreds of queries a second: in the beta18 field log
+// four resolvers carried most of the load (one at ~320 q/s), then went to
+// 0.25-0.38 loss together and the upload fell from ~83 to ~20 KB/s while ~40
+// other paths sat nearly idle. Each path starts at pathRateStart q/s, grows
+// 10% a second while its loss stays under pathRateGoodLoss, up to
+// pathRateMax, and is cut to 70% each second its loss is over
+// pathRateBadLoss, down to pathRateMin. TCP paths are not capped.
+const (
+	pathRateStart    = 200.0
+	pathRateMin      = 30.0
+	pathRateMax      = 250.0 // (beta21) was 1000: one resolver carried ~48% of answers in the beta20 log, then failed
+	pathRateGoodLoss = 0.10
+	pathRateBadLoss  = 0.20
+)
+
+func (p *path) rateOKLocked(now time.Time) bool {
+	if p.tcp != nil {
+		return true
+	}
+	if p.rlRate == 0 {
+		p.rlRate, p.rlTokens, p.rlAt, p.rlAdjAt = pathRateStart, pathRateStart, now, now
+	}
+	if now.Sub(p.rlAdjAt) >= time.Second {
+		switch loss := p.lossRate(); {
+		case loss > pathRateBadLoss:
+			p.rlRate = max(p.rlRate*0.7, pathRateMin)
+		case loss < pathRateGoodLoss:
+			p.rlRate = min(p.rlRate*1.1, pathRateMax)
+		}
+		p.rlAdjAt = now
+	}
+	burst := p.rlRate // one second's worth: a fill burst is not throttled
+	if dt := now.Sub(p.rlAt).Seconds(); dt > 0 {
+		p.rlTokens = min(p.rlTokens+p.rlRate*dt, burst)
+		p.rlAt = now
+	}
+	return p.rlTokens >= 1
+}
+
+// unverifiedFreeFails is how many failed queries a never-answered path gets
+// before its vetting probes back off (1.0.7-beta23).
+const unverifiedFreeFails = 3
+
+// deadVerifiedAfter is how long a verified path must go without an answer
+// before its failures count toward the same backoff (1.0.7-beta24).
+const deadVerifiedAfter = 30 * time.Second
+
+// unverifiedBackoff is the wait before the next vetting probe of a path that
+// has failed n queries without ever answering: (1.0.7-beta27) 5 s, doubling,
+// capped at 5 min (was 2 s to 60 s). The path is never removed:
+// 10.10.10.10 and 10.255.255.254 are likely the network's own DNS and answer
+// now and then.
+func unverifiedBackoff(n int) time.Duration {
+	k := n - unverifiedFreeFails
+	if k > 6 {
+		k = 6
+	}
+	return min(5*time.Second<<k, 5*time.Minute)
+}
+
+// consecFailBackoff (1.0.7-beta27): a verified path with this many
+// consecutive losses backs off the same way, without waiting for
+// deadVerifiedAfter.
+const consecFailBackoff = 10
 
 func (p *path) usable(now time.Time) bool {
 	return !p.dead && !p.suspended.After(now) && (p.tcp == nil || p.tcp.up.Load())
@@ -1077,6 +1269,7 @@ func (p *path) onSuccess(now time.Time, rtt time.Duration) {
 	p.record(false)
 	p.consec = 0
 	p.verified = true
+	p.unvFails, p.unvNext = 0, time.Time{}
 	p.lastSuccess = now
 	p.successes++
 	if rtt > 0 {
@@ -1133,6 +1326,7 @@ func (p *path) onLateSuccess(now time.Time, q *pendingQuery, held time.Duration)
 	}
 	p.consec = 0
 	p.verified = true
+	p.unvFails, p.unvNext = 0, time.Time{}
 	p.lastSuccess = now
 	p.successes++
 	p.lateArrivals++
@@ -1239,6 +1433,7 @@ func (p *path) onLate(sent time.Time, rtt time.Duration) {
 		if first && p.hasRTT && !p.verified {
 			p.outN, p.outIdx, p.consec = 0, 0, 0
 			p.lastRate, p.lastAt = 0, time.Time{} // the losses were timeouts, not loss
+			p.outEpoch++                          // the window was reset: any outstanding loss slot is stale
 		}
 	}
 }
@@ -1481,7 +1676,12 @@ func (p *path) sizeTrialVerdict(now time.Time) {
 	switch {
 	case blatant(&p.testWin, &p.baseWin) || full && worse(&p.testWin, &p.baseWin):
 		p.sizeFailed(p.test, p.sizeOK, now)
-	case full && p.testWin.lostCount()*2 <= p.testWin.n && p.testProven >= trialSamples:
+	case full && p.testProven >= trialSamples:
+		// (beta36) No absolute loss bar: worse() above already fails a
+		// size that loses clearly more than sizeOK. On Iranian resolvers
+		// with 45-90% loss the old "at most half lost" rule meant the
+		// trial could never pass, so 22 of 48 paths in the beta35 log sat
+		// at 512 bytes.
 		// Not measurably worse, and large answers really arrived: keep
 		// the larger size. A retest pass (the trial class was the
 		// settled ceiling) proves the ceiling evidence stale, so the
@@ -1660,19 +1860,6 @@ func (o *outcomes) record(lost bool) (int, uint64) {
 	return idx, seq
 }
 
-func (o *outcomes) rate() float64 {
-	if o.n == 0 {
-		return 0
-	}
-	k := 0
-	for j := range o.n {
-		if o.lost[j] {
-			k++
-		}
-	}
-	return float64(k) / float64(o.n)
-}
-
 // sizeTruncated: an answer of this class came back truncated (TC), so it's too big here.
 func (p *path) sizeTruncated(class int, now time.Time) {
 	if class > 0 {
@@ -1683,6 +1870,9 @@ func (p *path) sizeTruncated(class int, now time.Time) {
 func (c *Client) expireLocked(now time.Time) {
 	for txn, q := range c.pending {
 		if q.expired {
+			if !q.lostDue.IsZero() && !now.Before(q.lostDue) {
+				c.reportLostLocked(q)
+			}
 			if now.After(q.deadline.Add(lateGrace)) {
 				// 1.0.43 diagnostic: expired and still unanswered after the late
 				// grace — the answer never arrived, as opposed to arriving late.
@@ -1733,7 +1923,12 @@ func (c *Client) expireLocked(now time.Time) {
 // deadSessionAfter ends a session that gets no authenticated answer for this long while queries
 // are outstanding. The server's signed "unknown session" reply is the fast path, but its signing
 // is rate-limited, so this is what guarantees recovery when the server forgot us.
-const deadSessionAfter = 15 * time.Second
+// (1.0.7-beta26) 15 s -> 45 s: a fleet-wide stall of 15-20 s (beta25 log,
+// 13:40:29 and 13:42:09, 28-43 resolvers suspended together) ended the session
+// and aborted every Telegram connection mid-part, so every part in flight was
+// sent again. The server's signed "unknown session" reply still ends a
+// session the server really forgot at once.
+const deadSessionAfter = 45 * time.Second
 
 // nameProbeInterval (1.0.48) is the cooldown after a failed name-length probe and the
 // re-validation interval for a promoted path: a path that failed its probes retries after
@@ -1765,6 +1960,15 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 		p.expData++
 	}
 	p.inflight--
+	// (beta24) A verified path that has answered nothing for
+	// deadVerifiedAfter backs off the same way (10.10.10.10 in the beta23
+	// log: 84 answers, then 643 unanswered queries in 5 min).
+	if !p.verified || now.Sub(p.lastSuccess) > deadVerifiedAfter || p.consec >= consecFailBackoff {
+		p.unvFails++
+		if p.unvFails >= unverifiedFreeFails {
+			p.unvNext = now.Add(unverifiedBackoff(p.unvFails))
+		}
+	}
 	if q.probe {
 		p.probing = false
 		p.probeFails++
@@ -1810,7 +2014,34 @@ func (c *Client) failLocked(q *pendingQuery, now time.Time, refused bool) {
 	cs := q.sess
 	cs.mu.Lock()
 	cs.declareLost(q.pn)
-	cs.lostQ = append(cs.lostQ, q.pn)
+	if refused || !q.expired {
+		cs.queueLostLocked(q.pn)
+	} else {
+		// (beta36) The server re-sends a reply the moment it hears the
+		// query was lost, so a late answer then arrives twice. In the
+		// beta35 download log about 20% of queries expired and almost
+		// half of those were answered late; their replies went out again
+		// (20 MB delivered, 33 MB on the wire). Report the loss only if
+		// no late answer came within lostReportDelay.
+		q.lostDue = now.Add(lostReportDelay)
+	}
+	cs.mu.Unlock()
+}
+
+// lostReportDelay (beta36) is how long an expired query waits for a late
+// answer before its loss is reported to the server.
+const lostReportDelay = 1200 * time.Millisecond
+
+// reportLostLocked sends the deferred loss report of an expired query.
+// Caller holds Client.mu.
+func (c *Client) reportLostLocked(q *pendingQuery) {
+	q.lostDue = time.Time{}
+	cs := q.sess
+	if cs == nil || cs.session == nil {
+		return
+	}
+	cs.mu.Lock()
+	cs.queueLostLocked(q.pn)
 	cs.mu.Unlock()
 }
 
@@ -1943,7 +2174,6 @@ func (c *Client) updateWantBonusLocked() {
 // effectiveMaxInflight cap (256/512) still sits above everything and is
 // unchanged.
 func (c *Client) updateWinCapLocked(now time.Time) {
-	c.winCapActive = true
 	for _, p := range c.paths {
 		if p.dropWinCapLocked(now) {
 			p.capWin = p.winCap
@@ -2033,6 +2263,8 @@ func (c *Client) fillLocked(now time.Time) {
 		// (1.0.5-beta10) Adapt the MaxInflight cap, before any send
 		// decision reads it below.
 		c.updateAdaptedMaxInflightLocked()
+		// (1.0.7-beta20) collapse guard, after both.
+		c.updateCollapseLocked(now)
 		// (1.0.5-beta26) Adapt the per-path window caps on the same cadence.
 		c.updateWinCapLocked(now)
 		// (1.0.5-beta11) Adapt the saturated-backlog want bonus on the same
@@ -2101,36 +2333,67 @@ func (c *Client) fillLocked(now time.Time) {
 		if c.liveQueriesLocked() >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			break
 		}
-		if !p.verified && p.inflight == 0 && p.usable(now) {
+		if !p.verified && p.inflight == 0 && p.usable(now) && !p.unvNext.After(now) {
 			c.sendDataLocked(cs, p, now, false)
 		}
 	}
-	for {
-		inflight, polls, livePolls, dataOut := 0, 0, 0, 0
-		for _, q := range c.pending {
-			if !q.expired {
-				inflight++
-				if !q.scout {
-					polls++
-					if q.poll {
-						livePolls++
-					} else {
-						dataOut++
-					}
+	lightFastUsed := false // (beta20) one fast-path light query per pass
+	// (1.0.7) Count the live queries and take the loss cap once per pass;
+	// each send below then adds its own query to the counts instead of the
+	// loop rescanning c.pending (up to maxPending) per query.
+	c.beginPassLocked()
+	defer c.endPassLocked()
+	inflight, polls, livePolls, dataOut := 0, 0, 0, 0
+	count := func(q *pendingQuery) {
+		if !q.expired {
+			inflight++
+			if !q.scout {
+				polls++
+				if q.poll {
+					livePolls++
+				} else {
+					dataOut++
 				}
 			}
 		}
+	}
+	for _, q := range c.pending {
+		count(q)
+	}
+	// (1.0.7) Holes are scanned once per pass: within one pass the clock
+	// doesn't move, so a rescan finds no hole past its wait that the first
+	// didn't (or had no token for).
+	cs.mu.Lock()
+	cs.scanHolesLocked(now)
+	cs.mu.Unlock()
+	for {
+		for _, q := range c.passAdded {
+			count(q)
+		}
+		c.passAdded = c.passAdded[:0]
 		// 1.0.5-beta8: keep the last pass's live poll count for the SOAR_DEBUG dump.
 		c.lastLivePolls = livePolls
 		if inflight >= c.effectiveMaxInflightLocked() || len(c.pending) >= maxPending {
 			return
 		}
 		cs.mu.Lock()
-		hasData := cs.hasData()
+		repair := len(cs.repairs) > 0
+		hasData := cs.hasData() || repair
+		// (1.0.7-beta27) a hole repair rides the fast path like light data.
+		light := cs.lightWaitingLocked() || repair
 		want := cs.wantQueries()
 		backlog := cs.backlog
 		cs.mu.Unlock()
 		if !hasData && polls >= want {
+			return
+		}
+		// (1.0.7-beta19) Slot reserve by limiting bulk, never by adding
+		// queries (the beta13 lesson): with only bulk upload waiting, new data
+		// queries stop lightReserveQ short of the in-flight cap, so a light
+		// request (Telegram's main connection, a handshake) finds a free slot
+		// at once. In the beta18 field log liveQ sat at 511-512 of 512 for
+		// ~3.5 min and light replies took 4 s on average, up to 147 s.
+		if hasData && !light && polls >= want && inflight >= c.effectiveMaxInflightLocked()-lightReserveQ {
 			return
 		}
 		// This send is a poll (nothing to send): it goes out only if warm-up still
@@ -2156,7 +2419,15 @@ func (c *Client) fillLocked(now time.Time) {
 			// at its window, a poll elsewhere only while polls are short of
 			// want — never the rest of maxQ.
 			var gated bool
-			p, gated = c.pickDataPathLocked(now)
+			if light && !lightFastUsed {
+				// (1.0.7-beta20) the first query of a pass that carries
+				// light data goes to the fastest clean path.
+				p = c.pickFastPathLocked(now)
+				lightFastUsed = p != nil
+			}
+			if p == nil {
+				p, gated = c.pickDataPathLocked(now)
+			}
 			if p == nil && gated && livePolls < want {
 				p = c.pickPathLocked(now, nil)
 			}
@@ -2244,10 +2515,79 @@ func (c *Client) medianCarrierLossRateLocked() (median float64, n int) {
 // is cfg.MaxInflight, never lower. Caller must hold Client.mu.
 // (1.0.5-beta10)
 func (c *Client) effectiveMaxInflightLocked() int {
+	eff := c.rawMaxInflightLocked()
+	if c.collapseCap > 0 {
+		eff = min(eff, c.collapseCap)
+	}
+	return eff
+}
+
+// (1.0.7-beta20) Collapse guard. In the beta19 field log 15-20 unrelated
+// resolvers lost everything together about every 2 minutes (the server
+// dropped nothing: 157 of 12M datagrams), and right after each collapse the
+// cap jumped back to 512 (and the since-removed upload boost to 816), so the next one
+// followed. When at least collapseFrac of the paths are suspended at once,
+// the in-flight total is halved (not below collapseMinCap) and then grows
+// back by collapseStep every collapseStepEvery.
+const (
+	collapseFrac      = 0.25
+	collapseMinPaths  = 8
+	collapseMinCap    = 128
+	collapseStep      = 32
+	collapseStepEvery = 2 * time.Second
+)
+
+// updateCollapseLocked runs on the adapt cadence, under Client.mu.
+func (c *Client) updateCollapseLocked(now time.Time) {
+	alive := 0
+	for _, p := range c.paths {
+		if !p.dead {
+			alive++
+		}
+	}
+	susp := c.suspendedPathsLocked(now)
+	// (beta25) Fleet snapshot for the stream close records (read under the
+	// session's own lock, so it is published atomically, not locked).
+	c.fleetAlive.Store(int32(alive))
+	c.fleetSusp.Store(int32(susp))
+	if alive >= collapseMinPaths && float64(susp) >= collapseFrac*float64(alive) {
+		if c.collapseCap == 0 || now.Sub(c.collapseAt) >= 5*time.Second {
+			base := c.rawMaxInflightLocked()
+			if c.collapseCap > 0 {
+				base = min(base, c.collapseCap)
+			}
+			c.collapseCap = max(base/2, collapseMinCap)
+			c.collapseAt, c.collapseStepAt = now, now
+		}
+		return
+	}
+	if c.collapseCap > 0 && now.Sub(c.collapseStepAt) >= collapseStepEvery {
+		c.collapseCap += collapseStep
+		c.collapseStepAt = now
+		if c.collapseCap >= c.rawMaxInflightLocked() {
+			c.collapseCap = 0
+		}
+	}
+}
+
+// rawMaxInflightLocked is the in-flight cap before the collapse guard.
+func (c *Client) rawMaxInflightLocked() int {
 	if c.cfg.MaxInflight >= adaptedMaxInflightHigh {
 		return c.cfg.MaxInflight
 	}
-	return min(max(c.adaptedMaxInflight, c.cfg.MaxInflight), adaptedMaxInflightHigh)
+	eff := min(max(c.adaptedMaxInflight, c.cfg.MaxInflight), adaptedMaxInflightHigh)
+	return eff
+}
+
+// suspendedPathsLocked counts paths suspended right now. Caller holds Client.mu.
+func (c *Client) suspendedPathsLocked(now time.Time) int {
+	n := 0
+	for _, p := range c.paths {
+		if p.verified && !p.dead && p.suspended.After(now) {
+			n++
+		}
+	}
+	return n
 }
 
 // updateAdaptedMaxInflightLocked moves the adapted cap once per fill pass
@@ -2353,6 +2693,38 @@ func (c *Client) pickPathLocked(now time.Time, exclude *path) *path {
 // slot on a short-name path, which would only send a poll (beta36 log: a
 // name_len=101 path with window 256 took ~500 of 512 slots as empty polls,
 // emptyAns +470/s, while the upload crawled at ~1.6 KB/s).
+// pickFastPathLocked (1.0.7-beta20) picks the path with the lowest RTT
+// estimate among verified, clean (loss < fastPathMaxLoss) paths with window
+// room, for a query that carries light data: Telegram's main connection
+// waited 10-12 s on average in the beta19 log while slow paths carried it.
+// nil when there is none.
+const fastPathMaxLoss = 0.20
+
+func (c *Client) pickFastPathLocked(now time.Time) *path {
+	gate := c.cfg.DataGrade && c.anyDataGradeLocked(now)
+	var best *path
+	var bestRTT time.Duration
+	for _, p := range c.paths {
+		if !p.verified || !p.usable(now) || float64(p.inflight) >= p.cwnd || p.lossRate() >= fastPathMaxLoss {
+			continue
+		}
+		if gate && !c.isDataGradeLocked(p) {
+			continue
+		}
+		if !p.rateOKLocked(now) {
+			continue
+		}
+		srtt, _ := p.effRTT()
+		if srtt <= 0 {
+			continue
+		}
+		if best == nil || srtt < bestRTT {
+			best, bestRTT = p, srtt
+		}
+	}
+	return best
+}
+
 func (c *Client) pickDataPathLocked(now time.Time) (p *path, gated bool) {
 	if !c.cfg.DataGrade || !c.anyDataGradeLocked(now) {
 		return c.pickPathLocked(now, nil), false
@@ -2360,8 +2732,34 @@ func (c *Client) pickDataPathLocked(now time.Time) (p *path, gated bool) {
 	return c.pickPathFilteredLocked(now, nil, c.isDataGradeLocked), true
 }
 
+// beginPassLocked takes fillLocked's per-pass snapshot (see passOn).
+func (c *Client) beginPassLocked() {
+	c.passOn = true
+	c.passLossCap = c.adaptiveLossCapLocked()
+	if c.passLive == nil {
+		c.passLive = make(map[*path]int)
+	}
+	clear(c.passLive)
+	for _, q := range c.pending {
+		if !q.expired {
+			c.passLive[q.p]++
+		}
+	}
+	c.passAdded = c.passAdded[:0]
+}
+
+func (c *Client) endPassLocked() {
+	c.passOn = false
+	c.passAdded = c.passAdded[:0]
+}
+
 func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func(*path) bool) *path {
-	capLoss := c.adaptiveLossCapLocked()
+	var capLoss float64
+	if c.passOn {
+		capLoss = c.passLossCap
+	} else {
+		capLoss = c.adaptiveLossCapLocked()
+	}
 	type cand struct {
 		p     *path
 		score float64
@@ -2373,7 +2771,10 @@ func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func
 		if p == exclude || (allow != nil && !allow(p)) {
 			continue
 		}
-		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && p.inflight > 0) {
+		if !p.usable(now) || float64(p.inflight) >= p.cwnd || (!p.verified && p.inflight > 0) || p.unvNext.After(now) {
+			continue
+		}
+		if !p.rateOKLocked(now) {
 			continue
 		}
 		// Score by the effective RTO (see effRTT): the on-time srtt
@@ -2418,16 +2819,25 @@ func (c *Client) pickPathFilteredLocked(now time.Time, exclude *path, allow func
 		return best.p
 	}
 	isProbe := func(cd cand) bool { return cd.loss >= 0.5 || cd.p != best.p }
-	probeSet := make(map[*path]bool, len(cands))
-	for _, cd := range cands {
-		if isProbe(cd) {
-			probeSet[cd.p] = true
-		}
-	}
 	probeInflight := 0
-	for _, q := range c.pending {
-		if !q.expired && probeSet[q.p] {
-			probeInflight++
+	if c.passOn {
+		// (1.0.7) from the pass snapshot: each path appears once in cands.
+		for _, cd := range cands {
+			if isProbe(cd) {
+				probeInflight += c.passLive[cd.p]
+			}
+		}
+	} else {
+		probeSet := make(map[*path]bool, len(cands))
+		for _, cd := range cands {
+			if isProbe(cd) {
+				probeSet[cd.p] = true
+			}
+		}
+		for _, q := range c.pending {
+			if !q.expired && probeSet[q.p] {
+				probeInflight++
+			}
 		}
 	}
 	if probeInflight < probeBudget {
@@ -2636,7 +3046,12 @@ func (c *Client) sendLocked(p *path, q *pendingQuery, payload []byte, now time.T
 
 	p.nextSeq++
 	c.pending[q.txn] = q
+	if c.passOn {
+		c.passAdded = append(c.passAdded, q)
+		c.passLive[p]++
+	}
 	p.inflight++
+	p.rlTokens-- // (1.0.7-beta19) per-resolver rate cap
 	if p.tcp != nil {
 		p.tcp.send(msg)
 		return
@@ -2674,8 +3089,48 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	now := time.Now()
 	c.mu.Lock()
-	defer c.wake()
-	defer c.mu.Unlock()
+	u := c.onAnswerLocked(a, now)
+	c.mu.Unlock()
+	// (1.0.7) The signature on a "no such session" answer is checked
+	// outside c.mu: an injector that matches txn and question could
+	// otherwise stall run() and every Dial with one verify per packet.
+	// The query is looked up again afterwards.
+	if u != nil && ed25519.Verify(c.cfg.ServerKey, unknownSessionMsg(u.q.question), u.sig) {
+		c.mu.Lock()
+		c.onUnknownSessionLocked(u, now)
+		c.mu.Unlock()
+	}
+	c.wake()
+}
+
+// unknownSessionCheck is a "no such session" answer awaiting its signature check.
+type unknownSessionCheck struct {
+	q   *pendingQuery
+	txn uint16
+	sig []byte
+}
+
+// onUnknownSessionLocked acts on a signed "no such session" answer: the
+// session ends, and the query fails unless it had already expired. Nothing
+// happens if the query was retired, or the session closed, meanwhile.
+// Caller holds c.mu.
+func (c *Client) onUnknownSessionLocked(u *unknownSessionCheck, now time.Time) {
+	q := u.q
+	cs := q.sess
+	if c.pending[u.txn] != q || cs == nil || !cs.established {
+		return
+	}
+	cs.close(errors.New("soar: server lost the session"))
+	if !q.expired {
+		delete(c.pending, u.txn)
+		c.failLocked(q, now, false)
+	}
+}
+
+// onAnswerLocked handles a parsed answer; a "no such session" answer that
+// needs its signature checked is returned instead, for the caller to verify
+// outside c.mu. Caller holds c.mu.
+func (c *Client) onAnswerLocked(a *answer, now time.Time) (unknown *unknownSessionCheck) {
 	q := c.pending[a.txn]
 	// Off-path injectors can't match the question; on-path ones fail authentication below.
 	if q == nil || !bytes.EqualFold(a.question, q.question) {
@@ -2683,6 +3138,7 @@ func (c *Client) onAnswer(msg []byte) {
 		return
 	}
 	p := q.p
+	p.lastAnsAt = now // (beta29) for the stream diagnostics
 	late := q.expired
 	if a.tc || a.rcode != rcodeOK || !a.hasTXT {
 		// Any answer that is not an authenticated one still proves the resolver answers.
@@ -2693,13 +3149,8 @@ func (c *Client) onAnswer(msg []byte) {
 			// Only a reply the server signed over this question ends the session; an unsigned
 			// NXDOMAIN may be injected, so it's ignored like a forged NOERROR.
 			cs := q.sess
-			if !q.hello && cs != nil && cs.established && len(a.txt) == sigLen &&
-				ed25519.Verify(c.cfg.ServerKey, unknownSessionMsg(q.question), a.txt) {
-				cs.close(errors.New("soar: server lost the session"))
-				if !late {
-					delete(c.pending, a.txn)
-					c.failLocked(q, now, false)
-				}
+			if !q.hello && cs != nil && cs.established && len(a.txt) == sigLen {
+				return &unknownSessionCheck{q: q, txn: a.txn, sig: bytes.Clone(a.txt)}
 			}
 			return
 		}
@@ -2760,11 +3211,15 @@ func (c *Client) onAnswer(msg []byte) {
 	if _, err := cs.receive(pn, plain[2:], now); err != nil {
 		cs.closeLocked(err)
 	}
-	data := cs.rxData
-	c.ansTotal++
-	if late {
-		c.ansLate++
+	for _, l := range cs.lightLat { // (beta24) light latency by carrying path
+		p.lightN++
+		p.lightSum += l
+		if l > lightSlow {
+			p.lightSlowN++
+		}
 	}
+	cs.lightLat = cs.lightLat[:0]
+	data := cs.rxData
 	if data {
 		c.ansData++
 		c.downBytes += uint64(max(len(plain)-2-cs.rxPad, 0))
@@ -2823,12 +3278,23 @@ func (c *Client) onAnswer(msg []byte) {
 	}
 	p.onSuccess(now, now.Sub(q.sent)-held)
 	p.sizeOutcome(q.class, false, a.size, now)
+	return nil
 }
 
 func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now time.Time) {
 	cs := q.sess
 	p := q.p
-	sid, up, down, err := clientFinish(c.cfg.ServerKey, cs.eph, reply)
+	var sid uint16
+	var up, down *packetCipher
+	var err error
+	if cs.eph == nil {
+		// (1.0.7) Established, the private key is gone: a late reply to a
+		// retried hello is only authenticated, for the path's liveness, and
+		// returns below before any key would be derived.
+		_, _, err = verifyHelloReply(c.cfg.ServerKey, cs.ephPub, reply)
+	} else {
+		sid, up, down, err = clientFinish(c.cfg.ServerKey, cs.eph, reply)
+	}
 	if err != nil {
 		return // forged
 	}
@@ -2852,11 +3318,131 @@ func (c *Client) onHelloLocked(q *pendingQuery, reply []byte, answerLen int, now
 	}
 	cfg := streamConfig{StreamWindow: c.cfg.StreamWindow, SendBuffer: c.cfg.SendBuffer, MaxStreams: c.cfg.MaxStreams, UpBudgetMin: c.cfg.UpBudgetMin, UpBudgetMax: c.cfg.UpBudgetMax}
 	cs.session = newSession(true, cfg, up, down)
+	// (1.0.7-beta12) A server's stream cap learned on an earlier session holds for this one.
+	cs.session.peerCap = int(c.peerCap.Load())
+	cs.session.onPeerCap = func(n int) { c.peerCap.Store(int64(n)) }
 	// (1.0.51) True upstream wire counter: acked bytes, each once.
 	cs.session.onAckedBytes = func(n uint64) { c.upBytes.Add(n) }
+	cs.session.fleetNote = func() (int32, int32) { return c.fleetAlive.Load(), c.fleetSusp.Load() }
+	cs.session.onAbandoned = func(n uint64) { c.abandonedUp.Add(n) }
+	cs.session.onWireUp = func(sent, retx uint64) { c.sentUp.Add(sent); c.retxUp.Add(retx) }
+	cs.session.onSessionEnded = func(rec string) {
+		c.endLogMu.Lock()
+		if len(c.endLog) < 16+streamDiagCap { // (beta29) room beside the tg: records
+			c.endLog = append(c.endLog, rec)
+		}
+		c.endLogMu.Unlock()
+	}
 	cs.wakeFn = c.wake
 	cs.sid = sid
 	cs.established = true
 	cs.lastAuth = now
 	close(cs.ready)
+	// (1.0.7) The X25519 private key is not needed past the handshake.
+	cs.ephPub = cs.eph.PublicKey().Bytes()
+	cs.eph = nil
+}
+
+// streamDiagEvery (beta29) is the period of the per-stream uplink records.
+const streamDiagEvery = 2 * time.Second
+
+// streamDiagCap bounds the per-stream records kept between drains.
+const streamDiagCap = 40
+
+// streamDiagLocked (beta29) logs, for each stream DiagDst picks that has
+// upload in flight or queued, where it stands with tgnet's 25 s timer and the
+// uplink scheduler, and its oldest unacked byte: which packet, query and
+// resolver carried it and how long that resolver has been silent. Set beside
+// the time since the stream's last reply, it tells a slow path from a
+// starving schedule. Caller holds c.mu.
+func (c *Client) streamDiagLocked(now time.Time) {
+	cs := c.sess
+	if cs == nil || cs.session == nil {
+		return
+	}
+	pnQuery := map[uint64]*pendingQuery{}
+	for _, q := range c.pending {
+		if q.pn != 0 {
+			if o := pnQuery[q.pn]; o == nil || q.sent.After(o.sent) {
+				pnQuery[q.pn] = q
+			}
+		}
+	}
+	s := cs.session
+	s.mu.Lock()
+	var recs []string
+	part := s.partEstLocked()
+	slack := s.upDeadlineSlackLocked()
+	for _, id := range s.rr {
+		st := s.streams[id]
+		if st == nil || st.dst == "" || !c.cfg.DiagDst(st.dst) {
+			continue
+		}
+		unacked := st.upSentHi - min(st.upSentHi, st.sbase)
+		pend := st.pendingLocked()
+		if unacked == 0 && pend == 0 {
+			continue
+		}
+		state := "-"
+		switch {
+		case s.isLightLocked(id):
+			state = "light"
+		case !st.upPartAt.IsZero() && now.Sub(st.upPartAt) < s.partReplyWaitLocked():
+			state = "wait"
+		case st.upUrgent:
+			state = "urgent"
+		case st.upHeld:
+			state = "held"
+		case st.upDeferred:
+			state = "deferred"
+		}
+		since := st.upSentHi - min(st.upSentHi, st.upSentAtDown)
+		dl := st.upLastDown.Add(tgRecvTimeout - slack).Sub(now)
+		rec := fmt.Sprintf("id=%d dst=%s down=%.1fs sentSince=%dK part=%dK dl=%+.1fs st=%s unacked=%dK pend=%dK",
+			id, st.dst, now.Sub(st.upLastDown).Seconds(), since>>10, part>>10, dl.Seconds(), state, unacked>>10, pend>>10)
+		if unacked > 0 {
+			// The newest packet that carried the oldest unacked byte.
+			var hp *sentPkt
+			for _, p := range s.sent {
+				for _, r := range p.streams {
+					if r.id == id && r.lo <= st.sbase && st.sbase < r.hi && (hp == nil || p.pn > hp.pn) {
+						hp = p
+					}
+				}
+			}
+			rec += fmt.Sprintf(" hole=%.1fs", now.Sub(st.holeAt).Seconds())
+			if hp != nil {
+				rec += fmt.Sprintf(" holePn=%d", hp.pn)
+				if q := pnQuery[hp.pn]; q != nil && q.p != nil {
+					ans := -1.0
+					if !q.p.lastAnsAt.IsZero() {
+						ans = now.Sub(q.p.lastAnsAt).Seconds()
+					}
+					rec += fmt.Sprintf(" holeQ=%.1fs path=%s lim=%d pathAns=%.1fs", now.Sub(q.sent).Seconds(), q.p.addr, 512+48*q.p.sizeOK, ans)
+				} else {
+					rec += " holeQ=none"
+				}
+			} else {
+				rec += " holePn=none"
+			}
+		}
+		recs = append(recs, rec)
+	}
+	s.mu.Unlock()
+	if len(recs) == 0 {
+		return
+	}
+	// One record per tick: "tg: <stream> | <stream> ...".
+	rec := "tg: " + strings.Join(recs, " | ")
+	c.endLogMu.Lock()
+	n := 0
+	for _, r := range c.endLog {
+		if strings.HasPrefix(r, "tg: ") {
+			n++
+		}
+	}
+	if n < streamDiagCap {
+		c.endLog = append(c.endLog, rec)
+	}
+	c.endLogMu.Unlock()
 }

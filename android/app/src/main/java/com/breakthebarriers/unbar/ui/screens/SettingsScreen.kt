@@ -22,6 +22,7 @@ import android.provider.Settings
 import android.widget.Toast
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
@@ -66,9 +67,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
-import com.breakthebarriers.unbar.ui.components.TutorialAccordion
-import com.breakthebarriers.unbar.ui.components.TutorialGroup
-import com.breakthebarriers.unbar.ui.components.TutorialTopic
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
@@ -84,7 +82,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -231,73 +228,8 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp + LocalTopBarInset.current, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Tutorial — two-level accordion at the top of Settings.
-        // Only the "Tutorial" header shows first; tapping it reveals
-        // the 23 Settings topics grouped under their 6 headings, and
-        // tapping a topic shows its short paragraph.
-        item(key = "tutorial") {
-            TutorialAccordion(
-                groups = listOf(
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_connection,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_mode_title, R.string.tutorial_settings_mode_body),
-                            TutorialTopic(R.string.tutorial_settings_tcp_title, R.string.tutorial_settings_tcp_body),
-                            TutorialTopic(R.string.tutorial_settings_mtu_title, R.string.tutorial_settings_mtu_body),
-                            TutorialTopic(R.string.tutorial_settings_answer_title, R.string.tutorial_settings_answer_body),
-                            TutorialTopic(R.string.tutorial_settings_nettest_title, R.string.tutorial_settings_nettest_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_protection,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_always_on_title, R.string.tutorial_settings_always_on_body),
-                            TutorialTopic(R.string.tutorial_settings_kill_switch_title, R.string.tutorial_settings_kill_switch_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_resolvers,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_resolvers_title, R.string.tutorial_settings_resolvers_body),
-                            TutorialTopic(R.string.tutorial_settings_test_title, R.string.tutorial_settings_test_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_proxy,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_proxy_title, R.string.tutorial_settings_proxy_body),
-                            TutorialTopic(R.string.tutorial_settings_share_title, R.string.tutorial_settings_share_body),
-                            TutorialTopic(R.string.tutorial_settings_bandwidth_title, R.string.tutorial_settings_bandwidth_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_routing,
-                        listOf(
-                            TutorialTopic(R.string.tutorial_settings_bypass_title, R.string.tutorial_settings_bypass_body),
-                            TutorialTopic(R.string.tutorial_settings_bypass_list_title, R.string.tutorial_settings_bypass_list_body),
-                            TutorialTopic(R.string.tutorial_settings_per_app_title, R.string.tutorial_settings_per_app_body)
-                        )
-                    ),
-                    TutorialGroup(
-                        R.string.tutorial_settings_group_system,
-                        listOf(
-                            // (1.0.5) notification: server name + speeds
-                            TutorialTopic(R.string.tutorial_settings_notification_title, R.string.tutorial_settings_notification_body),
-                            // (1.0.5) battery optimization + notification permission, history, appearance
-                            TutorialTopic(R.string.tutorial_settings_battery_title, R.string.tutorial_settings_battery_body),
-                            TutorialTopic(R.string.tutorial_settings_history_title, R.string.tutorial_settings_history_body),
-                            TutorialTopic(R.string.tutorial_settings_appearance_title, R.string.tutorial_settings_appearance_body),
-                            TutorialTopic(R.string.tutorial_settings_update_title, R.string.tutorial_settings_update_body),
-                            TutorialTopic(R.string.tutorial_settings_logs_title, R.string.tutorial_settings_logs_body),
-                            TutorialTopic(R.string.tutorial_settings_paths_title, R.string.tutorial_settings_paths_body),
-                            // (1.0.5) privacy: fetches via tunnel, hashed networks, no backups
-                            TutorialTopic(R.string.tutorial_settings_privacy_title, R.string.tutorial_settings_privacy_body)
-                        )
-                    )
-                )
-            )
-        }
-
+        // (1.0.7) the Guide opens from the book icon in the top bar
+        // (GuidePopover); its topics are settingsGuideGroups.
         // 1. Connection Mode
         item(key = "connection") {
             ConnectionSection(
@@ -712,6 +644,20 @@ private fun ResolversSection(
                 },
                 label = { Text(stringResource(R.string.discovery_import), maxLines = 1, softWrap = false) }
             )
+            // Network: only the current network's own DNS servers
+            // (Wi-Fi or mobile); the Custom and Import lists are kept.
+            UnbarFilterChip(
+                selected = discoveryMode == DiscoveryMode.NETWORK,
+                onClick = {
+                    onSetResolverConfig(
+                        true,
+                        DiscoveryMode.NETWORK,
+                        normalizeResolvers(customText),
+                        "IR"
+                    )
+                },
+                label = { Text(stringResource(R.string.discovery_network), maxLines = 1, softWrap = false) }
+            )
         }
 
         if (discoveryMode == DiscoveryMode.CUSTOM) {
@@ -742,7 +688,7 @@ private fun ResolversSection(
                         dropped.joinToString(", ")
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = UnbarOrange
                 )
             }
             // (1.0.33): warn about ranges too large to scan
@@ -757,7 +703,7 @@ private fun ResolversSection(
                         oversize.joinToString(", ")
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = UnbarOrange
                 )
             }
             Text(
@@ -781,6 +727,27 @@ private fun ResolversSection(
                 onImport = onImportResolverList,
                 onClear = onClearImportedResolvers
             )
+        } else if (discoveryMode == DiscoveryMode.NETWORK) {
+            Text(
+                text = stringResource(R.string.discovery_network_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            // No network (or one without DNS servers): say so — Network
+            // mode never falls back to the built-in list. Re-checked
+            // when the underlying network changes.
+            val netKey by ResolverHealthStore.currentNetworkKey.collectAsStateWithLifecycle()
+            val appContext = LocalContext.current.applicationContext
+            val hasNetworkDns by produceState(initialValue = true, netKey) {
+                value = withContext(Dispatchers.Default) { networkHasDns(appContext) }
+            }
+            if (!hasNetworkDns) {
+                Text(
+                    text = stringResource(R.string.discovery_network_none),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = UnbarOrange
+                )
+            }
         } else {
             Text(
                 text = stringResource(R.string.discovery_builtin_note),
@@ -803,7 +770,7 @@ private fun ResolversSection(
             resolverListCsv = when (discoveryMode) {
                 DiscoveryMode.CUSTOM -> customResolversJoined
                 DiscoveryMode.IMPORT -> importedResolvers.joinToString(",")
-                DiscoveryMode.BUILTIN -> ""
+                DiscoveryMode.BUILTIN, DiscoveryMode.NETWORK -> ""
             }
         )
 
@@ -817,6 +784,18 @@ private fun ResolversSection(
 }
 
 private const val SOCKS_AUTH_ANIM_MS = 250
+
+// Network mode: whether a non-VPN network with internet lists any DNS
+// server (the same networks TunnelManager.networkDnsServers reads).
+private fun networkHasDns(context: android.content.Context): Boolean = runCatching {
+    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+    cm.allNetworks.any { n ->
+        val caps = cm.getNetworkCapabilities(n) ?: return@any false
+        !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            cm.getLinkProperties(n)?.dnsServers.orEmpty().isNotEmpty()
+    }
+}.getOrDefault(true)
 
 @Composable
 private fun ProxySection(
@@ -935,7 +914,7 @@ private fun ProxySection(
                     Text(
                         text = stringResource(R.string.socks_password_needs_username),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                        color = UnbarOrange
                     )
                 }
             }
@@ -1263,15 +1242,20 @@ private fun ResolversHealthSection(
     // (1.0.5-beta51): each mode shows its own pool — Custom and
     // Import keep the resolvers a scan verified from their list, in
     // the same box as Built-in. A new list is a new (empty) pool.
-    val healthStore = remember(context.applicationContext, discoveryMode, resolverListCsv) {
+    // Network mode: that network's own pool, re-picked when the
+    // underlying network changes.
+    val currentNetKey by ResolverHealthStore.currentNetworkKey.collectAsStateWithLifecycle()
+    val poolNetKey = if (discoveryMode == DiscoveryMode.NETWORK) currentNetKey else null
+    val healthStore = remember(context.applicationContext, discoveryMode, resolverListCsv, poolNetKey) {
         ResolverHealthStore.forMode(
             context.applicationContext,
             discoveryMode,
-            if (discoveryMode == DiscoveryMode.BUILTIN) emptyList() else resolverListCsv.split(",")
+            if (discoveryMode == DiscoveryMode.BUILTIN || discoveryMode == DiscoveryMode.NETWORK) emptyList() else resolverListCsv.split(","),
+            poolNetKey
         )
     }
     val scanStatus by resolverScanStatusFlow.collectAsStateWithLifecycle()
-    val remembered by healthStore.entriesFlow.collectAsState(initial = emptyList())
+    val remembered by healthStore.entriesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val sortedRemembered = remember(remembered) { remembered.sortedBy { ResolverHealthStore.qualityScoreMs(it.rttMs, it.loss ?: 0.0) } }
 
     var isTesting by remember { mutableStateOf(false) }
@@ -1406,11 +1390,13 @@ private fun ResolversHealthSection(
     // in Custom / Import mode only (Built-in never trips it), and
     // only when the pre-scan check above is unavailable (it already
     // says the same thing).
-    if (discoveryMode != DiscoveryMode.BUILTIN && scanStatus.resolverListDropped > 0 && listCheck == null) {
+    if (discoveryMode != DiscoveryMode.BUILTIN && discoveryMode != DiscoveryMode.NETWORK &&
+        scanStatus.resolverListDropped > 0 && listCheck == null
+    ) {
         Text(
             text = stringResource(R.string.resolver_list_trimmed_warning, scanStatus.resolverListDropped),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error
+            color = UnbarOrange
         )
     }
 
@@ -1443,6 +1429,8 @@ if (sortedRemembered.isNotEmpty()) {
     )
     Card(
         shape = RoundedCornerShape(InnerPanelRadius),
+        // (1.0.7) thin blue outline so the panel edge is visible.
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         )
@@ -1455,9 +1443,11 @@ if (sortedRemembered.isNotEmpty()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // (1.0.5): 5 visible rows (row pitch ~32dp + 6dp
-                // padding top and bottom), like iOS; the rest scrolls.
-                .height(173.dp)
+                // (1.0.7-beta19): exactly 5 visible rows: each row is
+                // RememberedRowHeight (the copy button no longer forces
+                // a 48dp row, which showed only ~3 rows) plus 6dp
+                // padding top and bottom; the rest scrolls.
+                .height(RememberedRowHeight * 5 + 12.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
@@ -1717,15 +1707,19 @@ private fun SystemDiagnosticsSection(
             AppUpdateChecker.openInstallUnknownAppsSettings(context)
             return
         }
-        if (AppUpdateChecker.installDownloadedApk(context, release)) return
-        val id = AppUpdateChecker.enqueueDownload(context, release)
-        if (id == -1L) {
-            showUpdateToast(R.string.update_download_failed, long = true)
-            return
+        // The APK hash check runs on Dispatchers.IO (inside
+        // installDownloadedApkAsync); the rest stays on Main.
+        updateScope.launch {
+            if (AppUpdateChecker.installDownloadedApkAsync(context, release)) return@launch
+            val id = AppUpdateChecker.enqueueDownload(context, release)
+            if (id == -1L) {
+                showUpdateToast(R.string.update_download_failed, long = true)
+                return@launch
+            }
+            pendingDownloadId = id
+            pendingRelease = release
+            showUpdateToast(R.string.update_downloading)
         }
-        pendingDownloadId = id
-        pendingRelease = release
-        showUpdateToast(R.string.update_downloading)
     }
 
 val lifecycleOwner = LocalLifecycleOwner.current
@@ -1764,28 +1758,41 @@ DisposableEffect(lifecycleOwner) {
                 // instead of installing it when the check fails.
                 val release = pendingRelease
                 pendingRelease = null
-                if (release != null && AppUpdateChecker.isDownloadSuccessful(c, id)) {
-                    if (!AppUpdateChecker.installDownloadedApk(c, release)) {
+                // The DownloadManager query and the APK hash check run
+                // on Dispatchers.IO; the installer and toasts on Main.
+                updateScope.launch {
+                    val downloaded = release != null && withContext(Dispatchers.IO) {
+                        AppUpdateChecker.isDownloadSuccessful(c, id)
+                    }
+                    if (release != null && downloaded) {
+                        if (!AppUpdateChecker.installDownloadedApkAsync(c, release)) {
+                            Toast.makeText(
+                                c,
+                                c.getString(R.string.update_hash_mismatch),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } else {
                         Toast.makeText(
                             c,
-                            c.getString(R.string.update_hash_mismatch),
+                            c.getString(R.string.update_download_failed),
                             Toast.LENGTH_LONG
                         ).show()
                     }
-                } else {
-                    Toast.makeText(
-                        c,
-                        c.getString(R.string.update_download_failed),
-                        Toast.LENGTH_LONG
-                    ).show()
                 }
             }
         }
+        // EXPORTED on purpose: ACTION_DOWNLOAD_COMPLETE is sent by
+        // DownloadProvider (neither this app's uid nor the system
+        // uid), so a NOT_EXPORTED receiver never gets it (dropped on
+        // API 33+; permission-guarded below that). Any other sender
+        // is harmless: the id must match the download started here,
+        // and the APK is verified against the release before install.
         ContextCompat.registerReceiver(
             context,
             receiver,
             IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_NOT_EXPORTED
+            ContextCompat.RECEIVER_EXPORTED
         )
         onDispose { context.unregisterReceiver(receiver) }
     }
@@ -2027,12 +2034,17 @@ private fun PathDiagnosticsPanel(
     var paths by remember { mutableStateOf<List<CoreTunnelBridge.SoarPathStat>>(emptyList()) }
     val headerSource = remember { MutableInteractionSource() }
     val headerPress = remember { mutableStateOf(false) }
-    LaunchedEffect(expanded) {
-        while (expanded) {
-            paths = withContext(Dispatchers.IO) {
-                runCatching { pathStatsProvider() }.getOrDefault(emptyList())
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(expanded, lifecycleOwner) {
+        if (!expanded) return@LaunchedEffect
+        // Poll only while Settings is RESUMED (as LiveAnswerSizeNote).
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                paths = withContext(Dispatchers.IO) {
+                    runCatching { pathStatsProvider() }.getOrDefault(emptyList())
+                }
+                delay(3_000L)
             }
-            delay(3_000L)
         }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -2296,6 +2308,9 @@ private fun NavigationRow(
 // (1.0.16, item 4, Model A): one remembered healthy resolver. The IP is monospace with the ":53" dimmed beside it; the copy icon copies the full "IP:53" (same pattern as AboutScreen's CopyableAddressRow). The ping is shown small, after the address.
 // The row is numbers + an IP (mathematical, left-to-right): forced LTR so the
 // Persian RTL locale neither mirrors the row nor reverses the IP octets.
+// (1.0.7-beta19) Row pitch of the saved working resolvers list.
+private val RememberedRowHeight = 32.dp
+
 @Composable private fun RememberedResolverRow(addr: String, rttMs: Int, transport: String = "") {
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
@@ -2304,7 +2319,7 @@ private fun NavigationRow(
     val port = addr.substringAfterLast(':', "")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().height(RememberedRowHeight),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2334,7 +2349,7 @@ private fun NavigationRow(
             }
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(width = 40.dp, height = RememberedRowHeight)
                     .plainClickable(interactionSource = copySource) {
                         clipboard.setText(AnnotatedString(addr))
                         copied = true
@@ -2347,7 +2362,7 @@ private fun NavigationRow(
                     tint = if (copied) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(18.dp)
                         .pressScale(copySource, 0.85f)
                 )
             }
@@ -2499,7 +2514,7 @@ private fun ShareSection(
             Text(
                 text = status,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (error != null) UnbarOrange else MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (state.running) {
                 state.addresses.forEach { a ->
@@ -2664,12 +2679,23 @@ private fun GeoFilesRow(
     geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo?,
     onUpdateGeoFiles: () -> Boolean
 ) {
-    var info by remember { mutableStateOf(geoFilesInfo()) }
+    // geoFilesInfo() is a JNI call + JSON parse behind the bridge's
+    // @Synchronized ensureCreated(): never on the main thread, never
+    // during composition (start from null), and only while Settings is
+    // RESUMED (not while the app is in the background or this
+    // destination is stopped).
+    var info by remember { mutableStateOf<CoreTunnelBridge.GeoFilesInfo?>(null) }
     var kick by remember { mutableStateOf(0) }
-    LaunchedEffect(kick) {
-        while (true) {
-            info = geoFilesInfo()
-            delay(if (info?.updating == true) 1000L else 5000L)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(kick, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val fresh = withContext(Dispatchers.IO) {
+                    runCatching { geoFilesInfo() }.getOrNull()
+                }
+                info = fresh
+                delay(if (fresh?.updating == true) 1000L else 5000L)
+            }
         }
     }
     val i = info
@@ -2704,7 +2730,7 @@ private fun GeoFilesRow(
                 Text(
                     text = stringResource(R.string.geo_files_failed, stringResource(geoErrorRes(i.errorCode))),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = UnbarOrange
                 )
             }
         }

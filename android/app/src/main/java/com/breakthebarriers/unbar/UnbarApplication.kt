@@ -3,9 +3,9 @@ package com.breakthebarriers.unbar
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
-import androidx.multidex.MultiDexApplication
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.data.db.UnbarDatabase
+import com.breakthebarriers.unbar.data.logs.CrashReporter
 import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.data.security.SocksPasswordStore
 import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
@@ -43,18 +43,27 @@ class AppContainer(application: UnbarApplication) {
     )
 }
 
-class UnbarApplication : MultiDexApplication() {
+// minSdk 21: the platform loads every dex natively, so a plain
+// Application (no MultiDexApplication) is enough.
+class UnbarApplication : Application() {
     lateinit var container: AppContainer
         private set
 
     override fun onCreate() {
         super.onCreate()
+        // (1.0.7) Local crash report: installed first, so a crash in
+        // the rest of start-up is caught too. Nothing is ever sent.
+        CrashReporter.install(this)
         // Register/migrate the stored Light/Dark/System choice with
         // Android itself, so the next cold-start system splash is
         // already in the app theme from its first frame.
         SettingsRepository.applyStoredThemeModeToSystem(this)
         ForegroundTracker.register(this)
         container = AppContainer(this)
+        CrashReporter.recentLogs = { container.logStore.formatForExport() }
+        // A Go crash from the last run becomes the pending report now
+        // (a tiny file), so the UI sees it on its first frame.
+        CrashReporter.collectGoCrash(this)
         // (1.0.5-beta4, battery) The connected stats loop ticks every
         // 10s while nobody watches; the app coming to the foreground
         // wakes it so the UI gets fresh numbers at once.
@@ -83,12 +92,23 @@ class UnbarApplication : MultiDexApplication() {
         }
         // Apply the saved diagnostic-logging switch before anything logs.
         CoroutineScope(Dispatchers.IO).launch {
-            runCatching { container.settingsRepository.migrateIranGeoBypassDefault() }
-            container.settingsRepository.settingsFlow.first().let {
+            // (1.0.7) Read the switch FIRST, before the crash-file and
+            // geo migrations below, so early start-up lines are not
+            // dropped as disabled. (Splash diagnostics no longer use
+            // LogStore at all: MainActivity.splashLog writes them, and
+            // splash errors too, to logcat only, on purpose.)
+            runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
                 // (1.0.4, H7): the Go core follows the same switch.
                 container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)
             }
+            // (1.0.7) Point the Go runtime's crash output at the file
+            // again (this truncates it; the last run's Go crash was
+            // already collected above, before this coroutine).
+            runCatching {
+                core.Core.setCrashFile(CrashReporter.goCrashFile(this@UnbarApplication).absolutePath)
+            }
+            runCatching { container.settingsRepository.migrateIranGeoBypassDefault() }
             // Stored DNS answer size legacy 768/1024 -> 752/992; 1232 stays manual.
             runCatching { container.settingsRepository.migrateMaxAnswer() }
             // (1.0.5-beta5, 11c): saved per-network 512 -> Auto (see

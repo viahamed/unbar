@@ -28,7 +28,15 @@ import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-private val Context.resolverHealthDataStore: DataStore<Preferences> by preferencesDataStore(name = "resolver_health")
+private val Context.resolverHealthDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "resolver_health",
+    // (1.0.7) A damaged file (power loss mid-write) threw
+    // CorruptionException on every read and closed the app at launch;
+    // start from defaults instead.
+    corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
+        androidx.datastore.preferences.core.emptyPreferences()
+    }
+)
 
 /**
  * One remembered healthy resolver (1.0.16, item 4, Model A): an
@@ -244,8 +252,24 @@ class ResolverHealthStore(
          * An empty list has no pool of its own: the namespace still
          * isolates it, and it simply stays empty.
          */
-        fun forMode(context: Context, mode: com.breakthebarriers.unbar.model.DiscoveryMode, userEntries: List<String>): ResolverHealthStore {
+        fun forMode(
+            context: Context,
+            mode: com.breakthebarriers.unbar.model.DiscoveryMode,
+            userEntries: List<String>,
+            networkKey: String? = null
+        ): ResolverHealthStore {
             return when (mode) {
+                // Network mode: its own pool per network ("network#<key>|"),
+                // never mixed with Built-in. Writing it drops the other
+                // networks' Network-mode pools (dropOtherLists) — their
+                // DNS only ever work on that network anyway.
+                com.breakthebarriers.unbar.model.DiscoveryMode.NETWORK -> {
+                    val key = networkKey
+                        ?: currentNetworkKey.value
+                        ?: runCatching { NetworkIdentity.currentKey(context) }.getOrNull()
+                        ?: "none"
+                    ResolverHealthStore(context, "network#$key|")
+                }
                 com.breakthebarriers.unbar.model.DiscoveryMode.BUILTIN -> ResolverHealthStore(context)
                 com.breakthebarriers.unbar.model.DiscoveryMode.CUSTOM ->
                     ResolverHealthStore(context, "custom#" + listSignature(userEntries) + "|")

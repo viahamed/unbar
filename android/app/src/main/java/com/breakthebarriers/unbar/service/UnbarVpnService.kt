@@ -735,24 +735,28 @@ class UnbarVpnService : VpnService() {
                 bridge.setUserCandidates(container.tunnelManager.userCandidatesForSettings(settings))
 
                 // (2026-12-04): the underlying network's own DNS servers
-                // (IPv4 and IPv6) as extra resolvers for THIS session —
-                // also before start(). The ones a network test on this
-                // network found carrying the tunnel go first. The core
-                // keeps them out of the stored pool (session-only) and
-                // drops IPv6 ones when the phone has no IPv6 route. A
-                // network change reconnects, so this follows the network.
-                // (1.0.6) Only the selected underlying network is read;
-                // with none selected there is no scan of idle networks.
-                val networkDns = network?.let { container.tunnelManager.networkDnsServers(it) }
-                    ?: emptyList()
-                val networkDnsOk = container.tunnelManager.networkSettings.networkDnsOk(
-                    com.breakthebarriers.unbar.data.datastore.ResolverHealthStore.currentNetworkKey.value
-                )
-                bridge.setNetworkResolvers(networkDns, networkDns.filter { it in networkDnsOk })
-                if (networkDns.isNotEmpty()) {
+                // (IPv4 and IPv6) used to join every session as extra
+                // resolvers. Since Network mode they are used ONLY in
+                // Network mode: there they are the whole explicit list
+                // (resolveListForSettings, discovery off; the core drops
+                // IPv6 ones when the phone has no IPv6 route), so they
+                // are not also handed in as session-only resolvers —
+                // that would keep them out of Network mode's own
+                // per-network pool. Built-in / Custom / Import get none.
+                // (1.0.6) Only the selected underlying network is read.
+                bridge.setNetworkResolvers(emptyList(), emptyList())
+                if (settings.discoveryMode == com.breakthebarriers.unbar.model.DiscoveryMode.NETWORK) {
+                    val networkDns = network?.let { container.tunnelManager.networkDnsServers(it) }
+                        ?: emptyList()
+                    if (networkDns.isEmpty() || resolvers.isEmpty()) {
+                        // Never let the core substitute the bundled list
+                        // for an empty explicit list.
+                        container.logStore.warn(TAG, "Network DNS mode: no network DNS available")
+                        throw IllegalStateException("No network DNS available (Network mode)")
+                    }
                     container.logStore.info(
                         TAG,
-                        "Network DNS added for this session: ${networkDns.size} (${networkDns.count { it.startsWith("[") }} IPv6, ${networkDns.count { it in networkDnsOk }} tested OK)"
+                        "Network DNS mode: ${networkDns.size} resolvers (${networkDns.count { it.startsWith("[") }} IPv6)"
                     )
                 }
 
@@ -1668,6 +1672,14 @@ class UnbarVpnService : VpnService() {
             var lastPathSummary = ""
             var lastPathListMs = 0L
             var unhealthyResolvers: Set<String> = emptySet()
+            // (1.0.7-beta39) resolver health changes are gathered and logged as
+            // one line at most once a minute: which went bad and which came back.
+            val pendingDown = LinkedHashMap<String, String>()
+            val pendingUp = LinkedHashSet<String>()
+            var lastHealthLogMs = 0L
+            // (1.0.7) when each path was first seen: a path that has not
+            // answered yet is not called unhealthy in its first minute.
+            val pathFirstSeenMs = HashMap<String, Long>()
             // (1.0.38, c): consecutive failed health checks —
             // teardown needs two in a row (see below).
             var consecutiveFailures = 0
@@ -1776,6 +1788,9 @@ class UnbarVpnService : VpnService() {
                             // (1.0.5-beta48) Hide only a plain peer reset: the stream's
                             // first end must be the peer reset itself. A watchdog end
                             // that later also saw a reset (unacked=0) stays visible.
+                            // (1.0.7) The beta5 exception that kept every upload-sized
+                            // stream (for watching Telegram upload parts) is gone; the
+                            // core no longer produces Telegram-only "tg:" records.
                             val routine = rec.contains("first=abort:soar: stream reset by peer@") &&
                                 rec.contains("unacked=0")
                             if (!routine) container.logStore.info("SoarStream", rec)
@@ -1793,32 +1808,64 @@ class UnbarVpnService : VpnService() {
                             val suspended = paths.count { it.suspended }
                             val best = paths.maxByOrNull { it.window }
                             val first = paths.first()
-                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight}"
+                            // (1.0.7) the Telegram-upload investigation fields (light
+                            // latency, slowBulk, leaderRots, upRate, collapseCap,
+                            // abandonedUp, ackedUp/sentUp/retxUp, holeRepairs) are no
+                            // longer logged; the counters stay in the core stats.
+                            val summary = "summary: ${paths.size} paths, $healthy healthy, best window ${best?.window} @ ${best?.resolver}, $suspended suspended, dataAns=${first.dataAns} emptyAns=${first.emptyAns} downBytes=${first.downBytes} upBytes=${first.upBytes} liveQ=${first.liveQueries} wantQ=${first.wantQueries} backlog=${first.backlog} maxQ=${first.maxInflight} sizes=${paths.groupingBy { it.answerLimit }.eachCount().toSortedMap().entries.joinToString(",") { "${it.key}:${it.value}" }} trials=${paths.count { it.sizeTest > 0 }} rateCap=${paths.filter { it.rateCap > 0 }.map { it.rateCap }.let { if (it.isEmpty()) "-" else "${it.min()}-${it.max()}" }}"
                             if (summary != lastPathSummary) {
                                 lastPathSummary = summary
                                 container.logStore.info("SoarPath", summary)
                             }
                             val nowMs = System.currentTimeMillis()
+                            // (1.0.7-beta39) the path list is short: every 2 minutes,
+                            // only the 8 widest paths, plus how many are left out.
+                            // (1.0.7-beta40) a resolver has one path per transport, so
+                            // TCP paths carry a /tcp tag and health is tracked per path.
+                            fun key(p: com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge.SoarPathStat) =
+                                if (p.transport.equals("tcp", ignoreCase = true)) "${p.resolver}/tcp" else p.resolver
                             if (nowMs - lastPathListMs >= 120_000L) {
                                 lastPathListMs = nowMs
-                                val compact = paths.joinToString(" | ") { p ->
-                                    "${p.resolver} w${p.window} l${"%.2f".format(java.util.Locale.US, p.loss)} s${p.succ}/l${p.late}/n${p.never}/e${p.expired} nl=${p.nameLen}"
+                                val top = paths.sortedWith(compareByDescending<com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge.SoarPathStat> { !it.suspended && it.loss <= 0.5 && it.verified }.thenByDescending { it.window }).take(8)
+                                val compact = top.joinToString(" | ") { p ->
+                                    "${key(p)} w${p.window} l${"%.2f".format(java.util.Locale.US, p.loss)}"
                                 }
-                                container.logStore.info("SoarPath", "paths: $compact")
+                                val rest = paths.size - top.size
+                                container.logStore.info("SoarPath", "top paths: $compact" + if (rest > 0) " (+$rest more)" else "")
                             }
-                            val unhealthyNow = paths.filter { it.suspended || it.loss > 0.5 || it.window <= 1.0 || !it.verified }
-                            val nowSet = unhealthyNow.map { it.resolver }.toSet()
-                            unhealthyNow.filter { it.resolver !in unhealthyResolvers }.forEach { p ->
-                                container.logStore.info(
-                                    "SoarPath",
-                                    "unhealthy resolver=${p.resolver} transport=${p.transport} verified=${p.verified} suspended=${p.suspended} rtt=${p.rttMs}ms loss=${"%.2f".format(java.util.Locale.US, p.loss)} window=${p.window} name_len=${p.nameLen} answer_limit=${p.answerLimit} succ=${p.succ} late=${p.late} exp=${p.expired} never=${p.never} held=${p.heldMeanMs}/${p.heldMaxMs}ms"
-                                )
+                            // (1.0.7-beta39) resolvers flap in and out of "unhealthy";
+                            // changes are collected and logged as one line at most
+                            // once a minute ("down" with why, "back" when recovered),
+                            // and a flap inside the minute cancels out.
+                            paths.forEach { pathFirstSeenMs.getOrPut(key(it)) { nowMs } }
+                            val unhealthyNow = paths.filter {
+                                it.suspended || it.loss > 0.5 || it.window <= 1.0 ||
+                                    (!it.verified && nowMs - (pathFirstSeenMs[key(it)] ?: nowMs) >= 60_000L)
                             }
-                            val recovered = unhealthyResolvers.filter { it !in nowSet && paths.any { p -> p.resolver == it } }
-                            if (recovered.isNotEmpty()) {
-                                container.logStore.info("SoarPath", "recovered: ${recovered.joinToString(", ")}")
+                            val nowSet = unhealthyNow.map { key(it) }.toSet()
+                            unhealthyNow.filter { key(it) !in unhealthyResolvers }.forEach { p ->
+                                if (!pendingUp.remove(key(p))) {
+                                    pendingDown[key(p)] = "${key(p)} " + when {
+                                        p.suspended -> "suspended"
+                                        !p.verified -> "unverified"
+                                        else -> "loss=${"%.2f".format(java.util.Locale.US, p.loss)} rtt=${p.rttMs}ms"
+                                    }
+                                }
+                            }
+                            unhealthyResolvers.filter { it !in nowSet && paths.any { p -> key(p) == it } }.forEach { r ->
+                                if (pendingDown.remove(r) == null) pendingUp.add(r)
                             }
                             unhealthyResolvers = nowSet
+                            if ((pendingDown.isNotEmpty() || pendingUp.isNotEmpty()) && nowMs - lastHealthLogMs >= 60_000L) {
+                                lastHealthLogMs = nowMs
+                                fun <T> clip(xs: Collection<T>, f: (T) -> String) =
+                                    xs.take(6).joinToString(", ", transform = f) + if (xs.size > 6) " (+${xs.size - 6})" else ""
+                                val parts = mutableListOf("${paths.size - nowSet.size}/${paths.size} healthy")
+                                if (pendingDown.isNotEmpty()) parts += "down: " + clip(pendingDown.values) { it }
+                                if (pendingUp.isNotEmpty()) parts += "back: " + clip(pendingUp) { it }
+                                container.logStore.info("SoarPath", "health " + parts.joinToString(" | "))
+                                pendingDown.clear(); pendingUp.clear()
+                            }
                         }
                     }
                 }
@@ -2287,7 +2334,7 @@ class UnbarVpnService : VpnService() {
         val key = network?.let {
             runCatching { NetworkIdentity.keyFor(applicationContext, it) }.getOrNull()
         }
-        container.tunnelManager.onUnderlyingNetworkChanged(key)
+        container.tunnelManager.onUnderlyingNetworkChanged(key, network)
     }
 
     // Debounced reconnect onto [expected] (2s lets the network

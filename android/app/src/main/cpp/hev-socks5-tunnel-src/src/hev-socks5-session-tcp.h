@@ -49,6 +49,10 @@ struct _HevSocks5SessionTCP
     long stall_last_log_ms;
     /* (1.0.5-beta49) set when the stall clock passed STALL_KILL_MS. */
     int stall_killed;
+    /* (1.0.7-beta15) for the stall-kill log: when the session began and
+     * its destination port (Telegram DCs: 443/5222/80). */
+    long born_ms;
+    int dport;
 };
 
 struct _HevSocks5SessionTCPClass

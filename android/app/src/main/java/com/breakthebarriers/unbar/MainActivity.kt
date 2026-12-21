@@ -54,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         // ~100ms at 60Hz: enough for Home's first layout pass.
         const val MAX_HEADER_WAIT_FRAMES = 6
+        const val SPLASH_LISTENER_GRACE_MS = 400L
     }
 
     private val viewModel: MainViewModel by viewModels()
@@ -67,6 +68,11 @@ class MainActivity : AppCompatActivity() {
     // DataStore read could lag behind attachBaseContext), producing
     // the ~0.5s solid black flash.
     private var appliedLanguage: AppLanguage? = null
+
+    // Main-thread handler for the splash watchdog and the 3 s
+    // invalidate; its callbacks are dropped in onDestroy so they can
+    // never run on a destroyed activity.
+    private val splashHandler = Handler(Looper.getMainLooper())
 
 
     // Apply the stored app language BEFORE the activity is created.
@@ -158,23 +164,66 @@ class MainActivity : AppCompatActivity() {
         // change) shows Home directly with no transition.
         val splashTransition = SplashTransitionState(active = savedInstanceState == null)
         if (savedInstanceState == null) {
+            var exitFired = false
             splashScreen.setOnExitAnimationListener { provider ->
-                runSplashExit(provider, splashTransition, forcedDark)
+                exitFired = true
+                runSplashExitSafe(provider, splashTransition, forcedDark)
             }
-            // Safety: if the exit listener never fires, reveal Home.
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (!splashTransition.finished) splashTransition.finish()
-            }, 4000)
+            // (1.0.7) Some phones (battery saver on Xiaomi/HyperOS, some
+            // launch paths) never show the system splash, so its exit
+            // listener never fires and Home stayed invisible until the
+            // 4 s safety. Once Home is ready and its header measured,
+            // give the listener a short grace, then reveal Home at once.
+            val main = splashHandler
+            val startMs = SystemClock.uptimeMillis()
+            var readyAtMs = 0L
+            val watch = object : Runnable {
+                override fun run() {
+                    if (exitFired || splashTransition.finished) return
+                    val now = SystemClock.uptimeMillis()
+                    if (readyAtMs == 0L && viewModel.showHome.value &&
+                        splashTransition.headerLogoBounds != null) readyAtMs = now
+                    val graceOver = readyAtMs != 0L && now - readyAtMs >= SPLASH_LISTENER_GRACE_MS
+                    if (graceOver || now - startMs >= 4000L) {
+                        val saver = runCatching {
+                            (getSystemService(POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
+                        }.getOrDefault(false)
+                        splashLog(
+                            "exit listener never fired (no system splash); own logo exit after " +
+                                "${now - startMs} ms, powerSave=$saver api=${Build.VERSION.SDK_INT}"
+                        )
+                        // (1.0.7-beta33) Same logo glide without the system
+                        // splash: an overlay drawn exactly like the launch
+                        // window (logo 148x64dp, 30dp above centre) runs the
+                        // same animation onto the Home header.
+                        runCatching { runOwnSplashExit(splashTransition, forcedDark) }
+                            .onFailure {
+                                splashLog("own exit failed: ${it.javaClass.simpleName}: ${it.message}", error = true)
+                                if (!splashTransition.finished) splashTransition.finish()
+                            }
+                        return
+                    }
+                    main.postDelayed(this, 50)
+                }
+            }
+            main.postDelayed(watch, 50)
         } else {
-            splashScreen.setOnExitAnimationListener { it.remove() }
+            splashScreen.setOnExitAnimationListener { removeSplash(it) }
         }
         super.onCreate(savedInstanceState)
         // Wake a frame at the safety cap so the condition is
         // re-evaluated even if nothing recomposes.
-        Handler(Looper.getMainLooper()).postDelayed(
+        splashHandler.postDelayed(
             { window.decorView.invalidate() }, 3050
         )
-        handleIncomingUri(intent)
+        // A deep link is imported once: not again when the activity is
+        // recreated (language change, rotation, process restore), and
+        // not when the user relaunches the task from Recents, which
+        // replays the original VIEW intent.
+        val fromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !fromHistory) {
+            handleIncomingUri(intent)
+        }
         // (1.0.5-beta51): edge to edge. The navigation bar (Android's
         // home / back buttons) is transparent, like Telegram: the app
         // draws behind it. The status bar is transparent too, with
@@ -248,6 +297,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // (1.0.7) Splash diagnostics go to logcat only: they are no use to
+    // the people reading the in-app Logs screen, so they no longer
+    // reach it (user's request 2026-12-21).
+    private fun splashLog(message: String, error: Boolean = false) {
+        if (error) android.util.Log.e("UnbarSplash", message) else android.util.Log.i("UnbarSplash", message)
+    }
+
+    // (1.0.7) Any failure in the custom exit animation must never
+    // close the app: drop the splash and show Home instead.
+    private fun runSplashExitSafe(
+        provider: androidx.core.splashscreen.SplashScreenViewProvider,
+        transition: SplashTransitionState,
+        dark: Boolean,
+        attempt: Int = 0
+    ) {
+        try {
+            runSplashExit(provider, transition, dark, attempt)
+        } catch (e: Exception) {
+            android.util.Log.w("UnbarSplash", "exit animation failed", e)
+            splashLog("exit failed: ${e.javaClass.simpleName}: ${e.message}", error = true)
+            runCatching { removeSplash(provider) }
+            runCatching { if (!transition.finished) transition.finish() }
+        }
+    }
+
     private fun runSplashExit(
         provider: androidx.core.splashscreen.SplashScreenViewProvider,
         transition: SplashTransitionState,
@@ -255,15 +329,94 @@ class MainActivity : AppCompatActivity() {
         attempt: Int = 0
     ) {
         val splashView = provider.view
-        val iconView = provider.iconView
+        animateSplashExit(
+            splashView = splashView,
+            iconProvider = { runCatching { provider.iconView }.getOrNull() },
+            transition = transition,
+            dark = dark,
+            attempt = attempt,
+            retry = { next -> runSplashExitSafe(provider, transition, dark, next) },
+            remove = { removeSplash(provider) }
+        )
+    }
+
+    // (1.0.7-beta33) No system splash (the exit listener never fired):
+    // put up an overlay that looks exactly like the launch window, then
+    // run the same logo glide on it.
+    private fun runOwnSplashExit(transition: SplashTransitionState, dark: Boolean) {
+        val decor = window.decorView as android.view.ViewGroup
+        val d = resources.displayMetrics.density
+        val overlay = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(if (dark) 0xFF101722.toInt() else 0xFFF6F9FD.toInt())
+            isClickable = true
+        }
+        val logo = android.widget.ImageView(this).apply {
+            setImageResource(if (dark) R.drawable.unbar_logo_dark else R.drawable.unbar_logo_light)
+            scaleType = android.widget.ImageView.ScaleType.FIT_XY
+        }
+        overlay.addView(
+            logo,
+            android.widget.FrameLayout.LayoutParams(
+                (148 * d).toInt(), (64 * d).toInt(), android.view.Gravity.CENTER
+            ).apply { bottomMargin = (60 * d).toInt() }
+        )
+        decor.addView(
+            overlay,
+            android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        var gone = false
+        val remove = {
+            if (!gone) {
+                gone = true
+                runCatching { decor.removeView(overlay) }
+                applySystemBars(barsDark)
+            }
+        }
+        fun start(attempt: Int) {
+            try {
+                animateSplashExit(
+                    splashView = overlay,
+                    iconProvider = { logo },
+                    transition = transition,
+                    dark = dark,
+                    attempt = attempt,
+                    retry = { next -> start(next) },
+                    remove = remove
+                )
+            } catch (e: Exception) {
+                splashLog("own exit failed: ${e.javaClass.simpleName}: ${e.message}", error = true)
+                remove()
+                if (!transition.finished) transition.finish()
+            }
+        }
+        // Lay the overlay out first so the logo has its window position.
+        overlay.post { start(0) }
+    }
+
+    private fun animateSplashExit(
+        splashView: android.view.View,
+        iconProvider: () -> android.view.View?,
+        transition: SplashTransitionState,
+        dark: Boolean,
+        attempt: Int,
+        retry: (Int) -> Unit,
+        remove: () -> Unit
+    ) {
+        // (1.0.7) core-splashscreen 1.0.1 reads the platform icon view
+        // with a non-null check: on Android 12+ phones whose system
+        // splash has no icon view (some OEM launchers, launches from a
+        // notification or a shortcut) the getter threw a
+        // NullPointerException and the app closed on launch.
+        val iconView: android.view.View? = iconProvider()
         val header = transition.headerLogoBounds
         // The exit can fire before Home's header has been laid out
         // (bounds still null) -> it used to fall back to a plain
         // fade with no logo travel. Wait a few frames for it.
         if (header == null && iconView != null && attempt < MAX_HEADER_WAIT_FRAMES) {
-            splashView.postOnAnimation {
-                runSplashExit(provider, transition, dark, attempt + 1)
-            }
+            splashView.postOnAnimation { retry(attempt + 1) }
             return
         }
         val reducedMotion = try {
@@ -290,14 +443,11 @@ class MainActivity : AppCompatActivity() {
                 header = header
             )
         } else null
-        // Diagnostics: which branch ran (Logs screen + logcat).
+        // Diagnostics: which branch ran (logcat only).
         val diag = "exit api=${Build.VERSION.SDK_INT} icon=${iconView?.javaClass?.simpleName}" +
             " ${iconView?.width}x${iconView?.height} header=$header attempt=$attempt" +
             " reducedMotion=$reducedMotion landing=${landing != null}"
-        android.util.Log.i("UnbarSplash", diag)
-        runCatching {
-            (application as UnbarApplication).container.logStore.info("Splash", diag)
-        }
+        splashLog(diag)
         // Fade only the splash background; the icon keeps travelling.
         val bgColor = if (dark) 0xFF101722.toInt() else 0xFFF6F9FD.toInt()
         val background = ColorDrawable(bgColor)
@@ -319,7 +469,7 @@ class MainActivity : AppCompatActivity() {
             // Swap in the same frame: header logo appears exactly
             // where the splash logo landed, then splash is removed.
             transition.finish()
-            provider.remove()
+            remove()
         }
         val duration = if (landing != null) {
             SplashTransitionGeometry.DURATION_MS
@@ -419,7 +569,28 @@ class MainActivity : AppCompatActivity() {
     // dark, so the bar icons are light. Android 10+ would otherwise
     // lay a grey contrast scrim over the 3-button navigation bar, so
     // that is turned off too.
+    // (1.0.7) The theme the bars were last set for, so they can be set
+    // again once the splash is gone.
+    private var barsDark = false
+
+    // (1.0.7) Removing the splash makes Android restore the system bar
+    // colours of the window theme (#F6F9FD / #101722, opaque), which
+    // overwrote the transparent bars set in onCreate: on a cold start
+    // the top and bottom bars stayed solid until the theme was switched
+    // (that re-runs applySystemBars). Set them again right after the
+    // removal, and once more on the next frame in case the platform
+    // applies its restore late.
+    private fun removeSplash(provider: androidx.core.splashscreen.SplashScreenViewProvider) {
+        try {
+            provider.remove()
+        } finally {
+            applySystemBars(barsDark)
+            window.decorView.post { applySystemBars(barsDark) }
+        }
+    }
+
     private fun applySystemBars(dark: Boolean) {
+        barsDark = dark
         val t = android.graphics.Color.TRANSPARENT
         enableEdgeToEdge(
             statusBarStyle = if (dark) SystemBarStyle.dark(t) else SystemBarStyle.light(t, t),
@@ -428,6 +599,11 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
+    }
+
+    override fun onDestroy() {
+        splashHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

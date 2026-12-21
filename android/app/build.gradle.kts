@@ -19,10 +19,8 @@ android {
         applicationId = "com.breakthebarriers.unbar"
         minSdk = 21
         targetSdk = 35
-        versionCode = 76
-        versionName = "1.0.6"
-
-        multiDexEnabled = true
+        versionCode = 121
+        versionName = "1.0.7"
 
         // F-Droid builds pass -Pfdroid: the in-app GitHub update check
         // is hidden there, since F-Droid delivers updates itself.
@@ -42,12 +40,12 @@ android {
     // so each device downloads only its own native libraries (Go core +
     // hev bridge) instead of all of them. The release job renames them
     // Unbar-<version>-<abi>.apk. The debug job uploads the universal
-    // debug APK. No plain 32-bit x86: practically no such devices left.
+    // debug APK. (1.0.7) ARM only: no x86 or x86_64 APK.
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include("arm64-v8a", "armeabi-v7a")
             isUniversalApk = true
         }
     }
@@ -150,6 +148,13 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        // (1.0.7) ARM only. AndroidX ships its own x86/x86_64 libraries;
+        // with them in the APK an x86 device picked x86 and then had no
+        // Go core or tunnel bridge, so the app closed. Without them the
+        // install is refused up front instead.
+        jniLibs {
+            excludes += listOf("lib/x86/**", "lib/x86_64/**")
+        }
     }
 }
 
@@ -158,7 +163,6 @@ dependencies {
     implementation(files("libs/unbar-core.aar"))
 
     coreLibraryDesugaring(libs.desugar.jdk.libs)
-    implementation(libs.androidx.multidex)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
@@ -181,6 +185,11 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
+    // Kept on purpose: Glance 1.1.0 (androidx.glance:glance, pulled in by
+    // glance-appwidget) runs its widget
+    // sessions on WorkManager and pulls in work-runtime 2.7.1 at
+    // runtime scope; without this line WorkManager would silently
+    // downgrade to 2.7.1. The app itself schedules no workers.
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

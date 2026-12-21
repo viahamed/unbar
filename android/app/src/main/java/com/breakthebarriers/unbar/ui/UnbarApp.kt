@@ -1,11 +1,20 @@
 package com.breakthebarriers.unbar.ui
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Home
+import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,7 +24,16 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import kotlin.math.absoluteValue
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +56,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
@@ -46,6 +72,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -71,6 +98,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import com.breakthebarriers.unbar.data.logs.CrashReporter
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
@@ -78,6 +109,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -111,6 +143,11 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.ui.components.UnbarLogo
+import com.breakthebarriers.unbar.ui.components.GuidePopover
+import com.breakthebarriers.unbar.ui.components.SupportPopover
+import com.breakthebarriers.unbar.ui.components.homeGuideGroups
+import com.breakthebarriers.unbar.ui.components.serversGuideGroups
+import com.breakthebarriers.unbar.ui.components.settingsGuideGroups
 import com.breakthebarriers.unbar.ui.screens.AboutScreen
 import com.breakthebarriers.unbar.ui.screens.HistoryScreen
 import com.breakthebarriers.unbar.ui.screens.HomeScreen
@@ -125,6 +162,7 @@ import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarTheme
 
 private object Routes {
+    const val MAIN = "main" // (1.0.7-beta18) pager holding the four top-level pages
     const val HOME = "home"
     const val SERVERS = "servers"
     const val SETTINGS = "settings"
@@ -185,14 +223,83 @@ UnbarTheme(
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: Routes.HOME
+    // (1.0.7-beta18) The top-level pages share one pager under Routes.MAIN;
+    // currentRoute is the page the pager shows there (the top bar, the tab
+    // bar and the scroll fade key on it), else the drill-down's route.
+    val tabRoutes = remember { listOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT) }
+    val pagerState = rememberPagerState(pageCount = { tabRoutes.size })
+    val pagerScope = rememberCoroutineScope()
+    val navRoute = backStackEntry?.destination?.route ?: Routes.MAIN
+    val currentRoute = if (navRoute == Routes.MAIN) tabRoutes[pagerState.currentPage] else navRoute
+    BackHandler(enabled = navRoute == Routes.MAIN && pagerState.currentPage != 0) {
+        pagerScope.launch { pagerState.animateScrollToPage(0, animationSpec = tween(320, easing = FastOutSlowInEasing)) }
+    }
 
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
     val showChrome = currentRoute in topLevelRoutes
+    // (1.0.7) While the page scrolls, the capsule (closed or open)
+    // stays in place and fades smoothly to 40% so the content behind
+    // it shows through; it stays visible and tappable. About 0.6 s
+    // after the scroll stops (finger lifted and any fling over), or on
+    // a screen change, it eases back to full.
+    // (1.0.7-beta13) The fade no longer goes through composition state.
+    // Before, flipping a Boolean at the start and end of every scroll
+    // recomposed this whole function (Scaffold, top bar, NavHost) in the
+    // middle of the scroll, which showed as a hitch right as the capsule
+    // faded. Now the scroll connection animates an Animatable directly,
+    // and only the capsule's graphicsLayer reads it (draw phase only).
+    val capsuleScope = rememberCoroutineScope()
+    val capsuleAlpha = remember { Animatable(1f) }
+    val capsuleScroll = remember {
+        object : NestedScrollConnection {
+            var fadeJob: Job? = null
+            var faded = false
+            fun fadeTo(target: Float, delayMs: Long, ms: Int) {
+                fadeJob?.cancel()
+                fadeJob = capsuleScope.launch {
+                    if (delayMs > 0) delay(delayMs)
+                    capsuleAlpha.animateTo(target, tween(ms, easing = FastOutSlowInEasing))
+                }
+            }
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (kotlin.math.abs(available.y) > 2f) {
+                    if (!faded) {
+                        faded = true
+                        // fade out a little quicker than it comes back; both eased
+                        fadeTo(0.4f, 0, 260)
+                    }
+                }
+                return Offset.Zero
+            }
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                faded = false
+                fadeTo(1f, 600, 380)
+                return Velocity.Zero
+            }
+        }
+    }
+    // (1.0.7) Guide popover (design C): the book icon in the top bar of
+    // Home, Servers and Settings opens it; switching page closes it.
+    var guideOpen by rememberSaveable { mutableStateOf(false) }
+    var guideRoute by rememberSaveable { mutableStateOf(Routes.HOME) }
+    var guideAnchor by remember { mutableStateOf(Offset.Zero) }
+    var tabBarTopPx by remember { mutableStateOf(0f) }
+    LaunchedEffect(currentRoute) { guideOpen = false }
+    // (1.0.7) Support Unbar: the About page's top-bar button opens the
+    // same kind of popover (the donation card left the page).
+    var supportOpen by rememberSaveable { mutableStateOf(false) }
+    var supportAnchor by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(currentRoute) { supportOpen = false }
+    LaunchedEffect(currentRoute) {
+        capsuleScroll.fadeJob?.cancel()
+        capsuleScroll.faded = false
+        capsuleAlpha.snapTo(1f)
+    }
     // (1.0.6) Original capsule behaviour: tapping the menu opens it
     // and it stays open across item picks and screen changes. Only
     // the X at the right of the items closes it.
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.graphicsLayer { alpha = splashTransition.contentAlpha },
         // (1.0.5-beta51): no bottom inset — the top-level screens run
@@ -217,23 +324,22 @@ UnbarTheme(
                 // this Box's bottom (the actual header bottom), so
                 // it ends just under the logo/title and does not
                 // cover the Tutorial card. No blur.
+                // (1.0.7) see-through top: no flat band any more. The
+                // logo/title and the actions sit in their own opaque
+                // capsules (like Hark), so behind them one smoothstep
+                // fade runs from 55% at the screen top to clear 40dp
+                // below the header; the content stays visible, washed out.
                 val barColor = MaterialTheme.colorScheme.surface
                 Box(
                     modifier = Modifier.drawBehind {
-                        drawRect(barColor.copy(alpha = EdgeFade.BAR_ALPHA))
-                        val fade = EdgeFade.TOP_TAIL.toPx()
+                        val total = size.height + EdgeFade.TOP_TAIL.toPx()
                         drawRect(
                             Brush.verticalGradient(
-                                0f to barColor.copy(alpha = EdgeFade.topTailAlpha(0f)),
-                                0.25f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.25f)),
-                                0.5f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.5f)),
-                                0.75f to barColor.copy(alpha = EdgeFade.topTailAlpha(0.75f)),
-                                1f to barColor.copy(alpha = EdgeFade.topTailAlpha(1f)),
-                                startY = size.height,
-                                endY = size.height + fade
+                                *EdgeFade.stops(barColor, EdgeFade::topAlpha),
+                                startY = 0f,
+                                endY = total
                             ),
-                            topLeft = Offset(0f, size.height),
-                            size = Size(size.width, fade)
+                            size = Size(size.width, total)
                         )
                     }
                 ) {
@@ -260,6 +366,19 @@ UnbarTheme(
                             },
                             label = "topBarTitle"
                         ) { route ->
+                            // (1.0.7) the title sits in its own opaque
+                            // capsule, so it stays readable over the
+                            // see-through top. It fades in with the
+                            // header logo after the splash.
+                            Box(
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        alpha = if (route == Routes.HOME) splashTransition.headerLogoAlpha else 1f
+                                    }
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
                             when (route) {
                                 // (1.0.5): Home shows the approved logo
                                 // lockup (wordmark with "by Break The
@@ -268,9 +387,6 @@ UnbarTheme(
                                 // (2026-12-02) over the tagline beside it.
                                 Routes.HOME -> UnbarLogo(
                                     modifier = Modifier
-                                        .graphicsLayer {
-                                            alpha = splashTransition.headerLogoAlpha
-                                        }
                                         .onGloballyPositioned { coordinates ->
                                             val pos = coordinates.positionInWindow()
                                             splashTransition.headerLogoBounds =
@@ -289,23 +405,96 @@ UnbarTheme(
                                 Routes.SETTINGS -> Text(stringResource(R.string.settings_title))
                                 Routes.ABOUT -> Text(stringResource(R.string.about_title))
                             }
+                            } // title capsule
                         }
                     },
                     actions = {
+                        // (1.0.7) Home: Guide + logs + theme in one capsule;
+                        // Servers/Settings: the Guide icon alone.
+                        val actionsKey = when (currentRoute) {
+                            Routes.HOME -> 1
+                            Routes.SERVERS, Routes.SETTINGS -> 2
+                            Routes.ABOUT -> 3
+                            else -> 0
+                        }
                         AnimatedContent(
-                            targetState = currentRoute == Routes.HOME,
+                            targetState = actionsKey,
                             transitionSpec = {
                                 fadeIn(animationSpec = tween(200))
                                     .togetherWith(fadeOut(animationSpec = tween(150)))
                             },
                             label = "topBarActions"
-                        ) { onHome ->
-                            if (onHome) {
+                        ) { key ->
+                            val onHome = key == 1
+                            if (key == 3) {
+                                // (1.0.7) About: "Support Unbar" (orange heart +
+                                // label) in its own capsule, like the Guide icon.
+                                Row(
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .clickable { supportOpen = !supportOpen }
+                                        .onGloballyPositioned { c ->
+                                            val pos = c.positionInRoot()
+                                            supportAnchor = Offset(
+                                                pos.x + c.size.width / 2f,
+                                                pos.y + c.size.height
+                                            )
+                                        }
+                                        .heightIn(min = 48.dp)
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        tint = UnbarOrange,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.donate_title),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            } else if (key != 0) {
                                 // Debug shortcut (1.0.38): opens the logs
                                 // screen, next to the theme toggle.
+                                // (1.0.7) the actions sit in their own
+                                // opaque capsule over the see-through top.
                                 Row(
+                                    modifier = Modifier
+                                        .padding(end = 8.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.surface),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    // (1.0.7) Guide: opens the Guide popover
+                                    // for this page (was a card on the page).
+                                    IconButton(
+                                        onClick = {
+                                            guideRoute = currentRoute
+                                            guideOpen = !guideOpen
+                                        },
+                                        modifier = Modifier.onGloballyPositioned { c ->
+                                            val pos = c.positionInRoot()
+                                            guideAnchor = Offset(
+                                                pos.x + c.size.width / 2f,
+                                                pos.y + c.size.height
+                                            )
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MenuBook,
+                                            contentDescription = stringResource(R.string.guide_title),
+                                            tint = UnbarOrange
+                                        )
+                                    }
+                                    if (onHome) {
                                     // (1.0.5-beta51): only while logs are on in Settings.
                                     if (diagnosticLogsEnabled) {
                                         IconButton(
@@ -336,9 +525,7 @@ UnbarTheme(
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
-                                    // (1.0.5-beta51): the theme toggle sits a little
-                                    // in from the right edge.
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    } // if (onHome)
                                 }
                             }
                         }
@@ -360,6 +547,7 @@ UnbarTheme(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .nestedScroll(capsuleScroll)
                 // (1.0.6-beta10) Splash exit: the body rises a little
                 // and settles from 97% while it fades in. Only the
                 // body moves, never the top bar, so the header logo
@@ -395,188 +583,196 @@ UnbarTheme(
             }
             NavHost(
                 navController = navController,
-                startDestination = Routes.HOME
+                startDestination = Routes.MAIN
             ) {
                 composable(
-                    route = Routes.HOME,
+                    route = Routes.MAIN,
                     enterTransition = fadeThroughEnter,
                     exitTransition = fadeThroughExit,
                     popEnterTransition = fadeThroughEnter,
                     popExitTransition = fadeThroughExit
-                ) { homeEntry ->
-                    // (1.0.5-beta4, battery) Home is "visible" while its
-                    // destination is STARTED (on top, Activity started):
+                ) { mainEntry ->
+                    // (1.0.7-beta18) The four top-level pages live in one
+                    // horizontal pager: a finger swipe on the page or a tap
+                    // on the tab bar slides them (RTL-mirrored), and each
+                    // page fades with its distance from the centre, so the
+                    // outgoing one fades out while the next fades in.
+                    // (1.0.5-beta4, battery) Home is "visible" while this
+                    // destination is STARTED and the pager rests on Home:
                     // the latency re-ping runs only then.
-                    DisposableEffect(homeEntry) {
+                    var mainStarted by remember { mutableStateOf(false) }
+                    DisposableEffect(mainEntry) {
                         val observer = LifecycleEventObserver { _, event ->
                             when (event) {
-                                Lifecycle.Event.ON_START -> viewModel.setHomeVisible(true)
-                                Lifecycle.Event.ON_STOP -> viewModel.setHomeVisible(false)
+                                Lifecycle.Event.ON_START -> mainStarted = true
+                                Lifecycle.Event.ON_STOP -> mainStarted = false
                                 else -> Unit
                             }
                         }
-                        homeEntry.lifecycle.addObserver(observer)
+                        mainEntry.lifecycle.addObserver(observer)
                         onDispose {
-                            homeEntry.lifecycle.removeObserver(observer)
+                            mainEntry.lifecycle.removeObserver(observer)
+                            mainStarted = false
                             viewModel.setHomeVisible(false)
                         }
                     }
-                    val servers by viewModel.servers.collectAsStateWithLifecycle()
-                    // (1.0.21, lag fix): Home collects the settings
-                    // itself, inside its destination — a settings
-                    // change recomposes Home only, not the root.
-                    val settings by viewModel.settings.collectAsStateWithLifecycle()
-                    HomeScreen(
-                        snapshotFlow = viewModel.tunnelSnapshot,
-                        displayStatusFlow = viewModel.displayStatus,
-                        latchedErrorFlow = viewModel.latchedError,
-                        killSwitchHoldingFlow = viewModel.killSwitchHolding,
-                        killSwitchReasonFlow = viewModel.killSwitchReason,
-                        settings = settings,
-                        servers = servers,
-                        dailyUsageBytesFlow = viewModel.dailyUsageBytes,
-                        resolverScanStatusFlow = viewModel.resolverScanStatus,
-                        onScanResolvers = viewModel::testResolvers,
-                        onStopScan = viewModel::stopScan,
-                        onConnectClick = onRequestConnect,
-                        onDisconnectClick = { viewModel.disconnect() },
-                        // (1.0.52): the status-card mode switcher. The
-                        // reconnect goes through onRequestConnect (the
-                        // Activity's startConnectionFlow) so the VPN
-                        // -permission gate still applies when switching
-                        // into VPN mode.
-                        onSwitchMode = { mode -> viewModel.switchMode(mode, onRequestConnect) },
-                        onNavigateToServers = {
-                            navController.navigate(Routes.SERVERS) {
-                                launchSingleTop = true
+                    LaunchedEffect(mainStarted, pagerState.settledPage) {
+                        viewModel.setHomeVisible(mainStarted && pagerState.settledPage == 0)
+                    }
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize(),
+                        beyondViewportPageCount = 1
+                    ) { page ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val off = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
+                                    alpha = 1f - off.coerceIn(0f, 1f)
+                                }
+                        ) {
+                            when (page) {
+                                0 -> {
+                                    val servers by viewModel.servers.collectAsStateWithLifecycle()
+                                    // (1.0.21, lag fix): Home collects the settings
+                                    // itself, inside its destination — a settings
+                                    // change recomposes Home only, not the root.
+                                    val settings by viewModel.settings.collectAsStateWithLifecycle()
+                                    HomeScreen(
+                                        snapshotFlow = viewModel.tunnelSnapshot,
+                                        displayStatusFlow = viewModel.displayStatus,
+                                        latchedErrorFlow = viewModel.latchedError,
+                                        killSwitchHoldingFlow = viewModel.killSwitchHolding,
+                                        killSwitchReasonFlow = viewModel.killSwitchReason,
+                                        settings = settings,
+                                        servers = servers,
+                                        dailyUsageBytesFlow = viewModel.dailyUsageBytes,
+                                        resolverScanStatusFlow = viewModel.resolverScanStatus,
+                                        onScanResolvers = viewModel::testResolvers,
+                                        onStopScan = viewModel::stopScan,
+                                        onConnectClick = onRequestConnect,
+                                        onDisconnectClick = { viewModel.disconnect() },
+                                        // (1.0.52): the status-card mode switcher. The
+                                        // reconnect goes through onRequestConnect (the
+                                        // Activity's startConnectionFlow) so the VPN
+                                        // -permission gate still applies when switching
+                                        // into VPN mode.
+                                        onSwitchMode = { mode -> viewModel.switchMode(mode, onRequestConnect) },
+                                        onNavigateToServers = {
+                                            pagerScope.launch {
+                                                pagerState.animateScrollToPage(1, animationSpec = tween(320, easing = FastOutSlowInEasing))
+                                            }
+                                        }
+                                    )
+                                }
+                                1 -> {
+                                    val servers by viewModel.servers.collectAsStateWithLifecycle()
+                                    val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
+                                    val subscriptionStatus by viewModel.subscriptionStatus.collectAsStateWithLifecycle()
+                                    val updatingSubscriptionIds by viewModel.updatingSubscriptionIds.collectAsStateWithLifecycle()
+                                    val autoUpdateSubscriptions by viewModel.autoUpdateSubscriptions.collectAsStateWithLifecycle()
+                                    val clearSubscriptionUrl by viewModel.clearSubscriptionUrl.collectAsStateWithLifecycle()
+                                    val testingIds by viewModel.testingServerIds.collectAsStateWithLifecycle()
+                                    val isAutoSelecting by viewModel.isAutoSelecting.collectAsStateWithLifecycle()
+                                    val scannedImportText by viewModel.scannedImportText.collectAsStateWithLifecycle()
+                                    // (1.0.21, lag fix): Servers only needs the active
+                                    // server id — a narrow derived flow, not the whole
+                                    // settings object.
+                                    val activeServerId by viewModel.activeServerId.collectAsStateWithLifecycle()
+                                    val autoFailover by viewModel.autoFailover.collectAsStateWithLifecycle()
+                                    val autoSelectOnConnect by viewModel.autoSelectOnConnect.collectAsStateWithLifecycle()
+                                    ServersScreen(
+                                        servers = servers,
+                                        activeServerId = activeServerId,
+                                        testingServerIds = testingIds,
+                                        isAutoSelecting = isAutoSelecting,
+                                        scannedImportText = scannedImportText,
+                                        onConsumeScannedImportText = viewModel::consumeScannedImportText,
+                                        onOpenQrScanner = { navController.navigate(Routes.QR_SCAN) },
+                                        onSelectServer = viewModel::selectServer,
+                                        onSaveServer = viewModel::saveServer,
+                                        onDeleteServer = viewModel::deleteServer,
+                                        onTestServer = viewModel::testServer,
+                                        onAutoSelectFastest = viewModel::autoSelectFastestServer,
+                                        onExportUri = viewModel::exportServerUri,
+                                        onImportConfig = viewModel::importConfigString,
+                                        subscriptions = subscriptions,
+                                        subscriptionStatus = subscriptionStatus,
+                                        updatingSubscriptionIds = updatingSubscriptionIds,
+                                        autoUpdateSubscriptions = autoUpdateSubscriptions,
+                                        clearSubscriptionUrl = clearSubscriptionUrl,
+                                        onConsumeClearSubscriptionUrl = viewModel::consumeClearSubscriptionUrl,
+                                        onAddOrUpdateSubscription = viewModel::addOrUpdateSubscription,
+                                        onUpdateSubscriptionUrl = viewModel::updateSubscriptionUrl,
+                                        onRefreshSubscription = viewModel::refreshSubscription,
+                                        onDeleteSubscription = viewModel::deleteSubscription,
+                                        onSetAutoUpdateSubscriptions = viewModel::setAutoUpdateSubscriptions,
+                                        onClearSubscriptionError = viewModel::clearSubscriptionError,
+                                        autoFailover = autoFailover,
+                                        onSetAutoFailover = viewModel::setAutoFailover,
+                                        autoSelectOnConnect = autoSelectOnConnect,
+                                        onSetAutoSelectOnConnect = viewModel::setAutoSelectOnConnect
+                                    )
+                                }
+                                2 -> {
+                                    // (1.0.21, lag fix): Settings collects the settings
+                                    // itself, inside its destination — a toggle
+                                    // recomposes Settings only, not the root.
+                                    val settings by viewModel.settings.collectAsStateWithLifecycle()
+                                    SettingsScreen(
+                                        settings = settings,
+                                        socksPasswordFlow = viewModel.socksPassword,
+                                        resolverScanStatusFlow = viewModel.resolverScanStatus,
+                                        notificationsAllowedFlow = viewModel.notificationsAllowed,
+                                        isIgnoringBatteryFlow = viewModel.isIgnoringBattery,
+                                        systemVpnProtectionFlow = viewModel.systemVpnProtection,
+                                        onSetKillSwitch = viewModel::setKillSwitch,
+                                        onTestResolvers = viewModel::testResolvers,
+                                        onStopScan = viewModel::stopScan,
+                                        onPauseScan = viewModel::pauseScan,
+                                        onResumeScan = viewModel::resumeScan,
+                                        onRefreshSystemStatuses = viewModel::refreshSystemStatuses,
+                                        onSetConnectionMode = viewModel::setConnectionMode,
+                                        onSetResolverConfig = viewModel::setResolverConfig,
+                                        onImportResolverList = viewModel::importResolverList,
+                                        onClearImportedResolvers = viewModel::clearImportedResolvers,
+                                        onSetTcpMode = viewModel::setTcpMode,
+                                        onSetScanUdpTcp = viewModel::setScanUdpTcp,
+                                        onSetMtu = viewModel::setMtu,
+                                        onSetMaxAnswer = viewModel::setMaxAnswer,
+                                        onSetSocksConfig = viewModel::setSocksConfig,
+                                        onSetBandwidthLimit = viewModel::setBandwidthLimit,
+                                        onSetIranGeoBypass = viewModel::setIranGeoBypass,
+                                        geoFilesInfo = viewModel::geoFilesInfo,
+                                        onUpdateGeoFiles = viewModel::updateGeoFiles,
+                                        onSetCustomBypassList = viewModel::setCustomBypassList,
+                                        onSetLanguage = viewModel::setLanguage,
+                                        onSetThemeMode = viewModel::setThemeMode,
+                                        onSetShowSpeedsInNotification = viewModel::setShowSpeedsInNotification,
+                                        shareStateFlow = viewModel.shareState,
+                                        onSetShareEnabled = viewModel::setShareEnabled,
+                                        onSetSharePort = viewModel::setSharePort,
+                                        onSetShareCredentials = viewModel::setShareCredentials,
+                                        onSetShareRequireAuth = viewModel::setShareRequireAuth,
+                                        onSetDiagnosticLogsEnabled = viewModel::setDiagnosticLogsEnabled,
+                                        onOpenPerAppRouting = { navController.navigate(Routes.PER_APP) },
+                                        onOpenNetworkTest = { navController.navigate(Routes.NETWORK_TEST) },
+                                        onOpenLogs = { navController.navigate(Routes.LOGS) },
+                                        onOpenHistory = { navController.navigate(Routes.HISTORY) },
+                                        pathStatsProvider = viewModel::currentPathStats,
+                                        autoMtuFlow = viewModel.autoMtu,
+                                        measuredAutoMtuFlow = viewModel.measuredAutoMtu,
+                                        onRefreshAutoMtuMeasurement = viewModel::refreshMeasuredAutoMtu,
+                                        connectedFlow = viewModel.isTunnelConnected
+                                    )
+                                }
+                                else -> {
+                                    AboutScreen(themeMode = themeMode)
+                                }
                             }
                         }
-                    )
-                }
-
-                composable(
-                    route = Routes.SERVERS,
-                    enterTransition = fadeThroughEnter,
-                    exitTransition = fadeThroughExit,
-                    popEnterTransition = fadeThroughEnter,
-                    popExitTransition = fadeThroughExit
-                ) {
-                    val servers by viewModel.servers.collectAsStateWithLifecycle()
-                    val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
-                    val subscriptionStatus by viewModel.subscriptionStatus.collectAsStateWithLifecycle()
-                    val updatingSubscriptionIds by viewModel.updatingSubscriptionIds.collectAsStateWithLifecycle()
-                    val autoUpdateSubscriptions by viewModel.autoUpdateSubscriptions.collectAsStateWithLifecycle()
-                    val clearSubscriptionUrl by viewModel.clearSubscriptionUrl.collectAsStateWithLifecycle()
-                    val testingIds by viewModel.testingServerIds.collectAsStateWithLifecycle()
-                    val isAutoSelecting by viewModel.isAutoSelecting.collectAsStateWithLifecycle()
-                    val scannedImportText by viewModel.scannedImportText.collectAsStateWithLifecycle()
-                    // (1.0.21, lag fix): Servers only needs the active
-                    // server id — a narrow derived flow, not the whole
-                    // settings object.
-                    val activeServerId by viewModel.activeServerId.collectAsStateWithLifecycle()
-                    val autoFailover by viewModel.autoFailover.collectAsStateWithLifecycle()
-                    val autoSelectOnConnect by viewModel.autoSelectOnConnect.collectAsStateWithLifecycle()
-                    ServersScreen(
-                        servers = servers,
-                        activeServerId = activeServerId,
-                        testingServerIds = testingIds,
-                        isAutoSelecting = isAutoSelecting,
-                        scannedImportText = scannedImportText,
-                        onConsumeScannedImportText = viewModel::consumeScannedImportText,
-                        onOpenQrScanner = { navController.navigate(Routes.QR_SCAN) },
-                        onSelectServer = viewModel::selectServer,
-                        onSaveServer = viewModel::saveServer,
-                        onDeleteServer = viewModel::deleteServer,
-                        onTestServer = viewModel::testServer,
-                        onAutoSelectFastest = viewModel::autoSelectFastestServer,
-                        onExportUri = viewModel::exportServerUri,
-                        onImportConfig = viewModel::importConfigString,
-                        subscriptions = subscriptions,
-                        subscriptionStatus = subscriptionStatus,
-                        updatingSubscriptionIds = updatingSubscriptionIds,
-                        autoUpdateSubscriptions = autoUpdateSubscriptions,
-                        clearSubscriptionUrl = clearSubscriptionUrl,
-                        onConsumeClearSubscriptionUrl = viewModel::consumeClearSubscriptionUrl,
-                        onAddOrUpdateSubscription = viewModel::addOrUpdateSubscription,
-                        onUpdateSubscriptionUrl = viewModel::updateSubscriptionUrl,
-                        onRefreshSubscription = viewModel::refreshSubscription,
-                        onDeleteSubscription = viewModel::deleteSubscription,
-                        onSetAutoUpdateSubscriptions = viewModel::setAutoUpdateSubscriptions,
-                        onClearSubscriptionError = viewModel::clearSubscriptionError,
-                        autoFailover = autoFailover,
-                        onSetAutoFailover = viewModel::setAutoFailover,
-                        autoSelectOnConnect = autoSelectOnConnect,
-                        onSetAutoSelectOnConnect = viewModel::setAutoSelectOnConnect
-                    )
-                }
-
-                composable(
-                    route = Routes.SETTINGS,
-                    enterTransition = fadeThroughEnter,
-                    exitTransition = fadeThroughExit,
-                    popEnterTransition = fadeThroughEnter,
-                    popExitTransition = fadeThroughExit
-                ) {
-                    // (1.0.21, lag fix): Settings collects the settings
-                    // itself, inside its destination — a toggle
-                    // recomposes Settings only, not the root.
-                    val settings by viewModel.settings.collectAsStateWithLifecycle()
-                    SettingsScreen(
-                        settings = settings,
-                        socksPasswordFlow = viewModel.socksPassword,
-                        resolverScanStatusFlow = viewModel.resolverScanStatus,
-                        notificationsAllowedFlow = viewModel.notificationsAllowed,
-                        isIgnoringBatteryFlow = viewModel.isIgnoringBattery,
-                        systemVpnProtectionFlow = viewModel.systemVpnProtection,
-                        onSetKillSwitch = viewModel::setKillSwitch,
-                        onTestResolvers = viewModel::testResolvers,
-                        onStopScan = viewModel::stopScan,
-                        onPauseScan = viewModel::pauseScan,
-                        onResumeScan = viewModel::resumeScan,
-                        onRefreshSystemStatuses = viewModel::refreshSystemStatuses,
-                        onSetConnectionMode = viewModel::setConnectionMode,
-                        onSetResolverConfig = viewModel::setResolverConfig,
-                        onImportResolverList = viewModel::importResolverList,
-                        onClearImportedResolvers = viewModel::clearImportedResolvers,
-                        onSetTcpMode = viewModel::setTcpMode,
-                        onSetScanUdpTcp = viewModel::setScanUdpTcp,
-                        onSetMtu = viewModel::setMtu,
-                        onSetMaxAnswer = viewModel::setMaxAnswer,
-                        onSetSocksConfig = viewModel::setSocksConfig,
-                        onSetBandwidthLimit = viewModel::setBandwidthLimit,
-                        onSetIranGeoBypass = viewModel::setIranGeoBypass,
-                        geoFilesInfo = viewModel::geoFilesInfo,
-                        onUpdateGeoFiles = viewModel::updateGeoFiles,
-                        onSetCustomBypassList = viewModel::setCustomBypassList,
-                        onSetLanguage = viewModel::setLanguage,
-                        onSetThemeMode = viewModel::setThemeMode,
-                        onSetShowSpeedsInNotification = viewModel::setShowSpeedsInNotification,
-                        shareStateFlow = viewModel.shareState,
-                        onSetShareEnabled = viewModel::setShareEnabled,
-                        onSetSharePort = viewModel::setSharePort,
-                        onSetShareCredentials = viewModel::setShareCredentials,
-                        onSetShareRequireAuth = viewModel::setShareRequireAuth,
-                        onSetDiagnosticLogsEnabled = viewModel::setDiagnosticLogsEnabled,
-                        onOpenPerAppRouting = { navController.navigate(Routes.PER_APP) },
-                        onOpenNetworkTest = { navController.navigate(Routes.NETWORK_TEST) },
-                        onOpenLogs = { navController.navigate(Routes.LOGS) },
-                        onOpenHistory = { navController.navigate(Routes.HISTORY) },
-                        pathStatsProvider = viewModel::currentPathStats,
-                        autoMtuFlow = viewModel.autoMtu,
-                        measuredAutoMtuFlow = viewModel.measuredAutoMtu,
-                        onRefreshAutoMtuMeasurement = viewModel::refreshMeasuredAutoMtu,
-                        connectedFlow = viewModel.isTunnelConnected
-                    )
-                }
-
-                composable(
-                    route = Routes.ABOUT,
-                    enterTransition = fadeThroughEnter,
-                    exitTransition = fadeThroughExit,
-                    popEnterTransition = fadeThroughEnter,
-                    popExitTransition = fadeThroughExit
-                ) {
-                    AboutScreen(themeMode = themeMode)
+                    }
                 }
 
                 composable(
@@ -713,50 +909,47 @@ UnbarTheme(
                                 .add(LayoutWindowInsets(bottom = EdgeFade.BOTTOM_TAIL))
                         )
                         .drawBehind {
-                            val tailFraction =
-                                (EdgeFade.BOTTOM_TAIL.toPx() / size.height).coerceIn(0f, 1f)
-                            fun stop(fraction: Float) =
-                                (tailFraction * fraction) to
-                                    fadeColor.copy(alpha = EdgeFade.bottomTailAlpha(fraction))
+                            // (1.0.7) One smoothstep fade over the whole
+                            // height (tail + navigation bar), with no flat
+                            // band: the content stays visible, washed
+                            // out, behind the capsule and the nav bar.
                             drawRect(
                                 Brush.verticalGradient(
-                                    stop(0f), stop(0.25f), stop(0.5f),
-                                    stop(0.75f), stop(1f),
-                                    1f to fadeColor.copy(alpha = EdgeFade.BAR_ALPHA),
+                                    *EdgeFade.stops(fadeColor, EdgeFade::bottomTailAlpha),
                                     startY = 0f,
                                     endY = size.height
                                 )
                             )
                         }
                 )
-                FloatingCapsuleMenu(
-                    currentRoute = currentRoute,
-                    expanded = capsuleExpanded,
-                    onExpandedChange = { capsuleExpanded = it },
+                // (1.0.7-beta18) Fixed see-through tab bar (Hark-style
+                // text pill) in place of the capsule menu: always open,
+                // no X; an orange see-through thumb slides to the page.
+                FloatingTabBar(
+                    // The thumb follows the pager while a finger drags it.
+                    position = if (navRoute == Routes.MAIN) {
+                        pagerState.currentPage + pagerState.currentPageOffsetFraction
+                    } else {
+                        tabRoutes.indexOf(currentRoute).coerceAtLeast(0).toFloat()
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        // (1.0.7) the Guide popover stops above it
+                        .onGloballyPositioned { tabBarTopPx = it.positionInRoot().y }
+                        // (1.0.7) faded while the page scrolls
+                        .graphicsLayer { alpha = capsuleAlpha.value }
                         // (1.0.5-beta51): the app runs behind the
                         // transparent navigation bar; the capsule
                         // stays 16dp above it.
                         .navigationBarsPadding()
                         .padding(bottom = 16.dp),
                     onNavigate = { route ->
-                        if (route == Routes.HOME) {
-                            // Hardened Home navigation: pop everything above
-                            // Home first so tapping Home always lands on a
-                            // single Home instance.
-                            navController.popBackStack(Routes.HOME, inclusive = false)
-                            navController.navigate(Routes.HOME) {
-                                launchSingleTop = true
-                            }
-                        } else {
-                            navController.navigate(route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                        val page = tabRoutes.indexOf(route).coerceAtLeast(0)
+                        if (navRoute != Routes.MAIN) {
+                            navController.popBackStack(Routes.MAIN, inclusive = false)
+                        }
+                        pagerScope.launch {
+                            pagerState.animateScrollToPage(page, animationSpec = tween(320, easing = FastOutSlowInEasing))
                         }
                     }
                 )
@@ -806,6 +999,50 @@ UnbarTheme(
                 )
             }
 
+            // (1.0.7) Local crash report from the last run, shown once.
+            // Copy or Share hand it to the user; nothing is sent
+            // automatically. Any button (or dismiss) deletes it.
+            val crashContext = LocalContext.current
+            val crashClipboard = LocalClipboardManager.current
+            var crashReport by remember { mutableStateOf(CrashReporter.pending(crashContext)) }
+            crashReport?.let { report ->
+                val done = {
+                    CrashReporter.clear(crashContext)
+                    crashReport = null
+                }
+                AlertDialog(
+                    onDismissRequest = done,
+                    title = { Text(stringResource(R.string.crash_report_title)) },
+                    text = { Text(stringResource(R.string.crash_report_body)) },
+                    confirmButton = {
+                        Button(onClick = {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Unbar crash report")
+                                putExtra(Intent.EXTRA_TEXT, report)
+                            }
+                            runCatching { crashContext.startActivity(Intent.createChooser(send, null)) }
+                            done()
+                        }) {
+                            Text(stringResource(R.string.share_logs))
+                        }
+                    },
+                    dismissButton = {
+                        Row {
+                            TextButton(onClick = {
+                                crashClipboard.setText(AnnotatedString(report))
+                                done()
+                            }) {
+                                Text(stringResource(R.string.copy))
+                            }
+                            TextButton(onClick = done) {
+                                Text(stringResource(R.string.close))
+                            }
+                        }
+                    }
+                )
+            }
+
             // An import rejected after staging (e.g. a duplicate
             // found against Room at confirm time, or a bad deep
             // link): show the reason once, then clear it.
@@ -824,11 +1061,135 @@ UnbarTheme(
         }
             } // LocalTopBarInset
     }
+
+    // (1.0.7) the Guide popover sits above the whole Scaffold (top bar,
+    // pages and tab bar), so its scrim dims everything behind it.
+    GuidePopover(
+        visible = guideOpen,
+        groups = when (guideRoute) {
+            Routes.SERVERS -> serversGuideGroups
+            Routes.SETTINGS -> settingsGuideGroups
+            else -> homeGuideGroups
+        },
+        anchor = guideAnchor,
+        bottomLimitPx = tabBarTopPx,
+        onDismiss = { guideOpen = false }
+    )
+    SupportPopover(
+        visible = supportOpen,
+        anchor = supportAnchor,
+        bottomLimitPx = tabBarTopPx,
+        onDismiss = { supportOpen = false }
+    )
+    } // Guide overlay Box
+
 }
 
 }
 
 // Capsule colour: UnbarCapsuleBlue (ui/theme/Theme.kt), per theme.
+
+// (1.0.7-beta18) The bottom tab bar: a fixed, see-through pill with the
+// four top-level pages as text tabs (Hark-style). The selected tab sits on
+// an orange see-through thumb that slides with the same 320 ms ease as the
+// page slide. In Persian the order runs right to left (Home on the right):
+// the Row and Modifier.offset both follow the layout direction.
+@Composable
+private fun FloatingTabBar(
+    position: Float,
+    modifier: Modifier = Modifier,
+    onNavigate: (String) -> Unit
+) {
+    // (1.0.7-beta21) design B: the old tab icons over their labels; the
+    // selected tab gets an orange filled icon and an orange label, the
+    // others outlined icons in onSurfaceVariant. (beta24: on a capsule.)
+    val items = remember {
+        listOf(
+            Triple(Routes.HOME, R.string.nav_home, Icons.Rounded.Home to Icons.Outlined.Home),
+            Triple(Routes.SERVERS, R.string.nav_servers, Icons.Rounded.Dns to Icons.Outlined.Dns),
+            Triple(Routes.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings to Icons.Outlined.Settings),
+            Triple(Routes.ABOUT, R.string.nav_about, Icons.Rounded.Info to Icons.Outlined.Info)
+        )
+    }
+    val selectedIndex = kotlin.math.round(position).toInt().coerceIn(0, items.size - 1)
+    // Labels must fit one line in a quarter of the bar: cap the font scale
+    // for the bar only.
+    val density = LocalDensity.current
+    val barDensity = remember(density) {
+        Density(density.density, density.fontScale.coerceAtMost(1.1f))
+    }
+    // (1.0.7-beta24) Readable over content: the bar sits on a capsule
+    // shaped like the old open capsule menu (260x56dp, 16dp corners), in
+    // the theme's surface colour (white in light, navy in dark) at 90%.
+    // No orange pill: only the selected icon and label turn orange.
+    val capsuleColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
+    val idleColor = MaterialTheme.colorScheme.onSurfaceVariant
+    CompositionLocalProvider(LocalDensity provides barDensity) {
+        BoxWithConstraints(
+            modifier = modifier
+                .width(260.dp)
+                .height(56.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(capsuleColor)
+        ) {
+            val tabWidth = maxWidth / items.size
+            Row(modifier = Modifier.fillMaxSize()) {
+                items.forEachIndexed { index, (route, labelRes, icons) ->
+                    val isSelected = index == selectedIndex
+                    val near = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
+                    val tint = androidx.compose.ui.graphics.lerp(idleColor, UnbarOrange, near)
+                    Column(
+                        modifier = Modifier
+                            .width(tabWidth)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(16.dp))
+                            .semantics { selected = isSelected }
+                            .clickable(role = Role.Tab) { onNavigate(route) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        // (beta24) The icon fills in as its tab is reached: the
+                        // filled and outlined versions cross-fade with the
+                        // pager position (Home's outline fills in, and so on).
+                        Box(modifier = Modifier.size(22.dp)) {
+                            Icon(
+                                imageVector = icons.second,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer { alpha = 1f - near }
+                            )
+                            Icon(
+                                imageVector = icons.first,
+                                contentDescription = null,
+                                tint = tint,
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer {
+                                        alpha = near
+                                        val k = 0.85f + 0.15f * near
+                                        scaleX = k
+                                        scaleY = k
+                                    }
+                            )
+                        }
+                        Text(
+                            text = stringResource(labelRes),
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Visible,
+                            color = tint
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun CapsuleMenuIcon(expanded: Boolean) {

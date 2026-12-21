@@ -396,17 +396,73 @@ private var rememberedStoreId: String = ""
 
 // (1.0.5-beta51) The pool store for the current mode and list:
 // Custom and Import keep their own Soar-verified pool, like Built-in.
+// Network mode: its own pool for the current network ("network#<key>|").
 private fun poolStore(settings: AppSettings): ResolverHealthStore =
-    if (settings.discoveryMode == DiscoveryMode.BUILTIN) {
-        healthStore
-    } else {
-        ResolverHealthStore.forMode(context.applicationContext, settings.discoveryMode, settings.userResolvers())
+    when (settings.discoveryMode) {
+        DiscoveryMode.BUILTIN -> healthStore
+        DiscoveryMode.NETWORK -> ResolverHealthStore.forMode(
+            context.applicationContext, DiscoveryMode.NETWORK, emptyList(), currentNetworkKeyForTest()
+        )
+        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT ->
+            ResolverHealthStore.forMode(context.applicationContext, settings.discoveryMode, settings.userResolvers())
     }
 
 // (1.0.5-beta51) The cached pool, or empty when it was loaded for
-// another mode or list.
-private fun rememberedFor(settings: AppSettings): List<String> =
-    if (rememberedStoreId == poolStore(settings).id) rememberedAddrs else emptyList()
+// another mode or list. Network mode: only entries that are still one
+// of this network's DNS servers (a DHCP change on the same network, or
+// a pool row written before a mode switch, never leaks in).
+private fun rememberedFor(settings: AppSettings): List<String> {
+    if (rememberedStoreId != poolStore(settings).id) return emptyList()
+    if (settings.discoveryMode != DiscoveryMode.NETWORK) return rememberedAddrs
+    val current = networkModeResolvers().map { resolverHostKey(it) }.toSet()
+    return rememberedAddrs.filter { resolverHostKey(it) in current }
+}
+
+// Network mode: the underlying network the VPN service last selected
+// (set with the pool key in onUnderlyingNetworkChanged), so the lists
+// below read the same network the connect reads.
+@Volatile
+private var sessionNetwork: android.net.Network? = null
+
+/**
+ * Network mode: the resolver list — the current underlying network's
+ * own DNS servers (IPv4 + IPv6, see networkDnsServers). The service's
+ * selected network first; when it is gone (disconnected, stale) the
+ * first non-VPN network with internet. Empty when there is no network:
+ * callers then report "no network DNS" and never fall back to the
+ * bundled list.
+ */
+fun networkModeResolvers(): List<String> {
+    sessionNetwork?.let { n ->
+        val own = networkDnsServers(n)
+        if (own.isNotEmpty()) return own
+    }
+    return networkDnsServers()
+}
+
+// The resolver list of the selected mode: Custom/Import's own list
+// (normalized), the live network DNS in Network mode, empty in Built-in.
+private fun modeResolverList(settings: AppSettings): List<String> =
+    when (settings.discoveryMode) {
+        DiscoveryMode.NETWORK -> networkModeResolvers()
+        else -> normalizeResolvers(settings.userResolvers().joinToString(","))
+    }
+
+// Comparable form of a resolver entry: the IP literal as InetAddress
+// spells it (port, brackets and IPv6 zone dropped), so the Go core's
+// compressed "[2001:db8::1]:53" and Android's "[2001:db8:0:0:0:0:0:1]:53"
+// match. Non-literal input is returned as is (never a DNS lookup).
+private fun resolverHostKey(addr: String): String = runCatching {
+    val a = addr.trim()
+    val host = if (a.startsWith("[")) a.substring(1, a.indexOf(']')) else a.substringBeforeLast(':')
+    val bare = host.substringBefore('%')
+    if (bare.isEmpty() || !bare.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }) {
+        a
+    } else {
+        java.net.InetAddress.getByName(bare).hostAddress ?: a
+    }
+}.getOrDefault(addr)
+
 private var lastSyncedVerifiedSnapshot: Map<String, Pair<Int, Double?>> = emptyMap()
 private var lastSeenProbeAddrs: Set<String> = emptySet()
 // (1.0.53): the probe list last handed to the Go core, so the
@@ -512,8 +568,9 @@ init {
 // connect: records the network key and reloads the in-memory pool
 // (this network's own pool, else the global pool), so the next
 // connect starts from resolvers known healthy on THIS network.
-suspend fun onUnderlyingNetworkChanged(networkKey: String?) {
+suspend fun onUnderlyingNetworkChanged(networkKey: String?, network: android.net.Network? = null) {
     val previous = ResolverHealthStore.currentNetworkKey.value
+    sessionNetwork = network
     // (1.0.5-beta4): a pool change parked by the debounce belongs to
     // the old network: write it under the old key before switching.
     if (previous != networkKey) {
@@ -560,11 +617,22 @@ fun requestConnect(): Boolean {
     }
 }
 
-fun requestDisconnect() {
+// Returns false when Android refused the start (background-start
+// limits when the snapshot says CONNECTED/CONNECTING but the service
+// is already gone). Background callers (tile, widget) then open the
+// app instead of crashing, as they do for requestConnect().
+fun requestDisconnect(): Boolean {
     val intent = Intent(context, UnbarVpnService::class.java).apply {
         action = UnbarVpnService.ACTION_DISCONNECT
     }
-    context.startService(intent)
+    return try {
+        context.startService(intent)
+        true
+    } catch (e: IllegalStateException) {
+        false
+    } catch (e: SecurityException) {
+        false
+    }
 }
 
 fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
@@ -1076,6 +1144,11 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
         val probeBridge = CoreTunnelBridge()
         val resolvers = resolveListForSettings(settings)
         val discovery = isDiscoveryEnabled(settings)
+        // Network mode with no network DNS: fail instead of letting the
+        // core substitute the bundled list for an empty explicit list.
+        if (settings.discoveryMode == DiscoveryMode.NETWORK && resolvers.isEmpty()) {
+            throw IllegalStateException("No network DNS available (Network mode)")
+        }
         logStore.info("ServerTest", "Testing ${server.name} (${server.zone})")
 
         try {
@@ -1174,10 +1247,12 @@ fun resolveListForSettings(settings: AppSettings): List<String> {
         // verified pool when it has one (the rest of the list goes to
         // the core as user candidates, see userCandidatesForSettings);
         // with no pool yet, the whole list as before.
-        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT -> {
+        // Network mode: the same, with the live network DNS as the list
+        // (the pool holds the ones a scan or session verified on it).
+        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT, DiscoveryMode.NETWORK -> {
             val pool = rememberedFor(settings)
             if (pool.isNotEmpty()) pool.take(ResolverHealthStore.SEED_COUNT)
-            else normalizeResolvers(settings.userResolvers().joinToString(","))
+            else modeResolverList(settings)
         }
     }
 }
@@ -1192,6 +1267,14 @@ fun userCandidatesForSettings(settings: AppSettings): List<String> {
     if (settings.discoveryMode == DiscoveryMode.BUILTIN) return emptyList()
     val pool = rememberedFor(settings)
     if (pool.isEmpty()) return emptyList()
+    if (settings.discoveryMode == DiscoveryMode.NETWORK) {
+        // Network mode: the network DNS not already a seed (compared by
+        // address: the pool is in the core's spelling, the list in
+        // Android's), so Soar vets the ones that did not answer yet.
+        val seeds = pool.take(ResolverHealthStore.SEED_COUNT).map { resolverHostKey(it) }.toSet()
+        return pool.drop(ResolverHealthStore.SEED_COUNT) +
+            networkModeResolvers().filter { resolverHostKey(it) !in seeds }
+    }
     return pool.drop(ResolverHealthStore.SEED_COUNT) + normalizeResolvers(settings.userResolvers().joinToString(","))
 }
 
@@ -1202,7 +1285,7 @@ fun userCandidatesForSettings(settings: AppSettings): List<String> {
 fun candidateListForSettings(settings: AppSettings): List<String> {
     return when (settings.discoveryMode) {
         DiscoveryMode.BUILTIN -> rememberedAddrs.drop(ResolverHealthStore.SEED_COUNT)
-        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT -> emptyList()
+        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT, DiscoveryMode.NETWORK -> emptyList()
     }
 }
 
@@ -1213,10 +1296,10 @@ fun probeListForSettings(settings: AppSettings): List<String> {
     return when (settings.discoveryMode) {
         DiscoveryMode.BUILTIN -> rememberedAddrs
         // (1.0.5-beta51): the pool when there is one, like Built-in.
-        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT -> {
+        DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT, DiscoveryMode.NETWORK -> {
             val pool = rememberedFor(settings)
             if (pool.isNotEmpty()) pool
-            else normalizeResolvers(settings.userResolvers().joinToString(","))
+            else modeResolverList(settings)
         }
     }
 }
@@ -1288,7 +1371,17 @@ private fun launchFullScan(manual: Boolean) {
                 val resolversCsv = if (discovery) {
                     ""
                 } else {
-                    normalizeResolvers(settings.userResolvers().joinToString(",")).joinToString(",")
+                    // Network mode: the live network DNS only (an empty
+                    // list makes the scan a no-op — never the bundled list).
+                    modeResolverList(settings).joinToString(",")
+                }
+                if (settings.discoveryMode == DiscoveryMode.NETWORK) {
+                    val n = if (resolversCsv.isEmpty()) 0 else resolversCsv.split(",").size
+                    if (n == 0) {
+                        logStore.warn("TunnelManager", "Network DNS mode: no network DNS available to scan")
+                    } else {
+                        logStore.info("TunnelManager", "Network DNS mode: scanning $n network DNS")
+                    }
                 }
                 // (1.0.35): hand the selected server's credentials
                 // to the scan's stage-2 vetting, so it can Soar-vet
@@ -1751,10 +1844,8 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                         stable -> 60_000L
                         else -> latencyPingIntervalMs
                     }
-                    if (nextIntervalMs != latencyPingIntervalMs) {
-                        latencyPingIntervalMs = nextIntervalMs
-                        logStore.info("TunnelManager", "Latency ping interval: ${nextIntervalMs / 1000L}s (last=${pingMs}ms prev=${prevMs}ms)")
-                    }
+                    // (1.0.7) interval changes are no longer logged (noise).
+                    latencyPingIntervalMs = nextIntervalMs
                 }
             }
         }

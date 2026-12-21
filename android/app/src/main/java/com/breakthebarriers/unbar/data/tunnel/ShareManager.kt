@@ -16,8 +16,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URLEncoder
@@ -30,9 +33,9 @@ import java.net.URLEncoder
  *
  * Sharing runs exactly while the tunnel is CONNECTED and the setting is on;
  * every reconnect (watchdog, network change, server failover) starts it
- * again on the new tunnel. Every few seconds the phone's LAN addresses are
- * re-read and handed to the core, which accepts connections only on those
- * addresses (never mobile data or a VPN interface) and only from private
+ * again on the new tunnel. Every 5 s (30 s while no device is connected or
+ * the screen is off) the phone's LAN addresses are re-read and handed to
+ * the core, which accepts connections only on those addresses (never mobile data or a VPN interface) and only from private
  * addresses. A partial wake lock is held only while a device is connected,
  * so a phone with its screen off keeps serving (the Every Proxy failure)
  * without draining the battery when nobody uses it.
@@ -130,7 +133,22 @@ class ShareManager(
                 val clients = bridge.shareClients().coerceAtLeast(0)
                 _state.value = _state.value.copy(running = true, addresses = addrs, clients = clients, error = null)
                 holdWakeLock(clients > 0)
-                delay(REFRESH_MS)
+                // Back off when nobody is connected or the screen is
+                // off: 5 s polling forever (interface walk + JNI) costs
+                // battery for nothing. Stay fast while there is no LAN
+                // address yet (the user is turning the hotspot or Wi-Fi
+                // on), and cut the long wait short when the screen
+                // comes back on. The wake-lock timeout (WAKE_MS) stays
+                // longer than IDLE_REFRESH_MS, so a held lock is
+                // renewed before it lapses.
+                val idle = !tunnelManager.isScreenOn || (clients == 0 && addrs.isNotEmpty())
+                if (idle) {
+                    withTimeoutOrNull(IDLE_REFRESH_MS) {
+                        tunnelManager.screenOn.drop(1).first { it }
+                    }
+                } else {
+                    delay(REFRESH_MS)
+                }
                 val fresh = lanAddresses()
                 if (fresh != addrs) {
                     addrs = fresh
@@ -166,6 +184,7 @@ class ShareManager(
         private const val TAG = "Share"
         const val USERNAME = ShareCredentials.DEFAULT_USERNAME
         private const val REFRESH_MS = 5_000L
+        private const val IDLE_REFRESH_MS = 30_000L
         private const val WAKE_MS = 60_000L
 
         // Interfaces that are never the LAN side: mobile data, VPNs,

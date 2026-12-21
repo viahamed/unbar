@@ -49,8 +49,13 @@
 
 /* Local Unbar addition (1.0.14): LOG ONLY — monotonic clock in ms, so
  * the log shows stall durations without wall-clock jumps. */
-/* (1.0.5-beta49) EAGAIN run after which a TCP session is ended. */
-#define STALL_KILL_MS 60000L
+/* (1.0.5-beta49) EAGAIN run after which a TCP session is ended.
+ * (1.0.7-beta17) 180 s, was 60 s: Soar now holds an upload stream on purpose
+ * while another one's part goes (beta16 field log: every stall-kill was a
+ * held stream, age 61-62 s, eof=0), and killing it only made the app open a
+ * fresh connection that went ahead of the older ones. The server's idle
+ * timeout is 300 s. */
+#define STALL_KILL_MS 180000L
 
 static long
 diag_now_ms (void)
@@ -118,10 +123,15 @@ tcp_splice_f (HevSocks5SessionTCP *self)
                  * session so the app gets a reset and reconnects,
                  * instead of holding it until the 5-minute io timeout. */
                 if (now_ms - self->stall_since_ms >= STALL_KILL_MS) {
+                    /* (1.0.7-beta15) age, app EOF and port tell a session
+                     * the app already closed (age past tgnet's 25 s, eof=1)
+                     * from one still waiting for its tunnel stream. */
                     LOG_W ("%p socks5 session tcp splice_f stall-kill "
-                           "queue=%u stalled_ms=%ld",
+                           "queue=%u stalled_ms=%ld age_ms=%ld eof=%d port=%d",
                            self, self->queue ? self->queue->tot_len : 0,
-                           now_ms - self->stall_since_ms);
+                           now_ms - self->stall_since_ms,
+                           self->born_ms ? now_ms - self->born_ms : -1,
+                           self->pcb_eof, self->dport);
                     self->stall_active = 0;
                     self->stall_killed = 1;
                     return -1;
@@ -622,6 +632,8 @@ hev_socks5_session_tcp_construct (HevSocks5SessionTCP *self,
     self->pcb = pcb;
     self->mutex = mutex;
     self->data.self = self;
+    self->born_ms = diag_now_ms ();
+    self->dport = pcb->local_port;
 
     return 0;
 }

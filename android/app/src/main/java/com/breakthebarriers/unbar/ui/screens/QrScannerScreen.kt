@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,7 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 // Full-screen QR code scanner for importing a server config.
 // Uses CameraX for the preview and ZXing (fully open source) for
@@ -207,6 +209,20 @@ private fun CameraPreview(
     DisposableEffect(Unit) {
         onDispose { cameraExecutor.shutdown() }
     }
+    // The analyzer runs on cameraExecutor, but onQrFound navigates
+    // (popBackStack), which must run on the main thread. The latch
+    // lets exactly one decoded frame through; the result is then
+    // posted to the main executor.
+    val currentOnQrFound by rememberUpdatedState(onQrFound)
+    val foundLatch = remember { AtomicBoolean(false) }
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+    val onFrameDecoded: (String) -> Unit = remember(mainExecutor) {
+        { text: String ->
+            if (foundLatch.compareAndSet(false, true)) {
+                mainExecutor.execute { currentOnQrFound(text) }
+            }
+        }
+    }
 
     AndroidView(
         factory = { ctx ->
@@ -226,7 +242,7 @@ private fun CameraPreview(
                         .also { analysis ->
                             analysis.setAnalyzer(
                                 cameraExecutor,
-                                QrCodeAnalyzer(onQrFound)
+                                QrCodeAnalyzer(onFrameDecoded)
                             )
                         }
                     try {
