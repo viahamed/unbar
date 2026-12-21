@@ -456,7 +456,7 @@ fun ServersScreen(
                                     Icon(
                                         Icons.Rounded.Delete,
                                         contentDescription = stringResource(R.string.delete),
-                                        tint = MaterialTheme.colorScheme.error
+                                        tint = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -1363,7 +1363,7 @@ private fun SubscriptionRowCard(
                     Icon(
                         imageVector = Icons.Rounded.Delete,
                         contentDescription = stringResource(R.string.delete),
-                        tint = MaterialTheme.colorScheme.error
+                        tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
