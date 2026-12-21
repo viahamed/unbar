@@ -910,6 +910,9 @@ func (s *session) requeue(p *sentPkt) bool {
 		}
 		if r.lo < r.hi {
 			st.spending.add(max(r.lo, st.sbase), r.hi)
+			for _, a := range st.sacked {
+				st.spending.remove(a.lo, a.hi)
+			}
 			any = true
 		}
 		if r.fin && !st.sfinAcked {
@@ -1565,6 +1568,11 @@ func (s *session) build(b []byte, budget int, now time.Time, replyTo uint64) (pn
 				break
 			}
 			r := st.spending[0]
+			if r.lo < st.sbase {
+				// (1.0.7-beta38) never slice below the acked base.
+				st.spending.trimBelow(st.sbase)
+				continue
+			}
 			hi := min(r.hi, st.smax)
 			if s.client && !st.openedClosed && hi > preOpenedBytes {
 				// (1.0.7-beta28) not opened yet: only the first preOpenedBytes.

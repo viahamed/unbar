@@ -79,29 +79,10 @@ func (s rangeSet) coveredFrom(v uint64) uint64 {
 
 // trimBelow drops everything below v.
 func (s *rangeSet) trimBelow(v uint64) {
-	// Fast path: nothing below v (the common case for the per-packet
-	// replay-window trim), so no copy of the set.
-	rs := *s
-	if len(rs) == 0 || rs[0].lo >= v {
+	// (1.0.7-beta38) back to the copying remove: the in-place trim of
+	// beta37 shared the backing array and is suspected in a crash.
+	if len(*s) == 0 || (*s)[0].lo >= v {
 		return
 	}
-	// In place (add already edits the set in place; nothing aliases it):
-	// drop the spans ending at or below v and clip the one straddling it.
-	i, j := 0, len(rs)
-	for i < j {
-		h := int(uint(i+j) >> 1)
-		if rs[h].hi <= v {
-			i = h + 1
-		} else {
-			j = h
-		}
-	}
-	if i == len(rs) {
-		*s = nil
-		return
-	}
-	if rs[i].lo < v {
-		rs[i].lo = v
-	}
-	*s = rs[i:]
+	s.remove(0, v)
 }

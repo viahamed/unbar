@@ -261,6 +261,10 @@ func (st *stream) onAcked(lo, hi uint64, fin bool) (newly uint64) {
 		}
 		st.sbase = base
 		st.sacked.trimBelow(base)
+		// (1.0.7-beta38) A requeued tail copy can put a range back in spending
+		// after part of it was acked out of order; once the base passes it, it
+		// must go, or build slices sbuf below sbase (beta37 crash).
+		st.spending.trimBelow(base)
 		if n := len(st.pieceStarts); n > 0 && st.pieceStarts[0] < base {
 			k, _ := slices.BinarySearch(st.pieceStarts, base)
 			st.pieceStarts = st.pieceStarts[k:]
