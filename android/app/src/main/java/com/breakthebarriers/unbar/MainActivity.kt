@@ -184,11 +184,18 @@ class MainActivity : AppCompatActivity() {
                             (getSystemService(POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
                         }.getOrDefault(false)
                         splashLog(
-                            "exit listener never fired (no system splash); Home revealed after " +
-                                "${now - startMs} ms, powerSave=$saver api=${Build.VERSION.SDK_INT}",
-                            error = true
+                            "exit listener never fired (no system splash); own logo exit after " +
+                                "${now - startMs} ms, powerSave=$saver api=${Build.VERSION.SDK_INT}"
                         )
-                        splashTransition.finish()
+                        // (1.0.7-beta33) Same logo glide without the system
+                        // splash: an overlay drawn exactly like the launch
+                        // window (logo 148x64dp, 30dp above centre) runs the
+                        // same animation onto the Home header.
+                        runCatching { runOwnSplashExit(splashTransition, forcedDark) }
+                            .onFailure {
+                                splashLog("own exit failed: ${it.javaClass.simpleName}: ${it.message}", error = true)
+                                if (!splashTransition.finished) splashTransition.finish()
+                            }
                         return
                     }
                     main.postDelayed(this, 50)
@@ -315,20 +322,94 @@ class MainActivity : AppCompatActivity() {
         attempt: Int = 0
     ) {
         val splashView = provider.view
+        animateSplashExit(
+            splashView = splashView,
+            iconProvider = { runCatching { provider.iconView }.getOrNull() },
+            transition = transition,
+            dark = dark,
+            attempt = attempt,
+            retry = { next -> runSplashExitSafe(provider, transition, dark, next) },
+            remove = { removeSplash(provider) }
+        )
+    }
+
+    // (1.0.7-beta33) No system splash (the exit listener never fired):
+    // put up an overlay that looks exactly like the launch window, then
+    // run the same logo glide on it.
+    private fun runOwnSplashExit(transition: SplashTransitionState, dark: Boolean) {
+        val decor = window.decorView as android.view.ViewGroup
+        val d = resources.displayMetrics.density
+        val overlay = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(if (dark) 0xFF101722.toInt() else 0xFFF6F9FD.toInt())
+            isClickable = true
+        }
+        val logo = android.widget.ImageView(this).apply {
+            setImageResource(if (dark) R.drawable.unbar_logo_dark else R.drawable.unbar_logo_light)
+            scaleType = android.widget.ImageView.ScaleType.FIT_XY
+        }
+        overlay.addView(
+            logo,
+            android.widget.FrameLayout.LayoutParams(
+                (148 * d).toInt(), (64 * d).toInt(), android.view.Gravity.CENTER
+            ).apply { bottomMargin = (60 * d).toInt() }
+        )
+        decor.addView(
+            overlay,
+            android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        var gone = false
+        val remove = {
+            if (!gone) {
+                gone = true
+                runCatching { decor.removeView(overlay) }
+                applySystemBars(barsDark)
+            }
+        }
+        fun start(attempt: Int) {
+            try {
+                animateSplashExit(
+                    splashView = overlay,
+                    iconProvider = { logo },
+                    transition = transition,
+                    dark = dark,
+                    attempt = attempt,
+                    retry = { next -> start(next) },
+                    remove = remove
+                )
+            } catch (e: Exception) {
+                splashLog("own exit failed: ${e.javaClass.simpleName}: ${e.message}", error = true)
+                remove()
+                if (!transition.finished) transition.finish()
+            }
+        }
+        // Lay the overlay out first so the logo has its window position.
+        overlay.post { start(0) }
+    }
+
+    private fun animateSplashExit(
+        splashView: android.view.View,
+        iconProvider: () -> android.view.View?,
+        transition: SplashTransitionState,
+        dark: Boolean,
+        attempt: Int,
+        retry: (Int) -> Unit,
+        remove: () -> Unit
+    ) {
         // (1.0.7) core-splashscreen 1.0.1 reads the platform icon view
         // with a non-null check: on Android 12+ phones whose system
         // splash has no icon view (some OEM launchers, launches from a
         // notification or a shortcut) the getter threw a
         // NullPointerException and the app closed on launch.
-        val iconView: android.view.View? = runCatching { provider.iconView }.getOrNull()
+        val iconView: android.view.View? = iconProvider()
         val header = transition.headerLogoBounds
         // The exit can fire before Home's header has been laid out
         // (bounds still null) -> it used to fall back to a plain
         // fade with no logo travel. Wait a few frames for it.
         if (header == null && iconView != null && attempt < MAX_HEADER_WAIT_FRAMES) {
-            splashView.postOnAnimation {
-                runSplashExitSafe(provider, transition, dark, attempt + 1)
-            }
+            splashView.postOnAnimation { retry(attempt + 1) }
             return
         }
         val reducedMotion = try {
@@ -382,7 +463,7 @@ class MainActivity : AppCompatActivity() {
             // Swap in the same frame: header logo appears exactly
             // where the splash logo landed, then splash is removed.
             transition.finish()
-            removeSplash(provider)
+            remove()
         }
         val duration = if (landing != null) {
             SplashTransitionGeometry.DURATION_MS

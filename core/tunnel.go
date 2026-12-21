@@ -3235,6 +3235,8 @@ func (t *Tunnel) Stats() string {
 		"pipeStallUp":     pipeStallUp,
 		"pipeStallDown":   pipeStallDown,
 		"udpDropped":      udpDropped,
+		"tgDupFrames":     tgDupFrames.Load(),
+		"tgDupBytes":      tgDupBytes.Load(),
 		// DIAGNOSTIC (1.0.14, D1): Tunnel resolver-path health
 		// (one entry per resolver path) + whether a session with
 		// the server is established.
