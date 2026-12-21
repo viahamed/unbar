@@ -54,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         // ~100ms at 60Hz: enough for Home's first layout pass.
         const val MAX_HEADER_WAIT_FRAMES = 6
+        const val SPLASH_LISTENER_GRACE_MS = 400L
     }
 
     private val viewModel: MainViewModel by viewModels()
@@ -158,16 +159,42 @@ class MainActivity : AppCompatActivity() {
         // change) shows Home directly with no transition.
         val splashTransition = SplashTransitionState(active = savedInstanceState == null)
         if (savedInstanceState == null) {
+            var exitFired = false
             splashScreen.setOnExitAnimationListener { provider ->
+                exitFired = true
                 runSplashExitSafe(provider, splashTransition, forcedDark)
             }
-            // Safety: if the exit listener never fires, reveal Home.
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (!splashTransition.finished) {
-                    splashLog("exit listener never fired; Home revealed by the 4 s safety", error = true)
-                    splashTransition.finish()
+            // (1.0.7) Some phones (battery saver on Xiaomi/HyperOS, some
+            // launch paths) never show the system splash, so its exit
+            // listener never fires and Home stayed invisible until the
+            // 4 s safety. Once Home is ready and its header measured,
+            // give the listener a short grace, then reveal Home at once.
+            val main = Handler(Looper.getMainLooper())
+            val startMs = SystemClock.uptimeMillis()
+            var readyAtMs = 0L
+            val watch = object : Runnable {
+                override fun run() {
+                    if (exitFired || splashTransition.finished) return
+                    val now = SystemClock.uptimeMillis()
+                    if (readyAtMs == 0L && viewModel.showHome.value &&
+                        splashTransition.headerLogoBounds != null) readyAtMs = now
+                    val graceOver = readyAtMs != 0L && now - readyAtMs >= SPLASH_LISTENER_GRACE_MS
+                    if (graceOver || now - startMs >= 4000L) {
+                        val saver = runCatching {
+                            (getSystemService(POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
+                        }.getOrDefault(false)
+                        splashLog(
+                            "exit listener never fired (no system splash); Home revealed after " +
+                                "${now - startMs} ms, powerSave=$saver api=${Build.VERSION.SDK_INT}",
+                            error = true
+                        )
+                        splashTransition.finish()
+                        return
+                    }
+                    main.postDelayed(this, 50)
                 }
-            }, 4000)
+            }
+            main.postDelayed(watch, 50)
         } else {
             splashScreen.setOnExitAnimationListener { removeSplash(it) }
         }

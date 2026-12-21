@@ -3201,6 +3201,14 @@ func (c *Client) onAnswer(msg []byte) {
 	p.heldN++
 	p.heldMax = max(p.heldMax, held)
 	if sp := cs.sent[q.pn]; sp != nil {
+		// (1.0.7-beta31) The client's ack RTT: the answer acks the query's
+		// packet. Only the server sampled it before (onAck), so the client's
+		// was 0 in every field log (diag srtt=0): the deadline slack, the
+		// part reply wait and the hole repair wait all ran on their floors.
+		// The server's hold is not the path's: take it off.
+		if rtt := now.Sub(sp.at) - held; rtt > 0 && clientRTTOn {
+			cs.sampleAckRTT(min(rtt, maxLateSample))
+		}
 		cs.acked(sp)
 	}
 	cs.mu.Unlock()
