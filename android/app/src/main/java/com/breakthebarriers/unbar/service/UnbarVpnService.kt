@@ -1817,11 +1817,15 @@ class UnbarVpnService : VpnService() {
                             val nowMs = System.currentTimeMillis()
                             // (1.0.7-beta39) the path list is short: every 2 minutes,
                             // only the 8 widest paths, plus how many are left out.
+                            // (1.0.7-beta40) a resolver has one path per transport, so
+                            // TCP paths carry a /tcp tag and health is tracked per path.
+                            fun key(p: com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge.SoarPathStat) =
+                                if (p.transport.equals("tcp", ignoreCase = true)) "${p.resolver}/tcp" else p.resolver
                             if (nowMs - lastPathListMs >= 120_000L) {
                                 lastPathListMs = nowMs
-                                val top = paths.sortedByDescending { it.window }.take(8)
+                                val top = paths.sortedWith(compareByDescending<com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge.SoarPathStat> { !it.suspended && it.loss <= 0.5 && it.verified }.thenByDescending { it.window }).take(8)
                                 val compact = top.joinToString(" | ") { p ->
-                                    "${p.resolver} w${p.window} l${"%.2f".format(java.util.Locale.US, p.loss)}"
+                                    "${key(p)} w${p.window} l${"%.2f".format(java.util.Locale.US, p.loss)}"
                                 }
                                 val rest = paths.size - top.size
                                 container.logStore.info("SoarPath", "top paths: $compact" + if (rest > 0) " (+$rest more)" else "")
@@ -1831,17 +1835,17 @@ class UnbarVpnService : VpnService() {
                             // once a minute ("down" with why, "back" when recovered),
                             // and a flap inside the minute cancels out.
                             val unhealthyNow = paths.filter { it.suspended || it.loss > 0.5 || it.window <= 1.0 || !it.verified }
-                            val nowSet = unhealthyNow.map { it.resolver }.toSet()
-                            unhealthyNow.filter { it.resolver !in unhealthyResolvers }.forEach { p ->
-                                if (!pendingUp.remove(p.resolver)) {
-                                    pendingDown[p.resolver] = "${p.resolver} " + when {
+                            val nowSet = unhealthyNow.map { key(it) }.toSet()
+                            unhealthyNow.filter { key(it) !in unhealthyResolvers }.forEach { p ->
+                                if (!pendingUp.remove(key(p))) {
+                                    pendingDown[key(p)] = "${key(p)} " + when {
                                         p.suspended -> "suspended"
                                         !p.verified -> "unverified"
                                         else -> "loss=${"%.2f".format(java.util.Locale.US, p.loss)} rtt=${p.rttMs}ms"
                                     }
                                 }
                             }
-                            unhealthyResolvers.filter { it !in nowSet && paths.any { p -> p.resolver == it } }.forEach { r ->
+                            unhealthyResolvers.filter { it !in nowSet && paths.any { p -> key(p) == it } }.forEach { r ->
                                 if (pendingDown.remove(r) == null) pendingUp.add(r)
                             }
                             unhealthyResolvers = nowSet
