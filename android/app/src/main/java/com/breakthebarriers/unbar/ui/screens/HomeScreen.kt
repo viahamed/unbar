@@ -122,6 +122,7 @@ import com.breakthebarriers.unbar.ui.components.formatElapsed
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
+import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarNavyOnBlueLight
@@ -307,7 +308,7 @@ Column(
                                 } else ""
                             }
                             Surface(
-                                shape = RoundedCornerShape(50),
+                                shape = UnbarChipShape,
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Row(

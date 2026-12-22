@@ -1,6 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
+import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressScale
 import android.app.DownloadManager
@@ -38,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -286,7 +286,7 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
 private fun HeroChip(text: String) {
     Box(
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(UnbarChipShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center

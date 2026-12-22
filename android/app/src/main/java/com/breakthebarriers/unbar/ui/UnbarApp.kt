@@ -1,6 +1,7 @@
 package com.breakthebarriers.unbar.ui
 
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
+import com.breakthebarriers.unbar.ui.theme.UnbarBarShape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
@@ -402,7 +403,7 @@ UnbarTheme(
                                     .graphicsLayer {
                                         alpha = if (route == Routes.HOME) splashTransition.headerLogoAlpha else 1f
                                     }
-                                    .clip(RoundedCornerShape(50))
+                                    .clip(UnbarBarShape)
                                     .background(MaterialTheme.colorScheme.surface)
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
@@ -459,7 +460,7 @@ UnbarTheme(
                                 Row(
                                     modifier = Modifier
                                         .padding(end = 8.dp)
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(UnbarBarShape)
                                         .background(MaterialTheme.colorScheme.surface)
                                         .clickable { supportOpen = !supportOpen }
                                         .onGloballyPositioned { c ->
@@ -496,7 +497,7 @@ UnbarTheme(
                                 Row(
                                     modifier = Modifier
                                         .padding(end = 8.dp)
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(UnbarBarShape)
                                         .background(MaterialTheme.colorScheme.surface),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {

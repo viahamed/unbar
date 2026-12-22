@@ -39,6 +39,14 @@ val UnbarOrange = Color(0xFFF7853A)
 // (1.0.8-beta4) Buttons are rounded rectangles like the tabs and the
 // VPN/Proxy switch, never full capsules (user, 2026-12-23).
 val UnbarButtonShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+
+// (1.0.8-beta5) Small text chips (About hero chips, Home country chip)
+// match the filter chips (Import, Built-in...): 8dp, never capsules.
+val UnbarChipShape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+
+// (1.0.8-beta5) The opaque top-bar surfaces (logo/title, Support,
+// Guide/logs/theme actions) are rounded rectangles like the buttons.
+val UnbarBarShape = UnbarButtonShape
 val UnbarOrangeDark = Color(0xFFF7954A)
 // Dark navy text on the light blue (#6E9FDB): white text on it is
 // too faint (~2.75:1). Same value as the dark theme's onPrimary,
