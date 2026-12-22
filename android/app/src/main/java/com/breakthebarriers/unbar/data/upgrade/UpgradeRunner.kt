@@ -55,6 +55,13 @@ object UpgradeRunner {
      */
     const val VERSION_AFTER_1_0_7 = 122
 
+    /**
+     * 1.0.8-beta2. 1.0.8-beta1 (122) could save a connected session's
+     * resolvers into the pool of another tab (Import, Custom, Network);
+     * installs that ran 122 drop their pools once more.
+     */
+    const val VERSION_1_0_8_BETA2 = 123
+
     private class Step(
         val version: Int,
         val name: String,
@@ -87,6 +94,10 @@ object UpgradeRunner {
         // is still in the download folder; it is useless now.
         Step(VERSION_AFTER_1_0_7, "delete leftover update APK") { ctx, _ ->
             AppUpdateChecker.deleteAllDownloadedApks(ctx.applicationContext)
+        },
+        // --- 1.0.8-beta2 (123): pools mixed across tabs by beta1.
+        Step(VERSION_1_0_8_BETA2, "clear resolver pools mixed by 1.0.8-beta1") { ctx, _ ->
+            ResolverHealthStore(ctx.applicationContext).clearAllPools()
         }
     )
 

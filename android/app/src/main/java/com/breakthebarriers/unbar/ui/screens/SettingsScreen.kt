@@ -1,5 +1,11 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.material3.Surface
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import com.breakthebarriers.unbar.ui.components.scaleOnPress
+import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -690,14 +696,6 @@ private fun ResolversSection(
                 value = customText,
                 onValueChange = { customText = it },
                 label = { Text(stringResource(R.string.custom_resolvers_label), maxLines = 1, softWrap = false) },
-                supportingText = {
-                    // (1.0.33): the count is the EXPANDED number of
-                    // addresses the scan will probe — a /24 shows
-                    // 256, not 1 — so a range never reads as a
-                    // single IP.
-                    val count = expandedResolverCount(customText)
-                    Text(stringResource(R.string.custom_resolvers_count, count))
-                },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -709,8 +707,20 @@ private fun ResolversSection(
             // (next) View list, like Import's: shows the entries of the
             // Custom list (normalized, one per line), first 200 only.
             val customEntries = remember(customText) { normalizeResolvers(customText) }
-            if (customText.isNotBlank() || customResolversJoined.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // (1.0.8-beta2) The count (EXPANDED addresses, 1.0.33: a /24
+            // shows 256) shares one row with View list and Clear.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.custom_resolvers_count, expandedResolverCount(customText)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                if (customText.isNotBlank() || customResolversJoined.isNotEmpty()) {
                     if (customEntries.isNotEmpty()) {
                         CompactOutlinedButton(
                             text = stringResource(if (showCustomList) R.string.import_hide_list else R.string.import_view_list),
@@ -785,16 +795,10 @@ private fun ResolversSection(
                     color = UnbarOrange
                 )
             }
+            // (1.0.8-beta2) Format and CIDR notes as one paragraph.
             Text(
-                text = stringResource(R.string.custom_resolvers_format_note),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            // CIDR ranges are supported too — the field accepts
-            // them (1.0.32) and the core expands them when
-            // scanning/connecting.
-            Text(
-                text = stringResource(R.string.custom_resolvers_cidr_note),
+                text = stringResource(R.string.custom_resolvers_format_note) + " " +
+                    stringResource(R.string.custom_resolvers_cidr_note),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1265,6 +1269,8 @@ private fun AppearanceSection(
 internal fun ResolverScanActions(
     testing: Boolean,
     scanPaused: Boolean,
+    // (next) Stop / Pause / Resume only on the tab whose scan runs.
+    showControls: Boolean = testing,
     onTestResolvers: () -> Unit,
     onStopScan: () -> Unit,
     onPauseScan: () -> Unit,
@@ -1290,7 +1296,7 @@ internal fun ResolverScanActions(
             onClick = onTestResolvers,
             enabled = !testing
         )
-        if (testing) {
+        if (testing && showControls) {
             CompactOutlinedButton(
                 text = stringResource(R.string.stop_scan),
                 onClick = onStopScan
@@ -1351,80 +1357,51 @@ private fun ResolversHealthSection(
         if (!scanStatus.scanRunning) isTesting = false
     }
 
+    // (next, 1.0.8-beta2) Scan results belong to the tab (pool) that
+    // was scanned. `testing` (any scan running) only locks the
+    // transport chips and the Scan button; the stepper, Stop/Pause and
+    // the live box show only on the scanned tab (scanOwnerId), and a
+    // finished scan only on its own tab (lastScan). A tab never scanned
+    // in this app session shows neither the stepper nor an empty box.
     val testing = isTesting || scanStatus.scanRunning
-    // A scan has completed (in this process) once any scan
-    // counter is non-zero and no scan is running. The stepper
-    // appears when a scan starts and stays visible after it
-    // completes, showing all 3 stages done.
-    val scanCompleted = !testing && (
-        scanStatus.testedResolvers > 0 ||
-            scanStatus.respondingResolvers > 0 ||
-            scanStatus.verifiedCount > 0 ||
-            scanStatus.scanVerifiedCount > 0
-        )
-    val showStepper = testing || scanCompleted
+    val ownerId = scanStatus.scanOwnerId
+    val testingHere = scanStatus.scanRunning && (ownerId == healthStore.id || (ownerId == null && isTesting))
+    val lastScan = scanStatus.lastScans.values.firstOrNull { it.ownerId == healthStore.id }
+    val scanCompleted = !testingHere && lastScan != null
+    // (next, user 2026-12-22 23:12) The stepper shows while this tab's
+    // scan runs and after it finished; the saved box only after it
+    // finished. Nothing before the tab's first scan.
+    val showStepper = testingHere || scanCompleted
 
-    // (1.0.3): scan transport, above the Scan button. UDP (default)
-    // is the classic scan; UDP + TCP also keeps resolvers that answer
-    // only over TCP/53 (each resolver is probed over both in
-    // parallel, so the scan takes longer). Saved at once; locked
-    // while a scan runs (the running scan keeps its mode).
-    Text(
-        text = stringResource(R.string.scan_over_label),
-        style = MaterialTheme.typography.bodyMedium,
-        fontWeight = FontWeight.SemiBold
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        UnbarFilterChip(
-            selected = !scanUdpTcp,
-            onClick = { onSetScanUdpTcp(false) },
-            enabled = !testing,
-            label = { Text(stringResource(R.string.scan_over_udp), maxLines = 1, softWrap = false) },
-            interactionSource = udpSource,
-            modifier = Modifier.pressScale(udpSource, 0.95f, enabled = !testing)
-        )
-        UnbarFilterChip(
-            selected = scanUdpTcp,
-            onClick = { onSetScanUdpTcp(true) },
-            enabled = !testing,
-            label = { Text(stringResource(R.string.scan_over_udp_tcp), maxLines = 1, softWrap = false) },
-            interactionSource = udpTcpSource,
-            modifier = Modifier.pressScale(udpTcpSource, 0.95f, enabled = !testing)
-        )
-    }
-    Text(
-        text = stringResource(R.string.scan_over_note),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-
-    ResolverScanActions(
-        testing = testing,
-        scanPaused = scanStatus.scanPaused,
-        onTestResolvers = {
+    // (1.0.8-beta2, approved preview v9) One row: the Scan capsule
+    // (orange, text only; Stop while this tab's scan runs) and the
+    // UDP / UDP + TCP selector (UDP blue, UDP + TCP orange when
+    // chosen). While the scan runs the selector gives way to a
+    // "Scanning over ..." line; there is no Pause. A scan running for
+    // another tab disables Scan and the selector here.
+    ScanCapsuleRow(
+        running = testingHere,
+        enabled = !testing || testingHere,
+        scanUdpTcp = scanUdpTcp,
+        onScan = {
             isTesting = true
             onTestResolvers()
         },
-        onStopScan = onStopScan,
-        onPauseScan = onPauseScan,
-        onResumeScan = onResumeScan
+        onStop = onStopScan,
+        onSetScanUdpTcp = onSetScanUdpTcp
     )
 
-    // B1 scan stepper (replaces the old spinner + "testing"
-    // text and the responding/verified count rows — the stepper
-    // IS the counts display now).
+    // Home-style horizontal stepper with the count under each step:
+    // live while this tab's scan runs, final once it finished.
     if (showStepper) {
-        ResolverScanStepper(
-            testing = testing,
+        val done = if (testingHere) null else lastScan
+        ScanStepperRow(
+            testing = testingHere,
             scanCompleted = scanCompleted,
-            testedResolvers = scanStatus.testedResolvers,
-            totalResolvers = scanStatus.totalResolvers,
-            respondingResolvers = scanStatus.respondingResolvers,
-            // (1.0.33): stage 2 shows the SCAN's own vetted
-            // count — what the scan itself verified — not the
-            // live client's paths (which are 0 when
-            // disconnected and never reflect the scan).
-            verifiedCount = scanStatus.scanVerifiedCount,
+            testedResolvers = done?.testedResolvers ?: scanStatus.testedResolvers,
+            totalResolvers = done?.totalResolvers ?: scanStatus.totalResolvers,
+            respondingResolvers = done?.respondingResolvers ?: scanStatus.respondingResolvers,
+            verifiedCount = done?.scanVerifiedCount ?: scanStatus.scanVerifiedCount,
             savedCount = sortedRemembered.size
         )
     }
@@ -1486,73 +1463,10 @@ private fun ResolversHealthSection(
         )
     }
 
-// (next) While a scan runs, the box also shows the resolvers the scan
-// has verified so far (live, from the core's Stats), merged with the
-// saved pool by address, so it fills as resolvers pass. Built-in,
-// Custom and Import alike; Network keeps the saved pool only (its
-// network DNS are session-only until a scan saves them). Display only:
-// the pool itself is written when the scan ends.
-val liveMerge = testing && discoveryMode != DiscoveryMode.NETWORK
-val boxEntries = remember(sortedRemembered, scanStatus.scanVerifiedResolvers, liveMerge) {
-    if (!liveMerge || scanStatus.scanVerifiedResolvers.isEmpty()) {
-        sortedRemembered
-    } else {
-        val byAddr = sortedRemembered.associateBy { it.addr }.toMutableMap()
-        scanStatus.scanVerifiedResolvers.forEach { v ->
-            if (v.rttMs > 0) {
-                byAddr[v.addr] = RememberedResolver(
-                    addr = v.addr,
-                    rttMs = v.rttMs,
-                    checkedAtMs = System.currentTimeMillis(),
-                    transport = v.transport.ifBlank { byAddr[v.addr]?.transport.orEmpty() },
-                    loss = v.loss ?: byAddr[v.addr]?.loss
-                )
-            }
-        }
-        byAddr.values.sortedBy { ResolverHealthStore.qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
-    }
-}
-// (next) Custom and Import show the box during and after a scan even
-// while it is still empty, like the approved preview: it fills as
-// resolvers pass. Built-in and Network show it once it has entries.
-val listMode = discoveryMode == DiscoveryMode.CUSTOM || discoveryMode == DiscoveryMode.IMPORT
-if (boxEntries.isNotEmpty() || (listMode && showStepper)) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = stringResource(R.string.remembered_resolvers_title),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f)
-        )
-        CompactOutlinedButton(
-            text = stringResource(R.string.copy_all_resolvers, boxEntries.size),
-            onClick = {
-                clipboard.setText(
-                    AnnotatedString(boxEntries.joinToString(", ") { it.addr })
-                )
-            },
-            enabled = boxEntries.isNotEmpty()
-        )
-    }
-    if (listMode && testing) {
-        // (next) Custom / Import scan: the box fills as resolvers pass.
-        Text(
-            text = stringResource(R.string.custom_pool_filling),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    } else if (boxEntries.isNotEmpty()) {
-        val verifiedN = if (scanStatus.verifiedCount > 0) scanStatus.verifiedCount else boxEntries.size
-        Text(
-            text = stringResource(R.string.resolvers_spread_note, verifiedN),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+// (1.0.8-beta2) The box shows only after this tab's own scan finished,
+// so it is the saved pool alone (no live merge).
+val boxEntries = sortedRemembered
+if (scanCompleted) {
     Card(
         shape = RoundedCornerShape(InnerPanelRadius),
         // (1.0.7) thin blue outline so the panel edge is visible.
@@ -1561,24 +1475,42 @@ if (boxEntries.isNotEmpty() || (listMode && showStepper)) {
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         )
     ) {
+        // (1.0.8-beta2) Title and Copy all sit inside the card's header;
+        // the "and N more" count and the spread note are its footer.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 8.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.remembered_resolvers_title),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            CompactOutlinedButton(
+                text = stringResource(R.string.copy_all_resolvers, boxEntries.size),
+                onClick = {
+                    clipboard.setText(
+                        AnnotatedString(boxEntries.joinToString(", ") { it.addr })
+                    )
+                },
+                enabled = boxEntries.isNotEmpty()
+            )
+        }
         // (1.0.53): shows the SEED_COUNT best remembered resolvers
-        // (by quality score) — the pool can hold ~600 entries, so
-        // the full list is never composed eagerly here; the rest is
-        // counted below and the whole pool is still copied by
-        // "Copy all".
+        // (by quality score); the rest is counted in the footer and
+        // the whole pool is still copied by "Copy all".
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // (1.0.7-beta19): exactly 5 visible rows: each row is
-                // RememberedRowHeight (the copy button no longer forces
-                // a 48dp row, which showed only ~3 rows) plus 6dp
-                // padding top and bottom; the rest scrolls.
+                // (1.0.7-beta19): exactly 5 visible rows; the rest scrolls.
                 .height(RememberedRowHeight * 5 + 12.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             if (boxEntries.isEmpty()) {
-                // (next) Custom / Import, nothing verified yet.
                 Text(
                     text = stringResource(R.string.custom_pool_empty),
                     style = MaterialTheme.typography.bodySmall,
@@ -1590,16 +1522,203 @@ if (boxEntries.isNotEmpty() || (listMode && showStepper)) {
                 RememberedResolverRow(addr = entry.addr, rttMs = entry.rttMs, transport = entry.transport)
             }
         }
-    }
-    if (boxEntries.size > ResolverHealthStore.SEED_COUNT) {
-        Text(
-            text = stringResource(R.string.remembered_resolvers_more, boxEntries.size - ResolverHealthStore.SEED_COUNT),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        if (boxEntries.isNotEmpty()) {
+            val more = boxEntries.size - ResolverHealthStore.SEED_COUNT
+            Text(
+                text = if (more > 0) {
+                    stringResource(R.string.resolvers_box_footer_more, more)
+                } else {
+                    stringResource(R.string.resolvers_box_footer)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp, top = 2.dp)
+            )
+        }
     }
 }
 
+}
+
+// (1.0.8-beta2, approved preview v9) The Scan capsule and the transport
+// selector in one row. The capsule is text only: "Scan", or "Stop"
+// while this tab's scan runs. UDP chosen = blue, UDP + TCP = orange
+// (the same colours as the UDP / TCP tags in the saved list). While the
+// scan runs the selector is replaced by a one-line status; the running
+// scan keeps its transport. No Pause: a scan is short.
+@Composable
+private fun ScanCapsuleRow(
+    running: Boolean,
+    enabled: Boolean,
+    scanUdpTcp: Boolean,
+    onScan: () -> Unit,
+    onStop: () -> Unit,
+    onSetScanUdpTcp: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        val stopBg = UnbarOrange.copy(alpha = 0.16f)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = if (running) stopBg else UnbarOrange,
+            border = if (running) BorderStroke(1.dp, UnbarOrange.copy(alpha = 0.45f)) else null,
+            modifier = Modifier
+                .heightIn(min = 40.dp)
+                .alpha(if (enabled) 1f else 0.45f)
+                .scaleOnPress(enabled = enabled, onClick = if (running) onStop else onScan)
+        ) {
+            Box(
+                modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 22.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(if (running) R.string.scan_capsule_stop else R.string.scan_capsule_scan),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (running) UnbarOrange else Color.White,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+        if (running) {
+            Text(
+                text = stringResource(
+                    R.string.scan_running_over,
+                    stringResource(if (scanUdpTcp) R.string.scan_over_udp_tcp else R.string.scan_over_udp)
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+            TransportSegment(
+                udpTcp = scanUdpTcp,
+                enabled = enabled,
+                onSelect = onSetScanUdpTcp
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .height(IntrinsicSize.Min)
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            .alpha(if (enabled) 1f else 0.45f)
+    ) {
+        listOf(false, true).forEach { value ->
+            val selected = value == udpTcp
+            val bg = when {
+                !selected -> Color.Transparent
+                value -> UnbarOrange
+                else -> UnbarBlue
+            }
+            Box(
+                modifier = Modifier
+                    .background(bg)
+                    .scaleOnPress(enabled = enabled && !selected, pressedScale = 0.97f, onClick = { onSelect(value) })
+                    .heightIn(min = 36.dp)
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(if (value) R.string.scan_over_udp_tcp else R.string.scan_over_udp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+// (1.0.8-beta2) The Home scan card's horizontal stepper (same nodes and
+// filling lines), with each step's count under it. Stage logic as the
+// old vertical stepper (1.0.36): stage 1 done when tested reaches total,
+// stage 2 active while vetting, all done once the scan finished.
+@Composable
+private fun ScanStepperRow(
+    testing: Boolean,
+    scanCompleted: Boolean,
+    testedResolvers: Int,
+    totalResolvers: Int,
+    respondingResolvers: Int,
+    verifiedCount: Int,
+    savedCount: Int
+) {
+    val stage1Done = scanCompleted || (totalResolvers > 0 && testedResolvers >= totalResolvers)
+    val stage1 = when {
+        stage1Done -> ScanStepState.DONE
+        testing -> ScanStepState.ACTIVE
+        else -> ScanStepState.PENDING
+    }
+    val stage2 = when {
+        scanCompleted -> ScanStepState.DONE
+        stage1Done && testing -> ScanStepState.ACTIVE
+        else -> ScanStepState.PENDING
+    }
+    val stage3 = if (scanCompleted) ScanStepState.DONE else ScanStepState.PENDING
+    val fill1Target = when {
+        stage1Done -> 1f
+        testing && totalResolvers > 0 -> (testedResolvers.toFloat() / totalResolvers).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val fill1 by animateFloatAsState(targetValue = fill1Target, animationSpec = tween(300), label = "settingsScanFill1")
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ScanStepNode(stage1)
+            ScanStepConnector(modifier = Modifier.weight(1f), fill = fill1, indeterminate = false)
+            ScanStepNode(stage2)
+            ScanStepConnector(
+                modifier = Modifier.weight(1f),
+                fill = if (stage3 == ScanStepState.DONE) 1f else 0f,
+                indeterminate = stage2 == ScanStepState.ACTIVE
+            )
+            ScanStepNode(stage3)
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            ScanStepCount(R.string.scan_step_answering, respondingResolvers.toString(), Alignment.Start, Modifier.weight(1f))
+            ScanStepCount(R.string.scan_step_verified, verifiedCount.toString(), Alignment.CenterHorizontally, Modifier.weight(1f))
+            ScanStepCount(
+                R.string.scan_step_saved,
+                if (scanCompleted) savedCount.toString() else "—",
+                Alignment.End,
+                Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScanStepCount(label: Int, value: String, align: Alignment.Horizontal, modifier: Modifier) {
+    Column(modifier = modifier, horizontalAlignment = align) {
+        Text(
+            text = stringResource(label),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
 }
 
 // B1 scan stepper, minimal style (approved 2026-11-20): the 3 real

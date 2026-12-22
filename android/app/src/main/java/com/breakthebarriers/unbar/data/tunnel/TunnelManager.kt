@@ -97,7 +97,23 @@ data class ResolverScanStatus(
     val resolverListDropped: Int = 0,
     // (next) the running scan's own Soar-verified resolvers, live, so
     // the saved-resolvers box fills while a scan runs (every mode).
-    val scanVerifiedResolvers: List<VerifiedResolver> = emptyList()
+    val scanVerifiedResolvers: List<VerifiedResolver> = emptyList(),
+    // (next) Pool id of the list / mode the running manual scan is for
+    // (ResolverHealthStore.id), null when no manual scan runs. Settings
+    // shows the live stepper only on that tab.
+    val scanOwnerId: String? = null,
+    // (next) The last finished manual scan of each tab kind, with the
+    // pool id it belongs to. Each tab shows only its own finished scan.
+    val lastScans: Map<String, CompletedScan> = emptyMap()
+)
+
+/** (next) Final counts of a finished manual scan and the pool it was for. */
+data class CompletedScan(
+    val ownerId: String,
+    val testedResolvers: Int,
+    val totalResolvers: Int,
+    val respondingResolvers: Int,
+    val scanVerifiedCount: Int
 )
 
 class TunnelManager( private val context: Context, private val settingsRepo:
@@ -493,6 +509,8 @@ private var lastPoolWriteMs = 0L
 // (Built-in, and Network, whose pool follows the network).
 @Volatile
 private var sessionPoolStore: ResolverHealthStore? = null
+@Volatile
+private var sessionPoolMode: DiscoveryMode? = null
 
 // (1.0.17, fix 3): whether a Test-resolvers scan is running.
 // The snapshot stats only update while connected, so the scan
@@ -502,6 +520,55 @@ private var sessionPoolStore: ResolverHealthStore? = null
 // sticks). The screen observes this for completion; its own
 // local flag covers only the instant feedback on tap.
 private val _testScanRunning = MutableStateFlow(false)
+// (next) see ResolverScanStatus.scanOwnerId / lastScan.
+private val _scanOwnerId = MutableStateFlow<String?>(null)
+// One finished scan per tab kind (Built-in, Custom, Import, Network),
+// keyed by scanKind(ownerId).
+private val _lastScans = MutableStateFlow<Map<String, CompletedScan>>(loadCompletedScans())
+
+// (next, 1.0.8-beta2) Finished-scan records survive an app restart, so a
+// scanned tab keeps its stepper and box and an unscanned tab stays empty.
+// Plain prefs; not part of Backup.
+private fun scanPrefs() = context.getSharedPreferences("scan_last", Context.MODE_PRIVATE)
+
+private val scanKinds = listOf("builtin", "custom", "import", "network")
+
+private fun scanKind(ownerId: String): String = when {
+    ownerId.startsWith("custom#") -> "custom"
+    ownerId.startsWith("import#") -> "import"
+    ownerId.startsWith("network#") -> "network"
+    else -> "builtin"
+}
+
+private fun loadCompletedScans(): Map<String, CompletedScan> = runCatching {
+    val p = scanPrefs()
+    scanKinds.mapNotNull { k ->
+        val id = p.getString("$k.owner", null) ?: return@mapNotNull null
+        k to CompletedScan(
+            ownerId = id,
+            testedResolvers = p.getInt("$k.tested", 0),
+            totalResolvers = p.getInt("$k.total", 0),
+            respondingResolvers = p.getInt("$k.responding", 0),
+            scanVerifiedCount = p.getInt("$k.verified", 0)
+        )
+    }.toMap()
+}.getOrDefault(emptyMap())
+
+private fun saveCompletedScan(kind: String, scan: CompletedScan?) {
+    runCatching {
+        val e = scanPrefs().edit()
+        if (scan == null) {
+            listOf("owner", "tested", "total", "responding", "verified").forEach { e.remove("$kind.$it") }
+        } else {
+            e.putString("$kind.owner", scan.ownerId)
+                .putInt("$kind.tested", scan.testedResolvers)
+                .putInt("$kind.total", scan.totalResolvers)
+                .putInt("$kind.responding", scan.respondingResolvers)
+                .putInt("$kind.verified", scan.scanVerifiedCount)
+        }
+        e.apply()
+    }
+}
 val testScanRunning: StateFlow<Boolean> = _testScanRunning.asStateFlow()
 private var testScanJob: Job? = null
 // Set by Stop (Home or Settings) and cleared when a new full scan
@@ -516,6 +583,8 @@ private val scanStopRequested = java.util.concurrent.atomic.AtomicBoolean(false)
 // responder/verified counts change, never on 1.5s speed/byte ticks.
 val resolverScanStatus: StateFlow<ResolverScanStatus> = combine(
     _testScanRunning,
+    _scanOwnerId,
+    _lastScans,
     _snapshot
         .map { snap ->
             ResolverScanStatus(
@@ -531,8 +600,12 @@ val resolverScanStatus: StateFlow<ResolverScanStatus> = combine(
             )
         }
         .distinctUntilChanged()
-) { testRunning, statsStatus ->
-    statsStatus.copy(scanRunning = testRunning || statsStatus.scanRunning)
+) { testRunning, ownerId, lastScans, statsStatus ->
+    statsStatus.copy(
+        scanRunning = testRunning || statsStatus.scanRunning,
+        scanOwnerId = if (testRunning) ownerId else null,
+        lastScans = lastScans
+    )
 }.stateIn(
     scope,
     SharingStarted.WhileSubscribed(5000),
@@ -1340,11 +1413,28 @@ fun handProbeList(addrs: List<String>) {
 // (next) Called by the service at connect with the settings the
 // session starts from: Custom / Import pin the pool of that list (see
 // sessionPoolStore); every other mode clears the pin.
+// (next, 1.0.8-beta2) Every mode is pinned now: a Built-in or Network
+// session used to write its live resolvers into the pool of whatever tab
+// was chosen later (Import, Custom, Network) while still connected.
+// Network keeps following the network, so only its mode is pinned and
+// the store is resolved per write (sessionTargetStore).
 fun pinSessionPool(settings: AppSettings) {
+    sessionPoolMode = settings.discoveryMode
     sessionPoolStore = when (settings.discoveryMode) {
         DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT -> poolStore(settings)
-        DiscoveryMode.BUILTIN, DiscoveryMode.NETWORK -> null
+        DiscoveryMode.BUILTIN -> healthStore
+        DiscoveryMode.NETWORK -> null
     }
+}
+
+// (next) The pool this connected session writes into, or null when no
+// session was pinned (nothing is written then).
+private fun sessionTargetStore(): ResolverHealthStore? = when (sessionPoolMode) {
+    null -> null
+    DiscoveryMode.NETWORK -> ResolverHealthStore.forMode(
+        context.applicationContext, DiscoveryMode.NETWORK, emptyList(), currentNetworkKeyForTest()
+    )
+    else -> sessionPoolStore
 }
 
 // (next) Custom / Import Clear: forget every saved scan result of
@@ -1358,6 +1448,7 @@ suspend fun clearListModePools(mode: DiscoveryMode) {
     val prefix = if (mode == DiscoveryMode.CUSTOM) "custom#" else "import#"
     if (rememberedStoreId.startsWith(prefix)) rememberedAddrs = emptyList()
     if (sessionPoolStore?.id?.startsWith(prefix) == true) sessionPoolStore = null
+    forgetCompletedScan(prefix)
     clearScanResults()
 }
 
@@ -1422,6 +1513,7 @@ private fun launchFullScan(manual: Boolean) {
                 // it scans, pinned here: a list edited while the scan runs
                 // never receives them, and the old list never does either.
                 scanStore = poolStore(settings)
+                if (manual) _scanOwnerId.value = scanStore?.id
                 // (next) Custom / Import, like Built-in: a manual scan of
                 // a new list (typed or imported) first deletes the saved
                 // results of the previous list, silently. Re-scanning the
@@ -1544,6 +1636,7 @@ private fun launchFullScan(manual: Boolean) {
             if (!sawRunning) {
                 if (handedToCore) {
                     refreshStatsAfterScan(scanStore)
+                    if (manual) recordCompletedScan(scanStore)
                 } else if (manual) {
                     // Stopped during preparation: the core never
                     // ran this scan, so its stats still describe
@@ -1559,9 +1652,13 @@ private fun launchFullScan(manual: Boolean) {
                 // lost its pool save and its live feed. Land whatever
                 // the core has.
                 refreshStatsAfterScan(scanStore)
+                if (manual) recordCompletedScan(scanStore)
             }
         } finally {
-            if (manual) _testScanRunning.value = false
+            if (manual) {
+                _testScanRunning.value = false
+                _scanOwnerId.value = null
+            }
         }
     }
 }
@@ -1673,6 +1770,32 @@ fun resumeScan() {
 // so a scan's results never linger under the other mode's
 // heading, and from testResolvers() via the same clearing at
 // scan start.
+// (next) Keeps the final counts of a finished manual scan for the tab
+// (pool) it scanned; a scan stopped during preparation records nothing.
+private fun recordCompletedScan(store: ResolverHealthStore?) {
+    val id = store?.id ?: return
+    val st = runCatching { bridge.stats() }.getOrNull() ?: return
+    val scan = CompletedScan(
+        ownerId = id,
+        testedResolvers = st.testedResolvers,
+        totalResolvers = st.totalResolvers,
+        respondingResolvers = st.respondingResolvers,
+        scanVerifiedCount = st.scanVerifiedCount
+    )
+    val kind = scanKind(id)
+    _lastScans.update { it + (kind to scan) }
+    saveCompletedScan(kind, scan)
+}
+
+// (next) Forget the finished-scan record (Custom / Import Clear).
+fun forgetCompletedScan(prefix: String) {
+    val kind = scanKind(prefix)
+    if (_lastScans.value.containsKey(kind)) {
+        _lastScans.update { it - kind }
+        saveCompletedScan(kind, null)
+    }
+}
+
 fun clearScanResults() {
     _snapshot.update { current ->
         current.copy(
@@ -1720,7 +1843,9 @@ private fun refreshStatsAfterScan(store: ResolverHealthStore? = null) {
         val sessionOnly = stats.networkResolvers.toSet()
         bridge.addDiscoveryCandidates(stats.scanVerifiedResolvers.map { it.addr }.filter { it !in sessionOnly })
     } else {
-        syncVerifiedResolvers(stats, immediate = true, store = store)
+        // (next) The scan verified nothing: its pool gets nothing. The
+        // live session's paths go only to the session's own pool.
+        syncVerifiedResolvers(stats, immediate = true)
     }
     _snapshot.update { current ->
         current.copy(
@@ -1763,7 +1888,7 @@ private fun refreshStatsAfterScan(store: ResolverHealthStore? = null) {
 // (next) [store]: the pool to write (a scan passes the pool of the list
 // it scanned); null = the session's pinned pool, else the current one.
 private fun syncVerifiedResolvers(stats: TunnelStats, immediate: Boolean = false, store: ResolverHealthStore? = null) {
-    val target = store ?: sessionPoolStore
+    val target = store ?: sessionTargetStore() ?: return
     // (2026-12-04): the network's own DNS servers are session-only
     // resolvers (Tunnel.SetNetworkResolvers) — they must never enter the
     // stored pool, which is shared across networks (the global pool) and
@@ -1822,7 +1947,16 @@ private suspend fun writeVerifiedPoolNow(
         // its resolvers belong to a list the user left, and writing them
         // would also drop the new list's pool (dropOtherLists).
         val store = poolStore(settingsRepo.current())
-        if (pinned != null && pinned.id != store.id) {
+        if (pinned == null) {
+            logStore.info("TunnelManager", "Resolver pool not saved: no scan or session pool")
+            return@runCatching
+        }
+        // (next) Built-in and Network pools belong to no list: a session
+        // or scan of them still saves into its own pool after the user
+        // moves to another tab. A Custom / Import pin must still be the
+        // chosen list's pool.
+        val listPin = pinned.id.startsWith("custom#") || pinned.id.startsWith("import#")
+        if (listPin && pinned.id != store.id) {
             logStore.info("TunnelManager", "Resolver pool not saved: the list changed since this scan or session started")
             return@runCatching
         }
@@ -1834,7 +1968,7 @@ private suspend fun writeVerifiedPoolNow(
         // backstop for entries the loop never re-probes). An
         // empty probe list means the core predates the field
         // (or never received a list): evict nothing.
-        val evicted = if (probeAddrs.isNotEmpty()) {
+        val evicted = if (probeAddrs.isNotEmpty() && (sessionTargetStore()?.id ?: pinned.id) == pinned.id) {
             lastHandedProbeAddrs - probeAddrs
         } else {
             emptySet()
@@ -1845,18 +1979,25 @@ private suspend fun writeVerifiedPoolNow(
         // verified path that never produced a measurable answer
         // time) are dropped by the store. The returned list is
         // the effective pool: this network's, else the global.
-        val merged = store.mergeVerified(
+        // (next) Written into the pinned pool (the scanned list's or the
+        // session's), never into the pool of the tab shown now.
+        val merged = pinned.mergeVerified(
             verified = verifiedLive.map { v -> RememberedResolver(v.addr, v.rttMs, nowMs, v.transport, loss = v.loss) },
             evicted = evicted
         )
-        rememberedAddrs = merged.map { it.addr }
-        rememberedStoreId = store.id
+        val mergedAddrs = merged.map { it.addr }
+        if (pinned.id == store.id) {
+            rememberedAddrs = mergedAddrs
+            rememberedStoreId = store.id
+        }
         // Hand the pool to the Go core when it changed, so its
         // 30s loop rotates over the fresh pool. (The old code
         // handed the list on every sync — that reset the loop's
-        // miss counters and rotation cursor each time.)
-        if (rememberedAddrs.toSet() != lastHandedProbeAddrs) {
-            handProbeList(rememberedAddrs)
+        // miss counters and rotation cursor each time.) (next) Only
+        // the running session's own pool goes to the core.
+        val sessionId = sessionTargetStore()?.id
+        if ((sessionId == null || pinned.id == sessionId) && mergedAddrs.toSet() != lastHandedProbeAddrs) {
+            handProbeList(mergedAddrs)
         }
     }.onFailure {
         logStore.warn("TunnelManager", "Failed to save healthy resolvers: ${it.message}")

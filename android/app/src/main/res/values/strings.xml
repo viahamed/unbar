@@ -277,7 +277,7 @@
     <string name="tutorial_settings_resolvers_title">Resolvers</string>
     <string name="tutorial_settings_resolvers_body">Resolvers are the DNS servers your traffic passes through. Built-in uses Unbar\'s own list and is right for most people; it remembers which resolvers worked on each network (your SIM or Wi-Fi), so reconnecting there is quicker. Custom uses only the resolvers you type in, and Import loads them with the Choose .txt file button from a .txt file of IPs and ranges, cleaned up for you. Custom and Import each keep their own saved resolvers after a scan and connect with the best of them first, like Built-in. Scanning a new list (typed in or imported) first deletes the previous list\'s saved resolvers, then scans exactly like Built-in. View list, under the Custom list or the imported file, shows the list as it will be scanned, one per line. Clear, beside it, empties the list and deletes its saved resolvers. In these three modes your network\'s own DNS is no longer added automatically; to use it, type it into Custom. Network uses only the DNS servers of the Wi‑Fi or mobile network you are on (IPv4 and IPv6). They are scanned like any other list, only the ones that answer are kept, and each network gets its own saved list; Network never falls back to the built-in list.</string>
     <string name="tutorial_settings_test_title">Scan resolvers</string>
-    <string name="tutorial_settings_test_body">Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP in blue, TCP in orange, or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and shows the saved resolvers box during and after a scan; it fills as resolvers pass. Copy all copies the saved resolvers, one per line.</string>
+    <string name="tutorial_settings_test_body">Scan looks for resolvers that work on your network and saves the good ones. Tap Scan to start; while it runs the button becomes Stop, and Stop keeps what it found so far. Next to it, choose UDP (the default, blue) or UDP + TCP (orange): UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. While a tab\'s scan runs, three steps show its progress with a count under each: answering, verified and saved. Once it has finished, the saved resolvers box appears below them; each tab (Built-in, Custom, Import, Network) shows only its own scan. Each saved resolver shows how it worked: UDP in blue, TCP in orange, or both. Copy all copies the saved resolvers. In Custom and Import, the card also shows how many resolvers your list has and warns if part of it was skipped.</string>
     <string name="tutorial_settings_proxy_title">Local proxy</string>
     <string name="tutorial_settings_proxy_body">In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Require password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.</string>
     <string name="tutorial_settings_bandwidth_title">Speed limit</string>
@@ -571,4 +571,12 @@
     <string name="shortcut_scan_long">Scan resolvers</string>
     <string name="shortcut_qr_short">Add by QR</string>
     <string name="shortcut_qr_long">Add server with QR</string>
+    <string name="scan_capsule_scan">Scan</string>
+    <string name="scan_capsule_stop">Stop</string>
+    <string name="scan_running_over">Scanning over %1$s…</string>
+    <string name="scan_step_answering">Answering</string>
+    <string name="scan_step_verified">Verified</string>
+    <string name="scan_step_saved">Saved</string>
+    <string name="resolvers_box_footer">Unbar uses the best of them and swaps in another when one stops working.</string>
+    <string name="resolvers_box_footer_more">and %1$d more · Unbar uses the best of them and swaps in another when one stops working.</string>
 </resources>

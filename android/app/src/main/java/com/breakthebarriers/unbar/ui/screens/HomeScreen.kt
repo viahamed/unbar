@@ -1030,7 +1030,7 @@ private fun qualityBars(score: Int): Int = when {
 // lines between them fill orange as the scan moves on.
 // NO text under the bar — just the button and the stepper.
 // Compact inside to fit the shared 78dp height.
-private enum class ScanStepState { PENDING, ACTIVE, DONE }
+internal enum class ScanStepState { PENDING, ACTIVE, DONE }
 
 @Composable
 private fun ScanResolversCard(
@@ -1190,7 +1190,7 @@ private fun ScanResolversCard(
 // ring, active = orange ring with an orange centre dot on a soft
 // orange halo, done = filled orange with a white check.
 @Composable
-private fun ScanStepNode(state: ScanStepState) {
+internal fun ScanStepNode(state: ScanStepState) {
     Box(
         modifier = Modifier.size(18.dp),
         contentAlignment = Alignment.Center
@@ -1251,7 +1251,7 @@ private fun ScanStepNode(state: ScanStepState) {
 // BoxWithConstraints: this card sits in an IntrinsicSize.Max row
 // (see the beta3 crash note above).
 @Composable
-private fun ScanStepConnector(
+internal fun ScanStepConnector(
     modifier: Modifier,
     fill: Float,
     indeterminate: Boolean
