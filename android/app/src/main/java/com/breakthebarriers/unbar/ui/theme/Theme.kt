@@ -183,6 +183,14 @@ private fun TextStyle.controlLabel(): TextStyle = copy(
 
 // (1.0.6) Embedded brand fonts: Vazirmatn for the Persian UI,
 // Inter for the English UI (same pairing as Unbar for Windows).
+// (1.0.8-beta3, size) ExtraBold was never requested anywhere and is
+// gone; Inter is subset to Latin, Latin Extended, combining marks and
+// U+2000-2BFF punctuation/symbols (Cyrillic, Greek, Vietnamese and
+// private-use glyphs dropped; all OpenType features and hinting kept).
+// Other scripts fall back to the system font. Recipe:
+//   pyftsubset inter_<w>.ttf --unicodes=U+0000-036F,U+2000-2BFF,U+FEFF,U+FFFD
+//     --layout-features='*' --name-IDs='*' --name-languages='*'
+//     --notdef-outline --glyph-names --hinting
 // Both are SIL OFL 1.1 — see third_party/vazirmatn/OFL.txt and
 // third_party/inter/OFL.txt. Monospace spots (logs, addresses,
 // credentials) keep FontFamily.Monospace on purpose.
@@ -190,16 +198,14 @@ private val Vazirmatn = FontFamily(
     Font(R.font.vazirmatn_regular, FontWeight.Normal),
     Font(R.font.vazirmatn_medium, FontWeight.Medium),
     Font(R.font.vazirmatn_semibold, FontWeight.SemiBold),
-    Font(R.font.vazirmatn_bold, FontWeight.Bold),
-    Font(R.font.vazirmatn_extrabold, FontWeight.ExtraBold)
+    Font(R.font.vazirmatn_bold, FontWeight.Bold)
 )
 
 private val Inter = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),
     Font(R.font.inter_medium, FontWeight.Medium),
     Font(R.font.inter_semibold, FontWeight.SemiBold),
-    Font(R.font.inter_bold, FontWeight.Bold),
-    Font(R.font.inter_extrabold, FontWeight.ExtraBold)
+    Font(R.font.inter_bold, FontWeight.Bold)
 )
 
 private fun unbarTypography(family: FontFamily): Typography = Typography().let { t ->

@@ -3,6 +3,7 @@ package com.breakthebarriers.unbar.ui.screens
 import androidx.compose.material3.Surface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.alpha
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
@@ -1609,8 +1610,14 @@ private fun ScanCapsuleRow(
 
 @Composable
 private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boolean) -> Unit) {
+    // (1.0.8-beta2 fix) The whole capsule springs on a press, like the
+    // other capsules: pressScale sits first in the chain, so the outline
+    // and the coloured half scale with the text. The halves take the
+    // tap with a plain clickable (no second scale, no ripple).
+    val segSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
+            .pressScale(segSource, 0.95f, enabled = enabled)
             .height(IntrinsicSize.Min)
             .clip(RoundedCornerShape(12.dp))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
@@ -1626,7 +1633,13 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
             Box(
                 modifier = Modifier
                     .background(bg)
-                    .scaleOnPress(enabled = enabled && !selected, pressedScale = 0.97f, onClick = { onSelect(value) })
+                    .clickable(
+                        interactionSource = segSource,
+                        indication = null,
+                        enabled = enabled && !selected,
+                        role = Role.Button,
+                        onClick = { onSelect(value) }
+                    )
                     .heightIn(min = 36.dp)
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center

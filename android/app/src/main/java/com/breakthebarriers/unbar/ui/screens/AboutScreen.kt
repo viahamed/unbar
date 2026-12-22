@@ -363,10 +363,11 @@ private fun AboutLinksCard(context: Context, isDark: Boolean) {
     }
 }
 
-// (next) Up-to-date state of the Check for update row (the approved
-// preview's green): the subtitle and the trailing check mark.
-private val UpdateOkLight = Color(0xFF1E8E4E)
-private val UpdateOkDark = Color(0xFF5FD08E)
+// (next) Up-to-date state of the Check for update row: the subtitle and
+// the trailing check mark. Orange, like every done/check mark in the app
+// (blue and orange only, no green).
+private val UpdateOkLight = UnbarOrange
+private val UpdateOkDark = UnbarOrange
 
 // Check for update (moved from Settings > System & diagnostics in
 // next): one tap checks GitHub Releases for a newer build. While a check

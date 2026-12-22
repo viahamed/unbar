@@ -292,6 +292,7 @@ val screenOn: StateFlow<Boolean> = _screenOn.asStateFlow()
 val isScreenOn: Boolean get() = _screenOn.value
 
 fun setScreenOn(on: Boolean) {
+    com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel.setScreenOn(on)
     _screenOn.value = on
     bridge.setScreenOn(on)
     if (on) wakeStatsLoop()
