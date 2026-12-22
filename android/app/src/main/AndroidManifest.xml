@@ -53,6 +53,13 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- (next) Launcher app shortcuts (long-press the app icon):
+                 connect/disconnect, scan resolvers, add with QR. They
+                 start this activity explicitly with their own action;
+                 no intent filter or new exported component is added. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <service
@@ -96,6 +103,19 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- (next) After an in-place update: run the upgrade steps,
+             reset the widget to the live (disconnected) state and
+             refresh the Quick Settings tile. No auto-reconnect.
+             MY_PACKAGE_REPLACED is delivered only to this package,
+             so the receiver need not be exported. -->
+        <receiver
+            android:name=".data.upgrade.PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".widget.UnbarWidgetReceiver"

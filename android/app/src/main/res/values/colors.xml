@@ -19,4 +19,10 @@
     <color name="widget_muted">#5B6B82</color>
     <!-- (1.0.7) power button while not connected. -->
     <color name="widget_power_off">#3A4658</color>
+
+    <!-- (next) Launcher app-shortcut icons (long-press the app icon):
+         one brand-blue line glyph on a soft circle. Night values in
+         res/values-night/colors.xml. -->
+    <color name="shortcut_icon_bg">#EAF1FA</color>
+    <color name="shortcut_icon_fg">#1A5BAA</color>
 </resources>

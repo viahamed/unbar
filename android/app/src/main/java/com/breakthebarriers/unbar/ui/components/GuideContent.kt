@@ -109,11 +109,12 @@ val settingsGuideGroups: List<TutorialGroup> = listOf(
                             TutorialTopic(R.string.tutorial_settings_battery_title, R.string.tutorial_settings_battery_body),
                             TutorialTopic(R.string.tutorial_settings_history_title, R.string.tutorial_settings_history_body),
                             TutorialTopic(R.string.tutorial_settings_appearance_title, R.string.tutorial_settings_appearance_body),
-                            TutorialTopic(R.string.tutorial_settings_update_title, R.string.tutorial_settings_update_body),
                             TutorialTopic(R.string.tutorial_settings_logs_title, R.string.tutorial_settings_logs_body),
                             TutorialTopic(R.string.tutorial_settings_paths_title, R.string.tutorial_settings_paths_body),
                             // (1.0.5) privacy: fetches via tunnel, hashed networks, no backups
-                            TutorialTopic(R.string.tutorial_settings_privacy_title, R.string.tutorial_settings_privacy_body)
+                            TutorialTopic(R.string.tutorial_settings_privacy_title, R.string.tutorial_settings_privacy_body),
+                            // (next) Backup card: what the file holds and what it leaves out
+                            TutorialTopic(R.string.tutorial_settings_backup_title, R.string.tutorial_settings_backup_body)
                         )
                     )
                 )

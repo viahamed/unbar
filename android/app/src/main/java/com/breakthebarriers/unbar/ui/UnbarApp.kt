@@ -235,6 +235,32 @@ UnbarTheme(
         pagerScope.launch { pagerState.animateScrollToPage(0, animationSpec = tween(320, easing = FastOutSlowInEasing)) }
     }
 
+    // (next) Launcher app shortcuts that open a page: back to the tab
+    // pages first (a drill-down may be open), then Settings + the same
+    // scan as its Scan button, or Servers + the QR scanner (a scanned
+    // code lands on Servers, as from its own QR button). Runs after this
+    // composition, so the NavHost graph below is already set.
+    val shortcutRequest by viewModel.shortcutRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(shortcutRequest) {
+        val request = shortcutRequest ?: return@LaunchedEffect
+        // Consumed only at the end: clearing the request recomposes with
+        // a new key, which would cancel this effect half-way.
+        runCatching { navController.popBackStack(Routes.MAIN, inclusive = false) }
+        when (request) {
+            ShortcutRequest.SCAN_RESOLVERS -> {
+                pagerState.scrollToPage(tabRoutes.indexOf(Routes.SETTINGS))
+                viewModel.startShortcutScan()
+            }
+            ShortcutRequest.ADD_BY_QR -> {
+                pagerState.scrollToPage(tabRoutes.indexOf(Routes.SERVERS))
+                runCatching {
+                    navController.navigate(Routes.QR_SCAN) { launchSingleTop = true }
+                }
+            }
+        }
+        viewModel.consumeShortcutRequest()
+    }
+
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
     val showChrome = currentRoute in topLevelRoutes
     // (1.0.7) While the page scrolls, the capsule (closed or open)
@@ -728,7 +754,7 @@ UnbarTheme(
                                         isIgnoringBatteryFlow = viewModel.isIgnoringBattery,
                                         systemVpnProtectionFlow = viewModel.systemVpnProtection,
                                         onSetKillSwitch = viewModel::setKillSwitch,
-                                        onTestResolvers = viewModel::testResolvers,
+                                        onScanResolvers = viewModel::scanResolvers,
                                         onStopScan = viewModel::stopScan,
                                         onPauseScan = viewModel::pauseScan,
                                         onResumeScan = viewModel::resumeScan,
@@ -737,6 +763,7 @@ UnbarTheme(
                                         onSetResolverConfig = viewModel::setResolverConfig,
                                         onImportResolverList = viewModel::importResolverList,
                                         onClearImportedResolvers = viewModel::clearImportedResolvers,
+                                        onClearCustomResolvers = viewModel::clearCustomResolvers,
                                         onSetTcpMode = viewModel::setTcpMode,
                                         onSetScanUdpTcp = viewModel::setScanUdpTcp,
                                         onSetMtu = viewModel::setMtu,
@@ -764,7 +791,16 @@ UnbarTheme(
                                         autoMtuFlow = viewModel.autoMtu,
                                         measuredAutoMtuFlow = viewModel.measuredAutoMtu,
                                         onRefreshAutoMtuMeasurement = viewModel::refreshMeasuredAutoMtu,
-                                        connectedFlow = viewModel.isTunnelConnected
+                                        connectedFlow = viewModel.isTunnelConnected,
+                                        pendingRestoreFlow = viewModel.pendingRestore,
+                                        backupMessageFlow = viewModel.backupMessage,
+                                        backupBusyFlow = viewModel.backupBusy,
+                                        backupFileName = viewModel::backupFileName,
+                                        onWriteBackup = viewModel::writeBackup,
+                                        onReadBackup = viewModel::readBackup,
+                                        onConfirmRestore = viewModel::confirmRestore,
+                                        onDismissRestore = viewModel::dismissRestore,
+                                        onConsumeBackupMessage = viewModel::consumeBackupMessage
                                     )
                                 }
                                 else -> {

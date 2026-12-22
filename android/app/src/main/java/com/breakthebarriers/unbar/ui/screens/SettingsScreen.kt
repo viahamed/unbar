@@ -11,11 +11,8 @@ import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -60,12 +57,9 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
@@ -76,7 +70,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -86,7 +79,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,7 +104,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -120,6 +111,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.breakthebarriers.unbar.BuildConfig
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.datastore.MANUAL_MAX_ANSWER_OPTIONS
+import com.breakthebarriers.unbar.data.datastore.RememberedResolver
 import com.breakthebarriers.unbar.data.datastore.ResolverHealthStore
 import com.breakthebarriers.unbar.data.datastore.droppedResolverTokens
 import com.breakthebarriers.unbar.data.datastore.expandedResolverCount
@@ -127,10 +119,6 @@ import com.breakthebarriers.unbar.data.datastore.normalizeResolvers
 import com.breakthebarriers.unbar.data.datastore.oversizeResolverRanges
 import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
 import com.breakthebarriers.unbar.data.tunnel.ResolverScanStatus
-import com.breakthebarriers.unbar.data.update.AppUpdateChecker
-import com.breakthebarriers.unbar.data.update.ReleaseInfo
-import com.breakthebarriers.unbar.data.update.UpdateCheckResult
-import com.breakthebarriers.unbar.data.update.UpdateFailureKind
 import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
@@ -146,7 +134,6 @@ import com.breakthebarriers.unbar.data.tunnel.ShareManager
 import com.breakthebarriers.unbar.data.datastore.ShareCredentials
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.breakthebarriers.unbar.ui.components.ShareProxyDialog
-import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
@@ -159,7 +146,8 @@ fun SettingsScreen(
     // shown as nothing) and the Kill switch toggle.
     systemVpnProtectionFlow: StateFlow<SystemVpnProtection?>,
     onSetKillSwitch: (Boolean) -> Unit,
-    onTestResolvers: () -> Unit,
+    // (next) Scan: the Custom field's pending list (Custom mode), else null.
+    onScanResolvers: (List<String>?) -> Unit,
     onStopScan: () -> Unit,
     onPauseScan: () -> Unit,
     onResumeScan: () -> Unit,
@@ -168,6 +156,8 @@ fun SettingsScreen(
     onSetResolverConfig: (Boolean, DiscoveryMode, List<String>, String) -> Unit,
     onImportResolverList: (List<String>, String) -> Unit,
     onClearImportedResolvers: () -> Unit,
+    // (next) Custom Clear: empties the list and its saved scan results.
+    onClearCustomResolvers: () -> Unit,
     onSetTcpMode: (Boolean) -> Unit,
     onSetMtu: (Int) -> Unit,
     onSetMaxAnswer: (Int) -> Unit,
@@ -204,7 +194,17 @@ fun SettingsScreen(
     onRefreshAutoMtuMeasurement: () -> Unit = {},
     // Event-driven tunnel state; gates the live DNS-size note so it
     // never polls while disconnected.
-    connectedFlow: StateFlow<Boolean> = MutableStateFlow(false)
+    connectedFlow: StateFlow<Boolean> = MutableStateFlow(false),
+    // (next) Backup & restore card (BackupSection).
+    pendingRestoreFlow: StateFlow<com.breakthebarriers.unbar.data.backup.RestorePreview?> = MutableStateFlow(null),
+    backupMessageFlow: StateFlow<com.breakthebarriers.unbar.data.backup.BackupMessage?> = MutableStateFlow(null),
+    backupBusyFlow: StateFlow<Boolean> = MutableStateFlow(false),
+    backupFileName: () -> String = { "unbar-backup.json" },
+    onWriteBackup: (Uri) -> Unit = {},
+    onReadBackup: (Uri) -> Unit = {},
+    onConfirmRestore: () -> Unit = {},
+    onDismissRestore: () -> Unit = {},
+    onConsumeBackupMessage: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val autoMtuInUse by autoMtuFlow.collectAsStateWithLifecycle()
@@ -221,6 +221,17 @@ fun SettingsScreen(
     }
     val connected by connectedFlow.collectAsStateWithLifecycle()
     val initialSocksPassword by socksPasswordFlow.collectAsStateWithLifecycle()
+
+    // (next) Backup: result toast + restore confirm dialog, outside the
+    // lazy list so neither is lost when the card scrolls away.
+    BackupRestoreHost(
+        pendingRestoreFlow = pendingRestoreFlow,
+        backupMessageFlow = backupMessageFlow,
+        connectedFlow = connectedFlow,
+        onConfirmRestore = onConfirmRestore,
+        onDismissRestore = onDismissRestore,
+        onConsumeMessage = onConsumeBackupMessage
+    )
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -274,7 +285,8 @@ fun SettingsScreen(
                 onSetResolverConfig = onSetResolverConfig,
                 onImportResolverList = onImportResolverList,
                 onClearImportedResolvers = onClearImportedResolvers,
-                onTestResolvers = onTestResolvers,
+                onClearCustomResolvers = onClearCustomResolvers,
+                onScanResolvers = onScanResolvers,
                 onStopScan = onStopScan,
                 onPauseScan = onPauseScan,
                 onResumeScan = onResumeScan,
@@ -352,6 +364,16 @@ fun SettingsScreen(
             onOpenLogs = onOpenLogs,
             onOpenHistory = onOpenHistory,
             pathStatsProvider = pathStatsProvider
+        )
+    }
+
+    // 8. (next) Backup & restore: everything to a file and back.
+    item(key = "backup") {
+        BackupSection(
+            backupBusyFlow = backupBusyFlow,
+            backupFileName = backupFileName,
+            onWriteBackup = onWriteBackup,
+            onReadBackup = onReadBackup
         )
     }
 
@@ -542,7 +564,8 @@ private fun ResolversSection(
     onSetResolverConfig: (Boolean, DiscoveryMode, List<String>, String) -> Unit,
     onImportResolverList: (List<String>, String) -> Unit,
     onClearImportedResolvers: () -> Unit,
-    onTestResolvers: () -> Unit,
+    onClearCustomResolvers: () -> Unit,
+    onScanResolvers: (List<String>?) -> Unit,
     onStopScan: () -> Unit,
     onPauseScan: () -> Unit,
     onResumeScan: () -> Unit,
@@ -560,6 +583,8 @@ private fun ResolversSection(
     // the visible text only once focus is lost.
     var customText by remember { mutableStateOf(customResolversJoined) }
     var customFocused by remember { mutableStateOf(false) }
+    // (next) Custom "View list" toggle, like Import's.
+    var showCustomList by remember { mutableStateOf(false) }
 
     // Keep the field in sync if the saved list changes elsewhere
     // (e.g. a config import), without clobbering an in-progress edit.
@@ -678,6 +703,60 @@ private fun ResolversSection(
                     .fillMaxWidth()
                     .onFocusChanged { customFocused = it.isFocused }
             )
+            // (next) Clear, like Import's: empties the Custom list and
+            // deletes its saved scan results. Same style (orange
+            // outlined) and label as Import's Clear.
+            // (next) View list, like Import's: shows the entries of the
+            // Custom list (normalized, one per line), first 200 only.
+            val customEntries = remember(customText) { normalizeResolvers(customText) }
+            if (customText.isNotBlank() || customResolversJoined.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (customEntries.isNotEmpty()) {
+                        CompactOutlinedButton(
+                            text = stringResource(if (showCustomList) R.string.import_hide_list else R.string.import_view_list),
+                            onClick = { showCustomList = !showCustomList }
+                        )
+                    }
+                    CompactOutlinedButton(
+                        text = stringResource(R.string.import_clear),
+                        onClick = {
+                            customText = ""
+                            showCustomList = false
+                            onClearCustomResolvers()
+                        },
+                        contentColor = UnbarOrange
+                    )
+                }
+            }
+            if (showCustomList && customEntries.isNotEmpty()) {
+                Card(
+                    shape = RoundedCornerShape(InnerPanelRadius),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 180.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            customEntries.take(200).forEach {
+                                Text(text = it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (customEntries.size > 200) {
+                                Text(
+                                    text = stringResource(R.string.import_list_more, customEntries.size - 200),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             // (B5, 1.0.15): warn about dropped entries (hostnames,
             // malformed addresses) instead of silently ignoring them.
             val dropped = droppedResolverTokens(customText)
@@ -759,7 +838,14 @@ private fun ResolversSection(
         ResolversHealthSection(
             discoveryMode = discoveryMode,
             resolverScanStatusFlow = resolverScanStatusFlow,
-            onTestResolvers = onTestResolvers,
+            // (next) Custom: the field's text goes with the Scan tap, so
+            // a list typed within the 3s auto-save window is saved
+            // before the scan reads it.
+            onTestResolvers = {
+                onScanResolvers(
+                    if (discoveryMode == DiscoveryMode.CUSTOM) normalizeResolvers(customText) else null
+                )
+            },
             onStopScan = onStopScan,
             onPauseScan = onPauseScan,
             onResumeScan = onResumeScan,
@@ -1400,7 +1486,37 @@ private fun ResolversHealthSection(
         )
     }
 
-if (sortedRemembered.isNotEmpty()) {
+// (next) While a scan runs, the box also shows the resolvers the scan
+// has verified so far (live, from the core's Stats), merged with the
+// saved pool by address, so it fills as resolvers pass. Built-in,
+// Custom and Import alike; Network keeps the saved pool only (its
+// network DNS are session-only until a scan saves them). Display only:
+// the pool itself is written when the scan ends.
+val liveMerge = testing && discoveryMode != DiscoveryMode.NETWORK
+val boxEntries = remember(sortedRemembered, scanStatus.scanVerifiedResolvers, liveMerge) {
+    if (!liveMerge || scanStatus.scanVerifiedResolvers.isEmpty()) {
+        sortedRemembered
+    } else {
+        val byAddr = sortedRemembered.associateBy { it.addr }.toMutableMap()
+        scanStatus.scanVerifiedResolvers.forEach { v ->
+            if (v.rttMs > 0) {
+                byAddr[v.addr] = RememberedResolver(
+                    addr = v.addr,
+                    rttMs = v.rttMs,
+                    checkedAtMs = System.currentTimeMillis(),
+                    transport = v.transport.ifBlank { byAddr[v.addr]?.transport.orEmpty() },
+                    loss = v.loss ?: byAddr[v.addr]?.loss
+                )
+            }
+        }
+        byAddr.values.sortedBy { ResolverHealthStore.qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
+    }
+}
+// (next) Custom and Import show the box during and after a scan even
+// while it is still empty, like the approved preview: it fills as
+// resolvers pass. Built-in and Network show it once it has entries.
+val listMode = discoveryMode == DiscoveryMode.CUSTOM || discoveryMode == DiscoveryMode.IMPORT
+if (boxEntries.isNotEmpty() || (listMode && showStepper)) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1413,20 +1529,30 @@ if (sortedRemembered.isNotEmpty()) {
             modifier = Modifier.weight(1f)
         )
         CompactOutlinedButton(
-            text = stringResource(R.string.copy_all_resolvers, sortedRemembered.size),
+            text = stringResource(R.string.copy_all_resolvers, boxEntries.size),
             onClick = {
                 clipboard.setText(
-                    AnnotatedString(sortedRemembered.joinToString(", ") { it.addr })
+                    AnnotatedString(boxEntries.joinToString(", ") { it.addr })
                 )
-            }
+            },
+            enabled = boxEntries.isNotEmpty()
         )
     }
-    val verifiedN = if (scanStatus.verifiedCount > 0) scanStatus.verifiedCount else sortedRemembered.size
-    Text(
-        text = stringResource(R.string.resolvers_spread_note, verifiedN),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+    if (listMode && testing) {
+        // (next) Custom / Import scan: the box fills as resolvers pass.
+        Text(
+            text = stringResource(R.string.custom_pool_filling),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    } else if (boxEntries.isNotEmpty()) {
+        val verifiedN = if (scanStatus.verifiedCount > 0) scanStatus.verifiedCount else boxEntries.size
+        Text(
+            text = stringResource(R.string.resolvers_spread_note, verifiedN),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
     Card(
         shape = RoundedCornerShape(InnerPanelRadius),
         // (1.0.7) thin blue outline so the panel edge is visible.
@@ -1451,14 +1577,23 @@ if (sortedRemembered.isNotEmpty()) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            sortedRemembered.take(ResolverHealthStore.SEED_COUNT).forEach { entry ->
+            if (boxEntries.isEmpty()) {
+                // (next) Custom / Import, nothing verified yet.
+                Text(
+                    text = stringResource(R.string.custom_pool_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
+            }
+            boxEntries.take(ResolverHealthStore.SEED_COUNT).forEach { entry ->
                 RememberedResolverRow(addr = entry.addr, rttMs = entry.rttMs, transport = entry.transport)
             }
         }
     }
-    if (sortedRemembered.size > ResolverHealthStore.SEED_COUNT) {
+    if (boxEntries.size > ResolverHealthStore.SEED_COUNT) {
         Text(
-            text = stringResource(R.string.remembered_resolvers_more, sortedRemembered.size - ResolverHealthStore.SEED_COUNT),
+            text = stringResource(R.string.remembered_resolvers_more, boxEntries.size - ResolverHealthStore.SEED_COUNT),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -1639,89 +1774,6 @@ private fun SystemDiagnosticsSection(
     val isIgnoringBattery by isIgnoringBatteryFlow.collectAsStateWithLifecycle()
     var pendingStatusRefresh by remember { mutableStateOf(false) }
 
-    // Check-for-update state: whether a check is running, the release
-    // an available update offers (shown in the dialog), a release whose
-    // download waits for the install permission, and the DownloadManager
-    // id + expected release of a download in progress. The id is bound
-    // to that release: the completion receiver only installs after
-    // verifying the file against the same release (hash + package +
-    // version), never a stale file that happens to share the name.
-    var updateChecking by remember { mutableStateOf(false) }
-    var updateDialog by remember { mutableStateOf<ReleaseInfo?>(null) }
-    val updateRowSource = remember { MutableInteractionSource() }
-    val updatePress = remember { mutableStateOf(false) }
-    val updateDownloadSource = remember { MutableInteractionSource() }
-    val updateLaterSource = remember { MutableInteractionSource() }
-    var pendingUpdateDownload by remember { mutableStateOf<ReleaseInfo?>(null) }
-    var pendingDownloadId by remember { mutableStateOf(-1L) }
-    var pendingRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
-    val updateScope = rememberCoroutineScope()
-
-    fun showUpdateToast(resId: Int, long: Boolean = false) {
-        Toast.makeText(
-            context,
-            context.getString(resId),
-            if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-        ).show()
-    }
-
-    // One check per tap, no retries: the result is a toast, or the
-    // update dialog when a newer release exists.
-    fun startUpdateCheck() {
-        if (updateChecking) return
-        updateChecking = true
-        updateScope.launch {
-            val result = try {
-                AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
-            } finally {
-                // Error or cancellation: the row must not stay
-                // stuck in its checking state.
-                updateChecking = false
-            }
-            when (result) {
-                is UpdateCheckResult.UpToDate -> showUpdateToast(R.string.update_latest)
-                is UpdateCheckResult.Failed -> showUpdateToast(
-                    when (result.kind) {
-                        UpdateFailureKind.NO_APK -> R.string.update_no_apk
-                        UpdateFailureKind.NO_HASH -> R.string.update_no_hash
-                        else -> R.string.update_check_failed
-                    },
-                    long = true
-                )
-                is UpdateCheckResult.Available -> updateDialog = result.release
-            }
-        }
-    }
-
-    // Download (or install, when the APK is already on disk — but
-    // only after it verifies against this release's hash, package
-    // and version; a stale or tampered file is deleted, never
-    // installed). The install permission comes first: without it the
-    // installer cannot open, so the release is remembered and the
-    // download starts when the user comes back from system settings
-    // (see the ON_RESUME observer below).
-    fun startUpdateDownload(release: ReleaseInfo) {
-        if (!AppUpdateChecker.canInstallUnknownApps(context)) {
-            pendingUpdateDownload = release
-            showUpdateToast(R.string.update_allow_install, long = true)
-            AppUpdateChecker.openInstallUnknownAppsSettings(context)
-            return
-        }
-        // The APK hash check runs on Dispatchers.IO (inside
-        // installDownloadedApkAsync); the rest stays on Main.
-        updateScope.launch {
-            if (AppUpdateChecker.installDownloadedApkAsync(context, release)) return@launch
-            val id = AppUpdateChecker.enqueueDownload(context, release)
-            if (id == -1L) {
-                showUpdateToast(R.string.update_download_failed, long = true)
-                return@launch
-            }
-            pendingDownloadId = id
-            pendingRelease = release
-            showUpdateToast(R.string.update_downloading)
-        }
-    }
-
 val lifecycleOwner = LocalLifecycleOwner.current
 DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
@@ -1730,72 +1782,11 @@ DisposableEffect(lifecycleOwner) {
                 pendingStatusRefresh = false
                 onRefreshSystemStatuses()
             }
-            val pending = pendingUpdateDownload
-            if (pending != null && AppUpdateChecker.canInstallUnknownApps(context)) {
-                pendingUpdateDownload = null
-                startUpdateDownload(pending)
-            }
         }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
 }
-
-    // When a download started here finishes, open the installer for
-    // it — or say so when the download itself failed. (If the user
-    // left Settings meanwhile, the section is gone and so is this
-    // receiver; the finished APK stays on disk and the next Download
-    // tap verifies it against the release before installing it.)
-    DisposableEffect(Unit) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
-                if (id == -1L || id != pendingDownloadId) return
-                pendingDownloadId = -1L
-                // (1.0.4, M7): bound to the expected release — the
-                // install verifies the file's SHA-256, package and
-                // version against it first, and deletes the file
-                // instead of installing it when the check fails.
-                val release = pendingRelease
-                pendingRelease = null
-                // The DownloadManager query and the APK hash check run
-                // on Dispatchers.IO; the installer and toasts on Main.
-                updateScope.launch {
-                    val downloaded = release != null && withContext(Dispatchers.IO) {
-                        AppUpdateChecker.isDownloadSuccessful(c, id)
-                    }
-                    if (release != null && downloaded) {
-                        if (!AppUpdateChecker.installDownloadedApkAsync(c, release)) {
-                            Toast.makeText(
-                                c,
-                                c.getString(R.string.update_hash_mismatch),
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    } else {
-                        Toast.makeText(
-                            c,
-                            c.getString(R.string.update_download_failed),
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
-            }
-        }
-        // EXPORTED on purpose: ACTION_DOWNLOAD_COMPLETE is sent by
-        // DownloadProvider (neither this app's uid nor the system
-        // uid), so a NOT_EXPORTED receiver never gets it (dropped on
-        // API 33+; permission-guarded below that). Any other sender
-        // is harmless: the id must match the download started here,
-        // and the APK is verified against the release before install.
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
-            ContextCompat.RECEIVER_EXPORTED
-        )
-        onDispose { context.unregisterReceiver(receiver) }
-    }
 
 SettingsCard(title = stringResource(R.string.section_diagnostics)) {
     SwitchRow(
@@ -1848,91 +1839,7 @@ SettingsCard(title = stringResource(R.string.section_diagnostics)) {
     HorizontalDivider()
     // (1.0.3): Path diagnostics — live per-path state of the tunnel.
     PathDiagnosticsPanel(pathStatsProvider = pathStatsProvider)
-    // Check for update: one tap checks GitHub Releases for a newer
-    // build. While a check runs the row is disabled and shows a
-    // spinner instead of the chevron. Hidden in F-Droid builds
-    // (-Pfdroid), where F-Droid itself delivers updates.
-    if (BuildConfig.UPDATE_CHECK) {
-    HorizontalDivider()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .plainClickable(enabled = !updateChecking, interactionSource = updateRowSource, pressState = updatePress) { startUpdateCheck() }
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = stringResource(R.string.update_check),
-            style = MaterialTheme.typography.bodyMedium
-        )
-        if (updateChecking) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp
-            )
-        } else {
-            Icon(
-                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                modifier = Modifier.pressScale(updatePress, 0.85f)
-            )
-        }
-    }
-    }
 }
-
-    // A newer release is available: its version + notes, with
-    // Download / Later. The notes scroll when they are long.
-    if (updateDialog != null) {
-        val release = updateDialog!!
-        AnimatedDialog(onDismiss = { updateDialog = null }) { dismiss ->
-            AlertDialog(
-                onDismissRequest = dismiss,
-                title = { Text(text = stringResource(R.string.update_available_title)) },
-                text = {
-                    Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.update_available_body, release.version),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        if (release.notes.isNotBlank()) {
-                            Text(
-                                text = release.notes,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            // (1.0.5-beta48) once per open.
-                            confirm { startUpdateDownload(release) }
-                        },
-                        interactionSource = updateDownloadSource,
-                        modifier = Modifier.pressScale(updateDownloadSource, 0.95f)
-                    ) {
-                        Text(stringResource(R.string.update_download))
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = dismiss,
-                        interactionSource = updateLaterSource,
-                        modifier = Modifier.pressScale(updateLaterSource, 0.95f)
-                    ) {
-                        Text(stringResource(R.string.update_later))
-                    }
-                }
-            )
-        }
-    }
 }
 
 // (1.0.3) Path diagnostics: the Go core's Stats() "pathStats" array
@@ -2194,7 +2101,7 @@ private fun PathMetricLine(vararg items: Pair<String, String>) {
 }
 
 @Composable
-private fun SettingsCard(
+internal fun SettingsCard(
     title: String,
     content: @Composable () -> Unit
 ) {

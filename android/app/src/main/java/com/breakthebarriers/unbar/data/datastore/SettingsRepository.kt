@@ -20,16 +20,26 @@ import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
+import com.breakthebarriers.unbar.model.DEFAULT_AUTO_FAILOVER
 import com.breakthebarriers.unbar.model.DiscoveryMode
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 import com.breakthebarriers.unbar.model.ResolverMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 
 private val Context.unbarDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "unbar_settings",
@@ -77,7 +87,12 @@ class SettingsRepository(
                 return runCatching { enumValueOf<AppLanguage>(raw) }
                     .getOrDefault(AppLanguage.SYSTEM)
             }
-            val fromDataStore = runCatching {
+            // (next) null = DataStore did not answer in time (or failed).
+            // Then SYSTEM is only this start's guess and is NOT written:
+            // persisting it froze the mirror on SYSTEM for good although
+            // a language was stored. resyncAppearanceMirrors seeds the
+            // mirror from DataStore once DataStore has loaded.
+            val fromDataStore: AppLanguage? = runCatching {
                 runBlocking {
                     withTimeoutOrNull(200) {
                         val data = context.unbarDataStore.data.first()
@@ -86,8 +101,9 @@ class SettingsRepository(
                         else runCatching { enumValueOf<AppLanguage>(raw) }
                             .getOrDefault(AppLanguage.SYSTEM)
                     }
-                } ?: AppLanguage.SYSTEM
-            }.getOrDefault(AppLanguage.SYSTEM)
+                }
+            }.getOrNull()
+            if (fromDataStore == null) return AppLanguage.SYSTEM
             prefs.edit().putString(LANGUAGE_PREFS_KEY, fromDataStore.name).apply()
             return fromDataStore
         }
@@ -99,13 +115,23 @@ class SettingsRepository(
          * one bounded DataStore read for users who set a theme before
          * this mirror existed, then seeds SharedPreferences.
          */
-        fun readThemeModeSync(context: Context): AppThemeMode {
+        fun readThemeModeSync(context: Context): AppThemeMode =
+            readThemeModeSyncOrNull(context) ?: AppThemeMode.SYSTEM
+
+        /**
+         * (next) Like [readThemeModeSync], but null when the theme is
+         * not known yet: no mirror and DataStore did not answer within
+         * 200 ms. Nothing is persisted or applied to the system then
+         * (the old code wrote SYSTEM permanently on a timeout);
+         * resyncAppearanceMirrors fixes the mirror once DataStore loads.
+         */
+        private fun readThemeModeSyncOrNull(context: Context): AppThemeMode? {
             val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
             prefs.getString(THEME_PREFS_KEY, null)?.let { raw ->
                 return runCatching { enumValueOf<AppThemeMode>(raw) }
                     .getOrDefault(AppThemeMode.SYSTEM)
             }
-            val fromDataStore = runCatching {
+            val fromDataStore: AppThemeMode = runCatching {
                 runBlocking {
                     withTimeoutOrNull(200) {
                         val raw = context.unbarDataStore.data.first()[Keys.THEME_MODE]
@@ -113,8 +139,8 @@ class SettingsRepository(
                         else runCatching { enumValueOf<AppThemeMode>(raw) }
                             .getOrDefault(AppThemeMode.SYSTEM)
                     }
-                } ?: AppThemeMode.SYSTEM
-            }.getOrDefault(AppThemeMode.SYSTEM)
+                }
+            }.getOrNull() ?: return null
             prefs.edit().putString(THEME_PREFS_KEY, fromDataStore.name).commit()
             applyThemeModeToSystem(context, fromDataStore)
             return fromDataStore
@@ -163,7 +189,9 @@ class SettingsRepository(
          * whose current configuration disagrees is always repaired.
          */
         fun applyStoredThemeModeToSystem(context: Context) {
-            val themeMode = readThemeModeSync(context)
+            // (next) Unknown yet (DataStore timed out): leave the system
+            // as it is; resyncAppearanceMirrors applies it later.
+            val themeMode = readThemeModeSyncOrNull(context) ?: return
             val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
             val configDark = (context.resources.configuration.uiMode and
                 Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -209,6 +237,25 @@ class SettingsRepository(
             }
         }
 
+        /**
+         * (next) Sizes of the lists in a backup's settings block, for the
+         * restore confirm dialog. Reads the same keys as
+         * [restoreBackupSettings]; a missing or malformed value counts 0.
+         */
+        fun backupListCounts(values: JsonObject): BackupListCounts {
+            fun str(name: String): String =
+                (values[name] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
+            val apps = (values[Keys.PER_APP_PACKAGES.name] as? JsonArray)
+                ?.count { (it as? JsonPrimitive)?.isString == true } ?: 0
+            return BackupListCounts(
+                customResolvers = normalizeResolvers(str(Keys.CUSTOM_RESOLVERS.name)).size,
+                importedResolvers = normalizeResolvers(str(Keys.IMPORTED_RESOLVERS.name)).size,
+                bypassDomains = str(Keys.CUSTOM_BYPASS_LIST.name)
+                    .split('\n').count { it.isNotBlank() },
+                perAppApps = apps
+            )
+        }
+
         /** Mirrors a language change into SharedPreferences (see above). */
         fun mirrorLanguage(context: Context, language: AppLanguage) {
             context.getSharedPreferences(LANGUAGE_PREFS_NAME, Context.MODE_PRIVATE)
@@ -251,6 +298,11 @@ class SettingsRepository(
         val UPLOAD_LIMIT_BPS = longPreferencesKey("upload_limit_bps")
         val DOWNLOAD_LIMIT_BPS = longPreferencesKey("download_limit_bps")
         val IRAN_GEO_BYPASS = booleanPreferencesKey("iran_geo_bypass")
+        // (next) Install-origin marker, NOT a user choice: true only on
+        // an install that already had settings from before the Iran
+        // geo bypass existed and never stored a choice, so it keeps its
+        // old implicit off. Written once by the upgrade runner.
+        val IRAN_GEO_BYPASS_LEGACY_OFF = booleanPreferencesKey("iran_geo_bypass_legacy_off")
         val CUSTOM_BYPASS_LIST = stringPreferencesKey("custom_bypass_list")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringSetPreferencesKey("per_app_packages")
@@ -262,36 +314,83 @@ class SettingsRepository(
         val IMPORTED_AT_MS = longPreferencesKey("imported_at_ms")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.unbarDataStore.data.map { prefs ->
-        // Migration from the pre-round-3 resolver settings (DISCOVERY /
-        // POOL / MANUAL + pool/manual fields): if the new Custom list was
-        // never saved, carry the old pool/manual over as Custom so a
-        // user's resolvers are not lost by the redesign.
+    // Migration from the pre-round-3 resolver settings (DISCOVERY /
+    // POOL / MANUAL + pool/manual fields): if the new Custom list was
+    // never saved, carry the old pool/manual over as Custom so a
+    // user's resolvers are not lost by the redesign.
+    // (next) Shared by settingsFlow and the setters below, which
+    // compare against these effective values so they only write a
+    // key the user actually changed.
+    private fun effectiveCustomResolvers(prefs: Preferences): List<String> {
         val legacyPool = parseLineList(prefs[Keys.RESOLVER_POOL])
         val legacyManual = prefs[Keys.MANUAL_RESOLVER]?.trim().orEmpty()
         val legacyMode = parseEnum(prefs[Keys.RESOLVER_MODE], ResolverMode.DISCOVERY)
-        val migratedCustom = when {
+        return when {
             prefs[Keys.CUSTOM_RESOLVERS] != null -> parseLineList(prefs[Keys.CUSTOM_RESOLVERS])
             legacyMode == ResolverMode.MANUAL && legacyManual.isNotBlank() -> listOf(legacyManual)
             legacyPool.isNotEmpty() -> legacyPool
             else -> emptyList()
         }
-        val migratedMode = when {
+    }
+
+    private fun effectiveDiscoveryMode(prefs: Preferences): DiscoveryMode {
+        val legacyPool = parseLineList(prefs[Keys.RESOLVER_POOL])
+        val legacyMode = parseEnum(prefs[Keys.RESOLVER_MODE], ResolverMode.DISCOVERY)
+        return when {
             prefs[Keys.DISCOVERY_MODE] != null -> parseEnum(prefs[Keys.DISCOVERY_MODE], DiscoveryMode.BUILTIN)
             legacyMode == ResolverMode.MANUAL -> DiscoveryMode.CUSTOM
             legacyMode == ResolverMode.POOL && legacyPool.isNotEmpty() -> DiscoveryMode.CUSTOM
             else -> DiscoveryMode.BUILTIN
         }
+    }
+
+    private fun effectiveDiscoveryEnabled(prefs: Preferences): Boolean =
+        prefs[Keys.DISCOVERY_ENABLED] ?: true
+
+    private fun effectiveDiscoveryCountry(prefs: Preferences): String =
+        prefs[Keys.DISCOVERY_COUNTRY]?.ifBlank { "IR" } ?: "IR"
+
+    private fun effectiveSocksPort(prefs: Preferences): Int =
+        (prefs[Keys.SOCKS_PORT] ?: 1080).coerceIn(1024, 65535)
+
+    private fun effectiveSocksUsername(prefs: Preferences): String =
+        prefs[Keys.SOCKS_USERNAME] ?: ""
+
+    private fun effectiveUploadLimit(prefs: Preferences): Long =
+        (prefs[Keys.UPLOAD_LIMIT_BPS] ?: 0L).coerceAtLeast(0L)
+
+    private fun effectiveDownloadLimit(prefs: Preferences): Long =
+        (prefs[Keys.DOWNLOAD_LIMIT_BPS] ?: 0L).coerceAtLeast(0L)
+
+    private fun effectivePerAppMode(prefs: Preferences): PerAppRoutingMode =
+        parseEnum(prefs[Keys.PER_APP_MODE], PerAppRoutingMode.ALLOW_ALL_EXCEPT)
+
+    private fun effectivePerAppPackages(prefs: Preferences): Set<String> =
+        prefs[Keys.PER_APP_PACKAGES] ?: emptySet()
+
+    /**
+     * (next) Write [value] only when it differs from what the user
+     * sees now ([effective]) or when the key is already stored. A key
+     * that is still on its read-time default stays absent, so a later
+     * version can change that default for this user too (the old
+     * setters wrote every sibling key and froze then-current defaults).
+     * The effective value afterwards is [value] either way.
+     */
+    private fun <T> MutablePreferences.putIfChanged(key: Preferences.Key<T>, value: T, effective: T) {
+        if (this[key] != null || value != effective) this[key] = value
+    }
+
+    val settingsFlow: Flow<AppSettings> = context.unbarDataStore.data.map { prefs ->
         AppSettings(
             connectionMode = parseEnum(prefs[Keys.CONNECTION_MODE], ConnectionMode.VPN),
             activeServerId = prefs[Keys.ACTIVE_SERVER_ID]?.takeIf { it > 0L },
-            discoveryEnabled = prefs[Keys.DISCOVERY_ENABLED] ?: true,
-            discoveryMode = migratedMode,
-            customResolvers = migratedCustom,
+            discoveryEnabled = effectiveDiscoveryEnabled(prefs),
+            discoveryMode = effectiveDiscoveryMode(prefs),
+            customResolvers = effectiveCustomResolvers(prefs),
             importedResolvers = parseLineList(prefs[Keys.IMPORTED_RESOLVERS]),
             importFileName = prefs[Keys.IMPORT_FILE_NAME].orEmpty(),
             importedAtMs = prefs[Keys.IMPORTED_AT_MS] ?: 0L,
-            discoveryCountry = prefs[Keys.DISCOVERY_COUNTRY]?.ifBlank { "IR" } ?: "IR",
+            discoveryCountry = effectiveDiscoveryCountry(prefs),
             tcpMode = prefs[Keys.TCP_MODE] ?: false,
             scanUdpTcp = prefs[Keys.SCAN_UDP_TCP] ?: false,
             // MTU: 0 = Auto (mirror the underlying interface MTU at
@@ -300,7 +399,7 @@ class SettingsRepository(
             mtu = validMtu(prefs[Keys.MTU] ?: 0),
             maxAnswer = validMaxAnswer(prefs[Keys.MAX_ANSWER] ?: 0),
             showSpeedsInNotification = prefs[Keys.SHOW_SPEEDS_IN_NOTIFICATION] ?: true,
-            autoFailover = prefs[Keys.AUTO_FAILOVER] ?: true,
+            autoFailover = prefs[Keys.AUTO_FAILOVER] ?: DEFAULT_AUTO_FAILOVER,
             autoSelectOnConnect = prefs[Keys.AUTO_SELECT_ON_CONNECT] ?: false,
             killSwitch = prefs[Keys.KILL_SWITCH] ?: true,
             shareEnabled = prefs[Keys.SHARE_ENABLED] ?: false,
@@ -312,18 +411,18 @@ class SettingsRepository(
             // is only a fallback until the one-time migration has run.
             sharePassword = readSharePassword().ifEmpty { prefs[Keys.SHARE_PASSWORD].orEmpty() },
             diagnosticLogsEnabled = prefs[Keys.DIAGNOSTIC_LOGS_ENABLED] ?: false,
-            socksPort = (prefs[Keys.SOCKS_PORT] ?: 1080).coerceIn(1024, 65535),
-            socksUsername = prefs[Keys.SOCKS_USERNAME] ?: "",
+            socksPort = effectiveSocksPort(prefs),
+            socksUsername = effectiveSocksUsername(prefs),
             hasSocksPassword = passwordStore.hasPassword(),
-            uploadLimitBps = (prefs[Keys.UPLOAD_LIMIT_BPS] ?: 0L).coerceAtLeast(0L),
-            downloadLimitBps = (prefs[Keys.DOWNLOAD_LIMIT_BPS] ?: 0L).coerceAtLeast(0L),
+            uploadLimitBps = effectiveUploadLimit(prefs),
+            downloadLimitBps = effectiveDownloadLimit(prefs),
             iranGeoBypass = resolveIranGeoBypass(
                 prefs[Keys.IRAN_GEO_BYPASS],
-                hasExistingSettings(prefs.asMap().keys)
+                legacyInstallDefaultOff = prefs[Keys.IRAN_GEO_BYPASS_LEGACY_OFF] == true
             ),
             customBypassList = parseLineList(prefs[Keys.CUSTOM_BYPASS_LIST]),
-            perAppMode = parseEnum(prefs[Keys.PER_APP_MODE], PerAppRoutingMode.ALLOW_ALL_EXCEPT),
-            perAppPackages = prefs[Keys.PER_APP_PACKAGES] ?: emptySet(),
+            perAppMode = effectivePerAppMode(prefs),
+            perAppPackages = effectivePerAppPackages(prefs),
             language = parseEnum(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
             themeMode = parseEnum(prefs[Keys.THEME_MODE], AppThemeMode.SYSTEM)
         )
@@ -355,11 +454,20 @@ class SettingsRepository(
         country: String
     ) {
         val normalized = normalizeResolvers(customResolvers.joinToString(","))
+        // (next) Only the fields that changed are written (putIfChanged).
         context.unbarDataStore.edit {
-            it[Keys.DISCOVERY_ENABLED] = discoveryEnabled
-            it[Keys.DISCOVERY_MODE] = mode.name
-            it[Keys.CUSTOM_RESOLVERS] = normalized.joinToString(",")
-            it[Keys.DISCOVERY_COUNTRY] = country.trim().uppercase().ifBlank { "IR" }
+            it.putIfChanged(Keys.DISCOVERY_ENABLED, discoveryEnabled, effectiveDiscoveryEnabled(it))
+            it.putIfChanged(Keys.DISCOVERY_MODE, mode.name, effectiveDiscoveryMode(it).name)
+            it.putIfChanged(
+                Keys.CUSTOM_RESOLVERS,
+                normalized.joinToString(","),
+                effectiveCustomResolvers(it).joinToString(",")
+            )
+            it.putIfChanged(
+                Keys.DISCOVERY_COUNTRY,
+                country.trim().uppercase().ifBlank { "IR" },
+                effectiveDiscoveryCountry(it)
+            )
         }
     }
 
@@ -370,8 +478,8 @@ class SettingsRepository(
             it[Keys.IMPORTED_RESOLVERS] = entries.joinToString(",")
             it[Keys.IMPORT_FILE_NAME] = fileName
             it[Keys.IMPORTED_AT_MS] = atMs
-            it[Keys.DISCOVERY_ENABLED] = true
-            it[Keys.DISCOVERY_MODE] = DiscoveryMode.IMPORT.name
+            it.putIfChanged(Keys.DISCOVERY_ENABLED, true, effectiveDiscoveryEnabled(it))
+            it.putIfChanged(Keys.DISCOVERY_MODE, DiscoveryMode.IMPORT.name, effectiveDiscoveryMode(it).name)
         }
     }
 
@@ -567,8 +675,8 @@ class SettingsRepository(
             passwordStore.savePassword(password)
         }
         context.unbarDataStore.edit {
-            it[Keys.SOCKS_PORT] = port.coerceIn(1024, 65535)
-            it[Keys.SOCKS_USERNAME] = username.trim()
+            it.putIfChanged(Keys.SOCKS_PORT, port.coerceIn(1024, 65535), effectiveSocksPort(it))
+            it.putIfChanged(Keys.SOCKS_USERNAME, username.trim(), effectiveSocksUsername(it))
         }
     }
 
@@ -576,8 +684,8 @@ class SettingsRepository(
 
     suspend fun setBandwidthLimit(uploadBps: Long, downloadBps: Long) {
         context.unbarDataStore.edit {
-            it[Keys.UPLOAD_LIMIT_BPS] = uploadBps.coerceAtLeast(0L)
-            it[Keys.DOWNLOAD_LIMIT_BPS] = downloadBps.coerceAtLeast(0L)
+            it.putIfChanged(Keys.UPLOAD_LIMIT_BPS, uploadBps.coerceAtLeast(0L), effectiveUploadLimit(it))
+            it.putIfChanged(Keys.DOWNLOAD_LIMIT_BPS, downloadBps.coerceAtLeast(0L), effectiveDownloadLimit(it))
         }
     }
 
@@ -593,8 +701,8 @@ class SettingsRepository(
 
     suspend fun setPerAppRouting(mode: PerAppRoutingMode, packages: Set<String>) {
         context.unbarDataStore.edit {
-            it[Keys.PER_APP_MODE] = mode.name
-            it[Keys.PER_APP_PACKAGES] = packages
+            it.putIfChanged(Keys.PER_APP_MODE, mode.name, effectivePerAppMode(it).name)
+            it.putIfChanged(Keys.PER_APP_PACKAGES, packages, effectivePerAppPackages(it))
         }
     }
 
@@ -610,6 +718,168 @@ class SettingsRepository(
         mirrorThemeMode(context, themeMode)
         context.unbarDataStore.edit { it[Keys.THEME_MODE] = themeMode.name }
     }
+
+    /**
+     * (next) Brings the language/theme SharedPreferences mirrors in line
+     * with DataStore (the source of truth) once DataStore has loaded.
+     * Repairs a mirror frozen on SYSTEM by an old timeout seed, seeds a
+     * missing mirror, and makes any DataStore-side change visible to the
+     * next cold start. A stored DataStore value always wins; with no
+     * DataStore value an existing mirror is left alone (it may hold a
+     * choice whose DataStore write was cut off). Writes only when the
+     * values differ. Safe on every start.
+     */
+    suspend fun resyncAppearanceMirrors() {
+        val prefs = context.unbarDataStore.data.first()
+        val storedLanguage = prefs[Keys.LANGUAGE]?.let { raw ->
+            runCatching { enumValueOf<AppLanguage>(raw) }.getOrNull()
+        }
+        val storedTheme = prefs[Keys.THEME_MODE]?.let { raw ->
+            runCatching { enumValueOf<AppThemeMode>(raw) }.getOrNull()
+        }
+        val mirroredLanguage = context.getSharedPreferences(LANGUAGE_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(LANGUAGE_PREFS_KEY, null)
+        val mirroredTheme = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(THEME_PREFS_KEY, null)
+        val wantLanguage = storedLanguage ?: if (mirroredLanguage == null) AppLanguage.SYSTEM else null
+        if (wantLanguage != null && wantLanguage.name != mirroredLanguage) {
+            mirrorLanguage(context, wantLanguage)
+        }
+        val wantTheme = storedTheme ?: if (mirroredTheme == null) AppThemeMode.SYSTEM else null
+        if (wantTheme != null && wantTheme.name != mirroredTheme) {
+            // AppCompatDelegate (below Android 12) wants the main thread.
+            withContext(Dispatchers.Main) { mirrorThemeMode(context, wantTheme) }
+        }
+    }
+
+    // ---- (next) Backup & restore (data/backup/BackupManager) ----
+    //
+    // The user's stored choices only: a key the user never changed is
+    // absent from the file and is left absent by a restore, so read-time
+    // defaults (Auto switch off, Fastest off, ...) are never written as if
+    // they were choices. Not here on purpose: the SOCKS and share
+    // passwords (Keystore, SocksPasswordStore), the share-password
+    // revision, the active server (a device row id; BackupManager keeps
+    // it by zone + key), the Iran geo bypass install marker.
+    private val backupBooleanKeys = listOf(
+        Keys.DISCOVERY_ENABLED, Keys.TCP_MODE, Keys.SCAN_UDP_TCP,
+        Keys.SHOW_SPEEDS_IN_NOTIFICATION, Keys.AUTO_FAILOVER, Keys.AUTO_SELECT_ON_CONNECT,
+        Keys.KILL_SWITCH, Keys.SHARE_ENABLED, Keys.SHARE_REQUIRE_AUTH,
+        Keys.DIAGNOSTIC_LOGS_ENABLED, Keys.IRAN_GEO_BYPASS, Keys.AUTO_UPDATE_SUBSCRIPTIONS
+    )
+    private val backupIntKeys = listOf(Keys.MTU, Keys.MAX_ANSWER, Keys.SHARE_PORT, Keys.SOCKS_PORT)
+    private val backupLongKeys = listOf(Keys.UPLOAD_LIMIT_BPS, Keys.DOWNLOAD_LIMIT_BPS, Keys.IMPORTED_AT_MS)
+    private val backupStringKeys = listOf(
+        Keys.CONNECTION_MODE, Keys.DISCOVERY_MODE, Keys.CUSTOM_RESOLVERS, Keys.DISCOVERY_COUNTRY,
+        Keys.SHARE_USERNAME, Keys.SOCKS_USERNAME, Keys.CUSTOM_BYPASS_LIST, Keys.PER_APP_MODE,
+        Keys.LANGUAGE, Keys.THEME_MODE, Keys.IMPORTED_RESOLVERS, Keys.IMPORT_FILE_NAME
+    )
+    // Pre-round-3 resolver fields: exported as their effective Custom
+    // list / mode instead, and cleared by a restore.
+    private val legacyResolverKeys = listOf(Keys.RESOLVER_MODE, Keys.RESOLVER_POOL, Keys.MANUAL_RESOLVER)
+
+    /** The user's stored settings, keyed by their DataStore names. */
+    suspend fun exportBackupSettings(): JsonObject {
+        val prefs = context.unbarDataStore.data.first()
+        val out = LinkedHashMap<String, JsonElement>()
+        for (k in backupBooleanKeys) prefs[k]?.let { out[k.name] = JsonPrimitive(it) }
+        for (k in backupIntKeys) prefs[k]?.let { out[k.name] = JsonPrimitive(it) }
+        for (k in backupLongKeys) prefs[k]?.let { out[k.name] = JsonPrimitive(it) }
+        for (k in backupStringKeys) prefs[k]?.let { out[k.name] = JsonPrimitive(it) }
+        prefs[Keys.PER_APP_PACKAGES]?.let { set ->
+            out[Keys.PER_APP_PACKAGES.name] = JsonArray(set.sorted().map { JsonPrimitive(it) })
+        }
+        // A list still only in the legacy fields goes out as Custom.
+        if (prefs[Keys.CUSTOM_RESOLVERS] == null) {
+            val legacy = effectiveCustomResolvers(prefs)
+            if (legacy.isNotEmpty()) out[Keys.CUSTOM_RESOLVERS.name] = JsonPrimitive(legacy.joinToString(","))
+        }
+        if (prefs[Keys.DISCOVERY_MODE] == null) {
+            val mode = effectiveDiscoveryMode(prefs)
+            if (mode != DiscoveryMode.BUILTIN) out[Keys.DISCOVERY_MODE.name] = JsonPrimitive(mode.name)
+        }
+        // A legacy install shows Iran geo bypass off without a stored
+        // choice; keep what the user saw.
+        if (prefs[Keys.IRAN_GEO_BYPASS] == null && prefs[Keys.IRAN_GEO_BYPASS_LEGACY_OFF] == true) {
+            out[Keys.IRAN_GEO_BYPASS.name] = JsonPrimitive(false)
+        }
+        return JsonObject(out)
+    }
+
+    /**
+     * Replaces the user's settings with a backup's: every backup key is
+     * cleared, then the file's valid values are written (clamped and
+     * checked like the setters do). Unknown names and wrong types are
+     * ignored. Language/theme mirrors follow, so the next cold start uses
+     * the restored ones.
+     */
+    suspend fun restoreBackupSettings(values: JsonObject) {
+        fun prim(name: String): JsonPrimitive? = values[name] as? JsonPrimitive
+        fun bool(name: String): Boolean? = prim(name)?.takeIf { !it.isString }?.booleanOrNull
+        fun int(name: String): Int? = prim(name)?.takeIf { !it.isString }?.intOrNull
+        fun long(name: String): Long? = prim(name)?.takeIf { !it.isString }?.longOrNull
+        fun str(name: String): String? = prim(name)?.takeIf { it.isString }?.content
+        context.unbarDataStore.edit { prefs ->
+            backupBooleanKeys.forEach { prefs.remove(it) }
+            backupIntKeys.forEach { prefs.remove(it) }
+            backupLongKeys.forEach { prefs.remove(it) }
+            backupStringKeys.forEach { prefs.remove(it) }
+            legacyResolverKeys.forEach { prefs.remove(it) }
+            prefs.remove(Keys.PER_APP_PACKAGES)
+
+            for (k in backupBooleanKeys) bool(k.name)?.let { prefs[k] = it }
+
+            int(Keys.MTU.name)?.let { prefs[Keys.MTU] = validMtu(it) }
+            int(Keys.MAX_ANSWER.name)?.let { prefs[Keys.MAX_ANSWER] = validMaxAnswer(it) }
+            int(Keys.SHARE_PORT.name)?.let { prefs[Keys.SHARE_PORT] = it.coerceIn(1024, 65535) }
+            int(Keys.SOCKS_PORT.name)?.let { prefs[Keys.SOCKS_PORT] = it.coerceIn(1024, 65535) }
+
+            for (k in backupLongKeys) long(k.name)?.let { prefs[k] = it.coerceAtLeast(0L) }
+
+            str(Keys.CONNECTION_MODE.name)?.takeIf { isEnumName<ConnectionMode>(it) }
+                ?.let { prefs[Keys.CONNECTION_MODE] = it }
+            str(Keys.DISCOVERY_MODE.name)?.takeIf { isEnumName<DiscoveryMode>(it) }
+                ?.let { prefs[Keys.DISCOVERY_MODE] = it }
+            str(Keys.PER_APP_MODE.name)?.takeIf { isEnumName<PerAppRoutingMode>(it) }
+                ?.let { prefs[Keys.PER_APP_MODE] = it }
+            str(Keys.LANGUAGE.name)?.takeIf { isEnumName<AppLanguage>(it) }
+                ?.let { prefs[Keys.LANGUAGE] = it }
+            str(Keys.THEME_MODE.name)?.takeIf { isEnumName<AppThemeMode>(it) }
+                ?.let { prefs[Keys.THEME_MODE] = it }
+            str(Keys.CUSTOM_RESOLVERS.name)?.let {
+                prefs[Keys.CUSTOM_RESOLVERS] = normalizeResolvers(it).joinToString(",")
+            }
+            str(Keys.IMPORTED_RESOLVERS.name)?.let {
+                prefs[Keys.IMPORTED_RESOLVERS] = normalizeResolvers(it).joinToString(",")
+            }
+            str(Keys.IMPORT_FILE_NAME.name)?.let { prefs[Keys.IMPORT_FILE_NAME] = it.trim().take(255) }
+            str(Keys.DISCOVERY_COUNTRY.name)?.let {
+                prefs[Keys.DISCOVERY_COUNTRY] = it.trim().uppercase().take(8).ifBlank { "IR" }
+            }
+            str(Keys.SHARE_USERNAME.name)?.takeIf { ShareCredentials.validUsername(it) }
+                ?.let { prefs[Keys.SHARE_USERNAME] = it }
+            str(Keys.SOCKS_USERNAME.name)?.let { prefs[Keys.SOCKS_USERNAME] = it.trim().take(255) }
+            str(Keys.CUSTOM_BYPASS_LIST.name)?.let { raw ->
+                prefs[Keys.CUSTOM_BYPASS_LIST] = raw.split('\n').map { it.trim() }
+                    .filter { it.isNotEmpty() && it.length <= 253 }.take(5000).joinToString("\n")
+            }
+            (values[Keys.PER_APP_PACKAGES.name] as? JsonArray)?.let { arr ->
+                val packageName = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)*$")
+                prefs[Keys.PER_APP_PACKAGES] = arr
+                    .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.trim() }
+                    .filter { it.length <= 255 && packageName.matches(it) }
+                    .take(5000)
+                    .toSet()
+            }
+        }
+        val restored = current()
+        mirrorLanguage(context, restored.language)
+        // AppCompatDelegate (below Android 12) wants the main thread.
+        withContext(Dispatchers.Main) { mirrorThemeMode(context, restored.themeMode) }
+    }
+
+    private inline fun <reified T : Enum<T>> isEnumName(raw: String): Boolean =
+        runCatching { enumValueOf<T>(raw) }.isSuccess
 
     suspend fun setAutoUpdateSubscriptions(enabled: Boolean) {
         context.unbarDataStore.edit { it[Keys.AUTO_UPDATE_SUBSCRIPTIONS] = enabled }
@@ -637,19 +907,27 @@ class SettingsRepository(
     }
 
     /**
-     * One-time default migration for Iran geo bypass. A fresh install
-     * starts with it on; an install that already has settings keeps
-     * the old implicit off choice unless it explicitly stored a
-     * value. Writing the resolved value makes later reads stable
-     * even after the user changes another setting first.
+     * Default migration for Iran geo bypass, run once by the upgrade
+     * runner (never on a fresh install). A fresh install reads the
+     * default (on). An install that already had settings from before
+     * this option existed, and never stored a choice, keeps its old
+     * implicit off.
+     *
+     * (next) It no longer writes iran_geo_bypass itself: the old code
+     * stored the resolved default on every start, which made it look
+     * exactly like a user choice, so the default could never change
+     * again. Now only an install-origin marker is written, and only
+     * for those legacy installs; iran_geo_bypass stays absent until
+     * the user taps the switch. A stored value (the user's, or one an
+     * older version stored) is always kept. Idempotent.
      */
     suspend fun migrateIranGeoBypassDefault() {
         context.unbarDataStore.edit { prefs ->
-            if (prefs[Keys.IRAN_GEO_BYPASS] == null) {
-                prefs[Keys.IRAN_GEO_BYPASS] = resolveIranGeoBypass(
-                    null,
-                    hasExistingSettings(prefs.asMap().keys)
-                )
+            if (prefs[Keys.IRAN_GEO_BYPASS] == null &&
+                prefs[Keys.IRAN_GEO_BYPASS_LEGACY_OFF] == null &&
+                hasExistingSettings(prefs.asMap().keys)
+            ) {
+                prefs[Keys.IRAN_GEO_BYPASS_LEGACY_OFF] = true
             }
         }
     }
@@ -667,6 +945,14 @@ class SettingsRepository(
         return runCatching { enumValueOf<T>(raw) }.getOrDefault(default)
     }
 }
+
+/** (next) List sizes in a backup, for the restore confirm dialog. */
+data class BackupListCounts(
+    val customResolvers: Int = 0,
+    val importedResolvers: Int = 0,
+    val bypassDomains: Int = 0,
+    val perAppApps: Int = 0
+)
 
 /**
  * Normalizes resolver input to the standard comma-separated form
@@ -1073,14 +1359,15 @@ object ShareCredentials {
 
 
 /**
- * Iran geo bypass is on only when there is no stored choice and no
- * sign of an existing install's settings. An explicit stored true
- * or false always wins.
+ * Iran geo bypass is on when there is no stored choice, unless the
+ * upgrade runner marked this as a legacy install (settings from before
+ * the option existed: implicit off). An explicit stored true or false
+ * always wins. (next) The default is read-time only, never written.
  */
 internal fun resolveIranGeoBypass(
     stored: Boolean?,
-    hasExistingSettings: Boolean
-): Boolean = stored ?: !hasExistingSettings
+    legacyInstallDefaultOff: Boolean
+): Boolean = stored ?: !legacyInstallDefaultOff
 
 /**
  * The share-password revision is written automatically on first

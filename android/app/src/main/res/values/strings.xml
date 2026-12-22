@@ -162,6 +162,8 @@
     <string name="remembered_resolvers_more">and %1$d more saved</string>
     <string name="resolvers_spread_note">%1$d resolvers passed the check. Unbar uses the best of them and swaps in another when one stops working.</string>
     <string name="copy_all_resolvers">Copy all %1$d</string>
+    <string name="custom_pool_filling">Working resolvers from the new list appear here as they pass.</string>
+    <string name="custom_pool_empty">No resolver verified yet…</string>
     <string name="scan_stage_screening">Finding resolvers that answer</string>
     <string name="scan_stage_handshake">Checking they reach your server</string>
     <string name="scan_stage_ranking">Ranking and saving the best</string>
@@ -198,6 +200,7 @@
     <!-- Check for update -->
     <string name="update_check">Check for update</string>
     <string name="update_latest">You\'re on the latest version.</string>
+    <string name="update_current_version">Current version: %1$s</string>
     <string name="update_available_title">Update available</string>
     <string name="update_available_body">Version %1$s is available.</string>
     <string name="update_download">Download</string>
@@ -245,7 +248,7 @@
     <string name="tutorial_servers_group_add">Add a server</string>
     <string name="tutorial_servers_group_choose">Choose and manage</string>
     <string name="tutorial_home_menu_title">Tab bar and Guide</string>
-    <string name="tutorial_home_menu_body">The tab bar at the bottom always stays in place: tap Home, Servers, Settings or About, or swipe left and right to move between pages. The orange tab is the page you are on. The book icon at the top opens this Guide on Home, Servers and Settings; tap outside it, press Back or change page to close it. On About, Support Unbar at the top opens the same kind of card with ways to support the project.</string>
+    <string name="tutorial_home_menu_body">The tab bar at the bottom always stays in place: tap Home, Servers, Settings or About, or swipe left and right to move between pages. The orange tab is the page you are on. The book icon at the top opens this Guide on Home, Servers and Settings; tap outside it, press Back or change page to close it. On About, Support Unbar at the top opens the same kind of card with ways to support the project. Long-press the Unbar icon on your home screen for three shortcuts: Connect / Disconnect, Scan resolvers, and Add server with QR.</string>
     <string name="tutorial_servers_add_title">Add server</string>
     <string name="tutorial_servers_add_body">Tap the orange + beside Fastest and Auto switch, at the top of the list above Subscription, and enter the server\'s name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.</string>
     <string name="tutorial_servers_import_title">Import a link or QR code</string>
@@ -272,9 +275,9 @@
     <string name="tutorial_settings_answer_title">DNS answer size</string>
     <string name="tutorial_settings_answer_body">Bigger is faster; smaller holds up better on weak or filtered networks. Auto starts safely, checks the sizes in between, and stays on the largest size that really gets through, up to 1232. A little loss no longer holds Auto back: a larger size fails only if it loses clearly more than the current one, so more networks reach 1232. Use 512 only on a very lossy network. On a good network, 1232 starts at the top and steps down by itself if large answers are dropped. Under Auto, Settings shows only the size that has really got through and stayed in use, never a size still being tested; it refreshes while Settings is open and connected. It applies on the next connect.</string>
     <string name="tutorial_settings_resolvers_title">Resolvers</string>
-    <string name="tutorial_settings_resolvers_body">Resolvers are the DNS servers your traffic passes through. Built-in uses Unbar\'s own list and is right for most people; it remembers which resolvers worked on each network (your SIM or Wi-Fi), so reconnecting there is quicker. Custom uses only the resolvers you type in, and Import loads them with the Choose .txt file button from a .txt file of IPs and ranges, cleaned up for you. Custom and Import each keep their own saved resolvers after a scan and connect with the best of them first, like Built-in. In these three modes your network\'s own DNS is no longer added automatically; to use it, type it into Custom. Network uses only the DNS servers of the Wi‑Fi or mobile network you are on (IPv4 and IPv6). They are scanned like any other list, only the ones that answer are kept, and each network gets its own saved list; Network never falls back to the built-in list.</string>
+    <string name="tutorial_settings_resolvers_body">Resolvers are the DNS servers your traffic passes through. Built-in uses Unbar\'s own list and is right for most people; it remembers which resolvers worked on each network (your SIM or Wi-Fi), so reconnecting there is quicker. Custom uses only the resolvers you type in, and Import loads them with the Choose .txt file button from a .txt file of IPs and ranges, cleaned up for you. Custom and Import each keep their own saved resolvers after a scan and connect with the best of them first, like Built-in. Scanning a new list (typed in or imported) first deletes the previous list\'s saved resolvers, then scans exactly like Built-in. View list, under the Custom list or the imported file, shows the list as it will be scanned, one per line. Clear, beside it, empties the list and deletes its saved resolvers. In these three modes your network\'s own DNS is no longer added automatically; to use it, type it into Custom. Network uses only the DNS servers of the Wi‑Fi or mobile network you are on (IPv4 and IPv6). They are scanned like any other list, only the ones that answer are kept, and each network gets its own saved list; Network never falls back to the built-in list.</string>
     <string name="tutorial_settings_test_title">Scan resolvers</string>
-    <string name="tutorial_settings_test_body">Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP in blue, TCP in orange, or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and lists the saved ones after a scan. Copy all copies the saved resolvers, one per line.</string>
+    <string name="tutorial_settings_test_body">Scan looks for resolvers that work on your network and saves the good ones. You can Pause, Resume or Stop it; Stop keeps what it found so far. Scan over: UDP is the default; UDP + TCP also keeps resolvers that only answer over TCP, and checks those that answer over both on TCP too, but takes longer. Each saved resolver shows how it worked: UDP in blue, TCP in orange, or both. In Custom and Import, the card shows how many resolvers your list has, warns if part of it was skipped, and shows the saved resolvers box during and after a scan; it fills as resolvers pass. Copy all copies the saved resolvers, one per line.</string>
     <string name="tutorial_settings_proxy_title">Local proxy</string>
     <string name="tutorial_settings_proxy_body">In SOCKS mode, Unbar runs a proxy on the phone (port 1080 by default). Set it in a browser or another app, and only that app uses the tunnel. To make apps sign in to it, turn on Require password and fill in both; turn it off and the proxy needs no sign-in. In VPN mode you do not need this.</string>
     <string name="tutorial_settings_bandwidth_title">Speed limit</string>
@@ -285,8 +288,6 @@
     <string name="tutorial_settings_bypass_list_body">Domains or IPs you want to open directly, outside the tunnel, one per line.</string>
     <string name="tutorial_settings_per_app_title">Choose apps</string>
     <string name="tutorial_settings_per_app_body">Choose which apps use the VPN. Bypass selected sends every app through Unbar except the ones you pick; Only selected sends just the apps you pick, such as Telegram and your browser, and leaves everything else on the normal connection. The apps you picked are listed at the top, above a divider, then all the rest.</string>
-    <string name="tutorial_settings_update_title">Check for update</string>
-    <string name="tutorial_settings_update_body">Checks for a newer version. If there is one, you see what is new; tap Download to get it (Android may ask you to allow installs from Unbar first). When the download finishes, Unbar checks the file\'s SHA-256 fingerprint and opens the Android installer by itself; a file that does not match is refused.</string>
     <string name="tutorial_settings_logs_title">Logs</string>
     <string name="tutorial_settings_logs_body">If something goes wrong, the log helps the developer find out why. View logs shows connections, errors and what you did; Show details adds the technical lines. To report a problem: turn on Diagnostic logs, reproduce the problem, tap Copy and send the text. While Diagnostic logs are on, a logs button also appears at the top of Home. The log keeps the latest 1000 lines, and its title shows how many it holds out of 1000. Turn Diagnostic logs off afterwards to save battery.</string>
     <string name="tutorial_home_status_title">Status card and connection</string>
@@ -376,7 +377,7 @@
     <string name="resolver_list_check_count">This list will use %1$d resolvers.</string>
     <string name="resolver_list_check_dropped">%1$d addresses will be left out (ranges wider than /20 are skipped; the list is capped at 5000).</string>
     <string name="tutorial_servers_failover_title">Auto switch</string>
-    <string name="tutorial_servers_failover_body">On by default, and useful once you have two or more servers. If your server stops answering for about 45 seconds while the internet is still there, Unbar first tries reconnecting, then moves to another working server for that session, and lets the failed one rest for a while before trying it again. Your chosen server is always tried first and is not overwritten.</string>
+    <string name="tutorial_servers_failover_body">Off by default; turn it on yourself (it only changes when you tap it). It is useful once you have two or more servers. If your server stops answering for about 45 seconds while the internet is still there, Unbar first tries reconnecting, then moves to another working server for that session, and lets the failed one rest for a while before trying it again. Your chosen server is always tried first and is not overwritten.</string>
     <string name="failover_switched">Server not answering. Switched to %1$s.</string>
     <string name="share_section">Share connection</string>
     <string name="share_enable">Share over hotspot or Wi‑Fi</string>
@@ -435,7 +436,7 @@
     <string name="tutorial_settings_notification_title">Notification</string>
     <string name="tutorial_settings_notification_body">While Unbar is connected, Android always shows its notification. It shows the name you gave the server (never its address) and live speeds; turn off Speeds in notification to show only the status. It also tells you when the Kill switch is blocking traffic.</string>
     <string name="tutorial_settings_privacy_title">Privacy</string>
-    <string name="tutorial_settings_privacy_body">While connected, its own update and subscription checks go through the tunnel, so those sites see your server\'s IP, not yours. Networks are remembered only by a code made on your phone, never by name, and nothing of Unbar\'s goes into Android backups.</string>
+    <string name="tutorial_settings_privacy_body">While connected, its own update and subscription checks go through the tunnel, so those sites see your server\'s IP, not yours. Networks are remembered only by a code made on your phone, never by name, and nothing of Unbar\'s goes into Android backups. To keep your servers and settings, use Backup at the bottom of Settings; that file is yours alone.</string>
     <!-- (1.0.5) Downloaded geo lists -->
     <string name="geo_files_update">Update geo files</string>
     <string name="geo_files_updating">Downloading the Iranian site and IP lists…</string>
@@ -535,4 +536,39 @@
     <string name="subscription_qr_note">Scanning this adds the whole subscription and keeps its servers up to date. Share it only with people you trust.</string>
     <string name="state_expanded">Expanded</string>
     <string name="state_collapsed">Collapsed</string>
+    <!-- (next) Settings > Backup: full backup and restore to a file. -->
+    <string name="section_backup">Backup</string>
+    <string name="backup_note">Save your servers, subscriptions, resolver lists and settings to a file, or bring them back from one.</string>
+    <string name="backup_not_included">Not in the file: the proxy passwords and the resolvers a scan found (scan again after a restore).</string>
+    <string name="backup_create">Back up</string>
+    <string name="backup_restore">Restore</string>
+    <string name="backup_no_picker">No app to pick files was found on this phone.</string>
+    <string name="backup_saved">Backup saved (servers: %1$d)</string>
+    <string name="backup_save_failed">Could not save the backup.</string>
+    <string name="backup_invalid_malformed">This file is not an Unbar backup, or it is damaged.</string>
+    <string name="backup_invalid_newer">This backup was made by a newer version of Unbar. Update the app first.</string>
+    <string name="backup_invalid_too_large">This file is too large for an Unbar backup (over 2 MB).</string>
+    <string name="backup_read_failed">Could not read the file.</string>
+    <string name="backup_restore_title">Restore backup?</string>
+    <string name="backup_restore_from">Backup of %1$s</string>
+    <string name="backup_restore_from_version">Backup of %1$s · version %2$s</string>
+    <string name="backup_count_servers">Servers</string>
+    <string name="backup_count_subscriptions">Subscriptions</string>
+    <string name="backup_count_custom">Custom resolver list</string>
+    <string name="backup_count_import">Imported resolver list</string>
+    <string name="backup_restore_body">Your current settings will be replaced by the ones in this backup. Servers and subscriptions are added; ones you already have are skipped.</string>
+    <string name="backup_restore_reconnect_note">Some settings apply after you reconnect.</string>
+    <string name="backup_restore_confirm">Restore</string>
+    <string name="backup_restored">Restored · Servers: %1$d added, %2$d skipped · Subscriptions: %3$d added</string>
+    <string name="backup_restored_reconnect">Reconnect to apply every setting.</string>
+    <string name="backup_restore_failed">The restore did not finish.</string>
+    <string name="tutorial_settings_backup_title">Backup and restore</string>
+    <string name="tutorial_settings_backup_body">Back up saves everything you set up in Unbar to one file you choose: servers, subscription links, the Custom and Imported resolver lists, your bypass list, per-app routing and your settings. Keep the file private, since it holds your server keys and subscription links.\nRestore reads such a file and first shows what it holds. Your current settings are replaced by the backup\'s; servers and subscriptions are added, and ones you already have are skipped.\nNot in the file: the SOCKS and sharing passwords (this phone keeps its own), the resolvers a scan found (scan again after a restore), and settings saved for one network. While connected, some settings apply after you reconnect.</string>
+    <!-- (next) Launcher app shortcuts (long-press the app icon). -->
+    <string name="shortcut_toggle_short">On / Off</string>
+    <string name="shortcut_toggle_long">Connect / Disconnect</string>
+    <string name="shortcut_scan_short">Scan</string>
+    <string name="shortcut_scan_long">Scan resolvers</string>
+    <string name="shortcut_qr_short">Add by QR</string>
+    <string name="shortcut_qr_long">Add server with QR</string>
 </resources>

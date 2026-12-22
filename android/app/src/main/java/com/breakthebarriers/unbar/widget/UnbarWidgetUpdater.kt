@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
+import com.breakthebarriers.unbar.AppContainer
 import com.breakthebarriers.unbar.UnbarApplication
 import com.breakthebarriers.unbar.model.TunnelStatus
 import kotlinx.coroutines.CoroutineScope
@@ -18,8 +19,36 @@ object UnbarWidgetUpdater {
 private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 fun update(context: Context) {
+    // The state is captured now, on the caller's thread (as before);
+    // only the write runs in the background.
+    val state = capture(context) ?: return
+    scope.launch { write(state) }
+}
+
+/**
+ * (next) The same update, awaited: writes the current tunnel state into
+ * every placed widget and returns when done (the package-replaced
+ * receiver must finish before its goAsync window closes). Never throws.
+ */
+suspend fun updateNow(context: Context) {
+    val state = capture(context) ?: return
+    write(state)
+}
+
+private class WidgetState(
+    val appContext: Context,
+    val container: AppContainer,
+    val status: String,
+    val displayStatus: String,
+    val connectedServerName: String,
+    val serverIp: String,
+    val country: String,
+    val sinceMs: String
+)
+
+private fun capture(context: Context): WidgetState? {
     val appContext = context.applicationContext
-    val container = (appContext as? UnbarApplication)?.container ?: return
+    val container = (appContext as? UnbarApplication)?.container ?: return null
     val snapshot = container.tunnelManager.snapshot.value
     val status = when (snapshot.status) {
         TunnelStatus.CONNECTED -> "connected"
@@ -28,40 +57,48 @@ fun update(context: Context) {
         TunnelStatus.ERROR -> "error"
         TunnelStatus.DISCONNECTED -> "disconnected"
     }
-    // (1.0.5, F1) The display state, from the single source — the
-    // widget pill follows the home card pill.
-    val displayStatus = container.tunnelManager.displayStatus.value.name
-    val connectedServerName = snapshot.connectedServerName
-    val serverIp = snapshot.connectedServerIp
-    val country = snapshot.stats.serverCountry
-    // (1.0.7) when the session started, for "Unbar · since HH:mm".
-    val sinceMs = snapshot.connectedSinceMs?.toString().orEmpty()
-    scope.launch {
-        runCatching {
-            val serverName = connectedServerName.ifBlank {
-                val activeId = container.settingsRepository.current().activeServerId
-                val servers = container.dao.getAllServers()
-                (servers.firstOrNull { it.id == activeId } ?: servers.firstOrNull())?.name.orEmpty()
+    return WidgetState(
+        appContext = appContext,
+        container = container,
+        status = status,
+        // (1.0.5, F1) The display state, from the single source — the
+        // widget pill follows the home card pill.
+        displayStatus = container.tunnelManager.displayStatus.value.name,
+        connectedServerName = snapshot.connectedServerName,
+        serverIp = snapshot.connectedServerIp,
+        country = snapshot.stats.serverCountry,
+        // (1.0.7) when the session started, for "Unbar · since HH:mm".
+        sinceMs = snapshot.connectedSinceMs?.toString().orEmpty()
+    )
+}
+
+private suspend fun write(state: WidgetState) {
+    val appContext = state.appContext
+    val container = state.container
+    runCatching {
+        val serverName = state.connectedServerName.ifBlank {
+            val activeId = container.settingsRepository.current().activeServerId
+            val servers = container.dao.getAllServers()
+            (servers.firstOrNull { it.id == activeId } ?: servers.firstOrNull())?.name.orEmpty()
+        }
+        val manager = GlanceAppWidgetManager(appContext)
+        val ids = manager.getGlanceIds(UnbarWidget::class.java)
+        for (id in ids) {
+            updateAppWidgetState(
+                appContext,
+                PreferencesGlanceStateDefinition,
+                id
+            ) {
+                mutablePreferencesOf(
+                    WIDGET_STATUS_KEY to state.status,
+                    WIDGET_DISPLAY_STATUS_KEY to state.displayStatus,
+                    WIDGET_SERVER_NAME_KEY to serverName,
+                    WIDGET_SERVER_IP_KEY to state.serverIp,
+                    WIDGET_COUNTRY_KEY to state.country,
+                    WIDGET_SINCE_MS_KEY to state.sinceMs
+                )
             }
-            val manager = GlanceAppWidgetManager(appContext)
-            val ids = manager.getGlanceIds(UnbarWidget::class.java)
-            for (id in ids) {
-                updateAppWidgetState(
-                    appContext,
-                    PreferencesGlanceStateDefinition,
-                    id
-                ) {
-                    mutablePreferencesOf(
-                        WIDGET_STATUS_KEY to status,
-                        WIDGET_DISPLAY_STATUS_KEY to displayStatus,
-                        WIDGET_SERVER_NAME_KEY to serverName,
-                        WIDGET_SERVER_IP_KEY to serverIp,
-                        WIDGET_COUNTRY_KEY to country,
-                        WIDGET_SINCE_MS_KEY to sinceMs
-                    )
-                }
-                UnbarWidget().update(appContext, id)
-            }
+            UnbarWidget().update(appContext, id)
         }
     }
 }

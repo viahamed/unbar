@@ -13,6 +13,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.breakthebarriers.unbar.UnbarApplication
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
+import com.breakthebarriers.unbar.data.backup.BackupManager
+import com.breakthebarriers.unbar.data.backup.BackupMessage
+import com.breakthebarriers.unbar.data.backup.BackupParseResult
+import com.breakthebarriers.unbar.data.backup.RestorePreview
 import com.breakthebarriers.unbar.data.datastore.normalizeMaxAnswer
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.data.config.ExportedUnbarConfig
@@ -29,6 +33,7 @@ import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
+import com.breakthebarriers.unbar.model.DEFAULT_AUTO_FAILOVER
 import com.breakthebarriers.unbar.model.DiscoveryMode
 import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.userResolvers
@@ -64,6 +69,11 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+// (next) A launcher app shortcut that needs the UI (UnbarApp acts on it).
+// Connect/Disconnect is handled by MainActivity itself (it owns the VPN
+// permission flow).
+enum class ShortcutRequest { SCAN_RESOLVERS, ADD_BY_QR }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -136,9 +146,10 @@ val autoSelectOnConnect: StateFlow<Boolean> = settings
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
 // (1.0.5) Automatic server switch, shown on the Servers screen.
+// (next) Same shared default as the settings read (off).
 val autoFailover: StateFlow<Boolean> = settings
     .map { it.autoFailover }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DEFAULT_AUTO_FAILOVER)
 
 val servers: StateFlow<List<ServerEntity>> = dao.observeServers()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -156,10 +167,13 @@ val autoUpdateSubscriptions: StateFlow<Boolean> = settingsRepo.autoUpdateSubscri
 // flows (not the stateIn'd ones, whose initial values would make
 // this true immediately) and starts eagerly so loading begins
 // the moment the ViewModel exists.
+// (next) Also waits for this start's upgrade run (UpgradeRunner), so
+// the first frame never shows pre-migration settings.
 val isReady: StateFlow<Boolean> = combine(
     settingsRepo.settingsFlow,
-    dao.observeServers()
-) { _, _ -> true }
+    dao.observeServers(),
+    container.upgradeDone
+) { _, _, upgraded -> upgraded }
     .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
 // Splash gate: the system splash (held in MainActivity via
@@ -440,6 +454,33 @@ fun currentPathStats(): List<com.breakthebarriers.unbar.data.tunnel.CoreTunnelBr
 
 fun testResolvers() {
     tunnelManager.testResolvers()
+}
+
+// (next) Settings Scan. [pendingCustomResolvers]: the Custom field's
+// text when Custom is the mode — saved first (its 3s auto-save may not
+// have run yet), and only then the scan starts, so the scan reads the
+// new list and its results land in that list's pool, never the old one.
+fun scanResolvers(pendingCustomResolvers: List<String>?) {
+    viewModelScope.launch {
+        if (pendingCustomResolvers != null) {
+            settingsMutex.withLock {
+                val current = settingsRepo.current()
+                if (current.discoveryMode == DiscoveryMode.CUSTOM) {
+                    settingsRepo.setResolverConfig(
+                        current.discoveryEnabled,
+                        DiscoveryMode.CUSTOM,
+                        pendingCustomResolvers,
+                        current.discoveryCountry
+                    )
+                }
+            }
+        } else {
+            // Wait for any settings write already queued (an import
+            // that has not landed yet) before the scan reads the list.
+            settingsMutex.withLock { }
+        }
+        tunnelManager.testResolvers()
+    }
 }
 
 // (1.0.32): stop / pause / resume a running full resolver scan.
@@ -1179,8 +1220,26 @@ fun importResolverList(entries: List<String>, fileName: String) {
 fun clearImportedResolvers() {
     viewModelScope.launch {
         settingsMutex.withLock {
-            tunnelManager.clearScanResults()
             settingsRepo.clearImportedResolvers()
+            // (next) the list's saved scan results go with it.
+            tunnelManager.clearListModePools(DiscoveryMode.IMPORT)
+        }
+    }
+}
+
+// (next) Custom Clear: empty the Custom list and delete its saved scan
+// results, like Import's Clear.
+fun clearCustomResolvers() {
+    viewModelScope.launch {
+        settingsMutex.withLock {
+            val current = settingsRepo.current()
+            settingsRepo.setResolverConfig(
+                current.discoveryEnabled,
+                current.discoveryMode,
+                emptyList(),
+                current.discoveryCountry
+            )
+            tunnelManager.clearListModePools(DiscoveryMode.CUSTOM)
         }
     }
 }
@@ -1378,6 +1437,145 @@ fun setThemeMode(themeMode: AppThemeMode) {
     // DataStore (the settingsFlow source) follows in the launch.
     SettingsRepository.mirrorThemeMode(getApplication(), themeMode)
     viewModelScope.launch { settingsRepo.setThemeMode(themeMode) }
+}
+
+// --- (next) Backup & restore (Settings > Backup) ---
+
+private val backupManager by lazy { BackupManager(dao, settingsRepo) }
+
+// A parsed backup waiting for the user's yes in the confirm dialog.
+private val _pendingRestore = MutableStateFlow<RestorePreview?>(null)
+val pendingRestore: StateFlow<RestorePreview?> = _pendingRestore.asStateFlow()
+
+// One-shot result for a toast; consumed by the Backup card.
+private val _backupMessage = MutableStateFlow<BackupMessage?>(null)
+val backupMessage: StateFlow<BackupMessage?> = _backupMessage.asStateFlow()
+
+private val _backupBusy = MutableStateFlow(false)
+val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
+fun consumeBackupMessage() {
+    _backupMessage.value = null
+}
+
+fun backupFileName(): String = BackupManager.defaultFileName()
+
+fun writeBackup(uri: android.net.Uri) {
+    if (_backupBusy.value) return
+    _backupBusy.value = true
+    viewModelScope.launch {
+        _backupMessage.value = try {
+            BackupMessage.Saved(backupManager.writeBackup(getApplication<Application>().contentResolver, uri))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logStore.warn("Backup", "Save failed: ${e.javaClass.simpleName}")
+            BackupMessage.SaveFailed
+        } finally {
+            _backupBusy.value = false
+        }
+    }
+}
+
+// Reads and checks the picked file; nothing changes until confirmRestore.
+fun readBackup(uri: android.net.Uri) {
+    if (_backupBusy.value) return
+    _backupBusy.value = true
+    viewModelScope.launch {
+        try {
+            when (val r = backupManager.readBackup(getApplication<Application>().contentResolver, uri)) {
+                is BackupParseResult.Ok -> _pendingRestore.value = r.preview
+                is BackupParseResult.Invalid -> _backupMessage.value = BackupMessage.Invalid(r.reason)
+            }
+        } finally {
+            _backupBusy.value = false
+        }
+    }
+}
+
+fun dismissRestore() {
+    _pendingRestore.value = null
+}
+
+// Restore after the user's yes. Runs under settingsMutex like every
+// live-applied setting; while connected the restored settings go through
+// the same live path as a Settings tap (applyLiveSettings: bandwidth,
+// geo bypass, answer size, scan transport, bypass list). The rest (mode,
+// resolvers, MTU, per-app, ...) applies on the next connect, which the
+// result toast says. Auto switch / Fastest are only what the file holds
+// (the user's own taps); a restore never starts a Fastest round.
+fun confirmRestore() {
+    val preview = _pendingRestore.value ?: return
+    _pendingRestore.value = null
+    if (_backupBusy.value) return
+    _backupBusy.value = true
+    // The selected server may change: a Fastest round already running
+    // must not overwrite it.
+    selectionGeneration++
+    viewModelScope.launch {
+        try {
+            val result = settingsMutex.withLock {
+                val r = backupManager.restore(preview.backup)
+                val restored = settingsRepo.current()
+                logStore.enabled = restored.diagnosticLogsEnabled
+                tunnelManager.bridge.setDiagnosticLogging(restored.diagnosticLogsEnabled)
+                tunnelManager.applyLiveSettings(restored)
+                r
+            }
+            UnbarWidgetUpdater.update(getApplication())
+            val status = tunnelSnapshot.value.status
+            _backupMessage.value = BackupMessage.Restored(
+                result,
+                reconnectNeeded = status == TunnelStatus.CONNECTED || status == TunnelStatus.CONNECTING
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logStore.warn("Backup", "Restore failed: ${e.javaClass.simpleName}")
+            _backupMessage.value = BackupMessage.RestoreFailed
+        } finally {
+            _backupBusy.value = false
+        }
+    }
+}
+
+// --- (next) Launcher app shortcuts ---
+
+private val _shortcutRequest = MutableStateFlow<ShortcutRequest?>(null)
+val shortcutRequest: StateFlow<ShortcutRequest?> = _shortcutRequest.asStateFlow()
+
+fun requestShortcut(request: ShortcutRequest) {
+    _shortcutRequest.value = request
+}
+
+fun consumeShortcutRequest() {
+    _shortcutRequest.value = null
+}
+
+// Waits (bounded) until [settings] holds the stored values, not its
+// initial defaults: startConnectionFlow reads settings.value (VPN or
+// Proxy), and on a cold start from a shortcut nothing may have collected
+// it yet.
+suspend fun awaitStoredSettings() {
+    val stored = runCatching { settingsRepo.current() }.getOrNull() ?: return
+    withTimeoutOrNull(2000L) { settings.first { it == stored } }
+}
+
+// Fresh Room read (the servers StateFlow may not be collected yet when a
+// shortcut arrives on a cold start).
+suspend fun hasServers(): Boolean =
+    runCatching { dao.getAllServers().isNotEmpty() }.getOrDefault(false)
+
+// "Scan resolvers" shortcut: the same scan as the Settings Scan button
+// (nothing pending in the Custom field on a fresh open, so the saved
+// list is scanned). Waits for the stored settings first. A scan that is
+// already running is left alone (Settings just opens).
+fun startShortcutScan() {
+    viewModelScope.launch {
+        withTimeoutOrNull(SPLASH_TIMEOUT_MS) { isReady.first { it } }
+        if (tunnelManager.resolverScanStatus.value.scanRunning) return@launch
+        scanResolvers(null)
+    }
 }
 
 fun clearLogs() {
