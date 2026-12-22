@@ -35,6 +35,10 @@ import com.breakthebarriers.unbar.model.AppThemeMode
 val UnbarBlue = Color(0xFF1A5BAA)
 val UnbarBlueLight = Color(0xFF6E9FDB)
 val UnbarOrange = Color(0xFFF7853A)
+
+// (1.0.8-beta4) Buttons are rounded rectangles like the tabs and the
+// VPN/Proxy switch, never full capsules (user, 2026-12-23).
+val UnbarButtonShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
 val UnbarOrangeDark = Color(0xFFF7954A)
 // Dark navy text on the light blue (#6E9FDB): white text on it is
 // too faint (~2.75:1). Same value as the dark theme's onPrimary,

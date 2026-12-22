@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.compose.material3.Surface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.clip
@@ -1563,7 +1564,7 @@ private fun ScanCapsuleRow(
     ) {
         val stopBg = UnbarOrange.copy(alpha = 0.16f)
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = UnbarButtonShape,
             color = if (running) stopBg else UnbarOrange,
             border = if (running) BorderStroke(1.dp, UnbarOrange.copy(alpha = 0.45f)) else null,
             modifier = Modifier

@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.annotation.StringRes
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.animation.core.tween
@@ -944,6 +945,7 @@ private fun SubscriptionAddForm(
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
+                shape = UnbarButtonShape,
                 onClick = {
                     val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
                     if (pasted.isNotEmpty()) {
@@ -967,6 +969,7 @@ private fun SubscriptionAddForm(
             }
 
             Button(
+                shape = UnbarButtonShape,
                 onClick = {
                     keyboardController?.hide()
                     submit()
@@ -1462,6 +1465,7 @@ private fun ServerEditorForm(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Button(
+                shape = UnbarButtonShape,
                 onClick = {
                     val err = ServerValidation.validateEntry(
                         existingServers, initial?.id, zone, pubKey

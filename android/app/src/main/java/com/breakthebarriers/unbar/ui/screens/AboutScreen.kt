@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressScale
 import android.app.DownloadManager
@@ -606,6 +607,7 @@ private fun AboutUpdateRow(context: Context, isDark: Boolean) {
                 },
                 confirmButton = {
                     Button(
+                        shape = UnbarButtonShape,
                         onClick = {
                             // (1.0.5-beta48) once per open.
                             confirm { startUpdateDownload(release) }

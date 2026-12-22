@@ -1092,7 +1092,7 @@ private fun ScanResolversCard(
         ) {
             val scanPill: @Composable () -> Unit = {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = UnbarOrange,
                     modifier = Modifier.scaleOnPress(
                         onClick = if (running) onStopScan else onScanResolvers

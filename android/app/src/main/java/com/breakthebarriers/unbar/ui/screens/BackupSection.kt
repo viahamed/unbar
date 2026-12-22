@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.widget.Toast
@@ -265,6 +266,7 @@ private fun RestoreConfirmDialog(
             },
             confirmButton = {
                 Button(
+                    shape = UnbarButtonShape,
                     onClick = { confirm { onConfirm() } },
                     interactionSource = confirmSource,
                     modifier = Modifier.pressScale(confirmSource, 0.95f)

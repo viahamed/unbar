@@ -135,9 +135,9 @@ private fun CompactButtonShell(
             modifier = Modifier
                 .height(32.dp)
                 .pressScale(pressed, 0.95f, enabled = enabled)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(containerColor)
-                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

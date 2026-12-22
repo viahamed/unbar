@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
@@ -877,7 +878,7 @@ UnbarTheme(
                             title = { Text(stringResource(R.string.clear_logs_title)) },
                             text = { Text(stringResource(R.string.clear_logs_message)) },
                             confirmButton = {
-                                Button(onClick = {
+                                Button(shape = UnbarButtonShape, onClick = {
                                     confirmClearLogs = false
                                     viewModel.clearLogs()
                                 }) {
@@ -1023,7 +1024,7 @@ UnbarTheme(
                         }
                     },
                     confirmButton = {
-                        Button(onClick = { viewModel.confirmPendingImport() }) {
+                        Button(shape = UnbarButtonShape, onClick = { viewModel.confirmPendingImport() }) {
                             Text(stringResource(R.string.import_confirm_add))
                         }
                     },
@@ -1051,7 +1052,7 @@ UnbarTheme(
                     title = { Text(stringResource(R.string.crash_report_title)) },
                     text = { Text(stringResource(R.string.crash_report_body)) },
                     confirmButton = {
-                        Button(onClick = {
+                        Button(shape = UnbarButtonShape, onClick = {
                             val send = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_SUBJECT, "Unbar crash report")
