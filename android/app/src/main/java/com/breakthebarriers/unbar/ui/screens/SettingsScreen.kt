@@ -443,7 +443,7 @@ private fun ConnectionSection(
                 // Proxy (SOCKS) mode stays orange when chosen, like Proxy on Home;
                 // only VPN mode is blue (user, 2026-12-23).
                 selectedColor = UnbarOrange,
-                selectedLabelColor = Color.White,
+                selectedLabelColor = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                 interactionSource = socksSource,
                 modifier = Modifier.pressScale(socksSource, 0.95f)
             )
@@ -1688,7 +1688,7 @@ private fun ScanCapsuleRow(
                     text = stringResource(if (running) R.string.scan_capsule_stop else R.string.scan_capsule_scan),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
-                    color = if (running) UnbarOrange else Color.White,
+                    color = if (running) UnbarOrange else com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                     maxLines = 1,
                     softWrap = false
                 )
@@ -1743,7 +1743,7 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
             }
             val fg = when {
                 !selected -> MaterialTheme.colorScheme.onSurfaceVariant
-                value -> Color.White
+                value -> com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange)
                 else -> MaterialTheme.colorScheme.onPrimary
             }
             Box(

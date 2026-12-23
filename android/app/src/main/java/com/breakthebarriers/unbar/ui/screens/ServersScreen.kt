@@ -384,7 +384,7 @@ fun ServersScreen(
                                                 Text(
                                                     text = stringResource(R.string.subscription_badge),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color.White,
+                                                    color = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
@@ -743,7 +743,7 @@ internal fun ServerAutoToggleChips(
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = stringResource(R.string.add_server),
-                        tint = Color.White,
+                        tint = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -1007,7 +1007,7 @@ private fun SubscriptionAddForm(
                 enabled = url.isNotBlank() && !isUpdating,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = UnbarOrange,
-                    contentColor = Color.White
+                    contentColor = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange)
                 ),
                 interactionSource = addSource,
                 modifier = Modifier.weight(1f).pressScale(addSource, 0.95f, enabled = url.isNotBlank() && !isUpdating)
@@ -1203,7 +1203,7 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
                     text = pluralStringResource(R.plurals.subscription_status_pill, status.serverCount, status.serverCount),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White,
+                    color = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

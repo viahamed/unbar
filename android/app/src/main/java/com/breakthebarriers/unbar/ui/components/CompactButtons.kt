@@ -73,7 +73,8 @@ fun CompactFilledButton(
     // (dark navy on light blue in the dark theme), user 2026-12-23.
     val container = containerColor ?: MaterialTheme.colorScheme.primary
     val content = contentColor
-        ?: if (containerColor == null) MaterialTheme.colorScheme.onPrimary else Color.White
+        ?: if (containerColor == null) MaterialTheme.colorScheme.onPrimary
+        else com.breakthebarriers.unbar.ui.theme.onFill(containerColor)
     CompactButtonShell(
         text = text,
         onClick = onClick,

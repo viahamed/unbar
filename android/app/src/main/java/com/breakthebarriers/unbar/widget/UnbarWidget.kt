@@ -101,6 +101,14 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
             isBusy -> ColorProvider(UnbarOrange)
             else -> themed(theme, WidgetPowerOffLight, WidgetPowerOffDark)
         }
+        // (1.0.8) The power glyph is white on the Unbar colours; with
+        // custom colours it turns dark on a light fill.
+        val onFill = com.breakthebarriers.unbar.ui.theme::onFill
+        val powerFg = when {
+            isConnected -> themed(theme, onFill(WidgetPowerOnLight, Color.White), onFill(WidgetPowerOnDark, Color.White))
+            isBusy -> ColorProvider(onFill(UnbarOrange, Color.White))
+            else -> ColorProvider(Color.White)
+        }
 
         Row(
             modifier = GlanceModifier
@@ -124,6 +132,7 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                     contentDescription = context.getString(
                         if (isConnected || isBusy) R.string.disconnect else R.string.connect
                     ),
+                    colorFilter = androidx.glance.ColorFilter.tint(powerFg),
                     modifier = GlanceModifier.size(22.dp)
                 )
             }

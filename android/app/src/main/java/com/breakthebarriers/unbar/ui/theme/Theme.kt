@@ -49,6 +49,12 @@ val UnbarOrange: Color get() = UnbarPalette.accentLight
 /** Text and icons on a filled accent (white on the default orange). */
 val UnbarOnOrange: Color get() = UnbarPalette.onAccentLight
 
+/** (1.0.8, user 2026-12-23) Text or icon colour on a filled brand
+ *  colour: [default] with the Unbar colours (unchanged), and white or
+ *  dark, whichever reads, with custom colours. */
+fun onFill(bg: Color, default: Color = Color.White): Color =
+    if (UnbarPalette.custom) UnbarPalette.readableOn(bg) else default
+
 object UnbarPalette {
     val DefaultMainLight = Color(0xFF1A5BAA)
     val DefaultMainDark = Color(0xFF6E9FDB)

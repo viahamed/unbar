@@ -1328,11 +1328,12 @@ private fun FloatingTabBar(
 private fun CapsuleMenuIcon(expanded: Boolean) {
     // White hamburger (3 lines; middle line shorter + shifted left),
     // turning into an X when expanded — the approved Model C icon.
+    val glyph = com.breakthebarriers.unbar.ui.theme.onFill(UnbarCapsuleBlue)
     Canvas(modifier = Modifier.size(28.dp)) {
         val w = size.width
         val h = size.height
         val stroke = 2.6.dp.toPx()
-        val white = Color.White
+        val white = glyph
         if (!expanded) {
             drawLine(white, Offset(w * 0.12f, h * 0.28f), Offset(w * 0.88f, h * 0.28f), strokeWidth = stroke, cap = StrokeCap.Round)
             drawLine(white, Offset(w * 0.12f, h * 0.50f), Offset(w * 0.62f, h * 0.50f), strokeWidth = stroke, cap = StrokeCap.Round)
@@ -1367,7 +1368,8 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White,
+            tint = if (selected) com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange)
+                else com.breakthebarriers.unbar.ui.theme.onFill(UnbarCapsuleBlue),
             modifier = Modifier.size(22.dp)
         )
         Spacer(modifier = Modifier.height(2.dp))
@@ -1387,7 +1389,8 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Visible,
-            color = Color.White
+            color = if (selected) com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange)
+                else com.breakthebarriers.unbar.ui.theme.onFill(UnbarCapsuleBlue)
         )
     }
 }

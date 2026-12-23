@@ -574,7 +574,7 @@ Column(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = UnbarOrange,
-                        contentColor = Color.White,
+                        contentColor = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                         modifier = Modifier.scaleOnPress(onClick = onNavigateToServers)
                     ) {
                         Row(
@@ -1117,7 +1117,7 @@ private fun ScanResolversCard(
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
@@ -1219,7 +1219,7 @@ internal fun ScanStepNode(state: ScanStepState) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                     modifier = Modifier.size(10.dp)
                 )
             }
@@ -1388,7 +1388,7 @@ private fun ModeSegment(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             color = if (active) {
-                if (activeColor == UnbarBlueLight) UnbarNavyOnBlueLight else Color.White
+                com.breakthebarriers.unbar.ui.theme.onFill(activeColor, if (activeColor == UnbarBlueLight) UnbarNavyOnBlueLight else Color.White)
             } else {
                 // (1.0.5-beta53): the inactive label is dark in every
                 // state; white-70% on the light track was unreadable
@@ -1416,7 +1416,7 @@ private fun StatusPill(displayStatus: DisplayStatus) {
         // Fixed brand colours (not theme tokens): the tag is the
         // app's own blue/orange in both themes, with white text —
         // the same treatment as the mode-switch segments.
-        DisplayStatusTone.BLUE -> UnbarBlue to Color.White
+        DisplayStatusTone.BLUE -> UnbarBlue to com.breakthebarriers.unbar.ui.theme.onFill(UnbarBlue)
         DisplayStatusTone.ORANGE -> UnbarOrange to com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
         DisplayStatusTone.GREY -> MaterialTheme.colorScheme.surfaceContainerHigh to
             MaterialTheme.colorScheme.onSurfaceVariant
