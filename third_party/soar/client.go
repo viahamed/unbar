@@ -406,7 +406,13 @@ type Client struct {
 	// ack hook runs under the session lock, outside Client.mu.
 	// (1.0.51)
 	upBytes atomic.Uint64
-	peerCap atomic.Int64 // (1.0.7-beta12) server stream cap learned from a refusal, 0 unknown
+	// rawUp / rawDown count every DNS packet the client sends to or
+	// receives from resolvers, with an estimated 28-byte IPv4+UDP (or
+	// 40-byte TCP/IP) header each: queries, answers, polls, probes and
+	// resends. This is what the phone's data plan pays for, unlike
+	// upBytes/downBytes, which are only the payload inside.
+	rawUp, rawDown atomic.Uint64
+	peerCap        atomic.Int64 // (1.0.7-beta12) server stream cap learned from a refusal, 0 unknown
 
 	// Server liveness for the app's server failover (unbar 1.0.5), guarded by Client.mu.
 	// lastServerAuth is the last answer the server authenticated (data, poll or hello) on any
@@ -3058,6 +3064,8 @@ func (c *Client) sendLocked(p *path, q *pendingQuery, payload []byte, now time.T
 	}
 	if _, err := c.pc.WriteTo(msg, p.addr); err != nil {
 		c.cfg.Logger.Debug("send failed", "resolver", p.addr, "err", err)
+	} else {
+		c.rawUp.Add(uint64(len(msg) + 28))
 	}
 }
 
@@ -3077,6 +3085,7 @@ func (c *Client) readLoop() {
 			}
 			return
 		}
+		c.rawDown.Add(uint64(n + 28))
 		c.onAnswer(buf[:n])
 	}
 }

@@ -3,8 +3,7 @@ package com.breakthebarriers.unbar.widget
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
-import android.text.format.DateFormat
-import java.util.Date
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
@@ -25,7 +24,6 @@ import androidx.glance.background
 import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
-import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -55,14 +53,35 @@ val WIDGET_COUNTRY_KEY = stringPreferencesKey("country")
 val WIDGET_DISPLAY_STATUS_KEY = stringPreferencesKey("display_status")
 // (1.0.7) Session start (epoch ms as text, empty when not connected).
 val WIDGET_SINCE_MS_KEY = stringPreferencesKey("since_ms")
+// (1.0.8) App theme for the widget's colours: SYSTEM, LIGHT or DARK.
+val WIDGET_THEME_KEY = stringPreferencesKey("theme")
+
+// (1.0.8) Widget colours, light and dark (same values as res/values and
+// values-night widget_*), and the power button: blue when connected,
+// orange while connecting or disconnecting, grey when off.
+private val WidgetBgLight = Color(0xFFFFFFFF)
+private val WidgetBgDark = Color(0xFF18212E)
+private val WidgetBodyLight = Color(0xFF172338)
+private val WidgetBodyDark = Color(0xFFE3EAF3)
+private val WidgetPowerOffLight = Color(0xFF3A4658)
+private val WidgetPowerOffDark = Color(0xFF3A4658)
+// The app's main colour (custom colours included), light and dark.
+private val WidgetPowerOnLight: Color get() = com.breakthebarriers.unbar.ui.theme.UnbarBlue
+private val WidgetPowerOnDark: Color get() = com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
+
+private fun themed(theme: String, light: Color, dark: Color): ColorProvider = when (theme) {
+    "LIGHT" -> ColorProvider(light)
+    "DARK" -> ColorProvider(dark)
+    else -> androidx.glance.color.ColorProvider(day = light, night = dark)
+}
 
 class UnbarWidget : GlanceAppWidget() {
 
-// (1.0.7, model B, approved 2026-12-19) A 4x1 pill: a round power
-// button on the left (orange while connected or busy, grey while not;
-// tap toggles), then the status label in bold and a muted subtitle:
-// "Unbar · since 23:41" while connected, "Unbar · Tap to connect"
-// while not. Tapping anywhere else opens the app.
+// (1.0.8, user 2026-12-23; was the 1.0.7 4x1 model B) A 2x1 pill: a
+// round power button on the left (blue when connected, orange while
+// connecting or disconnecting, grey when off; tap toggles), then the
+// status label in bold. Colours follow the app's theme. Tapping
+// anywhere else opens the app.
 override suspend fun provideGlance(context: Context, id: GlanceId) {
     provideContent {
         val prefs = currentState<Preferences>()
@@ -75,36 +94,28 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
         val displayStatus = runCatching {
             DisplayStatus.valueOf(prefs[WIDGET_DISPLAY_STATUS_KEY] ?: "DISCONNECTED")
         }.getOrDefault(DisplayStatus.DISCONNECTED)
-        val sinceMs = prefs[WIDGET_SINCE_MS_KEY]?.toLongOrNull()
-        val appName = context.getString(R.string.widget_label)
-        val subtitle = when {
-            isConnected && sinceMs != null -> appName + " · " + context.getString(
-                R.string.widget_since,
-                DateFormat.getTimeFormat(context).format(Date(sinceMs))
-            )
-            isConnected || isBusy -> appName
-            else -> appName + " · " + context.getString(R.string.widget_tap_to_connect)
-        }
-        val powerBg = if (isConnected || isBusy) {
-            ColorProvider(UnbarOrange)
-        } else {
-            ColorProvider(R.color.widget_power_off)
+        val theme = prefs[WIDGET_THEME_KEY] ?: "SYSTEM"
+        // (1.0.8, user 2026-12-23) 2x1 pill with the status only.
+        val powerBg = when {
+            isConnected -> themed(theme, WidgetPowerOnLight, WidgetPowerOnDark)
+            isBusy -> ColorProvider(UnbarOrange)
+            else -> themed(theme, WidgetPowerOffLight, WidgetPowerOffDark)
         }
 
         Row(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .background(ColorProvider(R.color.widget_bg))
+                .background(themed(theme, WidgetBgLight, WidgetBgDark))
                 .cornerRadius(28.dp)
                 .clickable(actionStartActivity<MainActivity>(), rippleOverride = R.drawable.no_ripple)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = GlanceModifier
-                    .size(44.dp)
+                    .size(40.dp)
                     .background(powerBg)
-                    .cornerRadius(22.dp)
+                    .cornerRadius(20.dp)
                     .clickable(actionRunCallback<ToggleWidgetAction>(), rippleOverride = R.drawable.no_ripple),
                 contentAlignment = Alignment.Center
             ) {
@@ -113,32 +124,20 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                     contentDescription = context.getString(
                         if (isConnected || isBusy) R.string.disconnect else R.string.connect
                     ),
-                    modifier = GlanceModifier.size(24.dp)
+                    modifier = GlanceModifier.size(22.dp)
                 )
             }
-            Spacer(modifier = GlanceModifier.width(12.dp))
-            Column(
-                modifier = GlanceModifier.defaultWeight(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = context.getString(displayStatus.stringRes()),
-                    style = TextStyle(
-                        color = ColorProvider(R.color.widget_body),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    maxLines = 1
-                )
-                Text(
-                    text = subtitle,
-                    style = TextStyle(
-                        color = ColorProvider(R.color.widget_muted),
-                        fontSize = 12.sp
-                    ),
-                    maxLines = 1
-                )
-            }
+            Spacer(modifier = GlanceModifier.width(10.dp))
+            Text(
+                text = context.getString(displayStatus.stringRes()),
+                style = TextStyle(
+                    color = themed(theme, WidgetBodyLight, WidgetBodyDark),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                maxLines = 1,
+                modifier = GlanceModifier.defaultWeight()
+            )
         }
     }
 }

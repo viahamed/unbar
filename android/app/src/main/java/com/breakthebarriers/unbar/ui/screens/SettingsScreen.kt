@@ -8,7 +8,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.alpha
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
-import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
@@ -250,6 +249,10 @@ fun SettingsScreen(
     ) {
         // (1.0.7) the Guide opens from the book icon in the top bar
         // (GuidePopover); its topics are settingsGuideGroups.
+        // (1.0.8, user 2026-12-23) Order: Connection, Resolvers,
+        // Protection, Routing, Proxy, Share, Bandwidth, Appearance,
+        // Backup, Diagnostics — everyday settings first, the Guide
+        // (settingsGuideGroups) follows the same order.
         // 1. Connection Mode
         item(key = "connection") {
             ConnectionSection(
@@ -269,17 +272,8 @@ fun SettingsScreen(
             )
         }
 
-        // 1b. (1.0.5) Protection: Android's Always-on VPN (a system
-        // setting — apps cannot turn it on) and Unbar's Kill switch.
-        item(key = "protection") {
-            ProtectionSection(
-                killSwitch = settings.killSwitch,
-                systemVpnProtectionFlow = systemVpnProtectionFlow,
-                onSetKillSwitch = onSetKillSwitch
-            )
-        }
-
-        // 2. Resolvers — Built-in or Custom only. No on/off toggle,
+        // 2. Resolvers (moved above Protection: they go with the
+        // connection settings, user 2026-12-23). — Built-in or Custom only. No on/off toggle,
         // no country field, no Save button: the built-in list is
         // always the internal Iranian resolvers, Custom is only the
         // field's resolvers, and every change saves immediately.
@@ -301,6 +295,31 @@ fun SettingsScreen(
                 onResumeScan = onResumeScan,
                 scanUdpTcp = settings.scanUdpTcp,
                 onSetScanUdpTcp = onSetScanUdpTcp
+            )
+        }
+
+        // 1b. (1.0.5) Protection: Android's Always-on VPN (a system
+        // setting — apps cannot turn it on) and Unbar's Kill switch.
+        item(key = "protection") {
+            ProtectionSection(
+                killSwitch = settings.killSwitch,
+                systemVpnProtectionFlow = systemVpnProtectionFlow,
+                onSetKillSwitch = onSetKillSwitch
+            )
+        }
+
+        // 5. Routing (Order: Per-app -> Iran geo bypass -> Tunnel)
+        item(key = "routing") {
+            RoutingSection(
+                iranGeoBypass = settings.iranGeoBypass,
+                customBypassListJoined = settings.customBypassList.joinToString("\n"),
+                connectionMode = settings.connectionMode,
+                perAppPackagesCount = settings.perAppPackages.size,
+                onSetIranGeoBypass = onSetIranGeoBypass,
+                geoFilesInfo = geoFilesInfo,
+                onUpdateGeoFiles = onUpdateGeoFiles,
+                onSetCustomBypassList = onSetCustomBypassList,
+                onOpenPerAppRouting = onOpenPerAppRouting
             )
         }
 
@@ -334,21 +353,6 @@ fun SettingsScreen(
             )
         }
 
-        // 5. Routing (Order: Per-app -> Iran geo bypass -> Tunnel)
-        item(key = "routing") {
-            RoutingSection(
-                iranGeoBypass = settings.iranGeoBypass,
-                customBypassListJoined = settings.customBypassList.joinToString("\n"),
-                connectionMode = settings.connectionMode,
-                perAppPackagesCount = settings.perAppPackages.size,
-                onSetIranGeoBypass = onSetIranGeoBypass,
-                geoFilesInfo = geoFilesInfo,
-                onUpdateGeoFiles = onUpdateGeoFiles,
-                onSetCustomBypassList = onSetCustomBypassList,
-                onOpenPerAppRouting = onOpenPerAppRouting
-            )
-        }
-
         // 6. Language & Theme Appearance
         item(key = "appearance") {
             AppearanceSection(
@@ -358,6 +362,16 @@ fun SettingsScreen(
                 onSetThemeMode = onSetThemeMode
             )
         }
+
+    // 8. (next) Backup & restore: everything to a file and back.
+    item(key = "backup") {
+        BackupSection(
+            backupBusyFlow = backupBusyFlow,
+            backupFileName = backupFileName,
+            onWriteBackup = onWriteBackup,
+            onReadBackup = onReadBackup
+        )
+    }
 
     // 7. System & Diagnostics
     item(key = "diagnostics") {
@@ -373,16 +387,6 @@ fun SettingsScreen(
             onOpenLogs = onOpenLogs,
             onOpenHistory = onOpenHistory,
             pathStatsProvider = pathStatsProvider
-        )
-    }
-
-    // 8. (next) Backup & restore: everything to a file and back.
-    item(key = "backup") {
-        BackupSection(
-            backupBusyFlow = backupBusyFlow,
-            backupFileName = backupFileName,
-            onWriteBackup = onWriteBackup,
-            onReadBackup = onReadBackup
         )
     }
 
@@ -946,16 +950,27 @@ private fun ProxySection(
     }
 
     SettingsCard(title = stringResource(R.string.section_proxy)) {
-        OutlinedTextField(
-            value = socksPortText,
-            onValueChange = { socksPortText = it.filter(Char::isDigit) },
-            label = { Text(stringResource(R.string.socks_port_label), maxLines = 1, softWrap = false) }, // (1.0.5-beta48)
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { socksFocused = it.isFocused }
-        )
+        // Port: label on the left, a small box on the right, the same
+        // compact box as the bandwidth limits (user, 2026-12-23).
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.socks_port_short), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(R.string.socks_port_default),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            CompactNumberBox(
+                value = socksPortText,
+                onValueChange = { socksPortText = it.filter(Char::isDigit).take(5) },
+                onFocusChanged = { socksFocused = it }
+            )
+        }
         // (1.0.5-beta51) Authentication is opt-in behind a switch. Off =
         // no username/password (fields hidden, credentials cleared and
         // saved at once). On = the two fields slide in below.
@@ -1048,25 +1063,71 @@ private fun BandwidthSection(
     }
 
     SettingsCard(title = stringResource(R.string.section_bandwidth)) {
-        OutlinedTextField(
-            value = upLimitText,
-            onValueChange = { upLimitText = it.filter(Char::isDigit) },
-            label = { Text(stringResource(R.string.bandwidth_upload_kbps), maxLines = 1, softWrap = false) },
-            supportingText = { Text(stringResource(R.string.bandwidth_zero_unlimited)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = downLimitText,
-            onValueChange = { downLimitText = it.filter(Char::isDigit) },
-            label = { Text(stringResource(R.string.bandwidth_download_kbps), maxLines = 1, softWrap = false) },
-            supportingText = { Text(stringResource(R.string.bandwidth_zero_unlimited)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+        // Upload and download on one line in small boxes, like the
+        // SOCKS port (user, 2026-12-23).
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(stringResource(R.string.speed_upload), style = MaterialTheme.typography.bodyMedium)
+            Spacer(modifier = Modifier.width(8.dp))
+            CompactNumberBox(
+                value = upLimitText,
+                onValueChange = { upLimitText = it.filter(Char::isDigit).take(6) }
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(stringResource(R.string.speed_download), style = MaterialTheme.typography.bodyMedium)
+            Spacer(modifier = Modifier.width(8.dp))
+            CompactNumberBox(
+                value = downLimitText,
+                onValueChange = { downLimitText = it.filter(Char::isDigit).take(6) }
+            )
+        }
+        Text(
+            text = stringResource(R.string.bandwidth_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+// Small numeric box (80 x 40dp, chip corners) for short values such as
+// the SOCKS port and the bandwidth limits.
+@Composable
+private fun CompactNumberBox(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit = {}
+) {
+    var focused by remember { mutableStateOf(false) }
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        ),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+        modifier = Modifier
+            .width(80.dp)
+            .height(40.dp)
+            .onFocusChanged { focused = it.isFocused; onFocusChanged(it.isFocused) },
+        decorationBox = { inner ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(
+                        if (focused) 2.dp else 1.dp,
+                        if (focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        UnbarChipShape
+                    )
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) { inner() }
+        }
+    )
 }
 
 @Composable
@@ -1120,16 +1181,46 @@ private fun RoutingSection(
 
         GeoFilesRow(geoFilesInfo = geoFilesInfo, onUpdateGeoFiles = onUpdateGeoFiles)
 
-        OutlinedTextField(
+        // (1.0.8, user 2026-12-23) Slimmer: one line high when empty
+        // (grows to 4 lines), same compact border as the number boxes,
+        // the name as a placeholder and the hint as a small line below.
+        androidx.compose.foundation.text.BasicTextField(
             value = customBypassText,
             onValueChange = { customBypassText = it },
-            label = { Text(stringResource(R.string.custom_bypass_list), maxLines = 1, softWrap = false) },
-            supportingText = { Text(stringResource(R.string.custom_bypass_list_hint)) },
-            minLines = 2,
             maxLines = 4,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .fillMaxWidth()
-                .onFocusChanged { customBypassFocused = it.isFocused }
+                .onFocusChanged { customBypassFocused = it.isFocused },
+            decorationBox = { inner ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .border(
+                            if (customBypassFocused) 2.dp else 1.dp,
+                            if (customBypassFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            UnbarChipShape
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (customBypassText.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.custom_bypass_list),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    inner()
+                }
+            }
+        )
+        Text(
+            text = stringResource(R.string.custom_bypass_list_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         // VPN-mode-only controls: Per-app routing. (Kill switch
@@ -1162,15 +1253,27 @@ private fun ProtectionSection(
     SettingsCard(title = stringResource(R.string.section_protection)) {
         // Title + subtitle stacked with no gap, exactly like SwitchRow's
         // text column (the card's 10dp spacing is between rows only).
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.always_on_label),
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Text(
-                text = stringResource(R.string.always_on_explanation),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        // Open VPN settings sits beside the text, on one line, so the
+        // card is shorter (user, 2026-12-23).
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.always_on_label),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = stringResource(R.string.always_on_explanation),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            CompactOutlinedButton(
+                text = stringResource(R.string.always_on_open_settings),
+                onClick = { openVpnSettings(context) }
             )
         }
         val status = systemVpn
@@ -1184,11 +1287,6 @@ private fun ProtectionSection(
                 on = status.lockdown
             )
         }
-        CompactOutlinedButton(
-            text = stringResource(R.string.always_on_open_settings),
-            onClick = { openVpnSettings(context) }
-        )
-
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
         SwitchRow(
@@ -1240,6 +1338,10 @@ private fun AppearanceSection(
             UnbarFilterChip(
                 selected = language == AppLanguage.SYSTEM,
                 onClick = { onSetLanguage(AppLanguage.SYSTEM) },
+                // (1.0.8, user 2026-12-23) System (follows the phone) is blue;
+                // a manual choice (English, Farsi, Light, Dark) is orange.
+                selectedColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                 label = { Text(stringResource(R.string.option_system), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
@@ -1259,6 +1361,9 @@ private fun AppearanceSection(
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.SYSTEM,
                 onClick = { onSetThemeMode(AppThemeMode.SYSTEM) },
+                // (1.0.8, user 2026-12-23) System blue, manual choices orange.
+                selectedColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                 label = { Text(stringResource(R.string.option_system), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
             )
             UnbarFilterChip(
@@ -1272,6 +1377,9 @@ private fun AppearanceSection(
                 label = { Text(stringResource(R.string.theme_dark), maxLines = 1, softWrap = false) } // (1.0.5-beta48)
             )
         }
+
+        // (1.0.8) Colors: Unbar or the user's own pair.
+        ColorsSubsection()
     }
 }
 
@@ -1641,7 +1749,13 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
             val bg = when {
                 !selected -> Color.Transparent
                 value -> UnbarOrange
-                else -> UnbarBlue
+                // UDP: same blue and text as VPN mode (user, 2026-12-23).
+                else -> MaterialTheme.colorScheme.primary
+            }
+            val fg = when {
+                !selected -> MaterialTheme.colorScheme.onSurfaceVariant
+                value -> Color.White
+                else -> MaterialTheme.colorScheme.onPrimary
             }
             Box(
                 modifier = Modifier
@@ -1661,7 +1775,7 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
                     text = stringResource(if (value) R.string.scan_over_udp_tcp else R.string.scan_over_udp),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
-                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = fg,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -2563,67 +2677,105 @@ private fun ShareSection(
                 state.addresses.isEmpty() -> stringResource(R.string.share_no_lan)
                 else -> stringResource(R.string.share_running, state.clients)
             }
-            Text(
-                text = status,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (error != null) UnbarOrange else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (state.running) {
-                state.addresses.forEach { a ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(shareKindLabel(a.kind)),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "${a.ip}:${state.port}",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+            // (1.0.8, user 2026-12-23) Tidier card: status, address and
+            // QR in one bordered box; Port as a compact box on its own
+            // row (like the SOCKS port); the password switch without
+            // its subtitle (the warning says it); a short warning in a
+            // light orange box.
+            val dotColor = when {
+                error != null -> UnbarOrange
+                state.running && state.addresses.isNotEmpty() -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, UnbarChipShape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(dotColor, CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (error != null) UnbarOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (state.running) {
+                    state.addresses.forEach { a ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                if (state.addresses.size > 1) {
+                                    Text(
+                                        text = stringResource(shareKindLabel(a.kind)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = "${a.ip}:${state.port}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+                                )
+                            }
+                            CompactOutlinedButton(
+                                text = stringResource(R.string.share_show_qr),
+                                onClick = { qrFor = a }
                             )
                         }
-                        CompactOutlinedButton(
-                            text = stringResource(R.string.share_show_qr),
-                            onClick = { qrFor = a }
-                        )
                     }
                 }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.share_port),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactNumberBox(
+                    value = portText,
+                    onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                    onFocusChanged = { portFocused = it }
+                )
             }
             // (1.0.5-beta9) The password may be turned off, for a hotspot
             // or Wi-Fi the user trusts: Android's and iOS's own Wi-Fi
             // proxy settings have no password field, so a protected share
-            // can never work through the system proxy. The warning below
-            // shows whenever it is off, on hotspot and Wi-Fi alike.
+            // can never work through the system proxy.
             SwitchRow(
                 label = stringResource(R.string.share_require_auth),
-                subtitle = stringResource(R.string.share_require_auth_sub),
                 checked = state.requireAuth,
                 onCheckedChange = onSetRequireAuth
             )
             if (!state.requireAuth) {
-                // (1.0.6-beta11) Same style as Home's "no server" warning:
-                // no tinted background, the app's ic_warning icon.
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .background(UnbarOrange.copy(alpha = 0.12f), UnbarChipShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = ImageVector.vectorResource(R.drawable.ic_warning),
                         contentDescription = null,
-                        tint = Color.Unspecified,
-                        modifier = Modifier.size(24.dp)
+                        tint = UnbarOrange,
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = stringResource(R.string.share_no_auth_warning),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
@@ -2686,16 +2838,6 @@ private fun ShareSection(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            OutlinedTextField(
-                value = portText,
-                onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                label = { Text(stringResource(R.string.share_port), maxLines = 1, softWrap = false) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onFocusChanged { portFocused = it.isFocused }
-            )
         }
     }
 
@@ -2766,11 +2908,17 @@ private fun GeoFilesRow(
         )
         else -> listOf(stringResource(R.string.geo_files_none))
     }
-    Column(
+    // (1.0.8, user 2026-12-23) The button sits to the right of the
+    // version and date lines, on the same row.
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             lines.forEach { line ->
                 Text(
                     text = line,

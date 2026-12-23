@@ -76,6 +76,8 @@ class UnbarApplication : Application() {
         // Android itself, so the next cold-start system splash is
         // already in the app theme from its first frame.
         SettingsRepository.applyStoredThemeModeToSystem(this)
+        // (1.0.8) The user's custom colours, before any screen or widget draws.
+        com.breakthebarriers.unbar.ui.theme.UnbarPalette.load(this)
         ForegroundTracker.register(this)
         container = AppContainer(this)
         CrashReporter.recentLogs = { container.logStore.formatForExport() }

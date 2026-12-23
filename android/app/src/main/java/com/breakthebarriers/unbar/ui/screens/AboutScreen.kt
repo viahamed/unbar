@@ -45,7 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -367,8 +367,8 @@ private fun AboutLinksCard(context: Context, isDark: Boolean) {
 // (next) Up-to-date state of the Check for update row: the subtitle and
 // the trailing check mark. Orange, like every done/check mark in the app
 // (blue and orange only, no green).
-private val UpdateOkLight = UnbarOrange
-private val UpdateOkDark = UnbarOrange
+private val UpdateOkLight: Color get() = UnbarOrange
+private val UpdateOkDark: Color get() = UnbarOrange
 
 // Check for update (moved from Settings > System & diagnostics in
 // next): one tap checks GitHub Releases for a newer build. While a check
@@ -563,7 +563,7 @@ private fun AboutUpdateRow(context: Context, isDark: Boolean) {
         else -> null
     }
     AboutLinkRow(
-        icon = { Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(20.dp)) }, // phone + arrow (user, 2026-12-23)
         title = stringResource(R.string.update_check),
         // Persian text with the Latin version isolated LTR, so the
         // label reads first in Persian.

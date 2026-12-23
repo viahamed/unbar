@@ -86,9 +86,6 @@
     <string name="tile_label">Unbar</string>
     <string name="widget_label">Unbar</string>
     <string name="widget_description">Connect or disconnect the Unbar tunnel from the home screen.</string>
-    <!-- (1.0.7) widget model B: subtitle under the status. -->
-    <string name="widget_tap_to_connect">Tap to connect</string>
-    <string name="widget_since">since %1$s</string>
 
     <!-- Brand tagline on the Home top bar — always English, in both languages -->
 
@@ -319,7 +316,7 @@
     <string name="tutorial_home_latency_title">Latency</string>
     <string name="tutorial_home_latency_body">How long a round trip to your server takes through the tunnel, measured again every 10 seconds. Lower is better. A few seconds is normal on a heavily filtered network.</string>
     <string name="tutorial_home_quality_title">Connection quality</string>
-    <string name="tutorial_home_quality_body">Five bars show how well the connection is working: more lit bars, a better connection. Bars go out when answers get lost, when replies are slow, or when some of the resolvers in use stop working. Before you connect, and until a resolver is working, the card shows a dash (—).</string>
+    <string name="tutorial_home_quality_body">Five bars show how well the connection is working: more lit bars, a better connection. Bars go out when answers get lost, when replies are slow, when some of the resolvers in use stop working, or when the server stops answering. Before you connect, and until a resolver is working, the card shows a dash (—).</string>
     <string name="tutorial_home_active_resolvers_title">Active resolvers</string>
     <string name="tutorial_home_active_resolvers_body">How many resolvers are carrying your traffic right now. More is usually steadier. When one stops working, Unbar replaces it by itself, so you do not need to scan again.</string>
     <string name="tutorial_home_scan_title">Resolvers card and Scan</string>
@@ -402,7 +399,7 @@
     <string name="share_enable_sub">Devices on your hotspot or Wi‑Fi use Unbar.</string>
     <string name="share_waiting_connect">Starts when Unbar is connected.</string>
     <string name="share_no_lan">Turn on the phone\'s hotspot or join a Wi‑Fi network.</string>
-    <string name="share_running">Sharing · devices connected: %1$d</string>
+    <string name="share_running">Sharing · %1$d devices connected</string>
     <string name="share_error">Sharing could not start: %1$s</string>
     <string name="share_port">Port</string>
     <string name="share_username">Username</string>
@@ -410,8 +407,7 @@
     <string name="share_username_invalid">1 to 64 characters: English letters, digits, dot, dash or underscore.</string>
     <string name="share_password_invalid">At least %1$d characters, English letters, digits and symbols, no spaces.</string>
     <string name="share_require_auth">Require username &amp; password</string>
-    <string name="share_require_auth_sub">When off, any device on your hotspot or Wi‑Fi can use your connection without a password.</string>
-    <string name="share_no_auth_warning">No password: anyone on your hotspot or Wi‑Fi can use your connection. Only turn this off on a network you trust.</string>
+    <string name="share_no_auth_warning">No password: anyone on this network can use your connection. Use it only on a network you trust.</string>
     <string name="share_show_qr">QR code</string>
     <string name="share_qr_title">Connect a device</string>
     <string name="share_qr_telegram">Telegram</string>
@@ -512,7 +508,7 @@
     <string name="tutorial_settings_nettest_body">Checks, step by step, what works on the network you are on right now: plain DNS, DNS reaching your server, and a real tunnel connection. It changes nothing by itself. If it suggests TCP mode or a DNS answer size, tap Use for this network and Unbar uses them whenever you are on this network; other networks keep your normal settings. Forget removes the saved settings for this network. Share report leaves out your server\'s address and key.</string>
     <!-- (1.0.5) guide: appearance, history, battery -->
     <string name="tutorial_settings_appearance_title">Appearance and language</string>
-    <string name="tutorial_settings_appearance_body">Choose the language (System, English or فارسی) and theme (System, Light or Dark). System follows your phone. Persian uses Vazirmatn and English uses Inter automatically. Changes apply at once.</string>
+    <string name="tutorial_settings_appearance_body">Choose the language (System, English or فارسی) and theme (System, Light or Dark). System follows your phone. Under Colors, Unbar keeps the app\'s blue and orange; Custom lets you pick your own main and accent colors, which the app and the widget use in both light and dark themes. Persian uses Vazirmatn and English uses Inter automatically. Changes apply at once.</string>
     <string name="tutorial_settings_history_title">Connection history</string>
     <string name="tutorial_settings_history_body">Your past sessions: which server, when, for how long and how much data. The top card shows this month\'s total.</string>
     <string name="tutorial_settings_battery_title">Battery and notifications</string>
@@ -557,7 +553,6 @@
     <!-- (next) Settings > Backup: full backup and restore to a file. -->
     <string name="section_backup">Backup</string>
     <string name="backup_note">Save your servers, subscriptions, resolver lists and settings to a file, or bring them back from one.</string>
-    <string name="backup_not_included">Not in the file: the proxy passwords and the resolvers a scan found (scan again after a restore).</string>
     <string name="backup_create">Back up</string>
     <string name="backup_restore">Restore</string>
     <string name="backup_no_picker">No app to pick files was found on this phone.</string>
@@ -597,4 +592,19 @@
     <string name="scan_step_saved">Saved</string>
     <string name="resolvers_box_footer">Unbar uses the best of them and swaps in another when one stops working.</string>
     <string name="resolvers_box_footer_more">and %1$d more · Unbar uses the best of them and swaps in another when one stops working.</string>
+    <string name="socks_port_short">Port</string>
+    <string name="socks_port_default">Default 1080</string>
+    <string name="bandwidth_hint">KB/s · 0 = unlimited</string>
+    <!-- (1.0.8) Appearance > Colors -->
+    <string name="colors_label">Colors</string>
+    <string name="colors_unbar">Unbar</string>
+    <string name="colors_custom">Custom</string>
+    <string name="colors_main">Main color</string>
+    <string name="colors_accent">Accent color</string>
+    <string name="colors_low_contrast">This color is hard to see on the background.</string>
+    <string name="colors_reset">Reset to default</string>
+    <string name="colors_apply">Apply</string>
+    <string name="color_hue">Hue</string>
+    <string name="color_saturation">Saturation</string>
+    <string name="color_lightness">Lightness</string>
 </resources>

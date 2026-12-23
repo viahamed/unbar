@@ -1414,7 +1414,7 @@ private fun StatusPill(displayStatus: DisplayStatus) {
         // app's own blue/orange in both themes, with white text —
         // the same treatment as the mode-switch segments.
         DisplayStatusTone.BLUE -> UnbarBlue to Color.White
-        DisplayStatusTone.ORANGE -> UnbarOrange to Color.White
+        DisplayStatusTone.ORANGE -> UnbarOrange to com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
         DisplayStatusTone.GREY -> MaterialTheme.colorScheme.surfaceContainerHigh to
             MaterialTheme.colorScheme.onSurfaceVariant
     }

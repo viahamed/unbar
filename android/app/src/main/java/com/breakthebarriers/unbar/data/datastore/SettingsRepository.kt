@@ -164,7 +164,14 @@ class SettingsRepository(
             context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(THEME_PREFS_KEY, themeMode.name).commit()
             applyThemeModeToSystem(context, themeMode)
+            // (1.0.8) The home-screen widget follows the app's theme.
+            com.breakthebarriers.unbar.widget.UnbarWidgetUpdater.update(context)
         }
+
+        /** (1.0.8) The theme the widget draws with; SYSTEM when unknown. */
+        fun storedThemeModeName(context: Context): String =
+            context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(THEME_PREFS_KEY, null) ?: AppThemeMode.SYSTEM.name
 
         internal fun applicationNightModeFor(themeMode: AppThemeMode): Int =
             when (themeMode) {

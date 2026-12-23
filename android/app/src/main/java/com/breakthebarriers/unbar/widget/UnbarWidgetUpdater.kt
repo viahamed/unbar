@@ -43,7 +43,8 @@ private class WidgetState(
     val connectedServerName: String,
     val serverIp: String,
     val country: String,
-    val sinceMs: String
+    val sinceMs: String,
+    val theme: String
 )
 
 private fun capture(context: Context): WidgetState? {
@@ -68,7 +69,11 @@ private fun capture(context: Context): WidgetState? {
         serverIp = snapshot.connectedServerIp,
         country = snapshot.stats.serverCountry,
         // (1.0.7) when the session started, for "Unbar · since HH:mm".
-        sinceMs = snapshot.connectedSinceMs?.toString().orEmpty()
+        sinceMs = snapshot.connectedSinceMs?.toString().orEmpty(),
+        // (1.0.8) The app's theme (SYSTEM / LIGHT / DARK): the launcher
+        // draws the widget with the phone's night mode, so a forced app
+        // theme has to be handed over.
+        theme = com.breakthebarriers.unbar.data.datastore.SettingsRepository.storedThemeModeName(appContext)
     )
 }
 
@@ -95,7 +100,8 @@ private suspend fun write(state: WidgetState) {
                     WIDGET_SERVER_NAME_KEY to serverName,
                     WIDGET_SERVER_IP_KEY to state.serverIp,
                     WIDGET_COUNTRY_KEY to state.country,
-                    WIDGET_SINCE_MS_KEY to state.sinceMs
+                    WIDGET_SINCE_MS_KEY to state.sinceMs,
+                    WIDGET_THEME_KEY to state.theme
                 )
             }
             UnbarWidget().update(appContext, id)

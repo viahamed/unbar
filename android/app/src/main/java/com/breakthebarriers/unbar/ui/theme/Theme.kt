@@ -18,6 +18,12 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,9 +38,92 @@ import com.breakthebarriers.unbar.model.AppThemeMode
 
 // 1.0.2 "Cloud" palette: softer, cleaner light and dark themes.
 // Logo, icon and website use the same blue and orange.
-val UnbarBlue = Color(0xFF1A5BAA)
-val UnbarBlueLight = Color(0xFF6E9FDB)
-val UnbarOrange = Color(0xFFF7853A)
+// (1.0.8, user 2026-12-23) Custom colours: the two colour roles (main =
+// blue, accent = orange) can be replaced by the user's own pair in
+// Settings > Appearance > Colors. These names stay the app-wide way to
+// read them; they are getters over UnbarPalette's snapshot state, so a
+// change recolours every screen (and the widget on its next update).
+val UnbarBlue: Color get() = UnbarPalette.mainLight
+val UnbarBlueLight: Color get() = UnbarPalette.mainDark
+val UnbarOrange: Color get() = UnbarPalette.accentLight
+/** Text and icons on a filled accent (white on the default orange). */
+val UnbarOnOrange: Color get() = UnbarPalette.onAccentLight
+
+object UnbarPalette {
+    val DefaultMainLight = Color(0xFF1A5BAA)
+    val DefaultMainDark = Color(0xFF6E9FDB)
+    val DefaultAccentLight = Color(0xFFF7853A)
+    val DefaultAccentDark = Color(0xFFF7954A)
+
+    private const val PREFS = "unbar_theme"
+    private const val KEY_CUSTOM = "colors_custom"
+    private const val KEY_MAIN = "colors_main"
+    private const val KEY_ACCENT = "colors_accent"
+
+    var custom by mutableStateOf(false)
+        private set
+    /** The colours the user picked (kept while Unbar is selected, so
+     *  choosing Custom again brings them back). */
+    var pickedMain by mutableStateOf(DefaultMainLight)
+        private set
+    var pickedAccent by mutableStateOf(DefaultAccentLight)
+        private set
+
+    val mainLight: Color get() = if (custom) forLight(pickedMain) else DefaultMainLight
+    val mainDark: Color get() = if (custom) forDark(pickedMain) else DefaultMainDark
+    val accentLight: Color get() = if (custom) pickedAccent else DefaultAccentLight
+    val accentDark: Color get() = if (custom) pickedAccent else DefaultAccentDark
+    val onMainLight: Color get() = if (custom) readableOn(mainLight) else Color.White
+    val onMainDark: Color get() = if (custom) readableOn(mainDark) else Color(0xFF0B1E36)
+    val onAccentLight: Color get() = if (custom) readableOn(accentLight) else Color.White
+    val onAccentDark: Color get() = if (custom) readableOn(accentDark) else Color(0xFF1F0C00)
+
+    fun load(context: android.content.Context) {
+        val p = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        custom = p.getBoolean(KEY_CUSTOM, false)
+        pickedMain = Color(p.getInt(KEY_MAIN, DefaultMainLight.toArgb()))
+        pickedAccent = Color(p.getInt(KEY_ACCENT, DefaultAccentLight.toArgb()))
+    }
+
+    fun set(context: android.content.Context, custom: Boolean, main: Color = pickedMain, accent: Color = pickedAccent) {
+        this.custom = custom
+        pickedMain = main.copy(alpha = 1f)
+        pickedAccent = accent.copy(alpha = 1f)
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_CUSTOM, custom)
+            .putInt(KEY_MAIN, pickedMain.toArgb())
+            .putInt(KEY_ACCENT, pickedAccent.toArgb())
+            .apply()
+        com.breakthebarriers.unbar.widget.UnbarWidgetUpdater.update(context)
+    }
+
+    /** Back to Unbar's blue and orange; the picked pair is reset too. */
+    fun reset(context: android.content.Context) =
+        set(context, false, DefaultMainLight, DefaultAccentLight)
+
+    // One pick works in both themes: the light theme gets a version dark
+    // enough to read on white, the dark theme one light enough on navy.
+    private fun forLight(c: Color): Color = withLightness(c) { l -> l.coerceAtMost(0.45f) }
+    private fun forDark(c: Color): Color = withLightness(c) { l -> l.coerceAtLeast(0.62f) }
+
+    private fun withLightness(c: Color, f: (Float) -> Float): Color {
+        val hsl = FloatArray(3)
+        androidx.core.graphics.ColorUtils.colorToHSL(c.toArgb(), hsl)
+        hsl[2] = f(hsl[2])
+        return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
+    }
+
+    /** White or dark navy, whichever reads better on [bg]. */
+    fun readableOn(bg: Color): Color =
+        if (bg.luminance() > 0.40f) Color(0xFF0B1E36) else Color.White
+
+    /** Contrast of [fg] on [bg] (WCAG ratio, 1 to 21). */
+    fun contrast(fg: Color, bg: Color): Float {
+        val a = fg.luminance() + 0.05f
+        val b = bg.luminance() + 0.05f
+        return if (a > b) a / b else b / a
+    }
+}
 
 // (1.0.8-beta4) Buttons are rounded rectangles like the tabs and the
 // VPN/Proxy switch, never full capsules (user, 2026-12-23).
@@ -55,7 +144,7 @@ val TopBarBoxHeight = 52.dp
 // (1.0.8-beta6) Home stat tiles: 20dp corners (24dp read as capsules on
 // 70dp-tall tiles) and a 16dp content inset like the status card.
 val StatCardRadius = 20.dp
-val UnbarOrangeDark = Color(0xFFF7954A)
+val UnbarOrangeDark: Color get() = UnbarPalette.accentDark
 // Dark navy text on the light blue (#6E9FDB): white text on it is
 // too faint (~2.75:1). Same value as the dark theme's onPrimary,
 // which was chosen for exactly this fill.
@@ -87,15 +176,17 @@ val UnbarCapsuleBlue: Color
 // navigation bar. Every surface container tone is therefore set
 // explicitly to a blue-tinted neutral below.
 
-private val LightColors = lightColorScheme(
+// (1.0.8) Built from UnbarPalette, so custom colours apply; with the
+// default palette every value is the same as before.
+private fun lightColors() = lightColorScheme(
     primary = UnbarBlue,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE2ECF9),
-    onPrimaryContainer = Color(0xFF0B2E5A),
+    onPrimary = UnbarPalette.onMainLight,
+    primaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarBlue, 0.12f) else Color(0xFFE2ECF9),
+    onPrimaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarBlue, 0.45f) else Color(0xFF0B2E5A),
     secondary = UnbarOrange,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFEEDF),
-    onSecondaryContainer = Color(0xFF6E330A),
+    onSecondary = UnbarPalette.onAccentLight,
+    secondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrange, 0.12f) else Color(0xFFFFEEDF),
+    onSecondaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarOrange, 0.45f) else Color(0xFF6E330A),
     background = UnbarLightBg,
     onBackground = Color(0xFF172338),
     surface = UnbarLightSurface,
@@ -111,20 +202,20 @@ private val LightColors = lightColorScheme(
     surfaceBright = Color(0xFFFFFFFF),
     outline = Color(0xFFDCE5F0),
     error = UnbarOrange,
-    onError = Color.White
+    onError = UnbarPalette.onAccentLight
 )
 
-private val DarkColors = darkColorScheme(
+private fun darkColors() = darkColorScheme(
     primary = UnbarBlueLight,
     // (1.0.5) Dark navy on the light blue: white text on #6E9FDB was
     // too faint on filled buttons.
-    onPrimary = Color(0xFF0B1E36),
-    primaryContainer = Color(0xFF1E3352),
+    onPrimary = UnbarPalette.onMainDark,
+    primaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarBlueLight, 0.25f) else Color(0xFF1E3352),
     onPrimaryContainer = Color.White,
     secondary = UnbarOrangeDark,
-    onSecondary = Color(0xFF1F0C00),
-    secondaryContainer = Color(0xFF3B2716),
-    onSecondaryContainer = Color(0xFFFFD3B2),
+    onSecondary = UnbarPalette.onAccentDark,
+    secondaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarOrangeDark, 0.25f) else Color(0xFF3B2716),
+    onSecondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrangeDark, 0.35f) else Color(0xFFFFD3B2),
     background = UnbarDarkBg,
     onBackground = Color(0xFFE3EAF3),
     surface = UnbarDarkSurface,
@@ -140,7 +231,7 @@ private val DarkColors = darkColorScheme(
     surfaceBright = Color(0xFF263142),
     outline = Color(0xFF273345),
     error = UnbarOrangeDark,
-    onError = Color(0xFF1F0C00)
+    onError = UnbarPalette.onAccentDark
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -157,8 +248,10 @@ fun UnbarTheme(
     }
 
     CompositionLocalProvider(LocalUnbarDark provides darkTheme) {
+        // Reads UnbarPalette's state, so picking a colour recomposes.
+        val scheme = if (darkTheme) darkColors() else lightColors()
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = scheme,
             typography = if (persian) UnbarTypographyFa else UnbarTypographyEn,
             shapes = UnbarShapes
         ) {

@@ -121,11 +121,8 @@ internal fun BackupSection(
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
-        Text(
-            text = stringResource(R.string.backup_not_included),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // (1.0.8, user 2026-12-23) The "not in the file" note under the
+        // buttons is gone: the Guide's Backup topic says it.
     }
 }
 

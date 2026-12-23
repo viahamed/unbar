@@ -377,6 +377,8 @@ private var liveSettingsDrainerActive = false
 private var liveSettingsDrainerToken = 0L
 private var lastRecordedUp = 0L
 private var lastRecordedDown = 0L
+private var lastRawUp = 0L
+private var lastRawDown = 0L
 // (1.0.38, e-i): usage deltas accumulate in memory and flush to
 // Room every ~30s / on disconnect — the old code ran
 // getDailyUsage()+upsertUsage() on every 1.5s stats tick.
@@ -748,6 +750,8 @@ fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
     _autoMtu.value = 0
     lastRecordedUp = 0L
     lastRecordedDown = 0L
+    lastRawUp = 0L
+    lastRawDown = 0L
     _snapshot.value = TunnelUiSnapshot(
         status = TunnelStatus.CONNECTING,
         mode = mode,
@@ -2192,17 +2196,32 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
             // shown while the wire carries ~60 KB/s). Both the live
             // speed and the session totals below are real wire bytes
             // now; the UI reads the same fields, unchanged.
-            val deltaUp = (stats.wireUpSession - lastRecordedUp).coerceAtLeast(0L)
-            val deltaDown = (stats.wireDownSession - lastRecordedDown).coerceAtLeast(0L)
+            // A watchdog reconnect restarts the Go core and its
+            // counters start again from 0: then the whole new value is
+            // the delta (it used to be dropped).
+            fun counterDelta(now: Long, last: Long) = if (now >= last) now - last else now
+            val deltaUp = counterDelta(stats.wireUpSession, lastRecordedUp)
+            val deltaDown = counterDelta(stats.wireDownSession, lastRecordedDown)
             lastRecordedUp = stats.wireUpSession
             lastRecordedDown = stats.wireDownSession
+            // (1.0.8, usage review 2026-12-23) Usage counts every DNS
+            // byte the network carried (raw counters: queries, answers,
+            // empty polls, resends, headers), not only the payload
+            // inside, so session/today/month match the data plan. The
+            // live speed below stays payload, what the user gets.
+            // An older core without raw counters falls back to payload.
+            val haveRaw = stats.rawUpSession > 0L || stats.rawDownSession > 0L
+            val usageUp = if (haveRaw) counterDelta(stats.rawUpSession, lastRawUp) else deltaUp
+            val usageDown = if (haveRaw) counterDelta(stats.rawDownSession, lastRawDown) else deltaDown
+            lastRawUp = stats.rawUpSession
+            lastRawDown = stats.rawDownSession
 
             // (1.0.15, C8): accumulate the session totals here,
             // not from the Go counters — a watchdog reconnect
             // restarts the Go core and its counters reset, but
             // these keep the whole session's bytes.
-            sessionBytesUp += deltaUp
-            sessionBytesDown += deltaDown
+            sessionBytesUp += usageUp
+            sessionBytesDown += usageDown
 
             // Live speed is the per-tick byte delta over the tick —
             // the Go core only reports cumulative bytes.
@@ -2232,7 +2251,7 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 // the bars from flickering — loss is a 20-outcome
                 // window, so the raw score jumps each snapshot.
                 qualityScore = run {
-                    val raw = computeQualityScore(snap.paths)
+                    val raw = computeQualityScore(snap.paths, stats.serverSilentMs)
                     if (raw < 0) { smoothedQualityScore = null; -1 }
                     else {
                         val prev = smoothedQualityScore
@@ -2269,11 +2288,13 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
             // (1.0.38, e-i): accumulate usage in memory; flush to
             // Room every ~30s (or on disconnect via
             // flushPendingUsage), not on every 1.5s tick.
-            if (deltaUp > 0L || deltaDown > 0L) {
-                pendingUsageUp += deltaUp
-                pendingUsageDown += deltaDown
+            if (usageUp > 0L || usageDown > 0L) {
+                pendingUsageUp += usageUp
+                pendingUsageDown += usageDown
                 val nowMs = System.currentTimeMillis()
-                if (nowMs - lastUsageFlushMs >= 30_000L) {
+                // (1.0.8) Every 10 s (was 30 s): Today lagged the
+                // Session card by up to half a minute.
+                if (nowMs - lastUsageFlushMs >= 10_000L) {
                     lastUsageFlushMs = nowMs
                     flushPendingUsageNow()
                 }
@@ -2364,14 +2385,28 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
 // at 40 — RTT is what the user feels on every query. -1 when
 // no live verified path exists (disconnected / nothing
 // verified yet) — the card shows "—" then.
-internal fun computeQualityScore(paths: List<CoreTunnelBridge.SoarPathStat>): Int {
+// (1.0.8, quality review 2026-12-23) Recalibrated for a DNS tunnel:
+// - Redundancy counts only real paths: discovery candidates not yet
+//   vetted are not "dead" (they used to fill the denominator, so the
+//   penalty sat near its full 20 whenever discovery ran).
+// - RTT penalty starts at 300 ms (was 80 ms, which no DNS tunnel
+//   reaches, so a perfect link showed 3 bars), ramps (rtt-300)/20,
+//   capped at 40.
+// - Server silent for 10 s or more while queries wait: the tunnel is
+//   not delivering, whatever the resolvers report, so 1 bar.
+internal fun computeQualityScore(
+    paths: List<CoreTunnelBridge.SoarPathStat>,
+    serverSilentMs: Long = 0L
+): Int {
     val live = paths.filter { it.verified && !it.suspended }
     if (live.isEmpty()) return -1
+    if (serverSilentMs >= 10_000L) return 10
+    val counted = paths.count { !it.candidate || it.verified }.coerceAtLeast(live.size)
     val meanLoss = live.sumOf { it.loss } / live.size
     val sortedRtt = live.map { it.rttMs }.sorted()
     val medianRtt = sortedRtt[live.size / 2]
-    val rttPenalty = minOf(40.0, maxOf(0.0, (medianRtt - 80L) / 10.0))
-    val redundancyPenalty = (1.0 - live.size.toDouble() / paths.size) * 20.0
+    val rttPenalty = minOf(40.0, maxOf(0.0, (medianRtt - 300L) / 20.0))
+    val redundancyPenalty = (1.0 - live.size.toDouble() / counted) * 20.0
     val score = 100.0 - meanLoss * 60.0 - rttPenalty - redundancyPenalty
     return score.coerceIn(0.0, 100.0).roundToInt()
 }

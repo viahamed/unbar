@@ -83,6 +83,11 @@ data class TunnelStats(
     // are kept for the GoStats diagnostic log line.
     val wireUpSession: Long = 0L,
     val wireDownSession: Long = 0L,
+    // Every DNS byte on the network, headers, polls and resends
+    // included (Go Stats "rawUp"/"rawDown"): what the data plan pays.
+    // The session/daily/monthly usage counts these; 0 on an older core.
+    val rawUpSession: Long = 0L,
+    val rawDownSession: Long = 0L,
     val serverIp: String = "",
     // 1.0.10: country code of the connected server (e.g. "DE"),
     // from the Go core's geoip lookup. "" when unknown.

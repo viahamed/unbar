@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -353,14 +354,27 @@ fun clearSubscriptionError() {
     }
 }
 
-private val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-private val monthKey = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+// (1.0.8, usage review 2026-12-23) The day and month keys used to be
+// read once when the ViewModel was made, so an app left open past
+// midnight kept showing yesterday as Today (and last month as This
+// month) while new usage went to the new day. They are re-read every
+// 30 s now and the query follows the new key.
+private fun dateKeyFlow(pattern: String) = kotlinx.coroutines.flow.flow {
+    while (true) {
+        emit(SimpleDateFormat(pattern, Locale.US).format(Date()))
+        kotlinx.coroutines.delay(30_000L)
+    }
+}.distinctUntilChanged()
 
-val dailyUsageBytes: StateFlow<Long> = dao.observeDailyUsage(todayKey)
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+val dailyUsageBytes: StateFlow<Long> = dateKeyFlow("yyyy-MM-dd")
+    .flatMapLatest { key -> dao.observeDailyUsage(key) }
     .map { (it?.bytesUp ?: 0L) + (it?.bytesDown ?: 0L) }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
-val monthlyUsageBytes: StateFlow<Long> = dao.observeMonthlyUsage(monthKey)
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+val monthlyUsageBytes: StateFlow<Long> = dateKeyFlow("yyyy-MM")
+    .flatMapLatest { key -> dao.observeMonthlyUsage(key) }
     .map { it.bytesUp + it.bytesDown }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 

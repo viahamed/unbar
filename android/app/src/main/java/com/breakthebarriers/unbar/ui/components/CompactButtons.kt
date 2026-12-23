@@ -67,16 +67,20 @@ fun CompactFilledButton(
     enabled: Boolean = true,
     icon: ImageVector? = null,
     containerColor: Color? = null,
-    contentColor: Color = Color.White
+    contentColor: Color? = null
 ) {
+    // Blue buttons match VPN mode: theme blue with its onPrimary text
+    // (dark navy on light blue in the dark theme), user 2026-12-23.
     val container = containerColor ?: MaterialTheme.colorScheme.primary
+    val content = contentColor
+        ?: if (containerColor == null) MaterialTheme.colorScheme.onPrimary else Color.White
     CompactButtonShell(
         text = text,
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
         icon = icon,
-        contentColor = if (enabled) contentColor
+        contentColor = if (enabled) content
         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
         containerColor = if (enabled) container
         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),

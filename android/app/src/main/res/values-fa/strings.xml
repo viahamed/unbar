@@ -86,9 +86,6 @@
     <string name="tile_label">آنبار</string>
     <string name="widget_label">آنبار</string>
     <string name="widget_description">اتصال یا قطع تونل آنبار از صفحهٔ اصلی.</string>
-    <!-- (1.0.7) widget model B: subtitle under the status. -->
-    <string name="widget_tap_to_connect">برای اتصال بزنید</string>
-    <string name="widget_since">از %1$s</string>
 
     <!-- Brand tagline on the Home top bar — always English, in both languages -->
 
@@ -301,7 +298,7 @@
     <string name="tutorial_settings_bandwidth_title">محدودیت سرعت</string>
     <string name="tutorial_settings_bandwidth_body">سرعت آپلود و دانلود از تونل را بر حسب کیلوبایت در ثانیه محدود می‌کند؛ مثلاً برای صرفه‌جویی در حجم. عدد ۰ یعنی بدون محدودیت.</string>
     <string name="tutorial_settings_bypass_title">باز شدن مستقیم سایت‌های ایرانی</string>
-    <string name="tutorial_settings_bypass_body">در نصب تازه روشن است و انتخاب قبلی شما تغییر نمی‌کند. وقتی روشن باشد، دامنه‌های ‎.ir‎، سایت‌های ایرانیِ فهرست‌شده و IPهای ایران در هر دو حالت VPN و پراکسی مستقیم وصل می‌شوند و از تونل نمی‌گذرند؛ پس سایت‌های بانکی و داخلی معمولاً سریع‌تر باز می‌شوند و بار تونل کمتر می‌شود. در عوض، آن سایت و شبکهٔ شما اتصال مستقیم و آی‌پی واقعی‌تان را می‌بینند. بیرون از ایران بعضی سایت‌های ایرانی ممکن است مستقیم باز نشوند؛ اگر اتصال مستقیم در ۵ ثانیه جواب ندهد، آنبار خودش از تونل استفاده می‌کند. اگر می‌خواهید همه‌چیز از تونل بگذرد یا آی‌پی واقعی‌تان برای سایت‌های ایرانی دیده نشود، خاموشش کنید. آنبار سایت‌های ایرانی را با دامنهٔ ‎.ir‎، فهرست دامنه‌ها و بازه‌های IP ایران می‌شناسد و IPهایی را هم که دامنه‌های ایرانی به آن‌ها وصل می‌شوند موقتاً به یاد می‌سپارد. فهرست‌ها همراه برنامه نیستند؛ وقتی این گزینه روشن و اتصال برقرار است از داخل تونل دانلود می‌شوند، وقتی یک روزه شوند خودکار به‌روز می‌شوند و با دکمهٔ «به‌روزرسانی فایل‌های جغرافیایی» هم می‌توانید دستی به‌روزشان کنید. تا اولین دانلود فقط دامنه‌های ‎.ir‎ مستقیم می‌روند. تغییر این کلید برای اتصال‌های تازه همان لحظه اثر می‌کند؛ اتصال‌های باز قبلی تا بسته‌شدن مسیر قبلی را ادامه می‌دهند.</string>
+    <string name="tutorial_settings_bypass_body">در نصب تازه روشن است و انتخاب قبلی شما تغییر نمی‌کند. وقتی روشن باشد، دامنه‌های ‎.ir‎، سایت‌های ایرانیِ فهرست‌شده و IPهای ایران در هر دو حالت VPN و پراکسی مستقیم وصل می‌شوند و از تونل نمی‌گذرند؛ پس سایت‌های بانکی و داخلی معمولاً سریع‌تر باز می‌شوند و بار تونل کمتر می‌شود. در عوض، آن سایت و شبکهٔ شما اتصال مستقیم و آی‌پی واقعی‌تان را می‌بینند. بیرون از ایران بعضی سایت‌های ایرانی ممکن است مستقیم باز نشوند؛ اگر اتصال مستقیم در ۵ ثانیه جواب ندهد، آنبار خودش از تونل استفاده می‌کند. اگر می‌خواهید همه‌چیز از تونل بگذرد یا آی‌پی واقعی‌تان برای سایت‌های ایرانی دیده نشود، خاموشش کنید. آنبار سایت‌های ایرانی را با دامنهٔ ‎.ir‎، فهرست دامنه‌ها و بازه‌های IP ایران می‌شناسد و IPهایی را هم که دامنه‌های ایرانی به آن‌ها وصل می‌شوند موقتاً به یاد می‌سپارد. فهرست‌ها همراه برنامه نیستند؛ وقتی این گزینه روشن و اتصال برقرار است از داخل تونل دانلود می‌شوند، وقتی یک روزه شوند خودکار به‌روز می‌شوند و با دکمهٔ «به‌روزرسانی» کنار نسخه هم می‌توانید دستی به‌روزشان کنید. تا اولین دانلود فقط دامنه‌های ‎.ir‎ مستقیم می‌روند. تغییر این کلید برای اتصال‌های تازه همان لحظه اثر می‌کند؛ اتصال‌های باز قبلی تا بسته‌شدن مسیر قبلی را ادامه می‌دهند.</string>
     <string name="tutorial_settings_bypass_list_title">فهرست عبور شخصی</string>
     <string name="tutorial_settings_bypass_list_body">دامنه‌ها یا IPهایی که می‌خواهید مستقیم و بیرون از تونل باز شوند، هر کدام در یک خط.</string>
     <string name="tutorial_settings_per_app_title">انتخاب برنامه‌ها</string>
@@ -319,7 +316,7 @@
     <string name="tutorial_home_latency_title">تأخیر</string>
     <string name="tutorial_home_latency_body">مدت زمان رفت‌وبرگشت تا سرور شما از داخل تونل، که هر ۱۰ ثانیه دوباره اندازه‌گیری می‌شود. هرچه کمتر باشد، بهتر است. روی شبکه‌ای که به‌شدت فیلتر شده، چند ثانیه هم عادی است.</string>
     <string name="tutorial_home_quality_title">کیفیت اتصال</string>
-    <string name="tutorial_home_quality_body">پنج خط نشان می‌دهند اتصال چقدر خوب کار می‌کند؛ هرچه خط‌های روشن بیشتر باشند، اتصال بهتر است. وقتی پاسخ‌ها از دست می‌روند، جواب‌ها دیر می‌رسند یا بعضی از ریزالورهای در حال استفاده از کار می‌افتند، خط‌های کمتری روشن می‌مانند. پیش از اتصال، و تا وقتی هیچ ریزالوری کار نکند، کارت یک خط تیره (—) نشان می‌دهد.</string>
+    <string name="tutorial_home_quality_body">پنج خط نشان می‌دهند اتصال چقدر خوب کار می‌کند؛ هرچه خط‌های روشن بیشتر باشند، اتصال بهتر است. وقتی پاسخ‌ها از دست می‌روند، جواب‌ها دیر می‌رسند بعضی از ریزالورهای در حال استفاده از کار می‌افتند، یا سرور جواب نمی‌دهد، خط‌های کمتری روشن می‌مانند. پیش از اتصال، و تا وقتی هیچ ریزالوری کار نکند، کارت یک خط تیره (—) نشان می‌دهد.</string>
     <string name="tutorial_home_active_resolvers_title">ریزالورهای فعال</string>
     <string name="tutorial_home_active_resolvers_body">تعداد ریزالورهایی که همین حالا ترافیک شما را جابه‌جا می‌کنند. معمولاً هرچه بیشتر باشند، اتصال پایدارتر است. اگر یکی از کار بیفتد، آنبار خودش آن را جایگزین می‌کند، پس لازم نیست دوباره اسکن کنید.</string>
     <string name="tutorial_home_scan_title">کارت ریزالورها و اسکن</string>
@@ -400,7 +397,7 @@
     <string name="share_enable_sub">دستگاه‌های روی هات‌اسپات یا Wi‑Fi از آنبار استفاده می‌کنند.</string>
     <string name="share_waiting_connect">با وصل شدن آنبار شروع می‌شود.</string>
     <string name="share_no_lan">هات‌اسپات گوشی را روشن کنید یا به یک شبکهٔ Wi‑Fi وصل شوید.</string>
-    <string name="share_running">در حال اشتراک · دستگاه‌های متصل: %1$d</string>
+    <string name="share_running">در حال اشتراک · %1$d دستگاه متصل</string>
     <string name="share_error">اشتراک شروع نشد: %1$s</string>
     <string name="share_port">پورت</string>
     <string name="share_username">نام کاربری</string>
@@ -408,8 +405,7 @@
     <string name="share_username_invalid">۱ تا ۶۴ نویسه: حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط.</string>
     <string name="share_password_invalid">دست‌کم %1$d نویسه از حروف انگلیسی، عدد و نماد، بدون فاصله.</string>
     <string name="share_require_auth">نام کاربری و رمز عبور لازم باشد</string>
-    <string name="share_require_auth_sub">وقتی خاموش باشد، هر دستگاهی روی هات‌اسپات یا Wi‑Fi بدون رمز از اتصال شما استفاده می‌کند.</string>
-    <string name="share_no_auth_warning">بدون رمز: هر دستگاهی روی هات‌اسپات یا Wi‑Fi شما می‌تواند بدون رمز از اتصال شما استفاده کند. فقط در شبکه‌ای که به آن اعتماد دارید خاموش کنید.</string>
+    <string name="share_no_auth_warning">بدون رمز: هر کسی روی این شبکه می‌تواند از اتصال شما استفاده کند. فقط در شبکهٔ مطمئن.</string>
     <string name="share_show_qr">کد QR</string>
     <string name="share_qr_title">وصل کردن دستگاه</string>
     <string name="share_qr_telegram">تلگرام</string>
@@ -454,7 +450,7 @@
     <string name="tutorial_settings_privacy_title">حریم خصوصی</string>
     <string name="tutorial_settings_privacy_body">وقتی وصل هستید، بررسی به‌روزرسانی و اشتراک خود برنامه از داخل تونل انجام می‌شود، پس آن سایت‌ها IP سرور شما را می‌بینند، نه IP شما را. شبکه‌ها فقط با کدی که روی گوشی خودتان ساخته می‌شود شناخته می‌شوند، هرگز با نامشان، و هیچ داده‌ای از آنبار در پشتیبان‌گیری اندروید ذخیره نمی‌شود. برای نگه داشتن سرورها و تنظیمات، از «پشتیبان‌گیری» در پایین تنظیمات استفاده کنید؛ آن فایل فقط دست خودتان است.</string>
     <!-- (1.0.5) Downloaded geo lists -->
-    <string name="geo_files_update">به‌روزرسانی فایل‌های جغرافیایی</string>
+    <string name="geo_files_update">به‌روزرسانی</string>
     <string name="geo_files_updating">در حال دانلود فهرست سایت‌ها و IPهای ایران…</string>
     <string name="geo_files_version">نسخه: %1$s</string>
     <string name="geo_files_updated">آخرین به‌روزرسانی: %1$s</string>
@@ -510,7 +506,7 @@
     <string name="tutorial_settings_nettest_body">قدم‌به‌قدم بررسی می‌کند چه چیزهایی روی شبکه‌ای که الان به آن وصل هستید کار می‌کند: DNS معمولی، رسیدن DNS به سرور شما و یک اتصال واقعی تونل. خودش چیزی را تغییر نمی‌دهد. اگر حالت TCP یا اندازهٔ پاسخ DNS را پیشنهاد دهد، با زدن «استفاده برای این شبکه»، آنبار هر وقت روی همین شبکه باشید از آن‌ها استفاده می‌کند و بقیهٔ شبکه‌ها تنظیمات معمول شما را نگه می‌دارند. «فراموش کردن» تنظیمات ذخیره‌شدهٔ این شبکه را حذف می‌کند. «اشتراک‌گذاری گزارش» آدرس و کلید سرور شما را حذف می‌کند.</string>
     <!-- (1.0.5) guide: appearance, history, battery -->
     <string name="tutorial_settings_appearance_title">ظاهر و زبان</string>
-    <string name="tutorial_settings_appearance_body">زبان (سیستم، English یا فارسی) و پوسته (سیستم، روشن یا تیره) را انتخاب کنید. گزینهٔ «سیستم» از تنظیمات گوشی پیروی می‌کند. فارسی خودکار با وزیرمتن و انگلیسی با Inter نمایش داده می‌شود. تغییرات بلافاصله اعمال می‌شوند.</string>
+    <string name="tutorial_settings_appearance_body">زبان (سیستم، English یا فارسی) و پوسته (سیستم، روشن یا تیره) را انتخاب کنید. گزینهٔ «سیستم» از تنظیمات گوشی پیروی می‌کند. در بخش رنگ‌ها، «آنبار» همان آبی و نارنجی برنامه است و «سفارشی» اجازه می‌دهد رنگ اصلی و رنگ تأکید را خودتان انتخاب کنید؛ برنامه و ویجت در پوستهٔ روشن و تیره از آن‌ها استفاده می‌کنند. فارسی خودکار با وزیرمتن و انگلیسی با Inter نمایش داده می‌شود. تغییرات بلافاصله اعمال می‌شوند.</string>
     <string name="tutorial_settings_history_title">سابقهٔ اتصال</string>
     <string name="tutorial_settings_history_body">نشست‌های قبلی شما: کدام سرور، چه زمانی، چه مدت و با چه حجمی. کارت بالا مجموع این ماه را نشان می‌دهد.</string>
     <string name="tutorial_settings_battery_title">باتری و اعلان‌ها</string>
@@ -555,7 +551,6 @@
     <!-- (next) تنظیمات > پشتیبان‌گیری -->
     <string name="section_backup">پشتیبان‌گیری</string>
     <string name="backup_note">سرورها، اشتراک‌ها، فهرست‌های ریزالور و تنظیمات را در یک فایل ذخیره کنید، یا آن‌ها را از فایل برگردانید.</string>
-    <string name="backup_not_included">در فایل نیست: رمزهای پراکسی و ریزالورهایی که اسکن پیدا کرده است (بعد از بازگردانی دوباره اسکن کنید).</string>
     <string name="backup_create">پشتیبان‌گیری</string>
     <string name="backup_restore">بازگردانی</string>
     <string name="backup_no_picker">برنامه‌ای برای انتخاب فایل روی این گوشی پیدا نشد.</string>
@@ -595,4 +590,19 @@
     <string name="scan_step_saved">ذخیره</string>
     <string name="resolvers_box_footer">آنبار از بهترین‌ها استفاده می‌کند و اگر یکی از کار بیفتد، دیگری را جایگزین می‌کند.</string>
     <string name="resolvers_box_footer_more">و %1$d ریزالور دیگر · آنبار از بهترین‌ها استفاده می‌کند و اگر یکی از کار بیفتد، دیگری را جایگزین می‌کند.</string>
+    <string name="socks_port_short">پورت</string>
+    <string name="socks_port_default">پیش‌فرض ۱۰۸۰</string>
+    <string name="bandwidth_hint">کیلوبایت بر ثانیه · ۰ یعنی نامحدود</string>
+    <!-- (1.0.8) ظاهر > رنگ‌ها -->
+    <string name="colors_label">رنگ‌ها</string>
+    <string name="colors_unbar">آنبار</string>
+    <string name="colors_custom">سفارشی</string>
+    <string name="colors_main">رنگ اصلی</string>
+    <string name="colors_accent">رنگ تأکید</string>
+    <string name="colors_low_contrast">این رنگ روی پس‌زمینه کم‌رنگ دیده می‌شود.</string>
+    <string name="colors_reset">بازگشت به پیش‌فرض</string>
+    <string name="colors_apply">اعمال</string>
+    <string name="color_hue">رنگ‌مایه</string>
+    <string name="color_saturation">اشباع</string>
+    <string name="color_lightness">روشنی</string>
 </resources>
