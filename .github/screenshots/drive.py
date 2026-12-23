@@ -542,6 +542,9 @@ def setup_servers():
         else:
             log("import confirm button not found")
     nav("nav_servers")
+    # 1.0.8 selects every server it adds, so the last one (Backup) would
+    # be active; select the main sample again.
+    tap_text(names[0], wait=2)
     debug("servers-added")
 
 
@@ -555,6 +558,7 @@ def test_latencies():
 
 
 def setup_settings():
+    # 1.0.8 order: Resolvers, Protection, Routing, Proxy; each from the top.
     nav("nav_settings")
     scroll_top()
     # Resolvers: Built-in, scan over UDP + TCP.
@@ -562,18 +566,13 @@ def setup_settings():
     tap_text(S("discovery_builtin"))
     tap_text(S("scan_over_udp_tcp"))
     debug("resolvers-set")
-    # Local SOCKS proxy: password on.
-    scroll_to(700, text=S("section_proxy"))
-    set_switch(S("socks_auth_label"), True)
-    time.sleep(1)
-    fill_field(S("socks_username_label"), "unbar")
-    fill_field(S("socks_password_label"), PROXY_PASS)
-    debug("proxy-set")
     # Routing: geo bypass on, custom list, per-app (Telegram).
+    scroll_top()
     scroll_to(700, text=S("section_routing"))
     set_switch(regex="^" + re.escape(S("iran_geo_bypass")) + "$", on=True)
     time.sleep(1)
     fill_field(S("custom_bypass_list"), "example.ir\n185.0.0.0/24")
+    hide_ime()
     debug("routing-set")
     n = scroll_to(1200, regex="^" + re.escape(S("per_app_routing")) + r" \(")
     if n:
@@ -581,6 +580,16 @@ def setup_settings():
         t = tap_text("Telegram", wait=1)
         debug("perapp-set")
         back()
+    hide_ime()
+    # Local SOCKS proxy: password on.
+    nav("nav_settings")
+    scroll_top()
+    scroll_to(700, text=S("section_proxy"))
+    set_switch(S("socks_auth_label"), True)
+    time.sleep(1)
+    fill_field(S("socks_username_label"), "unbar")
+    fill_field(S("socks_password_label"), PROXY_PASS)
+    debug("proxy-set")
     hide_ime()
 
 
@@ -913,6 +922,10 @@ def main():
         step(test_latencies)
         step(setup_settings)
         step(ime_off)
+        # Restart the app so no text field keeps focus (a cursor showed
+        # behind the top bar in round 1).
+        shell(f"am force-stop {PKG}")
+        launch()
         step(connect)
         step(wait_scan_idle)
         step(update_geo)
