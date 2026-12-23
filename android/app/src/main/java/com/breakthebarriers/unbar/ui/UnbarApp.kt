@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.theme.UnbarBarShape
 import com.breakthebarriers.unbar.ui.theme.TopBarBoxHeight
@@ -125,6 +127,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -203,6 +206,7 @@ fun UnbarApp(
     // place it is accepted — nothing is inserted before the user
     // taps Add, and the server is never auto-activated.
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
+    val pendingSubscription by viewModel.pendingSubscription.collectAsStateWithLifecycle()
     val importError by viewModel.importError.collectAsStateWithLifecycle()
     // No Compose splash: MainActivity holds the system splash
     // until viewModel.showHome, then animates its logo onto the
@@ -1042,6 +1046,86 @@ UnbarTheme(
                     },
                     dismissButton = {
                         TextButton(onClick = { viewModel.dismissPendingImport() }) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    }
+                )
+            }
+
+            // (1.0.8) New subscription link: confirm before anything
+            // is saved, like an unbar:// link. Cancel saves nothing.
+            pendingSubscription?.let { pending ->
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissPendingSubscription() },
+                    title = { Text(stringResource(R.string.subscription_confirm_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.subscription_confirm_link, pending.host))
+                            Text(
+                                pluralStringResource(
+                                    R.plurals.subscription_confirm_count,
+                                    pending.servers.size,
+                                    pending.servers.size
+                                ),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            // Every server with its zone and key fingerprint,
+                            // as "Add this server?" shows them; a long list
+                            // scrolls inside the dialog.
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 260.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                pending.servers.forEach { srv ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = srv.name.ifBlank { srv.zone },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.import_confirm_zone, srv.zone),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                R.string.import_confirm_key_fingerprint,
+                                                viewModel.keyFingerprintHex(srv.publicKeyB64)
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = FontFamily.Monospace
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            if (pending.skippedCount > 0) {
+                                Text(
+                                    pluralStringResource(
+                                        R.plurals.subscription_confirm_skipped,
+                                        pending.skippedCount,
+                                        pending.skippedCount
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(stringResource(R.string.import_confirm_resolvers_unchanged))
+                            Text(stringResource(R.string.subscription_confirm_not_activated))
+                        }
+                    },
+                    confirmButton = {
+                        Button(shape = UnbarButtonShape, onClick = { viewModel.confirmPendingSubscription() }) {
+                            Text(stringResource(R.string.subscription_confirm_add))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { viewModel.dismissPendingSubscription() }) {
                             Text(stringResource(R.string.cancel))
                         }
                     }

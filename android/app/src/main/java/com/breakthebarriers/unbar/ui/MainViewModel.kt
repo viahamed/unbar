@@ -27,6 +27,8 @@ import com.breakthebarriers.unbar.data.db.SubscriptionEntity
 import com.breakthebarriers.unbar.data.subscription.SubscriptionErrorKind
 import com.breakthebarriers.unbar.data.subscription.SubscriptionFetchResult
 import com.breakthebarriers.unbar.data.subscription.SubscriptionFetcher
+import com.breakthebarriers.unbar.data.subscription.SubscriptionFetchOutput
+import com.breakthebarriers.unbar.data.subscription.FetchedServerCandidate
 import com.breakthebarriers.unbar.data.subscription.SubscriptionStatus
 import com.breakthebarriers.unbar.data.tunnel.ResolverScanStatus
 import com.breakthebarriers.unbar.model.AppLanguage
@@ -516,22 +518,19 @@ fun saveServer(existing: ServerEntity?, name: String, zone: String, publicKeyB64
         if (cleanZone.isBlank() || cleanKey.isBlank()) return@launch
 
         if (existing == null) {
-            val id = dao.insertServer(
-                ServerEntity(
-                    name = cleanName,
-                    zone = cleanZone,
-                    publicKeyB64 = cleanKey
-                )
+            // (1.0.8) A new server is never saved straight from the
+            // form: it is staged for "Add this server?" (zone and key
+            // fingerprint shown), like an unbar:// link or a QR code.
+            _pendingImport.value = PendingConfigImport(
+                name = cleanName,
+                zone = cleanZone,
+                publicKeyB64 = cleanKey,
+                keyFingerprint = keyFingerprintHex(cleanKey),
+                resolvers = emptyList(),
+                country = "",
+                willChangeResolvers = false,
+                fromManualForm = true
             )
-            // Fresh read under the selection lock, not settings.value:
-            // the StateFlow can still hold the pre-tap value, and a
-            // manual pick queued just before this save must win.
-            selectionMutex.withLock {
-                if (settingsRepo.current().activeServerId == null) {
-                    settingsRepo.setActiveServerId(id)
-                }
-            }
-            logStore.info("Servers", "Added server $cleanName ($cleanZone)")
         } else {
             // Edit the row as it is now, not the snapshot the dialog
             // opened with (a subscription refresh may have replaced
@@ -690,7 +689,10 @@ data class PendingConfigImport(
     val resolvers: List<String>,
     val country: String,
     /** True when confirming will replace the resolver list. */
-    val willChangeResolvers: Boolean
+    val willChangeResolvers: Boolean,
+    /** (1.0.8) Typed in the Add server form: becomes the active
+     *  server when none is chosen yet, as before the confirmation. */
+    val fromManualForm: Boolean = false
 )
 
 private val _pendingImport = MutableStateFlow<PendingConfigImport?>(null)
@@ -752,8 +754,8 @@ fun requestDeepLinkImport(raw: String) {
 
 // The user confirmed the import dialog: insert the staged server.
 // The duplicate check runs against Room again here — the list may
-// have changed since the dialog was staged. The imported server is
-// NEVER auto-activated: the user connects to it themselves.
+// have changed since the dialog was staged. (1.0.8) The imported
+// server becomes the active one (it does not connect by itself).
 // Resolvers: the imported list becomes Custom ONLY when the config
 // actually carries resolvers. When it carries none, the resolver
 // settings are left completely untouched — the old code called
@@ -767,13 +769,20 @@ fun confirmPendingImport() {
             _importError.value = "A server with this zone and key already exists"
             return@launch
         }
-        dao.insertServer(
+        val newId = dao.insertServer(
             ServerEntity(
                 name = pending.name,
                 zone = pending.zone,
                 publicKeyB64 = pending.publicKeyB64
             )
         )
+        // (1.0.8, user) A confirmed server becomes the active one at
+        // once, whatever the path (form, unbar:// link, QR), so it is
+        // ready to connect or scan without picking it first.
+        selectionGeneration++
+        selectionMutex.withLock {
+            settingsRepo.setActiveServerId(newId)
+        }
         if (pending.resolvers.isNotEmpty()) {
             settingsMutex.withLock {
                 settingsRepo.setResolverConfig(
@@ -836,20 +845,146 @@ fun addOrUpdateSubscription(rawUrl: String) {
 
     viewModelScope.launch {
         val existing = dao.getSubscriptionByUrl(cleanUrl)
-        val target = if (existing != null) {
-            existing
-        } else {
-            val created = SubscriptionEntity(
-                url = cleanUrl,
-                lastUpdatedMs = null,
-                serverCount = 0
-            )
-            val newId = dao.insertSubscription(created)
-            created.copy(id = newId)
+        if (existing != null) {
+            // A link already added is just refreshed, as before.
+            _clearSubscriptionUrl.value = true
+            refreshSubscriptionInternal(existing)
+            return@launch
         }
-        _clearSubscriptionUrl.value = true
-        refreshSubscriptionInternal(target)
+        // (1.0.8) A new link is fetched first and NOTHING is saved:
+        // the servers it carries are staged for the "Add this
+        // subscription?" dialog, like an unbar:// link. Only the
+        // dialog's Add saves the subscription and its servers.
+        stageSubscriptionImport(cleanUrl)
     }
+}
+
+// (1.0.8) A fetched subscription awaiting the user's confirmation.
+data class PendingSubscriptionImport(
+    val url: String,
+    val host: String,
+    val servers: List<FetchedServerCandidate>,
+    val skippedCount: Int
+)
+
+private val _pendingSubscription = MutableStateFlow<PendingSubscriptionImport?>(null)
+val pendingSubscription: StateFlow<PendingSubscriptionImport?> = _pendingSubscription.asStateFlow()
+
+private suspend fun stageSubscriptionImport(cleanUrl: String) {
+    val generation = ++subscriptionStatusGeneration
+    _subscriptionStatus.value = SubscriptionStatus.Updating
+    val fetchResult = try {
+        withContext(Dispatchers.IO) { SubscriptionFetcher.fetch(cleanUrl) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        SubscriptionFetchResult.Failure(SubscriptionErrorKind.NETWORK, e.message)
+    }
+    when (fetchResult) {
+        is SubscriptionFetchResult.Failure -> {
+            if (subscriptionStatusGeneration == generation) {
+                _subscriptionStatus.value = SubscriptionStatus.Error(fetchResult.kind, fetchResult.detail)
+            }
+            logStore.info(
+                "Subscription",
+                "Failed to fetch new ${redactSubscriptionUrl(cleanUrl)}: ${fetchResult.kind} ${fetchResult.detail.orEmpty()}"
+            )
+        }
+        is SubscriptionFetchResult.Success -> {
+            val (accepted, skipped) = acceptCandidates(fetchResult.output, dao.getAllServers())
+            if (accepted.isEmpty()) {
+                // Nothing usable: say so on the Subscription page and
+                // keep the link in the field.
+                if (subscriptionStatusGeneration == generation) {
+                    _subscriptionStatus.value = SubscriptionStatus.Error(SubscriptionErrorKind.INVALID_FORMAT)
+                }
+                return
+            }
+            if (subscriptionStatusGeneration == generation) {
+                _subscriptionStatus.value = null
+            }
+            _pendingSubscription.value = PendingSubscriptionImport(
+                url = cleanUrl,
+                host = runCatching { java.net.URI(cleanUrl).host }.getOrNull().orEmpty().ifBlank { cleanUrl },
+                servers = accepted,
+                skippedCount = skipped
+            )
+            // Closes the Add sheet; the confirmation dialog takes over.
+            _clearSubscriptionUrl.value = true
+        }
+    }
+}
+
+// Candidates that pass the same checks as a refresh (valid zone/key,
+// no duplicate of a server already in the list or earlier in the feed).
+private fun acceptCandidates(
+    output: SubscriptionFetchOutput,
+    existing: List<ServerEntity>
+): Pair<List<FetchedServerCandidate>, Int> {
+    val accepted = mutableListOf<FetchedServerCandidate>()
+    val acceptedEntities = mutableListOf<ServerEntity>()
+    var skipped = output.skippedDuringParse
+    for (candidate in output.candidates) {
+        val err = ServerValidation.validateEntry(
+            servers = existing + acceptedEntities,
+            excludeId = null,
+            zone = candidate.zone,
+            publicKeyB64 = candidate.publicKeyB64
+        )
+        if (err != null) {
+            skipped++
+        } else {
+            accepted.add(candidate)
+            acceptedEntities.add(
+                ServerEntity(name = candidate.name, zone = candidate.zone, publicKeyB64 = candidate.publicKeyB64)
+            )
+        }
+    }
+    return accepted to skipped
+}
+
+// The user tapped Add in the subscription dialog: save the link and
+// the staged servers. Duplicates are checked against Room again (the
+// list may have changed). The first server becomes the active one.
+fun confirmPendingSubscription() {
+    val pending = _pendingSubscription.value ?: return
+    _pendingSubscription.value = null
+    viewModelScope.launch {
+        if (dao.getSubscriptionByUrl(pending.url) != null) return@launch
+        val (accepted, skipped) = acceptCandidates(
+            SubscriptionFetchOutput(pending.servers, pending.skippedCount),
+            dao.getAllServers()
+        )
+        val created = SubscriptionEntity(url = pending.url, lastUpdatedMs = null, serverCount = 0)
+        val newId = dao.insertSubscription(created)
+        val insertedIds = dao.replaceServersForSubscription(
+            newId,
+            accepted.map {
+                ServerEntity(name = it.name, zone = it.zone, publicKeyB64 = it.publicKeyB64, subscriptionId = newId)
+            }
+        )
+        dao.updateSubscription(
+            created.copy(id = newId, lastUpdatedMs = System.currentTimeMillis(), serverCount = accepted.size)
+        )
+        // (1.0.8, user) The subscription's first server becomes the
+        // active one, ready to connect or scan.
+        insertedIds.firstOrNull()?.let { firstId ->
+            selectionGeneration++
+            selectionMutex.withLock {
+                settingsRepo.setActiveServerId(firstId)
+            }
+        }
+        UnbarWidgetUpdater.update(getApplication())
+        _subscriptionStatus.value = SubscriptionStatus.Updated(serverCount = accepted.size, skippedCount = skipped)
+        logStore.info(
+            "Subscription",
+            "Added ${redactSubscriptionUrl(pending.url)}: ${accepted.size} servers, $skipped skipped"
+        )
+    }
+}
+
+fun dismissPendingSubscription() {
+    _pendingSubscription.value = null
 }
 
 fun refreshSubscription(subscription: SubscriptionEntity) {

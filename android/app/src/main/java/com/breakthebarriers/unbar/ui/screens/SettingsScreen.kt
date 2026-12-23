@@ -1,6 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
+import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import androidx.compose.material3.Surface
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.clip
@@ -434,9 +435,10 @@ private fun ConnectionSection(
                 selected = connectionMode == ConnectionMode.SOCKS,
                 onClick = { onSetConnectionMode(ConnectionMode.SOCKS) },
                 label = { Text(stringResource(R.string.mode_socks), maxLines = 1, softWrap = false) },
-                // (1.0.8-beta6) blue when chosen, like Back up (user).
-                selectedColor = MaterialTheme.colorScheme.primary,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                // Proxy (SOCKS) mode stays orange when chosen, like Proxy on Home;
+                // only VPN mode is blue (user, 2026-12-23).
+                selectedColor = UnbarOrange,
+                selectedLabelColor = Color.White,
                 interactionSource = socksSource,
                 modifier = Modifier.pressScale(socksSource, 0.95f)
             )
@@ -1572,22 +1574,23 @@ private fun ScanCapsuleRow(
     ) {
         val stopBg = UnbarOrange.copy(alpha = 0.16f)
         Surface(
-            shape = UnbarButtonShape,
+            // Same size as the resolver chips above (32dp, 8dp corners).
+            shape = UnbarChipShape,
             color = if (running) stopBg else UnbarOrange,
             border = if (running) BorderStroke(1.dp, UnbarOrange.copy(alpha = 0.45f)) else null,
             modifier = Modifier
-                .height(40.dp)
+                .height(32.dp)
                 .alpha(if (enabled) 1f else 0.45f)
                 .scaleOnPress(enabled = enabled, onClick = if (running) onStop else onScan)
         ) {
             Box(
-                modifier = Modifier.fillMaxHeight().padding(horizontal = 22.dp),
+                modifier = Modifier.fillMaxHeight().padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = stringResource(if (running) R.string.scan_capsule_stop else R.string.scan_capsule_scan),
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     color = if (running) UnbarOrange else Color.White,
                     maxLines = 1,
                     softWrap = false
@@ -1627,10 +1630,10 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
     Row(
         modifier = Modifier
             .pressScale(segSource, 0.95f, enabled = enabled)
-            // (1.0.8-beta6) as tall as the Scan button beside it (40dp).
-            .height(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
+            // Same size as the resolver chips above (32dp, 8dp corners), user 2026-12-23.
+            .height(32.dp)
+            .clip(UnbarChipShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, UnbarChipShape)
             .alpha(if (enabled) 1f else 0.45f)
     ) {
         listOf(false, true).forEach { value ->
@@ -1651,13 +1654,13 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
                         onClick = { onSelect(value) }
                     )
                     .fillMaxHeight()
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = stringResource(if (value) R.string.scan_over_udp_tcp else R.string.scan_over_udp),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Medium,
                     color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false

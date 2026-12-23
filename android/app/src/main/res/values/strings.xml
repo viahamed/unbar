@@ -226,8 +226,20 @@
     <string name="import_confirm_key_fingerprint">Key fingerprint (SHA-256): %1$s</string>
     <string name="import_confirm_resolvers_change">This link also changes your resolvers to the list it carries.</string>
     <string name="import_confirm_resolvers_unchanged">Your resolver settings will not change.</string>
-    <string name="import_confirm_not_activated">The server will be added but not activated — connect to it yourself when you are ready.</string>
+    <string name="import_confirm_not_activated">The server will be added and selected, ready to connect or scan. It does not connect by itself.</string>
     <string name="import_confirm_add">Add server</string>
+    <string name="subscription_confirm_title">Add this subscription?</string>
+    <string name="subscription_confirm_link">Link: %1$s</string>
+    <plurals name="subscription_confirm_count">
+        <item quantity="one">%1$d server</item>
+        <item quantity="other">%1$d servers</item>
+    </plurals>
+    <plurals name="subscription_confirm_skipped">
+        <item quantity="one">%1$d entry skipped (invalid or already added).</item>
+        <item quantity="other">%1$d entries skipped (invalid or already added).</item>
+    </plurals>
+    <string name="subscription_confirm_not_activated">The servers will be added and the first one selected, ready to connect or scan. It does not connect by itself.</string>
+    <string name="subscription_confirm_add">Add subscription</string>
     <string name="import_error_title">Couldn\'t add server</string>
 
     <!-- About (Exact Approved Texts) -->
@@ -256,11 +268,11 @@
     <string name="tutorial_home_menu_title">Tab bar and Guide</string>
     <string name="tutorial_home_menu_body">The tab bar at the bottom always stays in place: tap Home, Servers, Settings or About, or swipe left and right to move between pages. The orange tab is the page you are on. The book icon at the top opens this Guide on Home, Servers and Settings; tap outside it, press Back or change page to close it. On About, Support Unbar at the top opens the same kind of card with ways to support the project. Long-press the Unbar icon on your home screen for three shortcuts: Connect / Disconnect, Scan resolvers, and Add server with QR.</string>
     <string name="tutorial_servers_add_title">Add server</string>
-    <string name="tutorial_servers_add_body">Tap the orange + beside Fastest and Auto switch, at the top of the list above Subscription, and enter the server\'s name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.</string>
+    <string name="tutorial_servers_add_body">Tap the orange + beside Fastest and Auto switch, at the top of the list above Subscription, and enter the server\'s name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Tap Add, check the zone and key fingerprint Unbar shows, and confirm; the server is then selected, ready to connect or scan. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.</string>
     <string name="tutorial_servers_import_title">Import a link or QR code</string>
-    <string name="tutorial_servers_import_body">Easier than typing: import an unbar:// link or scan its QR code. Unbar shows the server name, zone and key fingerprint first; check them and confirm. The server is added but not connected; pick it and tap Connect yourself.</string>
+    <string name="tutorial_servers_import_body">Easier than typing: import an unbar:// link, a subscription link or scan a QR code. Unbar shows each server\'s name, zone and key fingerprint first; check them and confirm. The server is added and selected (for a subscription, its first server), so you can tap Connect or scan right away; it does not connect by itself.</string>
     <string name="tutorial_servers_subscription_title">Subscription</string>
-    <string name="tutorial_servers_subscription_body">Add a subscription link and Unbar keeps its servers up to date from that link. Only HTTPS links are accepted. Those servers carry a Subscription label, and a pill beside the card\'s title shows its status, for example Updated · 8 servers. Scanning a QR code of a subscription link opens the Subscription page with the link already filled in. Servers you added yourself are never touched.</string>
+    <string name="tutorial_servers_subscription_body">Add a subscription link and Unbar keeps its servers up to date from that link. Only HTTPS links are accepted. A new link is read first and nothing is saved yet: Unbar shows each server\'s name, zone and key fingerprint, and adds them only when you confirm; the first one is then selected. Scanning a QR code of a subscription link does the same. Those servers carry a Subscription label, and a pill beside the card\'s title shows its status, for example Updated · 8 servers. Updating a subscription you already added, by hand or when the app opens, needs no confirmation. Servers you added yourself are never touched.</string>
     <string name="tutorial_servers_latency_title">Latency test and Fastest</string>
     <string name="tutorial_servers_latency_body">The latency test shows how fast each server answers, without changing your choice. With Fastest on (it is off by default), every connect first tests your servers and uses the quickest one; connecting takes a little longer. Turning it on while disconnected also picks the fastest server once, right away. With Fastest off, Unbar uses the server you chose; turning it off during a test cancels the automatic choice. Fastest and Auto switch sit side by side at the top of the list, above Subscription, with the orange + beside them, and work independently.</string>
     <string name="tutorial_servers_edit_title">Edit, delete and share</string>

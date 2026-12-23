@@ -1,9 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.SpanStyle
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.annotation.StringRes
@@ -182,16 +179,25 @@ fun ServersScreen(
     // value.
     LaunchedEffect(scannedImportText) {
         if (scannedImportText != null) {
-            // (1.0.5-beta51): a scanned subscription link (an HTTPS
-            // URL, as the export dialog's subscription QR carries)
-            // opens the Subscription page with the link filled in;
-            // the user still taps Add. Anything else is a config.
+            // (1.0.8) A scanned code always ends in a confirmation,
+            // like an unbar:// link. A subscription link (HTTPS) is
+            // fetched at once: the Subscription page shows the progress
+            // and closes when "Add this subscription?" appears (it stays
+            // open with the error if the fetch fails). A config is
+            // staged for "Add this server?" straight away; only a config
+            // that does not parse opens the Import page with the error.
             val scanned = scannedImportText.trim()
             if (scanned.startsWith("https://", ignoreCase = true)) {
                 subscriptionUrl = scanned
                 editingSubscriptionId = null
                 addSheetPage = AddSheetPage.Subscription
+                onAddOrUpdateSubscription(scanned)
             } else {
+                val importErr = onImportConfig(scanned)
+                if (importErr == null) {
+                    onConsumeScannedImportText()
+                    return@LaunchedEffect
+                }
                 importPrefill = scannedImportText
                 addSheetPage = AddSheetPage.Import
             }
@@ -203,6 +209,11 @@ fun ServersScreen(
     LaunchedEffect(clearSubscriptionUrl) {
         if (clearSubscriptionUrl) {
             subscriptionUrl = ""
+            // (1.0.8) A link that was fetched (new: the confirmation
+            // dialog takes over) or refreshed closes the Add sheet;
+            // only an error keeps the Subscription page open.
+            showAddSheet = false
+            editingSubscriptionId = null
             onConsumeClearSubscriptionUrl()
         }
     }
@@ -1315,26 +1326,14 @@ private fun SubscriptionRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                // (1.0.8-beta6) One line of text: "Last updated: … · 1 server".
-                // It wraps as a sentence on a narrow card, never as two
-                // columns with the count floating beside a broken date.
-                val countText = pluralStringResource(
-                    R.plurals.subscription_server_count,
-                    subscription.serverCount,
-                    subscription.serverCount
-                )
-                val countColor = MaterialTheme.colorScheme.primary
+                // Only "Last updated: …" (user, 2026-12-23: the server count
+                // is not needed and made the line wrap untidily).
                 Text(
-                    text = buildAnnotatedString {
-                        append(updatedText)
-                        append(" · ")
-                        withStyle(SpanStyle(color = countColor, fontWeight = FontWeight.Medium)) {
-                            append(countText)
-                        }
-                    },
+                    text = updatedText,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
