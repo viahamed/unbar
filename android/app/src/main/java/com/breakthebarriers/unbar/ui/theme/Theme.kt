@@ -69,8 +69,14 @@ object UnbarPalette {
     var pickedAccent by mutableStateOf(DefaultAccentLight)
         private set
 
-    val mainLight: Color get() = if (custom) forLight(pickedMain) else DefaultMainLight
-    val mainDark: Color get() = if (custom) forDark(pickedMain) else DefaultMainDark
+    // (1.0.8, user 2026-12-23) The picked colour is used exactly as
+    // picked in both themes (it used to be darkened to lightness 0.45 in
+    // the light theme and lightened to 0.62 in the dark theme, so very
+    // light or very dark picks did not show as chosen). Text on filled
+    // controls still picks white or dark by itself, and the low-contrast
+    // warning tells the user when a pick is hard to read.
+    val mainLight: Color get() = if (custom) pickedMain else DefaultMainLight
+    val mainDark: Color get() = if (custom) pickedMain else DefaultMainDark
     val accentLight: Color get() = if (custom) pickedAccent else DefaultAccentLight
     val accentDark: Color get() = if (custom) pickedAccent else DefaultAccentDark
     val onMainLight: Color get() = if (custom) readableOn(mainLight) else Color.White
@@ -100,18 +106,6 @@ object UnbarPalette {
     /** Back to Unbar's blue and orange; the picked pair is reset too. */
     fun reset(context: android.content.Context) =
         set(context, false, DefaultMainLight, DefaultAccentLight)
-
-    // One pick works in both themes: the light theme gets a version dark
-    // enough to read on white, the dark theme one light enough on navy.
-    private fun forLight(c: Color): Color = withLightness(c) { l -> l.coerceAtMost(0.45f) }
-    private fun forDark(c: Color): Color = withLightness(c) { l -> l.coerceAtLeast(0.62f) }
-
-    private fun withLightness(c: Color, f: (Float) -> Float): Color {
-        val hsl = FloatArray(3)
-        androidx.core.graphics.ColorUtils.colorToHSL(c.toArgb(), hsl)
-        hsl[2] = f(hsl[2])
-        return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
-    }
 
     /** White or dark navy, whichever reads better on [bg]. */
     fun readableOn(bg: Color): Color =
@@ -166,7 +160,13 @@ private val LocalUnbarDark = staticCompositionLocalOf { false }
 val UnbarCapsuleBlue: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (LocalUnbarDark.current) UnbarCapsuleDark else UnbarCapsuleLight
+    get() = when {
+        LocalUnbarDark.current -> UnbarCapsuleDark
+        // (1.0.8) Custom colours: the light theme's dark-blue capsule
+        // takes a dark shade of the main colour instead.
+        UnbarPalette.custom -> lerp(Color.Black, UnbarBlue, 0.55f)
+        else -> UnbarCapsuleLight
+    }
 
 // Brand palette is ONLY blue (logo blue and its shades) and orange
 // (logo orange and its shades), in light and dark forms. No other

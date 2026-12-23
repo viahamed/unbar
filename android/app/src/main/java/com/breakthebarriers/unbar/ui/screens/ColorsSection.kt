@@ -88,11 +88,7 @@ internal fun ColorsSubsection() {
         val low = UnbarPalette.contrast(MaterialTheme.colorScheme.primary, card) < 3f ||
             UnbarPalette.contrast(UnbarOrange, card) < 3f
         if (low) {
-            Text(
-                stringResource(R.string.colors_low_contrast),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            com.breakthebarriers.unbar.ui.components.WarningBox(text = stringResource(R.string.colors_low_contrast))
         }
         CompactOutlinedButton(
             text = stringResource(R.string.colors_reset),
@@ -171,7 +167,7 @@ private fun ColorPickerDialog(
                 }
                 SliderRow(stringResource(R.string.color_hue), h, 0f..360f, current) { h = it }
                 SliderRow(stringResource(R.string.color_saturation), s, 0f..1f, current) { s = it }
-                SliderRow(stringResource(R.string.color_lightness), l, 0.1f..0.9f, current) { l = it }
+                SliderRow(stringResource(R.string.color_lightness), l, 0f..1f, current) { l = it }
             }
         },
         confirmButton = {

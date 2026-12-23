@@ -22,7 +22,7 @@
     <string name="status_pill_reconnecting">اتصالِ دوباره…</string>
     <string name="status_pill_blocked">ترافیک مسدود</string>
     <string name="status_pill_proxy_ready">پراکسی آماده</string>
-    <string name="no_server_configured">هیچ سروری پیکربندی نشده است. ابتدا سرور خود را اضافه کنید.</string>
+    <string name="no_server_configured">هیچ سروری پیکربندی نشده است.</string>
     <string name="add_server_cta">افزودن سرور</string>
     <string name="add_sheet_title">افزودن</string>
     <string name="add_server">افزودن سرور</string>
@@ -405,7 +405,7 @@
     <string name="share_username_invalid">۱ تا ۶۴ نویسه: حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط.</string>
     <string name="share_password_invalid">دست‌کم %1$d نویسه از حروف انگلیسی، عدد و نماد، بدون فاصله.</string>
     <string name="share_require_auth">نام کاربری و رمز عبور لازم باشد</string>
-    <string name="share_no_auth_warning">بدون رمز: هر کسی روی این شبکه می‌تواند از اتصال شما استفاده کند. فقط در شبکهٔ مطمئن.</string>
+    <string name="share_no_auth_warning">بدون رمز: هر دستگاهی روی هات‌اسپات یا Wi‑Fi شما می‌تواند بدون رمز از اتصال شما استفاده کند. فقط در شبکه‌ای که به آن اعتماد دارید خاموش کنید.</string>
     <string name="share_show_qr">کد QR</string>
     <string name="share_qr_title">وصل کردن دستگاه</string>
     <string name="share_qr_telegram">تلگرام</string>

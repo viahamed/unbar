@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.WarningBox
 import androidx.compose.ui.res.pluralStringResource
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
@@ -85,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -287,25 +289,37 @@ fun ServersScreen(
 
             if (servers.isEmpty()) {
                 item(key = "servers_empty") {
+                    // (1.0.8, user 2026-12-23, approved preview) Orange
+                    // outline (no fill) and the warning icon, like Home's
+                    // no-server card and the Share warning.
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(OuterCardRadius),
+                        border = BorderStroke(1.dp, UnbarOrange),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier.padding(22.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = stringResource(R.string.servers_empty_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_warning),
+                                contentDescription = null,
+                                tint = Color.Unspecified,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Text(
-                                text = stringResource(R.string.servers_empty_body),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.servers_empty_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stringResource(R.string.servers_empty_body),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -1102,10 +1116,8 @@ private fun SubscriptionCard(
             }
 
             if (status is SubscriptionStatus.Error) {
-                Text(
-                    text = subscriptionErrorMessage(status),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                WarningBox(
+                    text = subscriptionErrorMessage(status)
                 )
             }
 
@@ -1271,10 +1283,8 @@ private fun SubscriptionStatusLine(status: SubscriptionStatus) {
             )
         }
         is SubscriptionStatus.Error -> {
-            Text(
-                text = subscriptionErrorMessage(status),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+            WarningBox(
+                text = subscriptionErrorMessage(status)
             )
         }
     }

@@ -22,7 +22,7 @@
     <string name="status_pill_reconnecting">Reconnecting…</string>
     <string name="status_pill_blocked">Traffic blocked</string>
     <string name="status_pill_proxy_ready">Proxy ready</string>
-    <string name="no_server_configured">No server configured. Add your own server first.</string>
+    <string name="no_server_configured">No server configured.</string>
     <string name="add_server_cta">Add server</string>
     <string name="add_sheet_title">Add</string>
     <string name="add_server">Add server</string>
@@ -407,7 +407,7 @@
     <string name="share_username_invalid">1 to 64 characters: English letters, digits, dot, dash or underscore.</string>
     <string name="share_password_invalid">At least %1$d characters, English letters, digits and symbols, no spaces.</string>
     <string name="share_require_auth">Require username &amp; password</string>
-    <string name="share_no_auth_warning">No password: anyone on this network can use your connection. Use it only on a network you trust.</string>
+    <string name="share_no_auth_warning">No password: anyone on your hotspot or Wi‑Fi can use your connection. Only turn this off on a network you trust.</string>
     <string name="share_show_qr">QR code</string>
     <string name="share_qr_title">Connect a device</string>
     <string name="share_qr_telegram">Telegram</string>

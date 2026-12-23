@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.WarningBox
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -258,18 +259,14 @@ internal fun ResolverImportBlock(
             }
         }
         if (addresses > RESOLVER_SCAN_CAP) {
-            Text(
-                text = stringResource(R.string.import_over_cap, addresses, RESOLVER_SCAN_CAP),
-                style = MaterialTheme.typography.bodySmall,
-                color = UnbarOrange
+            WarningBox(
+                text = stringResource(R.string.import_over_cap, addresses, RESOLVER_SCAN_CAP)
             )
         }
         val oversize = oversizeResolverRanges(importedResolvers.joinToString(","))
         if (oversize.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.custom_resolvers_range_too_large, oversize.joinToString(", ")),
-                style = MaterialTheme.typography.bodySmall,
-                color = UnbarOrange
+            WarningBox(
+                text = stringResource(R.string.custom_resolvers_range_too_large, oversize.joinToString(", "))
             )
         }
     }
@@ -281,7 +278,7 @@ internal fun ResolverImportBlock(
         }
     }
     errorRes?.let {
-        Text(text = stringResource(it), style = MaterialTheme.typography.bodySmall, color = UnbarOrange)
+        WarningBox(text = stringResource(it))
     }
 
     // What the last import fixed (this session only).
@@ -305,10 +302,8 @@ internal fun ResolverImportBlock(
             }
         }
         if (r.ignored.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.import_ignored, r.ignored.size, r.ignored.take(5).joinToString(", ")),
-                style = MaterialTheme.typography.bodySmall,
-                color = UnbarOrange
+            WarningBox(
+                text = stringResource(R.string.import_ignored, r.ignored.size, r.ignored.take(5).joinToString(", "))
             )
         }
     }

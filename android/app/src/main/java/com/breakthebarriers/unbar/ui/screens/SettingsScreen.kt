@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.WarningBox
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import androidx.compose.material3.Surface
@@ -785,13 +786,11 @@ private fun ResolversSection(
             // malformed addresses) instead of silently ignoring them.
             val dropped = droppedResolverTokens(customText)
             if (dropped.isNotEmpty()) {
-                Text(
+                WarningBox(
                     text = stringResource(
                         R.string.custom_resolvers_ignored,
                         dropped.joinToString(", ")
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = UnbarOrange
+                    )
                 )
             }
             // (1.0.33): warn about ranges too large to scan
@@ -800,13 +799,11 @@ private fun ResolversSection(
             // on nothing.
             val oversize = oversizeResolverRanges(customText)
             if (oversize.isNotEmpty()) {
-                Text(
+                WarningBox(
                     text = stringResource(
                         R.string.custom_resolvers_range_too_large,
                         oversize.joinToString(", ")
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = UnbarOrange
+                    )
                 )
             }
             // (1.0.8-beta2) Format and CIDR notes as one paragraph.
@@ -839,10 +836,8 @@ private fun ResolversSection(
                 value = withContext(Dispatchers.Default) { networkHasDns(appContext) }
             }
             if (!hasNetworkDns) {
-                Text(
-                    text = stringResource(R.string.discovery_network_none),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = UnbarOrange
+                WarningBox(
+                    text = stringResource(R.string.discovery_network_none)
                 )
             }
         } else {
@@ -1026,10 +1021,8 @@ private fun ProxySection(
                 // (1.0.4, M1): a password without a username is ignored —
                 // the proxy would run unauthenticated.
                 if (socksPassText.isNotBlank() && socksUserText.isBlank()) {
-                    Text(
-                        text = stringResource(R.string.socks_password_needs_username),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = UnbarOrange
+                    WarningBox(
+                        text = stringResource(R.string.socks_password_needs_username)
                     )
                 }
             }
@@ -1548,10 +1541,8 @@ private fun ResolversHealthSection(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (check.dropped > 0) {
-            Text(
-                text = stringResource(R.string.resolver_list_check_dropped, check.dropped),
-                style = MaterialTheme.typography.bodySmall,
-                color = UnbarOrange
+            WarningBox(
+                text = stringResource(R.string.resolver_list_check_dropped, check.dropped)
             )
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column {
@@ -1576,10 +1567,8 @@ private fun ResolversHealthSection(
     if (discoveryMode != DiscoveryMode.BUILTIN && discoveryMode != DiscoveryMode.NETWORK &&
         scanStatus.resolverListDropped > 0 && listCheck == null
     ) {
-        Text(
-            text = stringResource(R.string.resolver_list_trimmed_warning, scanStatus.resolverListDropped),
-            style = MaterialTheme.typography.bodySmall,
-            color = UnbarOrange
+        WarningBox(
+            text = stringResource(R.string.resolver_list_trimmed_warning, scanStatus.resolverListDropped)
         )
     }
 
@@ -2759,27 +2748,8 @@ private fun ShareSection(
                 onCheckedChange = onSetRequireAuth
             )
             if (!state.requireAuth) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(UnbarOrange.copy(alpha = 0.12f), UnbarChipShape)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = ImageVector.vectorResource(R.drawable.ic_warning),
-                        contentDescription = null,
-                        tint = UnbarOrange,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.share_no_auth_warning),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                // (1.0.8, user 2026-12-23) The app's warning style.
+                WarningBox(text = stringResource(R.string.share_no_auth_warning))
             }
             if (state.requireAuth) {
                 OutlinedTextField(
@@ -2927,10 +2897,8 @@ private fun GeoFilesRow(
                 )
             }
             if (i != null && !i.updating && i.error.isNotEmpty()) {
-                Text(
-                    text = stringResource(R.string.geo_files_failed, stringResource(geoErrorRes(i.errorCode))),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = UnbarOrange
+                WarningBox(
+                    text = stringResource(R.string.geo_files_failed, stringResource(geoErrorRes(i.errorCode)))
                 )
             }
         }

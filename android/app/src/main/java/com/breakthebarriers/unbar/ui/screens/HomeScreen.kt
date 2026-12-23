@@ -553,10 +553,13 @@ Column(
     // Home; the warning is carried by the two-tone warning icon
     // (no background disc) and the filled orange action, not by a
     // brown/orange-tinted card.
+    // (1.0.8, user 2026-12-23) An orange outline (no fill), like the
+    // Share card's no-password warning.
     if (servers.isEmpty()) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(OuterCardRadius),
+            border = androidx.compose.foundation.BorderStroke(1.dp, UnbarOrange),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface
@@ -611,7 +614,7 @@ Column(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = ImageVector.vectorResource(R.drawable.ic_warning),
+                            imageVector = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_warning),
                             contentDescription = null,
                             tint = Color.Unspecified,
                             modifier = Modifier.size(24.dp)
@@ -697,7 +700,7 @@ private fun HomeStatsGrid(
     ) {
         StatCard(
             modifier = Modifier.weight(1f),
-            icon = ImageVector.vectorResource(R.drawable.ic_stat_speed),
+            icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_speed),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.latency_label),
             value = if (stats.latencyMs > 0L) "\u200E${stats.latencyMs} ms" else "—"
@@ -715,7 +718,7 @@ private fun HomeStatsGrid(
     ) {
         StatCard(
             modifier = Modifier.weight(1f),
-            icon = ImageVector.vectorResource(R.drawable.ic_stat_dns),
+            icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_dns),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.resolver_health_label),
             // (1.0.53, item 41): the LIVE traffic-spreading count —
@@ -742,7 +745,7 @@ private fun HomeStatsGrid(
         )
         StatCard(
             modifier = Modifier.weight(1f),
-            icon = ImageVector.vectorResource(R.drawable.ic_stat_storage),
+            icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_storage),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.session_total_label),
             value = if (isConnected) {
@@ -773,7 +776,7 @@ private fun HomeStatsGrid(
         )
         StatCard(
             modifier = Modifier.weight(1f),
-            icon = ImageVector.vectorResource(R.drawable.ic_stat_swap_horiz),
+            icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_swap_horiz),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.streams_label),
             value = if (isConnected) {
@@ -818,7 +821,7 @@ private fun DailyUsageStatCard(
     val dailyUsageBytes by dailyUsageBytesFlow.collectAsStateWithLifecycle()
     StatCard(
         modifier = modifier,
-        icon = ImageVector.vectorResource(R.drawable.ic_stat_data_usage),
+        icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_data_usage),
         iconTint = Color.Unspecified,
         label = stringResource(R.string.usage_daily),
         value = formatBytes(dailyUsageBytes)
@@ -846,7 +849,7 @@ private fun ConnectionTimeStatCard(
     }
     StatCard(
         modifier = modifier,
-        icon = ImageVector.vectorResource(R.drawable.ic_stat_timer),
+        icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_timer),
         iconTint = Color.Unspecified,
         label = stringResource(R.string.connection_time_label),
         value = if (isConnected) formatElapsed(connectedSinceMs, nowMs) else "—"
@@ -960,7 +963,7 @@ private fun QualityStatCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_stat_signal_bars),
+                    imageVector = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_signal_bars),
                     contentDescription = null,
                     tint = Color.Unspecified,
                     modifier = Modifier.size(16.dp)
@@ -1147,7 +1150,7 @@ private fun ScanResolversCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = ImageVector.vectorResource(R.drawable.ic_stat_magnifier_check),
+                        imageVector = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_magnifier_check),
                         contentDescription = null,
                         tint = Color.Unspecified,
                         modifier = Modifier.size(16.dp)
