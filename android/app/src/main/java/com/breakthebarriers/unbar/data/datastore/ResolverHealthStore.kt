@@ -348,6 +348,9 @@ class ResolverHealthStore(
     // ("custom#"), or null for Built-in.
     private val modePrefix: String? = namespace.substringBefore('#', "").takeIf { it.isNotEmpty() }?.let { "$it#" }
 
+    // (next) True for the Custom and Import pools (one pool per list).
+    private val isListMode: Boolean = modePrefix == "custom#" || modePrefix == "import#"
+
     // (1.0.5-beta51) Drop every key of this mode that belongs to an
     // older list (another signature), so edited lists don't pile up.
     private fun dropOtherLists(prefs: androidx.datastore.preferences.core.MutablePreferences) {
@@ -355,6 +358,32 @@ class ResolverHealthStore(
         prefs.asMap().keys
             .filter { it.name.startsWith(mp) && !it.name.startsWith(namespace) }
             .forEach { prefs.remove(it) }
+    }
+
+    /**
+     * (next) Custom / Import: delete the saved scan results of every
+     * OTHER list of this mode now, keeping only this list's pool. Called
+     * when a manual scan starts, so a new list (typed or imported) never
+     * shows or reuses the previous list's resolvers. No-op for Built-in
+     * and Network.
+     */
+    suspend fun dropOtherListsOfMode() {
+        if (!isListMode) return
+        context.resolverHealthDataStore.edit { dropOtherLists(it) }
+    }
+
+    /**
+     * (next) Custom / Import Clear: delete every saved scan result of
+     * this mode (all lists). No-op for Built-in and Network.
+     */
+    suspend fun clearModePools() {
+        val mp = modePrefix ?: return
+        if (!isListMode) return
+        context.resolverHealthDataStore.edit { prefs ->
+            prefs.asMap().keys
+                .filter { it.name.startsWith(mp) }
+                .forEach { prefs.remove(it) }
+        }
     }
 
     /**
@@ -382,6 +411,23 @@ class ResolverHealthStore(
             }
             prefs[Keys.NETWORK_INDEX] = JSONObject().apply { out.forEach { (k, v) -> put(k, v) } }.toString()
             prefs[Keys.NETWORK_KEYS_V2] = true
+        }
+    }
+
+    /**
+     * (next) Upgrade step: forget every remembered resolver pool (all
+     * modes, lists and networks) with its test/scan stamps, so the next
+     * connect scans and vets with the new version's logic instead of
+     * reusing a pool the old logic vetted (fresh for up to 7 days). The
+     * user's settings (resolver lists, mode, country) live elsewhere and
+     * are untouched; only this cache file is cleared, except the
+     * one-time key-migration flag. Call on the store of any namespace.
+     */
+    suspend fun clearAllPools() {
+        context.resolverHealthDataStore.edit { prefs ->
+            prefs.asMap().keys
+                .filter { it.name != Keys.NETWORK_KEYS_V2.name }
+                .forEach { prefs.remove(it) }
         }
     }
 

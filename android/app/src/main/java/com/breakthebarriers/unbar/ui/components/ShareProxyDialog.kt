@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.components
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -140,6 +141,7 @@ fun ShareProxyDialog(
             confirmButton = {
                 if (content != null) {
                     Button(
+                        shape = UnbarButtonShape,
                         onClick = {
                             clipboard.setText(AnnotatedString(content))
                             copied = true

@@ -122,6 +122,7 @@ import com.breakthebarriers.unbar.ui.components.formatElapsed
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
+import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarBlueLight
 import com.breakthebarriers.unbar.ui.theme.UnbarNavyOnBlueLight
@@ -130,6 +131,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
+import com.breakthebarriers.unbar.ui.theme.StatCardRadius
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -239,7 +241,7 @@ Column(
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
         Column(
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // (1.0.5-beta22) No status line: the "You are
@@ -307,7 +309,7 @@ Column(
                                 } else ""
                             }
                             Surface(
-                                shape = RoundedCornerShape(50),
+                                shape = UnbarChipShape,
                                 color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
                                 Row(
@@ -431,7 +433,7 @@ Column(
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -551,10 +553,13 @@ Column(
     // Home; the warning is carried by the two-tone warning icon
     // (no background disc) and the filled orange action, not by a
     // brown/orange-tinted card.
+    // (1.0.8, user 2026-12-23) An orange outline (no fill), like the
+    // Share card's no-password warning.
     if (servers.isEmpty()) {
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(OuterCardRadius),
+            border = androidx.compose.foundation.BorderStroke(1.dp, UnbarOrange),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface
@@ -569,7 +574,7 @@ Column(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = UnbarOrange,
-                        contentColor = Color.White,
+                        contentColor = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                         modifier = Modifier.scaleOnPress(onClick = onNavigateToServers)
                     ) {
                         Row(
@@ -609,7 +614,7 @@ Column(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
-                            imageVector = ImageVector.vectorResource(R.drawable.ic_warning),
+                            imageVector = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_warning),
                             contentDescription = null,
                             tint = Color.Unspecified,
                             modifier = Modifier.size(24.dp)
@@ -695,7 +700,7 @@ private fun HomeStatsGrid(
     ) {
         StatCard(
             modifier = Modifier.weight(1f),
-            icon = ImageVector.vectorResource(R.drawable.ic_stat_speed),
+            icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_speed),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.latency_label),
             value = if (stats.latencyMs > 0L) "\u200E${stats.latencyMs} ms" else "—"
@@ -713,7 +718,7 @@ private fun HomeStatsGrid(
     ) {
         StatCard(
             modifier = Modifier.weight(1f),
-            icon = ImageVector.vectorResource(R.drawable.ic_stat_dns),
+            icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_dns),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.resolver_health_label),
             // (1.0.53, item 41): the LIVE traffic-spreading count —
@@ -740,7 +745,7 @@ private fun HomeStatsGrid(
         )
         StatCard(
             modifier = Modifier.weight(1f),
-            icon = ImageVector.vectorResource(R.drawable.ic_stat_storage),
+            icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_storage),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.session_total_label),
             value = if (isConnected) {
@@ -771,7 +776,7 @@ private fun HomeStatsGrid(
         )
         StatCard(
             modifier = Modifier.weight(1f),
-            icon = ImageVector.vectorResource(R.drawable.ic_stat_swap_horiz),
+            icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_swap_horiz),
             iconTint = Color.Unspecified,
             label = stringResource(R.string.streams_label),
             value = if (isConnected) {
@@ -798,10 +803,14 @@ private fun HomeStatsGrid(
 //   quality:     at most the simple card
 @Composable
 private fun statCardHeight(): Dp {
+    // (1.0.8-beta6) 12dp top and bottom (was 10dp with the content
+    // hugging the top and ~18dp empty under it); content is centred.
+    //   simple card: 12+12 padding + 16sp label + 8 gap + 22sp value = 70dp
+    //   scan card:   12+12 padding + pill row (16sp + 6) + 6 gap + 18 nodes
     val f = LocalDensity.current.fontScale
-    val simple = 28f + 40f * f
-    val scan = 50f + 16f * f
-    return maxOf(74f, simple + 2f, scan + 2f).dp
+    val simple = 32f + 38f * f
+    val scan = 54f + 16f * f
+    return maxOf(70f, simple, scan).dp
 }
 
 @Composable
@@ -812,7 +821,7 @@ private fun DailyUsageStatCard(
     val dailyUsageBytes by dailyUsageBytesFlow.collectAsStateWithLifecycle()
     StatCard(
         modifier = modifier,
-        icon = ImageVector.vectorResource(R.drawable.ic_stat_data_usage),
+        icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_data_usage),
         iconTint = Color.Unspecified,
         label = stringResource(R.string.usage_daily),
         value = formatBytes(dailyUsageBytes)
@@ -840,7 +849,7 @@ private fun ConnectionTimeStatCard(
     }
     StatCard(
         modifier = modifier,
-        icon = ImageVector.vectorResource(R.drawable.ic_stat_timer),
+        icon = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_timer),
         iconTint = Color.Unspecified,
         label = stringResource(R.string.connection_time_label),
         value = if (isConnected) formatElapsed(connectedSinceMs, nowMs) else "—"
@@ -857,14 +866,15 @@ private fun StatCard(
 ) {
     Card(
         modifier = modifier.height(statCardHeight()),
-        shape = RoundedCornerShape(OuterCardRadius),
+        shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
             // (1.0.6-beta11) 8dp: the value sits 4dp lower under its label.
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            // (1.0.8-beta6) the label and value are centred in the tile.
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -936,21 +946,24 @@ private fun QualityStatCard(
 ) {
     Card(
         modifier = modifier.height(statCardHeight()),
-        shape = RoundedCornerShape(OuterCardRadius),
+        shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            // (1.0.8-beta6) centred like StatCard; with the bars the
+            // weighted spacer below takes the free space instead.
+            verticalArrangement = Arrangement.Center
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_stat_signal_bars),
+                    imageVector = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_signal_bars),
                     contentDescription = null,
                     tint = Color.Unspecified,
                     modifier = Modifier.size(16.dp)
@@ -1030,7 +1043,7 @@ private fun qualityBars(score: Int): Int = when {
 // lines between them fill orange as the scan moves on.
 // NO text under the bar — just the button and the stepper.
 // Compact inside to fit the shared 78dp height.
-private enum class ScanStepState { PENDING, ACTIVE, DONE }
+internal enum class ScanStepState { PENDING, ACTIVE, DONE }
 
 @Composable
 private fun ScanResolversCard(
@@ -1081,18 +1094,18 @@ private fun ScanResolversCard(
     )
     Card(
         modifier = modifier.height(statCardHeight()),
-        shape = RoundedCornerShape(OuterCardRadius),
+        shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             val scanPill: @Composable () -> Unit = {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = UnbarOrange,
                     modifier = Modifier.scaleOnPress(
                         onClick = if (running) onStopScan else onScanResolvers
@@ -1104,7 +1117,7 @@ private fun ScanResolversCard(
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
@@ -1137,7 +1150,7 @@ private fun ScanResolversCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = ImageVector.vectorResource(R.drawable.ic_stat_magnifier_check),
+                        imageVector = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_stat_magnifier_check),
                         contentDescription = null,
                         tint = Color.Unspecified,
                         modifier = Modifier.size(16.dp)
@@ -1190,7 +1203,7 @@ private fun ScanResolversCard(
 // ring, active = orange ring with an orange centre dot on a soft
 // orange halo, done = filled orange with a white check.
 @Composable
-private fun ScanStepNode(state: ScanStepState) {
+internal fun ScanStepNode(state: ScanStepState) {
     Box(
         modifier = Modifier.size(18.dp),
         contentAlignment = Alignment.Center
@@ -1206,7 +1219,7 @@ private fun ScanStepNode(state: ScanStepState) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = Color.White,
+                    tint = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                     modifier = Modifier.size(10.dp)
                 )
             }
@@ -1251,7 +1264,7 @@ private fun ScanStepNode(state: ScanStepState) {
 // BoxWithConstraints: this card sits in an IntrinsicSize.Max row
 // (see the beta3 crash note above).
 @Composable
-private fun ScanStepConnector(
+internal fun ScanStepConnector(
     modifier: Modifier,
     fill: Float,
     indeterminate: Boolean
@@ -1375,7 +1388,7 @@ private fun ModeSegment(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             color = if (active) {
-                if (activeColor == UnbarBlueLight) UnbarNavyOnBlueLight else Color.White
+                com.breakthebarriers.unbar.ui.theme.onFill(activeColor, if (activeColor == UnbarBlueLight) UnbarNavyOnBlueLight else Color.White)
             } else {
                 // (1.0.5-beta53): the inactive label is dark in every
                 // state; white-70% on the light track was unreadable
@@ -1403,8 +1416,8 @@ private fun StatusPill(displayStatus: DisplayStatus) {
         // Fixed brand colours (not theme tokens): the tag is the
         // app's own blue/orange in both themes, with white text —
         // the same treatment as the mode-switch segments.
-        DisplayStatusTone.BLUE -> UnbarBlue to Color.White
-        DisplayStatusTone.ORANGE -> UnbarOrange to Color.White
+        DisplayStatusTone.BLUE -> UnbarBlue to com.breakthebarriers.unbar.ui.theme.onFill(UnbarBlue)
+        DisplayStatusTone.ORANGE -> UnbarOrange to com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
         DisplayStatusTone.GREY -> MaterialTheme.colorScheme.surfaceContainerHigh to
             MaterialTheme.colorScheme.onSurfaceVariant
     }

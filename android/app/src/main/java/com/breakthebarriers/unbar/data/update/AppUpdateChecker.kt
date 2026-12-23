@@ -352,6 +352,21 @@ object AppUpdateChecker {
         return runCatching { file.delete() }.getOrDefault(false)
     }
 
+    /**
+     * (next) Upgrade cleanup: deletes every leftover update APK in the
+     * download folder (the release that was just installed, or an
+     * older one). Only *.apk files there; nothing else is touched.
+     * Returns how many files were deleted.
+     */
+    fun deleteAllDownloadedApks(context: Context): Int {
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return 0
+        val files = dir.listFiles() ?: return 0
+        return files.count { f ->
+            f.isFile && f.name.endsWith(".apk", ignoreCase = true) &&
+                runCatching { f.delete() }.getOrDefault(false)
+        }
+    }
+
     /** SHA-256 of a file (lowercase hex), or null on any read failure. */
     fun sha256Hex(file: File): String? {
         return try {

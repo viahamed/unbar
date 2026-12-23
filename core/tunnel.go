@@ -3175,6 +3175,13 @@ func (t *Tunnel) Stats() string {
 	if client != nil {
 		wireUp, wireDown = client.WireBytes()
 	}
+	// Every DNS byte on the network (queries, answers, polls, resends,
+	// with IP/UDP headers): the usage cards count these, so they match
+	// what the phone's data plan is charged.
+	var rawUp, rawDown uint64
+	if client != nil {
+		rawUp, rawDown = client.RawBytes()
+	}
 	// Live SOCKS connection count (DIAGNOSTIC 1.0.8): each open SOCKS
 	// connection holds one tunnel stream (via Tunnel.Dial), so this is
 	// the live stream count to compare against the MaxStreams cap.
@@ -3261,6 +3268,8 @@ func (t *Tunnel) Stats() string {
 		// (1.0.51) True wire payload bytes; see wireUp/wireDown above.
 		"wireUp":           wireUp,
 		"wireDown":         wireDown,
+		"rawUp":            rawUp,
+		"rawDown":          rawDown,
 		"rttMs":            t.rttMs.Load(),
 		"state":            state,
 		"serverIP":         serverIP,

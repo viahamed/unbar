@@ -187,6 +187,13 @@ func (c *Client) WireBytes() (up, down uint64) {
 	return c.upBytes.Load(), c.downBytes
 }
 
+// RawBytes returns every DNS byte sent to and received from resolvers this
+// client run, headers included (see Client.rawUp): the data the network
+// actually carried.
+func (c *Client) RawBytes() (up, down uint64) {
+	return c.rawUp.Load(), c.rawDown.Load()
+}
+
 // Established reports whether a session with the server is up.
 func (c *Client) Established() bool {
 	c.mu.Lock()

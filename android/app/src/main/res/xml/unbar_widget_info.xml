@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- (1.0.7, model B): home-screen widget provider info. A 4x1 pill
-     (250dp x 56dp): power button + status + "Unbar · since HH:mm"; it never polls (updatePeriodMillis=0) — the app pushes
+<!-- (1.0.8, user 2026-12-23): home-screen widget provider info. A 2x1 pill
+     (110dp x 56dp): power button + status only (was 4x1 with a subtitle); it never polls (updatePeriodMillis=0) — the app pushes
      state into it whenever the tunnel state changes. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:minWidth="250dp"
+    android:minWidth="110dp"
     android:minHeight="56dp"
-    android:targetCellWidth="4"
+    android:targetCellWidth="2"
     android:targetCellHeight="1"
     android:updatePeriodMillis="0"
     android:initialLayout="@layout/widget_loading"

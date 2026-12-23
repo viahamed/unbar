@@ -11,11 +11,13 @@ import com.breakthebarriers.unbar.data.security.SocksPasswordStore
 import com.breakthebarriers.unbar.data.tunnel.CoreTunnelBridge
 import com.breakthebarriers.unbar.data.tunnel.ShareManager
 import com.breakthebarriers.unbar.data.tunnel.TunnelManager
+import com.breakthebarriers.unbar.data.upgrade.UpgradeRunner
 import com.breakthebarriers.unbar.model.LogLevel
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
 import com.breakthebarriers.unbar.tunnel.HevStallCounter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -41,6 +43,11 @@ class AppContainer(application: UnbarApplication) {
         bridge = coreBridge,
         logStore = logStore
     )
+
+    // (next) True once this start's upgrade run (UpgradeRunner) has
+    // finished. The splash gate and the VPN connect path wait for it,
+    // so nothing acts on pre-migration settings or caches.
+    val upgradeDone: StateFlow<Boolean> get() = UpgradeRunner.done
 }
 
 // minSdk 21: the platform loads every dex natively, so a plain
@@ -54,10 +61,23 @@ class UnbarApplication : Application() {
         // (1.0.7) Local crash report: installed first, so a crash in
         // the rest of start-up is caught too. Nothing is ever sent.
         CrashReporter.install(this)
+        // (next) Versioned upgrades: decide fresh install vs existing
+        // install from the files on disk BEFORE anything below reads or
+        // seeds stored data (the theme mirror right below would).
+        val startInfo = UpgradeRunner.prepare(this)
+        // The previous run was another build (the update just
+        // installed): its Go crash / crash report belongs to that
+        // build, not this one. Dropped before collectGoCrash below
+        // would stamp an old Go crash with this version.
+        if (startInfo.previousRunOtherVersion) {
+            CrashReporter.dropReportsFromOtherVersions(this)
+        }
         // Register/migrate the stored Light/Dark/System choice with
         // Android itself, so the next cold-start system splash is
         // already in the app theme from its first frame.
         SettingsRepository.applyStoredThemeModeToSystem(this)
+        // (1.0.8) The user's custom colours, before any screen or widget draws.
+        com.breakthebarriers.unbar.ui.theme.UnbarPalette.load(this)
         ForegroundTracker.register(this)
         container = AppContainer(this)
         CrashReporter.recentLogs = { container.logStore.formatForExport() }
@@ -92,11 +112,20 @@ class UnbarApplication : Application() {
         }
         // Apply the saved diagnostic-logging switch before anything logs.
         CoroutineScope(Dispatchers.IO).launch {
-            // (1.0.7) Read the switch FIRST, before the crash-file and
-            // geo migrations below, so early start-up lines are not
-            // dropped as disabled. (Splash diagnostics no longer use
-            // LogStore at all: MainActivity.splashLog writes them, and
-            // splash errors too, to logcat only, on purpose.)
+            // (next) The upgrade steps run first, before anything acts
+            // on settings (the old per-start migrations of Iran geo
+            // bypass, answer size and per-network 512 now live there
+            // and run once). Never throws; marks upgradeDone at the end.
+            UpgradeRunner.run(this@UnbarApplication, container)
+            // (next) Language/theme mirrors follow DataStore now that it
+            // has loaded (repairs a mirror stuck on SYSTEM by an old
+            // timeout seed; cheap no-op when they already agree).
+            runCatching { container.settingsRepository.resyncAppearanceMirrors() }
+            // (1.0.7) Read the switch before the crash file below, so
+            // early start-up lines are not dropped as disabled. (Splash
+            // diagnostics no longer use LogStore at all:
+            // MainActivity.splashLog writes them, and splash errors
+            // too, to logcat only, on purpose.)
             runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
                 // (1.0.4, H7): the Go core follows the same switch.
@@ -108,13 +137,6 @@ class UnbarApplication : Application() {
             runCatching {
                 core.Core.setCrashFile(CrashReporter.goCrashFile(this@UnbarApplication).absolutePath)
             }
-            runCatching { container.settingsRepository.migrateIranGeoBypassDefault() }
-            // Stored DNS answer size legacy 768/1024 -> 752/992; 1232 stays manual.
-            runCatching { container.settingsRepository.migrateMaxAnswer() }
-            // (1.0.5-beta5, 11c): saved per-network 512 -> Auto (see
-            // NetworkSettingsStore.migrate512ToAuto for why this is
-            // safe — the global manual 512 is a different store).
-            runCatching { container.tunnelManager.networkSettings.migrate512ToAuto() }
         }
         // (1.0.15, L4/B3/C2): no WorkManager health worker is scheduled
         // on cold start anymore. The periodic worker reconnected

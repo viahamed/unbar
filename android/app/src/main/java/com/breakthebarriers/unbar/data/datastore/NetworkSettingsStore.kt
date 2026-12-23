@@ -26,6 +26,7 @@ class NetworkSettingsStore(context: Context) {
         private const val PREFS = "network_settings"
         private const val KEY = "entries_json"
         private const val DNS_OK_KEY = "network_dns_ok_json"
+        private const val MIGRATED_512_KEY = "migrated_512_to_auto"
     }
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -68,16 +69,25 @@ class NetworkSettingsStore(context: Context) {
     // button (the only put() caller is rememberForThisNetwork), so
     // this cannot undo a manual global 512 — that lives in
     // SettingsRepository's own store and is untouched.
+    //
+    // (next) Runs ONCE (flag MIGRATED_512_KEY). It used to run on every
+    // cold start, but the network test can now legitimately suggest
+    // 512 (a bigger size failed, or the global setting is manual 512),
+    // so a 512 the user saved with "Use for this network" was turned
+    // back into Auto at the next app start.
     @Synchronized
     fun migrate512ToAuto() {
-        // No early return: save() also persists the normalized form
-        // of every stored size (legacy 768/1024, invalid values), so
-        // the on-disk value catches up with what load()/get() show.
+        val firstRun = !prefs.getBoolean(MIGRATED_512_KEY, false)
+        // save() also persists the normalized form of every stored
+        // size (legacy 768/1024, invalid values), so the on-disk value
+        // catches up with what load()/get() show; that part is safe
+        // to repeat. Only the 512 -> Auto step is one-off.
         val migrated = _entries.value.mapValues { (_, e) ->
             val normalized = normalizeMaxAnswer(e.maxAnswer)
-            e.copy(maxAnswer = if (normalized == 512) 0 else normalized)
+            e.copy(maxAnswer = if (firstRun && normalized == 512) 0 else normalized)
         }
         save(migrated)
+        if (firstRun) prefs.edit().putBoolean(MIGRATED_512_KEY, true).apply()
     }
 
     private fun save(map: Map<String, Entry>) {

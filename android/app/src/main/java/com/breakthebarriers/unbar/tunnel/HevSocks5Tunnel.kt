@@ -52,6 +52,20 @@ object HevSocks5Tunnel {
     // (1.0.38, o): bridge C-log tailer poll cadence (1.5s, was
     // 500ms) and the per-drain read cap (64 KB).
     private const val LOG_TAILER_POLL_MS = 1500L
+    // (1.0.8-beta3, battery) With the screen off nobody reads the log live:
+    // the tailer wakes every 10s instead of 1.5s, and turning the screen
+    // back on wakes it at once (setScreenOn). Nothing is lost: each pass
+    // drains what was written meanwhile.
+    private const val LOG_TAILER_POLL_SLOW_MS = 10_000L
+    private val tailerLock = Object()
+    @Volatile
+    private var tailerSlow = false
+
+    /** Screen on/off from the VPN service (via TunnelManager.setScreenOn). */
+    fun setScreenOn(on: Boolean) {
+        tailerSlow = !on
+        if (on) synchronized(tailerLock) { tailerLock.notifyAll() }
+    }
     private const val MAX_TAILER_READ_BYTES = 64L * 1024L
 
     private var isLibraryLoaded = false
@@ -298,7 +312,9 @@ object HevSocks5Tunnel {
             while (logTailRunning.get()) {
                 drainOnce()
                 try {
-                    Thread.sleep(LOG_TAILER_POLL_MS)
+                    synchronized(tailerLock) {
+                        tailerLock.wait(if (tailerSlow) LOG_TAILER_POLL_SLOW_MS else LOG_TAILER_POLL_MS)
+                    }
                 } catch (_: InterruptedException) {
                     break
                 }

@@ -1,11 +1,17 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
+import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressScale
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.net.Uri
+import android.widget.Toast
 import androidx.annotation.DrawableRes
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.foundation.Image
@@ -33,20 +39,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +72,7 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -65,21 +81,33 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.breakthebarriers.unbar.BuildConfig
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.data.update.AppUpdateChecker
+import com.breakthebarriers.unbar.data.update.ReleaseInfo
+import com.breakthebarriers.unbar.data.update.UpdateCheckResult
+import com.breakthebarriers.unbar.data.update.UpdateFailureKind
+import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.UnbarLogo
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // About: two cards on the surface.
 //  1. Hero card (AboutHeroCard, layout "D" since 1.0.7): Unbar lockup |
 //     BTB mark, the tagline with an orange accent bar, and pill chips
 //     for the app version, the Soar core version and the licence.
 //  2. Links card: Website, Telegram channel, Source code (icon tile +
-//     title + subtitle + chevron, with dividers).
+//     title + subtitle + chevron, with dividers), and last Check for
+//     update (moved here from Settings; hidden in F-Droid builds).
 // Support Unbar (donation addresses) is a top-bar button that opens a
 // popover like the Guide, see SupportPopover.kt.
 // Nested radius: 24dp cards / 16dp padding / 8dp inner.
@@ -108,7 +136,7 @@ fun AboutScreen(themeMode: AppThemeMode) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         AboutHeroCard(context = context, isDark = isDark)
-        AboutLinksCard(context = context)
+        AboutLinksCard(context = context, isDark = isDark)
         Spacer(modifier = Modifier.height(96.dp))
         // (1.0.5-beta51): plus the navigation bar, which the screen now runs behind.
         Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
@@ -258,7 +286,7 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
 private fun HeroChip(text: String) {
     Box(
         modifier = Modifier
-            .clip(CircleShape)
+            .clip(UnbarChipShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
@@ -289,7 +317,7 @@ private fun AboutCard(modifier: Modifier = Modifier, content: @Composable () -> 
 }
 
 @Composable
-private fun AboutLinksCard(context: Context) {
+private fun AboutLinksCard(context: Context, isDark: Boolean) {
     fun open(url: String) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
     }
@@ -326,6 +354,281 @@ private fun AboutLinksCard(context: Context) {
             subtitle = "github.com/viahamed/unbar",
             onClick = { open(SOURCE_URL) }
         )
+        // (next) Check for update, the last row (moved from Settings).
+        // Hidden in F-Droid builds (-Pfdroid), where F-Droid itself
+        // delivers updates.
+        if (BuildConfig.UPDATE_CHECK) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline)
+            AboutUpdateRow(context = context, isDark = isDark)
+        }
+    }
+}
+
+// (next) Up-to-date state of the Check for update row: the subtitle and
+// the trailing check mark. Orange, like every done/check mark in the app
+// (blue and orange only, no green).
+private val UpdateOkLight: Color get() = UnbarOrange
+private val UpdateOkDark: Color get() = UnbarOrange
+
+// Check for update (moved from Settings > System & diagnostics in
+// next): one tap checks GitHub Releases for a newer build. While a check
+// runs the row is disabled and shows a spinner instead of the chevron.
+// The subtitle shows the current version, and "You're on the latest
+// version." (with a check mark) after a check found none. A newer
+// release opens the update dialog (Download / Later); the download, the
+// install-permission round trip and the SHA-256 / package / version
+// check before install are unchanged from Settings.
+@Composable
+private fun AboutUpdateRow(context: Context, isDark: Boolean) {
+    val versionName = remember(context) { appVersionName(context) }
+    val okColor = if (isDark) UpdateOkDark else UpdateOkLight
+
+    // Check-for-update state: whether a check is running, whether the
+    // last check found this version up to date, the release an
+    // available update offers (shown in the dialog), a release whose
+    // download waits for the install permission, and the DownloadManager
+    // id + expected release of a download in progress. The id is bound
+    // to that release: the completion receiver only installs after
+    // verifying the file against the same release (hash + package +
+    // version), never a stale file that happens to share the name.
+    var updateChecking by remember { mutableStateOf(false) }
+    var upToDate by remember { mutableStateOf(false) }
+    var updateDialog by remember { mutableStateOf<ReleaseInfo?>(null) }
+    val updateDownloadSource = remember { MutableInteractionSource() }
+    val updateLaterSource = remember { MutableInteractionSource() }
+    var pendingUpdateDownload by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var pendingDownloadId by remember { mutableStateOf(-1L) }
+    var pendingRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    val updateScope = rememberCoroutineScope()
+
+    fun showUpdateToast(resId: Int, long: Boolean = false) {
+        Toast.makeText(
+            context,
+            context.getString(resId),
+            if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    // One check per tap, no retries: the result is a toast (and the
+    // up-to-date subtitle), or the update dialog when a newer release
+    // exists.
+    fun startUpdateCheck() {
+        if (updateChecking) return
+        updateChecking = true
+        updateScope.launch {
+            val result = try {
+                AppUpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+            } finally {
+                // Error or cancellation: the row must not stay
+                // stuck in its checking state.
+                updateChecking = false
+            }
+            upToDate = result is UpdateCheckResult.UpToDate
+            when (result) {
+                is UpdateCheckResult.UpToDate -> showUpdateToast(R.string.update_latest)
+                is UpdateCheckResult.Failed -> showUpdateToast(
+                    when (result.kind) {
+                        UpdateFailureKind.NO_APK -> R.string.update_no_apk
+                        UpdateFailureKind.NO_HASH -> R.string.update_no_hash
+                        else -> R.string.update_check_failed
+                    },
+                    long = true
+                )
+                is UpdateCheckResult.Available -> updateDialog = result.release
+            }
+        }
+    }
+
+    // Download (or install, when the APK is already on disk — but
+    // only after it verifies against this release's hash, package
+    // and version; a stale or tampered file is deleted, never
+    // installed). The install permission comes first: without it the
+    // installer cannot open, so the release is remembered and the
+    // download starts when the user comes back from system settings
+    // (see the ON_RESUME observer below).
+    fun startUpdateDownload(release: ReleaseInfo) {
+        if (!AppUpdateChecker.canInstallUnknownApps(context)) {
+            pendingUpdateDownload = release
+            showUpdateToast(R.string.update_allow_install, long = true)
+            AppUpdateChecker.openInstallUnknownAppsSettings(context)
+            return
+        }
+        // The APK hash check runs on Dispatchers.IO (inside
+        // installDownloadedApkAsync); the rest stays on Main.
+        updateScope.launch {
+            if (AppUpdateChecker.installDownloadedApkAsync(context, release)) return@launch
+            val id = AppUpdateChecker.enqueueDownload(context, release)
+            if (id == -1L) {
+                showUpdateToast(R.string.update_download_failed, long = true)
+                return@launch
+            }
+            pendingDownloadId = id
+            pendingRelease = release
+            showUpdateToast(R.string.update_downloading)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val pending = pendingUpdateDownload
+                if (pending != null && AppUpdateChecker.canInstallUnknownApps(context)) {
+                    pendingUpdateDownload = null
+                    startUpdateDownload(pending)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // When a download started here finishes, open the installer for
+    // it — or say so when the download itself failed. (If the user
+    // left About meanwhile, the row is gone and so is this receiver;
+    // the finished APK stays on disk and the next Download tap
+    // verifies it against the release before installing it.)
+    DisposableEffect(Unit) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1)
+                if (id == -1L || id != pendingDownloadId) return
+                pendingDownloadId = -1L
+                // (1.0.4, M7): bound to the expected release — the
+                // install verifies the file's SHA-256, package and
+                // version against it first, and deletes the file
+                // instead of installing it when the check fails.
+                val release = pendingRelease
+                pendingRelease = null
+                // The DownloadManager query and the APK hash check run
+                // on Dispatchers.IO; the installer and toasts on Main.
+                updateScope.launch {
+                    val downloaded = release != null && withContext(Dispatchers.IO) {
+                        AppUpdateChecker.isDownloadSuccessful(c, id)
+                    }
+                    if (release != null && downloaded) {
+                        if (!AppUpdateChecker.installDownloadedApkAsync(c, release)) {
+                            Toast.makeText(
+                                c,
+                                c.getString(R.string.update_hash_mismatch),
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } else {
+                        Toast.makeText(
+                            c,
+                            c.getString(R.string.update_download_failed),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+        // EXPORTED on purpose: ACTION_DOWNLOAD_COMPLETE is sent by
+        // DownloadProvider (neither this app's uid nor the system
+        // uid), so a NOT_EXPORTED receiver never gets it (dropped on
+        // API 33+; permission-guarded below that). Any other sender
+        // is harmless: the id must match the download started here,
+        // and the APK is verified against the release before install.
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    // Spinner while a check runs, a check mark once up to date, else
+    // the usual chevron (null).
+    val trailing: (@Composable () -> Unit)? = when {
+        updateChecking -> {
+            {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp
+                )
+            }
+        }
+        upToDate -> {
+            {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = okColor,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        else -> null
+    }
+    AboutLinkRow(
+        icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(20.dp)) }, // phone + arrow (user, 2026-12-23)
+        title = stringResource(R.string.update_check),
+        // Persian text with the Latin version isolated LTR, so the
+        // label reads first in Persian.
+        subtitle = if (upToDate) {
+            stringResource(R.string.update_latest)
+        } else {
+            stringResource(R.string.update_current_version, "\u2066$versionName\u2069")
+        },
+        subtitleIsLatin = false,
+        subtitleColor = if (upToDate) okColor else null,
+        enabled = !updateChecking,
+        onClick = { startUpdateCheck() },
+        trailing = trailing
+    )
+
+    // A newer release is available: its version + notes, with
+    // Download / Later. The notes scroll when they are long.
+    val release = updateDialog
+    if (release != null) {
+        AnimatedDialog(onDismiss = { updateDialog = null }) { dismiss ->
+            AlertDialog(
+                onDismissRequest = dismiss,
+                title = { Text(text = stringResource(R.string.update_available_title)) },
+                text = {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.update_available_body, release.version),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        if (release.notes.isNotBlank()) {
+                            Text(
+                                text = release.notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        shape = UnbarButtonShape,
+                        onClick = {
+                            // (1.0.5-beta48) once per open.
+                            confirm { startUpdateDownload(release) }
+                        },
+                        interactionSource = updateDownloadSource,
+                        modifier = Modifier.pressScale(updateDownloadSource, 0.95f)
+                    ) {
+                        Text(stringResource(R.string.update_download))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = dismiss,
+                        interactionSource = updateLaterSource,
+                        modifier = Modifier.pressScale(updateLaterSource, 0.95f)
+                    ) {
+                        Text(stringResource(R.string.update_later))
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -334,7 +637,14 @@ private fun AboutLinkRow(
     icon: @Composable () -> Unit,
     title: String,
     subtitle: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    // (next) For the Check for update row: a localized subtitle (not a
+    // Latin handle/URL), an optional colour, a disabled state while a
+    // check runs, and a trailing widget in place of the chevron.
+    subtitleIsLatin: Boolean = true,
+    subtitleColor: Color? = null,
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     val linkSource = remember { MutableInteractionSource() }
     val linkPress = remember { mutableStateOf(false) }
@@ -343,7 +653,7 @@ private fun AboutLinkRow(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(InnerPanelRadius))
-            .plainClickable(onClick = onClick, interactionSource = linkSource, pressState = linkPress),
+            .plainClickable(enabled = enabled, onClick = onClick, interactionSource = linkSource, pressState = linkPress),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -370,18 +680,22 @@ private fun AboutLinkRow(
             // Handles/URLs are Latin: shown LTR, but start-aligned in
             // the screen's direction (right in Persian), like the mockup.
             Text(
-                text = "\u2066$subtitle\u2069",
+                text = if (subtitleIsLatin) "\u2066$subtitle\u2069" else subtitle,
                 modifier = Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Start
             )
         }
-        Icon(
-            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp).pressScale(linkPress, 0.85f)
-        )
+        if (trailing != null) {
+            trailing()
+        } else {
+            Icon(
+                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp).pressScale(linkPress, 0.85f)
+            )
+        }
     }
 }
