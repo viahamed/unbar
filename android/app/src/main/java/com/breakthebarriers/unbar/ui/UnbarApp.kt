@@ -1,5 +1,10 @@
 package com.breakthebarriers.unbar.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
+import com.breakthebarriers.unbar.ui.theme.UnbarBarShape
+import com.breakthebarriers.unbar.ui.theme.TopBarBoxHeight
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
@@ -122,6 +127,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -200,6 +206,7 @@ fun UnbarApp(
     // place it is accepted — nothing is inserted before the user
     // taps Add, and the server is never auto-activated.
     val pendingImport by viewModel.pendingImport.collectAsStateWithLifecycle()
+    val pendingSubscription by viewModel.pendingSubscription.collectAsStateWithLifecycle()
     val importError by viewModel.importError.collectAsStateWithLifecycle()
     // No Compose splash: MainActivity holds the system splash
     // until viewModel.showHome, then animates its logo onto the
@@ -233,6 +240,32 @@ UnbarTheme(
     val currentRoute = if (navRoute == Routes.MAIN) tabRoutes[pagerState.currentPage] else navRoute
     BackHandler(enabled = navRoute == Routes.MAIN && pagerState.currentPage != 0) {
         pagerScope.launch { pagerState.animateScrollToPage(0, animationSpec = tween(320, easing = FastOutSlowInEasing)) }
+    }
+
+    // (next) Launcher app shortcuts that open a page: back to the tab
+    // pages first (a drill-down may be open), then Settings + the same
+    // scan as its Scan button, or Servers + the QR scanner (a scanned
+    // code lands on Servers, as from its own QR button). Runs after this
+    // composition, so the NavHost graph below is already set.
+    val shortcutRequest by viewModel.shortcutRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(shortcutRequest) {
+        val request = shortcutRequest ?: return@LaunchedEffect
+        // Consumed only at the end: clearing the request recomposes with
+        // a new key, which would cancel this effect half-way.
+        runCatching { navController.popBackStack(Routes.MAIN, inclusive = false) }
+        when (request) {
+            ShortcutRequest.SCAN_RESOLVERS -> {
+                pagerState.scrollToPage(tabRoutes.indexOf(Routes.SETTINGS))
+                viewModel.startShortcutScan()
+            }
+            ShortcutRequest.ADD_BY_QR -> {
+                pagerState.scrollToPage(tabRoutes.indexOf(Routes.SERVERS))
+                runCatching {
+                    navController.navigate(Routes.QR_SCAN) { launchSingleTop = true }
+                }
+            }
+        }
+        viewModel.consumeShortcutRequest()
     }
 
     val topLevelRoutes = setOf(Routes.HOME, Routes.SERVERS, Routes.SETTINGS, Routes.ABOUT)
@@ -375,9 +408,13 @@ UnbarTheme(
                                     .graphicsLayer {
                                         alpha = if (route == Routes.HOME) splashTransition.headerLogoAlpha else 1f
                                     }
-                                    .clip(RoundedCornerShape(50))
+                                    // (1.0.8-beta6) Every page: the title box is as tall
+                                    // as the actions box beside it (52dp), both centred.
+                                    .height(TopBarBoxHeight)
+                                    .clip(UnbarBarShape)
                                     .background(MaterialTheme.colorScheme.surface)
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.CenterStart
                             ) {
                             when (route) {
                                 // (1.0.5): Home shows the approved logo
@@ -431,8 +468,11 @@ UnbarTheme(
                                 // label) in its own capsule, like the Guide icon.
                                 Row(
                                     modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .clip(RoundedCornerShape(50))
+                                        // (1.0.8-beta6) 12dp + the bar's own 4dp: the
+                                        // box's right edge lines up with the cards (16dp).
+                                        .padding(end = 12.dp)
+                                        .height(TopBarBoxHeight)
+                                        .clip(UnbarBarShape)
                                         .background(MaterialTheme.colorScheme.surface)
                                         .clickable { supportOpen = !supportOpen }
                                         .onGloballyPositioned { c ->
@@ -468,8 +508,11 @@ UnbarTheme(
                                 // opaque capsule over the see-through top.
                                 Row(
                                     modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .clip(RoundedCornerShape(50))
+                                        // (1.0.8-beta6) 12dp + the bar's own 4dp: the
+                                        // box's right edge lines up with the cards (16dp).
+                                        .padding(end = 12.dp)
+                                        .height(TopBarBoxHeight)
+                                        .clip(UnbarBarShape)
                                         .background(MaterialTheme.colorScheme.surface),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -728,7 +771,7 @@ UnbarTheme(
                                         isIgnoringBatteryFlow = viewModel.isIgnoringBattery,
                                         systemVpnProtectionFlow = viewModel.systemVpnProtection,
                                         onSetKillSwitch = viewModel::setKillSwitch,
-                                        onTestResolvers = viewModel::testResolvers,
+                                        onScanResolvers = viewModel::scanResolvers,
                                         onStopScan = viewModel::stopScan,
                                         onPauseScan = viewModel::pauseScan,
                                         onResumeScan = viewModel::resumeScan,
@@ -737,6 +780,7 @@ UnbarTheme(
                                         onSetResolverConfig = viewModel::setResolverConfig,
                                         onImportResolverList = viewModel::importResolverList,
                                         onClearImportedResolvers = viewModel::clearImportedResolvers,
+                                        onClearCustomResolvers = viewModel::clearCustomResolvers,
                                         onSetTcpMode = viewModel::setTcpMode,
                                         onSetScanUdpTcp = viewModel::setScanUdpTcp,
                                         onSetMtu = viewModel::setMtu,
@@ -764,7 +808,16 @@ UnbarTheme(
                                         autoMtuFlow = viewModel.autoMtu,
                                         measuredAutoMtuFlow = viewModel.measuredAutoMtu,
                                         onRefreshAutoMtuMeasurement = viewModel::refreshMeasuredAutoMtu,
-                                        connectedFlow = viewModel.isTunnelConnected
+                                        connectedFlow = viewModel.isTunnelConnected,
+                                        pendingRestoreFlow = viewModel.pendingRestore,
+                                        backupMessageFlow = viewModel.backupMessage,
+                                        backupBusyFlow = viewModel.backupBusy,
+                                        backupFileName = viewModel::backupFileName,
+                                        onWriteBackup = viewModel::writeBackup,
+                                        onReadBackup = viewModel::readBackup,
+                                        onConfirmRestore = viewModel::confirmRestore,
+                                        onDismissRestore = viewModel::dismissRestore,
+                                        onConsumeBackupMessage = viewModel::consumeBackupMessage
                                     )
                                 }
                                 else -> {
@@ -841,7 +894,7 @@ UnbarTheme(
                             title = { Text(stringResource(R.string.clear_logs_title)) },
                             text = { Text(stringResource(R.string.clear_logs_message)) },
                             confirmButton = {
-                                Button(onClick = {
+                                Button(shape = UnbarButtonShape, onClick = {
                                     confirmClearLogs = false
                                     viewModel.clearLogs()
                                 }) {
@@ -987,12 +1040,92 @@ UnbarTheme(
                         }
                     },
                     confirmButton = {
-                        Button(onClick = { viewModel.confirmPendingImport() }) {
+                        Button(shape = UnbarButtonShape, onClick = { viewModel.confirmPendingImport() }) {
                             Text(stringResource(R.string.import_confirm_add))
                         }
                     },
                     dismissButton = {
                         TextButton(onClick = { viewModel.dismissPendingImport() }) {
+                            Text(stringResource(R.string.cancel))
+                        }
+                    }
+                )
+            }
+
+            // (1.0.8) New subscription link: confirm before anything
+            // is saved, like an unbar:// link. Cancel saves nothing.
+            pendingSubscription?.let { pending ->
+                AlertDialog(
+                    onDismissRequest = { viewModel.dismissPendingSubscription() },
+                    title = { Text(stringResource(R.string.subscription_confirm_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.subscription_confirm_link, pending.host))
+                            Text(
+                                pluralStringResource(
+                                    R.plurals.subscription_confirm_count,
+                                    pending.servers.size,
+                                    pending.servers.size
+                                ),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            // Every server with its zone and key fingerprint,
+                            // as "Add this server?" shows them; a long list
+                            // scrolls inside the dialog.
+                            Column(
+                                modifier = Modifier
+                                    .heightIn(max = 260.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                pending.servers.forEach { srv ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = srv.name.ifBlank { srv.zone },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.import_confirm_zone, srv.zone),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                R.string.import_confirm_key_fingerprint,
+                                                viewModel.keyFingerprintHex(srv.publicKeyB64)
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = FontFamily.Monospace
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            if (pending.skippedCount > 0) {
+                                Text(
+                                    pluralStringResource(
+                                        R.plurals.subscription_confirm_skipped,
+                                        pending.skippedCount,
+                                        pending.skippedCount
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(stringResource(R.string.import_confirm_resolvers_unchanged))
+                            Text(stringResource(R.string.subscription_confirm_not_activated))
+                        }
+                    },
+                    confirmButton = {
+                        Button(shape = UnbarButtonShape, onClick = { viewModel.confirmPendingSubscription() }) {
+                            Text(stringResource(R.string.subscription_confirm_add))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { viewModel.dismissPendingSubscription() }) {
                             Text(stringResource(R.string.cancel))
                         }
                     }
@@ -1015,7 +1148,7 @@ UnbarTheme(
                     title = { Text(stringResource(R.string.crash_report_title)) },
                     text = { Text(stringResource(R.string.crash_report_body)) },
                     confirmButton = {
-                        Button(onClick = {
+                        Button(shape = UnbarButtonShape, onClick = {
                             val send = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_SUBJECT, "Unbar crash report")
@@ -1195,11 +1328,12 @@ private fun FloatingTabBar(
 private fun CapsuleMenuIcon(expanded: Boolean) {
     // White hamburger (3 lines; middle line shorter + shifted left),
     // turning into an X when expanded — the approved Model C icon.
+    val glyph = com.breakthebarriers.unbar.ui.theme.onFill(UnbarCapsuleBlue)
     Canvas(modifier = Modifier.size(28.dp)) {
         val w = size.width
         val h = size.height
         val stroke = 2.6.dp.toPx()
-        val white = Color.White
+        val white = glyph
         if (!expanded) {
             drawLine(white, Offset(w * 0.12f, h * 0.28f), Offset(w * 0.88f, h * 0.28f), strokeWidth = stroke, cap = StrokeCap.Round)
             drawLine(white, Offset(w * 0.12f, h * 0.50f), Offset(w * 0.62f, h * 0.50f), strokeWidth = stroke, cap = StrokeCap.Round)
@@ -1234,7 +1368,8 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White,
+            tint = if (selected) com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange)
+                else com.breakthebarriers.unbar.ui.theme.onFill(UnbarCapsuleBlue),
             modifier = Modifier.size(22.dp)
         )
         Spacer(modifier = Modifier.height(2.dp))
@@ -1254,7 +1389,8 @@ private fun CapsuleMenuItem(icon: ImageVector, labelRes: Int, selected: Boolean)
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Visible,
-            color = Color.White
+            color = if (selected) com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange)
+                else com.breakthebarriers.unbar.ui.theme.onFill(UnbarCapsuleBlue)
         )
     }
 }

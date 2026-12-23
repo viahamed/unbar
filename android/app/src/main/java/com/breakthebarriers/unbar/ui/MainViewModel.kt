@@ -13,6 +13,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.breakthebarriers.unbar.UnbarApplication
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
+import com.breakthebarriers.unbar.data.backup.BackupManager
+import com.breakthebarriers.unbar.data.backup.BackupMessage
+import com.breakthebarriers.unbar.data.backup.BackupParseResult
+import com.breakthebarriers.unbar.data.backup.RestorePreview
 import com.breakthebarriers.unbar.data.datastore.normalizeMaxAnswer
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.data.config.ExportedUnbarConfig
@@ -23,12 +27,15 @@ import com.breakthebarriers.unbar.data.db.SubscriptionEntity
 import com.breakthebarriers.unbar.data.subscription.SubscriptionErrorKind
 import com.breakthebarriers.unbar.data.subscription.SubscriptionFetchResult
 import com.breakthebarriers.unbar.data.subscription.SubscriptionFetcher
+import com.breakthebarriers.unbar.data.subscription.SubscriptionFetchOutput
+import com.breakthebarriers.unbar.data.subscription.FetchedServerCandidate
 import com.breakthebarriers.unbar.data.subscription.SubscriptionStatus
 import com.breakthebarriers.unbar.data.tunnel.ResolverScanStatus
 import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
+import com.breakthebarriers.unbar.model.DEFAULT_AUTO_FAILOVER
 import com.breakthebarriers.unbar.model.DiscoveryMode
 import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.userResolvers
@@ -53,6 +60,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -64,6 +72,11 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+// (next) A launcher app shortcut that needs the UI (UnbarApp acts on it).
+// Connect/Disconnect is handled by MainActivity itself (it owns the VPN
+// permission flow).
+enum class ShortcutRequest { SCAN_RESOLVERS, ADD_BY_QR }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -136,9 +149,10 @@ val autoSelectOnConnect: StateFlow<Boolean> = settings
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
 // (1.0.5) Automatic server switch, shown on the Servers screen.
+// (next) Same shared default as the settings read (off).
 val autoFailover: StateFlow<Boolean> = settings
     .map { it.autoFailover }
-    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DEFAULT_AUTO_FAILOVER)
 
 val servers: StateFlow<List<ServerEntity>> = dao.observeServers()
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -156,10 +170,13 @@ val autoUpdateSubscriptions: StateFlow<Boolean> = settingsRepo.autoUpdateSubscri
 // flows (not the stateIn'd ones, whose initial values would make
 // this true immediately) and starts eagerly so loading begins
 // the moment the ViewModel exists.
+// (next) Also waits for this start's upgrade run (UpgradeRunner), so
+// the first frame never shows pre-migration settings.
 val isReady: StateFlow<Boolean> = combine(
     settingsRepo.settingsFlow,
-    dao.observeServers()
-) { _, _ -> true }
+    dao.observeServers(),
+    container.upgradeDone
+) { _, _, upgraded -> upgraded }
     .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
 // Splash gate: the system splash (held in MainActivity via
@@ -337,14 +354,27 @@ fun clearSubscriptionError() {
     }
 }
 
-private val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-private val monthKey = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+// (1.0.8, usage review 2026-12-23) The day and month keys used to be
+// read once when the ViewModel was made, so an app left open past
+// midnight kept showing yesterday as Today (and last month as This
+// month) while new usage went to the new day. They are re-read every
+// 30 s now and the query follows the new key.
+private fun dateKeyFlow(pattern: String) = kotlinx.coroutines.flow.flow {
+    while (true) {
+        emit(SimpleDateFormat(pattern, Locale.US).format(Date()))
+        kotlinx.coroutines.delay(30_000L)
+    }
+}.distinctUntilChanged()
 
-val dailyUsageBytes: StateFlow<Long> = dao.observeDailyUsage(todayKey)
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+val dailyUsageBytes: StateFlow<Long> = dateKeyFlow("yyyy-MM-dd")
+    .flatMapLatest { key -> dao.observeDailyUsage(key) }
     .map { (it?.bytesUp ?: 0L) + (it?.bytesDown ?: 0L) }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
-val monthlyUsageBytes: StateFlow<Long> = dao.observeMonthlyUsage(monthKey)
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+val monthlyUsageBytes: StateFlow<Long> = dateKeyFlow("yyyy-MM")
+    .flatMapLatest { key -> dao.observeMonthlyUsage(key) }
     .map { it.bytesUp + it.bytesDown }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
 
@@ -442,6 +472,33 @@ fun testResolvers() {
     tunnelManager.testResolvers()
 }
 
+// (next) Settings Scan. [pendingCustomResolvers]: the Custom field's
+// text when Custom is the mode — saved first (its 3s auto-save may not
+// have run yet), and only then the scan starts, so the scan reads the
+// new list and its results land in that list's pool, never the old one.
+fun scanResolvers(pendingCustomResolvers: List<String>?) {
+    viewModelScope.launch {
+        if (pendingCustomResolvers != null) {
+            settingsMutex.withLock {
+                val current = settingsRepo.current()
+                if (current.discoveryMode == DiscoveryMode.CUSTOM) {
+                    settingsRepo.setResolverConfig(
+                        current.discoveryEnabled,
+                        DiscoveryMode.CUSTOM,
+                        pendingCustomResolvers,
+                        current.discoveryCountry
+                    )
+                }
+            }
+        } else {
+            // Wait for any settings write already queued (an import
+            // that has not landed yet) before the scan reads the list.
+            settingsMutex.withLock { }
+        }
+        tunnelManager.testResolvers()
+    }
+}
+
 // (1.0.32): stop / pause / resume a running full resolver scan.
 fun stopScan() {
     tunnelManager.stopScan()
@@ -475,22 +532,19 @@ fun saveServer(existing: ServerEntity?, name: String, zone: String, publicKeyB64
         if (cleanZone.isBlank() || cleanKey.isBlank()) return@launch
 
         if (existing == null) {
-            val id = dao.insertServer(
-                ServerEntity(
-                    name = cleanName,
-                    zone = cleanZone,
-                    publicKeyB64 = cleanKey
-                )
+            // (1.0.8) A new server is never saved straight from the
+            // form: it is staged for "Add this server?" (zone and key
+            // fingerprint shown), like an unbar:// link or a QR code.
+            _pendingImport.value = PendingConfigImport(
+                name = cleanName,
+                zone = cleanZone,
+                publicKeyB64 = cleanKey,
+                keyFingerprint = keyFingerprintHex(cleanKey),
+                resolvers = emptyList(),
+                country = "",
+                willChangeResolvers = false,
+                fromManualForm = true
             )
-            // Fresh read under the selection lock, not settings.value:
-            // the StateFlow can still hold the pre-tap value, and a
-            // manual pick queued just before this save must win.
-            selectionMutex.withLock {
-                if (settingsRepo.current().activeServerId == null) {
-                    settingsRepo.setActiveServerId(id)
-                }
-            }
-            logStore.info("Servers", "Added server $cleanName ($cleanZone)")
         } else {
             // Edit the row as it is now, not the snapshot the dialog
             // opened with (a subscription refresh may have replaced
@@ -649,7 +703,10 @@ data class PendingConfigImport(
     val resolvers: List<String>,
     val country: String,
     /** True when confirming will replace the resolver list. */
-    val willChangeResolvers: Boolean
+    val willChangeResolvers: Boolean,
+    /** (1.0.8) Typed in the Add server form: becomes the active
+     *  server when none is chosen yet, as before the confirmation. */
+    val fromManualForm: Boolean = false
 )
 
 private val _pendingImport = MutableStateFlow<PendingConfigImport?>(null)
@@ -711,8 +768,8 @@ fun requestDeepLinkImport(raw: String) {
 
 // The user confirmed the import dialog: insert the staged server.
 // The duplicate check runs against Room again here — the list may
-// have changed since the dialog was staged. The imported server is
-// NEVER auto-activated: the user connects to it themselves.
+// have changed since the dialog was staged. (1.0.8) The imported
+// server becomes the active one (it does not connect by itself).
 // Resolvers: the imported list becomes Custom ONLY when the config
 // actually carries resolvers. When it carries none, the resolver
 // settings are left completely untouched — the old code called
@@ -726,13 +783,20 @@ fun confirmPendingImport() {
             _importError.value = "A server with this zone and key already exists"
             return@launch
         }
-        dao.insertServer(
+        val newId = dao.insertServer(
             ServerEntity(
                 name = pending.name,
                 zone = pending.zone,
                 publicKeyB64 = pending.publicKeyB64
             )
         )
+        // (1.0.8, user) A confirmed server becomes the active one at
+        // once, whatever the path (form, unbar:// link, QR), so it is
+        // ready to connect or scan without picking it first.
+        selectionGeneration++
+        selectionMutex.withLock {
+            settingsRepo.setActiveServerId(newId)
+        }
         if (pending.resolvers.isNotEmpty()) {
             settingsMutex.withLock {
                 settingsRepo.setResolverConfig(
@@ -795,20 +859,146 @@ fun addOrUpdateSubscription(rawUrl: String) {
 
     viewModelScope.launch {
         val existing = dao.getSubscriptionByUrl(cleanUrl)
-        val target = if (existing != null) {
-            existing
-        } else {
-            val created = SubscriptionEntity(
-                url = cleanUrl,
-                lastUpdatedMs = null,
-                serverCount = 0
-            )
-            val newId = dao.insertSubscription(created)
-            created.copy(id = newId)
+        if (existing != null) {
+            // A link already added is just refreshed, as before.
+            _clearSubscriptionUrl.value = true
+            refreshSubscriptionInternal(existing)
+            return@launch
         }
-        _clearSubscriptionUrl.value = true
-        refreshSubscriptionInternal(target)
+        // (1.0.8) A new link is fetched first and NOTHING is saved:
+        // the servers it carries are staged for the "Add this
+        // subscription?" dialog, like an unbar:// link. Only the
+        // dialog's Add saves the subscription and its servers.
+        stageSubscriptionImport(cleanUrl)
     }
+}
+
+// (1.0.8) A fetched subscription awaiting the user's confirmation.
+data class PendingSubscriptionImport(
+    val url: String,
+    val host: String,
+    val servers: List<FetchedServerCandidate>,
+    val skippedCount: Int
+)
+
+private val _pendingSubscription = MutableStateFlow<PendingSubscriptionImport?>(null)
+val pendingSubscription: StateFlow<PendingSubscriptionImport?> = _pendingSubscription.asStateFlow()
+
+private suspend fun stageSubscriptionImport(cleanUrl: String) {
+    val generation = ++subscriptionStatusGeneration
+    _subscriptionStatus.value = SubscriptionStatus.Updating
+    val fetchResult = try {
+        withContext(Dispatchers.IO) { SubscriptionFetcher.fetch(cleanUrl) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        SubscriptionFetchResult.Failure(SubscriptionErrorKind.NETWORK, e.message)
+    }
+    when (fetchResult) {
+        is SubscriptionFetchResult.Failure -> {
+            if (subscriptionStatusGeneration == generation) {
+                _subscriptionStatus.value = SubscriptionStatus.Error(fetchResult.kind, fetchResult.detail)
+            }
+            logStore.info(
+                "Subscription",
+                "Failed to fetch new ${redactSubscriptionUrl(cleanUrl)}: ${fetchResult.kind} ${fetchResult.detail.orEmpty()}"
+            )
+        }
+        is SubscriptionFetchResult.Success -> {
+            val (accepted, skipped) = acceptCandidates(fetchResult.output, dao.getAllServers())
+            if (accepted.isEmpty()) {
+                // Nothing usable: say so on the Subscription page and
+                // keep the link in the field.
+                if (subscriptionStatusGeneration == generation) {
+                    _subscriptionStatus.value = SubscriptionStatus.Error(SubscriptionErrorKind.INVALID_FORMAT)
+                }
+                return
+            }
+            if (subscriptionStatusGeneration == generation) {
+                _subscriptionStatus.value = null
+            }
+            _pendingSubscription.value = PendingSubscriptionImport(
+                url = cleanUrl,
+                host = runCatching { java.net.URI(cleanUrl).host }.getOrNull().orEmpty().ifBlank { cleanUrl },
+                servers = accepted,
+                skippedCount = skipped
+            )
+            // Closes the Add sheet; the confirmation dialog takes over.
+            _clearSubscriptionUrl.value = true
+        }
+    }
+}
+
+// Candidates that pass the same checks as a refresh (valid zone/key,
+// no duplicate of a server already in the list or earlier in the feed).
+private fun acceptCandidates(
+    output: SubscriptionFetchOutput,
+    existing: List<ServerEntity>
+): Pair<List<FetchedServerCandidate>, Int> {
+    val accepted = mutableListOf<FetchedServerCandidate>()
+    val acceptedEntities = mutableListOf<ServerEntity>()
+    var skipped = output.skippedDuringParse
+    for (candidate in output.candidates) {
+        val err = ServerValidation.validateEntry(
+            servers = existing + acceptedEntities,
+            excludeId = null,
+            zone = candidate.zone,
+            publicKeyB64 = candidate.publicKeyB64
+        )
+        if (err != null) {
+            skipped++
+        } else {
+            accepted.add(candidate)
+            acceptedEntities.add(
+                ServerEntity(name = candidate.name, zone = candidate.zone, publicKeyB64 = candidate.publicKeyB64)
+            )
+        }
+    }
+    return accepted to skipped
+}
+
+// The user tapped Add in the subscription dialog: save the link and
+// the staged servers. Duplicates are checked against Room again (the
+// list may have changed). The first server becomes the active one.
+fun confirmPendingSubscription() {
+    val pending = _pendingSubscription.value ?: return
+    _pendingSubscription.value = null
+    viewModelScope.launch {
+        if (dao.getSubscriptionByUrl(pending.url) != null) return@launch
+        val (accepted, skipped) = acceptCandidates(
+            SubscriptionFetchOutput(pending.servers, pending.skippedCount),
+            dao.getAllServers()
+        )
+        val created = SubscriptionEntity(url = pending.url, lastUpdatedMs = null, serverCount = 0)
+        val newId = dao.insertSubscription(created)
+        val insertedIds = dao.replaceServersForSubscription(
+            newId,
+            accepted.map {
+                ServerEntity(name = it.name, zone = it.zone, publicKeyB64 = it.publicKeyB64, subscriptionId = newId)
+            }
+        )
+        dao.updateSubscription(
+            created.copy(id = newId, lastUpdatedMs = System.currentTimeMillis(), serverCount = accepted.size)
+        )
+        // (1.0.8, user) The subscription's first server becomes the
+        // active one, ready to connect or scan.
+        insertedIds.firstOrNull()?.let { firstId ->
+            selectionGeneration++
+            selectionMutex.withLock {
+                settingsRepo.setActiveServerId(firstId)
+            }
+        }
+        UnbarWidgetUpdater.update(getApplication())
+        _subscriptionStatus.value = SubscriptionStatus.Updated(serverCount = accepted.size, skippedCount = skipped)
+        logStore.info(
+            "Subscription",
+            "Added ${redactSubscriptionUrl(pending.url)}: ${accepted.size} servers, $skipped skipped"
+        )
+    }
+}
+
+fun dismissPendingSubscription() {
+    _pendingSubscription.value = null
 }
 
 fun refreshSubscription(subscription: SubscriptionEntity) {
@@ -1179,8 +1369,26 @@ fun importResolverList(entries: List<String>, fileName: String) {
 fun clearImportedResolvers() {
     viewModelScope.launch {
         settingsMutex.withLock {
-            tunnelManager.clearScanResults()
             settingsRepo.clearImportedResolvers()
+            // (next) the list's saved scan results go with it.
+            tunnelManager.clearListModePools(DiscoveryMode.IMPORT)
+        }
+    }
+}
+
+// (next) Custom Clear: empty the Custom list and delete its saved scan
+// results, like Import's Clear.
+fun clearCustomResolvers() {
+    viewModelScope.launch {
+        settingsMutex.withLock {
+            val current = settingsRepo.current()
+            settingsRepo.setResolverConfig(
+                current.discoveryEnabled,
+                current.discoveryMode,
+                emptyList(),
+                current.discoveryCountry
+            )
+            tunnelManager.clearListModePools(DiscoveryMode.CUSTOM)
         }
     }
 }
@@ -1378,6 +1586,145 @@ fun setThemeMode(themeMode: AppThemeMode) {
     // DataStore (the settingsFlow source) follows in the launch.
     SettingsRepository.mirrorThemeMode(getApplication(), themeMode)
     viewModelScope.launch { settingsRepo.setThemeMode(themeMode) }
+}
+
+// --- (next) Backup & restore (Settings > Backup) ---
+
+private val backupManager by lazy { BackupManager(dao, settingsRepo) }
+
+// A parsed backup waiting for the user's yes in the confirm dialog.
+private val _pendingRestore = MutableStateFlow<RestorePreview?>(null)
+val pendingRestore: StateFlow<RestorePreview?> = _pendingRestore.asStateFlow()
+
+// One-shot result for a toast; consumed by the Backup card.
+private val _backupMessage = MutableStateFlow<BackupMessage?>(null)
+val backupMessage: StateFlow<BackupMessage?> = _backupMessage.asStateFlow()
+
+private val _backupBusy = MutableStateFlow(false)
+val backupBusy: StateFlow<Boolean> = _backupBusy.asStateFlow()
+
+fun consumeBackupMessage() {
+    _backupMessage.value = null
+}
+
+fun backupFileName(): String = BackupManager.defaultFileName()
+
+fun writeBackup(uri: android.net.Uri) {
+    if (_backupBusy.value) return
+    _backupBusy.value = true
+    viewModelScope.launch {
+        _backupMessage.value = try {
+            BackupMessage.Saved(backupManager.writeBackup(getApplication<Application>().contentResolver, uri))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logStore.warn("Backup", "Save failed: ${e.javaClass.simpleName}")
+            BackupMessage.SaveFailed
+        } finally {
+            _backupBusy.value = false
+        }
+    }
+}
+
+// Reads and checks the picked file; nothing changes until confirmRestore.
+fun readBackup(uri: android.net.Uri) {
+    if (_backupBusy.value) return
+    _backupBusy.value = true
+    viewModelScope.launch {
+        try {
+            when (val r = backupManager.readBackup(getApplication<Application>().contentResolver, uri)) {
+                is BackupParseResult.Ok -> _pendingRestore.value = r.preview
+                is BackupParseResult.Invalid -> _backupMessage.value = BackupMessage.Invalid(r.reason)
+            }
+        } finally {
+            _backupBusy.value = false
+        }
+    }
+}
+
+fun dismissRestore() {
+    _pendingRestore.value = null
+}
+
+// Restore after the user's yes. Runs under settingsMutex like every
+// live-applied setting; while connected the restored settings go through
+// the same live path as a Settings tap (applyLiveSettings: bandwidth,
+// geo bypass, answer size, scan transport, bypass list). The rest (mode,
+// resolvers, MTU, per-app, ...) applies on the next connect, which the
+// result toast says. Auto switch / Fastest are only what the file holds
+// (the user's own taps); a restore never starts a Fastest round.
+fun confirmRestore() {
+    val preview = _pendingRestore.value ?: return
+    _pendingRestore.value = null
+    if (_backupBusy.value) return
+    _backupBusy.value = true
+    // The selected server may change: a Fastest round already running
+    // must not overwrite it.
+    selectionGeneration++
+    viewModelScope.launch {
+        try {
+            val result = settingsMutex.withLock {
+                val r = backupManager.restore(preview.backup)
+                val restored = settingsRepo.current()
+                logStore.enabled = restored.diagnosticLogsEnabled
+                tunnelManager.bridge.setDiagnosticLogging(restored.diagnosticLogsEnabled)
+                tunnelManager.applyLiveSettings(restored)
+                r
+            }
+            UnbarWidgetUpdater.update(getApplication())
+            val status = tunnelSnapshot.value.status
+            _backupMessage.value = BackupMessage.Restored(
+                result,
+                reconnectNeeded = status == TunnelStatus.CONNECTED || status == TunnelStatus.CONNECTING
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logStore.warn("Backup", "Restore failed: ${e.javaClass.simpleName}")
+            _backupMessage.value = BackupMessage.RestoreFailed
+        } finally {
+            _backupBusy.value = false
+        }
+    }
+}
+
+// --- (next) Launcher app shortcuts ---
+
+private val _shortcutRequest = MutableStateFlow<ShortcutRequest?>(null)
+val shortcutRequest: StateFlow<ShortcutRequest?> = _shortcutRequest.asStateFlow()
+
+fun requestShortcut(request: ShortcutRequest) {
+    _shortcutRequest.value = request
+}
+
+fun consumeShortcutRequest() {
+    _shortcutRequest.value = null
+}
+
+// Waits (bounded) until [settings] holds the stored values, not its
+// initial defaults: startConnectionFlow reads settings.value (VPN or
+// Proxy), and on a cold start from a shortcut nothing may have collected
+// it yet.
+suspend fun awaitStoredSettings() {
+    val stored = runCatching { settingsRepo.current() }.getOrNull() ?: return
+    withTimeoutOrNull(2000L) { settings.first { it == stored } }
+}
+
+// Fresh Room read (the servers StateFlow may not be collected yet when a
+// shortcut arrives on a cold start).
+suspend fun hasServers(): Boolean =
+    runCatching { dao.getAllServers().isNotEmpty() }.getOrDefault(false)
+
+// "Scan resolvers" shortcut: the same scan as the Settings Scan button
+// (nothing pending in the Custom field on a fresh open, so the saved
+// list is scanned). Waits for the stored settings first. A scan that is
+// already running is left alone (Settings just opens).
+fun startShortcutScan() {
+    viewModelScope.launch {
+        withTimeoutOrNull(SPLASH_TIMEOUT_MS) { isReady.first { it } }
+        if (tunnelManager.resolverScanStatus.value.scanRunning) return@launch
+        scanResolvers(null)
+    }
 }
 
 fun clearLogs() {

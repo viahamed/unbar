@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only (src/debug overrides src/main for the debug build
+     type; release keeps "Unbar"). A debug APK is a separate app
+     (applicationIdSuffix ".debug") with its own data, so it must not look
+     like the installed release app on the launcher, in the VPN dialog or
+     in the notification. -->
+<resources>
+    <string name="app_name">Unbar (debug)</string>
+</resources>

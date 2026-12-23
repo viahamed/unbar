@@ -21,6 +21,11 @@
 -keepclassmembers class com.breakthebarriers.unbar.data.tunnel.** {
     *** Companion;
 }
+# (next) Backup file models (data/backup/BackupManager.kt)
+-keep,includedescriptorclasses class com.breakthebarriers.unbar.data.backup.**$$serializer { *; }
+-keepclassmembers class com.breakthebarriers.unbar.data.backup.** {
+    *** Companion;
+}
 
 # Keep Room entities/DAOs
 -keep class * extends androidx.room.RoomDatabase

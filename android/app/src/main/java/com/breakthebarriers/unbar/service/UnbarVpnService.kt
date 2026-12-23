@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
+import com.breakthebarriers.unbar.data.upgrade.UpgradeRunner
 import com.breakthebarriers.unbar.data.datastore.NetworkIdentity
 import com.breakthebarriers.unbar.data.datastore.ResolverHealthStore
 import com.breakthebarriers.unbar.data.db.ServerEntity
@@ -573,6 +574,11 @@ class UnbarVpnService : VpnService() {
             setLifecycleState(generation, LifecycleState.PAUSED_OFFLINE)
             return
         }
+        // (next) A connect right after an update (tile, widget,
+        // Always-on) must not run on pre-migration settings or the old
+        // resolver pools: wait for this start's upgrade run (bounded).
+        UpgradeRunner.awaitDone()
+        if (!isCurrent(generation)) return
         val loadedSettings = container.settingsRepository.current()
         if (!isCurrent(generation)) return
         val servers = container.dao.getAllServers()
@@ -784,6 +790,9 @@ class UnbarVpnService : VpnService() {
                 // with no memory the list is empty and the loop has
                 // nothing to probe until a Test scan supplies one.
                 container.tunnelManager.handProbeList(container.tunnelManager.probeListForSettings(settings))
+                // (next) Custom / Import: this session's resolvers are saved
+                // only into the pool of the list it connected with.
+                container.tunnelManager.pinSessionPool(settings)
                 // 2. Apply geo bypass & custom bypass domains before attaching TUN (Routing step 2)
                 bridge.setGeoBypass(settings.iranGeoBypass)
                 bridge.setBypassDomains(settings.customBypassList)

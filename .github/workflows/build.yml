@@ -87,8 +87,11 @@ jobs:
           # native libs: on 16 KB-page phones a 4 KB-aligned library can
           # fail to load and the app closes when the core starts.
           # (1.0.7) ARM only: arm64 + 32-bit arm (x86/x86_64 dropped).
-          gomobile bind -androidapi 21 -target android/arm64,android/arm \
-            -ldflags="-extldflags=-Wl,-z,max-page-size=16384" \
+          # (1.0.8-beta3, size) -s -w drop the Go symbol table and DWARF
+          # (Go panics still print function names: pclntab stays);
+          # -trimpath drops local build paths.
+          gomobile bind -androidapi 21 -target android/arm64,android/arm -trimpath \
+            -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" \
             -o ../android/app/libs/unbar-core.aar .
 
       # The fixed debug keystore lives in secrets, never in the repo —
@@ -209,8 +212,11 @@ jobs:
           gomobile init
           cd core
           # (1.0.7) 16 KB page alignment for libgojni.so (see the debug job).
-          gomobile bind -androidapi 21 -target android/arm64,android/arm \
-            -ldflags="-extldflags=-Wl,-z,max-page-size=16384" \
+          # (1.0.8-beta3, size) -s -w drop the Go symbol table and DWARF
+          # (Go panics still print function names: pclntab stays);
+          # -trimpath drops local build paths.
+          gomobile bind -androidapi 21 -target android/arm64,android/arm -trimpath \
+            -ldflags="-s -w -extldflags=-Wl,-z,max-page-size=16384" \
             -o ../android/app/libs/unbar-core.aar .
 
       - name: Restore release keystore

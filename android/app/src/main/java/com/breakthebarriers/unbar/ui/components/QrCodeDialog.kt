@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.components
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -132,6 +133,7 @@ fun ExportConfigDialog(
             },
             confirmButton = {
                 Button(
+                    shape = UnbarButtonShape,
                     onClick = {
                         clipboard.setText(AnnotatedString(shownText))
                         copied = true
@@ -193,6 +195,7 @@ fun ImportConfigForm(
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
+                shape = UnbarButtonShape,
                 onClick = onScanQr,
                 interactionSource = scanSource,
                 modifier = Modifier.weight(1f).pressScale(scanSource, 0.95f)
@@ -206,6 +209,7 @@ fun ImportConfigForm(
                 Text(stringResource(R.string.scan_qr_code), maxLines = 1, softWrap = false)
             }
             OutlinedButton(
+                shape = UnbarButtonShape,
                 onClick = {
                     clipboard.getText()?.text?.let {
                         rawText = it
@@ -240,6 +244,7 @@ fun ImportConfigForm(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Button(
+                shape = UnbarButtonShape,
                 onClick = {
                     val err = onImport(rawText)
                     if (err == null) onDismiss() else errorText = err

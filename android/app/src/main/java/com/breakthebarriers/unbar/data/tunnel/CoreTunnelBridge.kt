@@ -363,6 +363,9 @@ class CoreTunnelBridge {
         val verified: Boolean = false,
         val suspended: Boolean = false,
         val healthy: Boolean = false,
+        // Added by discovery (Go PathStat "candidate"): not vetted yet,
+        // so it never counts as a dead path in the quality score.
+        val candidate: Boolean = false,
         val rttMs: Long = 0L,
         val loss: Double = 0.0,
         val inflight: Int = 0,
@@ -465,6 +468,7 @@ class CoreTunnelBridge {
                         verified = bool("verified"),
                         suspended = bool("suspended"),
                         healthy = bool("healthy"),
+                        candidate = bool("candidate"),
                         rttMs = long("rtt") / 1_000_000L,
                         loss = double("loss"),
                         inflight = int("inflight"),
@@ -880,6 +884,8 @@ class CoreTunnelBridge {
                 // (1.0.51) True wire payload bytes; see TunnelStats.
                 wireUpSession = longOf("wireUp"),
                 wireDownSession = longOf("wireDown"),
+                rawUpSession = longOf("rawUp"),
+                rawDownSession = longOf("rawDown"),
                 serverIp = strOf("serverIP", "server_ip", "remote_ip", "ip"),
                 // 1.0.10: country of the connected server (e.g. "DE"),
                 // from the geoip services via the Go core (1.0.14:

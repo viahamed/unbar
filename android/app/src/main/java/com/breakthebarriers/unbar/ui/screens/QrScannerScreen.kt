@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
@@ -186,6 +187,7 @@ fun QrScannerScreen(
                         color = Color.White
                     )
                     Button(
+                        shape = UnbarButtonShape,
                         onClick = onBack,
                         colors = ButtonDefaults.buttonColors(containerColor = UnbarOrange),
                         modifier = Modifier.padding(top = 16.dp).pressScale(cancelSource, 0.95f),

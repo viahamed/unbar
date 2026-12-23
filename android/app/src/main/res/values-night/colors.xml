@@ -7,4 +7,7 @@
     <color name="widget_body">#E3EAF3</color>
     <color name="widget_muted">#8FA0B6</color>
     <color name="widget_power_off">#3A4658</color>
+    <!-- (next) Launcher app-shortcut icons (night). -->
+    <color name="shortcut_icon_bg">#1E3352</color>
+    <color name="shortcut_icon_fg">#6E9FDB</color>
 </resources>

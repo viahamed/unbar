@@ -39,15 +39,29 @@ import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.model.AppLanguage
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
+import com.breakthebarriers.unbar.model.TunnelStatus
 import com.breakthebarriers.unbar.ui.MainViewModel
+import com.breakthebarriers.unbar.ui.ShortcutRequest
 import com.breakthebarriers.unbar.ui.SplashTransitionGeometry
 import com.breakthebarriers.unbar.ui.SplashTransitionState
 import com.breakthebarriers.unbar.ui.UnbarApp
 import java.util.Locale
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+// (next) Launcher app shortcuts (res/xml/shortcuts.xml). The launcher
+// starts MainActivity explicitly with one of these actions.
+internal object AppShortcuts {
+    const val ACTION_TOGGLE = "com.breakthebarriers.unbar.action.SHORTCUT_TOGGLE"
+    const val ACTION_SCAN = "com.breakthebarriers.unbar.action.SHORTCUT_SCAN"
+    const val ACTION_QR = "com.breakthebarriers.unbar.action.SHORTCUT_QR"
+}
 
 class MainActivity : AppCompatActivity() {
 
@@ -223,6 +237,10 @@ class MainActivity : AppCompatActivity() {
         val fromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         if (savedInstanceState == null && !fromHistory) {
             handleIncomingUri(intent)
+            // (next) Same once-only rule for an app shortcut: a
+            // recreation or a relaunch from Recents (which replays the
+            // shortcut's intent) must not toggle or scan again.
+            handleShortcut(intent)
         }
         // (1.0.5-beta51): edge to edge. The navigation bar (Android's
         // home / back buttons) is transparent, like Telegram: the app
@@ -609,6 +627,37 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIncomingUri(intent)
+        handleShortcut(intent)
+    }
+
+    // (next) Launcher app shortcuts. Unknown actions are ignored.
+    //  - Connect/Disconnect: like the Home button. Connected or busy
+    //    (connecting / disconnecting) -> disconnect; otherwise connect
+    //    with the current selection through startConnectionFlow, so the
+    //    notification and VPN permission flows run as usual. With no
+    //    server saved, Home (which offers Add server) is all it shows.
+    //  - Scan resolvers / Add with QR: handed to the UI (UnbarApp).
+    // Waits for the stored settings and servers (isReady) first, so the
+    // decision never reads defaults (e.g. VPN mode for a Proxy user).
+    private fun handleShortcut(intent: Intent?) {
+        when (intent?.action) {
+            AppShortcuts.ACTION_TOGGLE -> lifecycleScope.launch {
+                withTimeoutOrNull(5000L) { viewModel.isReady.first { it } }
+                viewModel.awaitStoredSettings()
+                val status = viewModel.tunnelSnapshot.value.status
+                if (status == TunnelStatus.CONNECTED ||
+                    status == TunnelStatus.CONNECTING ||
+                    status == TunnelStatus.DISCONNECTING
+                ) {
+                    viewModel.disconnect()
+                } else if (viewModel.hasServers()) {
+                    startConnectionFlow()
+                }
+            }
+            AppShortcuts.ACTION_SCAN -> viewModel.requestShortcut(ShortcutRequest.SCAN_RESOLVERS)
+            AppShortcuts.ACTION_QR -> viewModel.requestShortcut(ShortcutRequest.ADD_BY_QR)
+            else -> Unit
+        }
     }
 
     private fun handleIncomingUri(intent: Intent?) {

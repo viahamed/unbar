@@ -1,5 +1,9 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.WarningBox
+import androidx.compose.ui.res.pluralStringResource
+import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.annotation.StringRes
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import androidx.compose.animation.core.tween
@@ -82,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -176,16 +181,25 @@ fun ServersScreen(
     // value.
     LaunchedEffect(scannedImportText) {
         if (scannedImportText != null) {
-            // (1.0.5-beta51): a scanned subscription link (an HTTPS
-            // URL, as the export dialog's subscription QR carries)
-            // opens the Subscription page with the link filled in;
-            // the user still taps Add. Anything else is a config.
+            // (1.0.8) A scanned code always ends in a confirmation,
+            // like an unbar:// link. A subscription link (HTTPS) is
+            // fetched at once: the Subscription page shows the progress
+            // and closes when "Add this subscription?" appears (it stays
+            // open with the error if the fetch fails). A config is
+            // staged for "Add this server?" straight away; only a config
+            // that does not parse opens the Import page with the error.
             val scanned = scannedImportText.trim()
             if (scanned.startsWith("https://", ignoreCase = true)) {
                 subscriptionUrl = scanned
                 editingSubscriptionId = null
                 addSheetPage = AddSheetPage.Subscription
+                onAddOrUpdateSubscription(scanned)
             } else {
+                val importErr = onImportConfig(scanned)
+                if (importErr == null) {
+                    onConsumeScannedImportText()
+                    return@LaunchedEffect
+                }
                 importPrefill = scannedImportText
                 addSheetPage = AddSheetPage.Import
             }
@@ -197,6 +211,11 @@ fun ServersScreen(
     LaunchedEffect(clearSubscriptionUrl) {
         if (clearSubscriptionUrl) {
             subscriptionUrl = ""
+            // (1.0.8) A link that was fetched (new: the confirmation
+            // dialog takes over) or refreshed closes the Add sheet;
+            // only an error keeps the Subscription page open.
+            showAddSheet = false
+            editingSubscriptionId = null
             onConsumeClearSubscriptionUrl()
         }
     }
@@ -270,25 +289,37 @@ fun ServersScreen(
 
             if (servers.isEmpty()) {
                 item(key = "servers_empty") {
+                    // (1.0.8, user 2026-12-23, approved preview) Orange
+                    // outline (no fill) and the warning icon, like Home's
+                    // no-server card and the Share warning.
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(OuterCardRadius),
+                        border = BorderStroke(1.dp, UnbarOrange),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier.padding(22.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = stringResource(R.string.servers_empty_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = com.breakthebarriers.unbar.ui.components.brandVectorResource(R.drawable.ic_warning),
+                                contentDescription = null,
+                                tint = Color.Unspecified,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Text(
-                                text = stringResource(R.string.servers_empty_body),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.servers_empty_title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = stringResource(R.string.servers_empty_body),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
@@ -353,7 +384,7 @@ fun ServersScreen(
                                                 Text(
                                                     text = stringResource(R.string.subscription_badge),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = Color.White,
+                                                    color = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
@@ -712,7 +743,7 @@ internal fun ServerAutoToggleChips(
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = stringResource(R.string.add_server),
-                        tint = Color.White,
+                        tint = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -944,6 +975,7 @@ private fun SubscriptionAddForm(
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
+                shape = UnbarButtonShape,
                 onClick = {
                     val pasted = clipboardManager.getText()?.text?.trim().orEmpty()
                     if (pasted.isNotEmpty()) {
@@ -967,6 +999,7 @@ private fun SubscriptionAddForm(
             }
 
             Button(
+                shape = UnbarButtonShape,
                 onClick = {
                     keyboardController?.hide()
                     submit()
@@ -974,7 +1007,7 @@ private fun SubscriptionAddForm(
                 enabled = url.isNotBlank() && !isUpdating,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = UnbarOrange,
-                    contentColor = Color.White
+                    contentColor = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange)
                 ),
                 interactionSource = addSource,
                 modifier = Modifier.weight(1f).pressScale(addSource, 0.95f, enabled = url.isNotBlank() && !isUpdating)
@@ -1083,10 +1116,8 @@ private fun SubscriptionCard(
             }
 
             if (status is SubscriptionStatus.Error) {
-                Text(
-                    text = subscriptionErrorMessage(status),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                WarningBox(
+                    text = subscriptionErrorMessage(status)
                 )
             }
 
@@ -1165,13 +1196,14 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
         is SubscriptionStatus.Updated -> {
             Surface(
                 color = UnbarOrange,
-                shape = RoundedCornerShape(16.dp)
+                // (1.0.8-beta6) 8dp like the other chips, not a capsule.
+                shape = UnbarChipShape
             ) {
                 Text(
-                    text = stringResource(R.string.subscription_status_pill, status.serverCount),
+                    text = pluralStringResource(R.plurals.subscription_status_pill, status.serverCount, status.serverCount),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White,
+                    color = com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1251,10 +1283,8 @@ private fun SubscriptionStatusLine(status: SubscriptionStatus) {
             )
         }
         is SubscriptionStatus.Error -> {
-            Text(
-                text = subscriptionErrorMessage(status),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+            WarningBox(
+                text = subscriptionErrorMessage(status)
             )
         }
     }
@@ -1306,23 +1336,15 @@ private fun SubscriptionRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = updatedText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Text(
-                        text = stringResource(R.string.subscription_server_count, subscription.serverCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                // Only "Last updated: …" (user, 2026-12-23: the server count
+                // is not needed and made the line wrap untidily).
+                Text(
+                    text = updatedText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1462,6 +1484,7 @@ private fun ServerEditorForm(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Button(
+                shape = UnbarButtonShape,
                 onClick = {
                     val err = ServerValidation.validateEntry(
                         existingServers, initial?.id, zone, pubKey

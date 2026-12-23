@@ -128,7 +128,7 @@ fun UnbarSwitch(
                     .offset(x = thumbX)
                     .size(21.dp)
                     .shadow(2.dp, CircleShape)
-                    .background(Color.White, CircleShape)
+                    .background(if (checked) com.breakthebarriers.unbar.ui.theme.onFill(blue) else Color.White, CircleShape)
             )
         }
     }

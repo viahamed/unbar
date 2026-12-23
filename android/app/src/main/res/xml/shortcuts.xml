@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- (next) App shortcuts (long-press the launcher icon, Android 7.1+).
+     Each opens MainActivity with its own action (MainActivity
+     .handleShortcut); no new component is exported for them.
+     targetPackage must be the installed applicationId: the debug build
+     (applicationIdSuffix .debug) has its own copy in src/debug/res/xml. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="toggle"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_power"
+        android:shortcutShortLabel="@string/shortcut_toggle_short"
+        android:shortcutLongLabel="@string/shortcut_toggle_long">
+        <intent
+            android:action="com.breakthebarriers.unbar.action.SHORTCUT_TOGGLE"
+            android:targetPackage="com.breakthebarriers.unbar"
+            android:targetClass="com.breakthebarriers.unbar.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="scan"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan_short"
+        android:shortcutLongLabel="@string/shortcut_scan_long">
+        <intent
+            android:action="com.breakthebarriers.unbar.action.SHORTCUT_SCAN"
+            android:targetPackage="com.breakthebarriers.unbar"
+            android:targetClass="com.breakthebarriers.unbar.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="qr"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_qr"
+        android:shortcutShortLabel="@string/shortcut_qr_short"
+        android:shortcutLongLabel="@string/shortcut_qr_long">
+        <intent
+            android:action="com.breakthebarriers.unbar.action.SHORTCUT_QR"
+            android:targetPackage="com.breakthebarriers.unbar"
+            android:targetClass="com.breakthebarriers.unbar.MainActivity" />
+    </shortcut>
+</shortcuts>

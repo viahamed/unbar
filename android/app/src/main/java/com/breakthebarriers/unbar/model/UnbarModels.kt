@@ -83,6 +83,11 @@ data class TunnelStats(
     // are kept for the GoStats diagnostic log line.
     val wireUpSession: Long = 0L,
     val wireDownSession: Long = 0L,
+    // Every DNS byte on the network, headers, polls and resends
+    // included (Go Stats "rawUp"/"rawDown"): what the data plan pays.
+    // The session/daily/monthly usage counts these; 0 on an older core.
+    val rawUpSession: Long = 0L,
+    val rawDownSession: Long = 0L,
     val serverIp: String = "",
     // 1.0.10: country code of the connected server (e.g. "DE"),
     // from the Go core's geoip lookup. "" when unknown.
@@ -212,6 +217,15 @@ data class DialErrorEntry(
     val msg: String
 )
 
+/**
+ * (next) The one default for Auto switch (auto_failover), used by the
+ * settings read, the initial AppSettings() and the Servers chip's
+ * initial value. Off: Auto switch (like Fastest) changes only when the
+ * user taps it, never automatically. Users who never tapped it have no
+ * stored key, so they simply read this default; nothing is written.
+ */
+const val DEFAULT_AUTO_FAILOVER = false
+
 data class AppSettings(
     val connectionMode: ConnectionMode = ConnectionMode.VPN,
     val activeServerId: Long? = null,
@@ -262,8 +276,10 @@ data class AppSettings(
     // navigation row; only showing live speeds in it is a switch.
     val showSpeedsInNotification: Boolean = true,
     // (1.0.5) Switch to another saved server when the current one
-    // stops answering. On by default; needs two or more servers.
-    val autoFailover: Boolean = true,
+    // stops answering. Needs two or more servers. (next) Off by
+    // default (DEFAULT_AUTO_FAILOVER); it only changes when the user
+    // taps it.
+    val autoFailover: Boolean = DEFAULT_AUTO_FAILOVER,
     // (1.0.5) On each manual connect (app, tile, widget, Always-On),
     // test the saved servers first and connect to the fastest. Off by
     // default: it makes connecting slower by one probe per server.
@@ -297,8 +313,9 @@ data class AppSettings(
     val hasSocksPassword: Boolean = false,
     val uploadLimitBps: Long = 0L,
     val downloadLimitBps: Long = 0L,
-    // On for a fresh install; SettingsRepository preserves an
-    // existing install's stored/implicit choice during migration.
+    // On by default (read-time only, never written for the user); a
+    // legacy install from before this option keeps its implicit off
+    // via an install-origin marker (SettingsRepository).
     val iranGeoBypass: Boolean = true,
     val customBypassList: List<String> = emptyList(),
     val perAppMode: PerAppRoutingMode = PerAppRoutingMode.ALLOW_ALL_EXCEPT,

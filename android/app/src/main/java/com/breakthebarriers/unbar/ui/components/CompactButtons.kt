@@ -67,16 +67,21 @@ fun CompactFilledButton(
     enabled: Boolean = true,
     icon: ImageVector? = null,
     containerColor: Color? = null,
-    contentColor: Color = Color.White
+    contentColor: Color? = null
 ) {
+    // Blue buttons match VPN mode: theme blue with its onPrimary text
+    // (dark navy on light blue in the dark theme), user 2026-12-23.
     val container = containerColor ?: MaterialTheme.colorScheme.primary
+    val content = contentColor
+        ?: if (containerColor == null) MaterialTheme.colorScheme.onPrimary
+        else com.breakthebarriers.unbar.ui.theme.onFill(containerColor)
     CompactButtonShell(
         text = text,
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
         icon = icon,
-        contentColor = if (enabled) contentColor
+        contentColor = if (enabled) content
         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
         containerColor = if (enabled) container
         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
@@ -135,9 +140,9 @@ private fun CompactButtonShell(
             modifier = Modifier
                 .height(32.dp)
                 .pressScale(pressed, 0.95f, enabled = enabled)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(containerColor)
-                .border(1.dp, borderColor, RoundedCornerShape(16.dp))
+                .border(1.dp, borderColor, RoundedCornerShape(10.dp))
                 .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

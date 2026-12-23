@@ -82,6 +82,33 @@ object CrashReporter {
         runCatching { File(dir(context), PENDING).delete() }
     }
 
+    /**
+     * (next) The previous run was another app version (an update was
+     * just installed). Call before [collectGoCrash]:
+     * - a Go crash left in go_crash.txt came from that older build (and
+     *   collectGoCrash would stamp it with THIS version), so drop it;
+     * - a saved report none of whose headers names this version code
+     *   belongs to an older build too, so drop it.
+     * A report from the current version is kept.
+     */
+    fun dropReportsFromOtherVersions(context: Context) {
+        runCatching {
+            val go = goCrashFile(context)
+            if (go.exists() && go.length() > 0L) go.writeText("")
+        }
+        runCatching {
+            val pending = File(dir(context), PENDING)
+            if (!pending.exists()) return@runCatching
+            val codes = APP_LINE.findAll(pending.readText())
+                .map { it.groupValues[1].toIntOrNull() }
+                .toList()
+            if (codes.none { it == BuildConfig.VERSION_CODE }) pending.delete()
+        }
+    }
+
+    // "App: <versionName> (<versionCode>)" in [header].
+    private val APP_LINE = Regex("(?m)^App: .*\\((\\d+)\\)\\s*$")
+
     private fun header(context: Context, kind: String, extra: String?): String = buildString {
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())
         append("Unbar crash report ($kind)\n")

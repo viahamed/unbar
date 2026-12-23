@@ -8,19 +8,19 @@ import org.junit.Test
 
 class IranGeoBypassDefaultTest {
     @Test
-    fun freshInstallDefaultsOn() {
-        assertTrue(resolveIranGeoBypass(stored = null, hasExistingSettings = false))
+    fun noStoredChoiceReadsDefaultOn() {
+        assertTrue(resolveIranGeoBypass(stored = null, legacyInstallDefaultOff = false))
     }
 
     @Test
-    fun existingInstallWithoutStoredChoiceKeepsImplicitOff() {
-        assertFalse(resolveIranGeoBypass(stored = null, hasExistingSettings = true))
+    fun legacyInstallWithoutStoredChoiceKeepsImplicitOff() {
+        assertFalse(resolveIranGeoBypass(stored = null, legacyInstallDefaultOff = true))
     }
 
     @Test
     fun explicitStoredChoiceAlwaysWins() {
-        assertTrue(resolveIranGeoBypass(stored = true, hasExistingSettings = true))
-        assertFalse(resolveIranGeoBypass(stored = false, hasExistingSettings = false))
+        assertTrue(resolveIranGeoBypass(stored = true, legacyInstallDefaultOff = true))
+        assertFalse(resolveIranGeoBypass(stored = false, legacyInstallDefaultOff = false))
     }
 
     @Test

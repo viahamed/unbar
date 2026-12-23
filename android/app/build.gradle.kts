@@ -19,8 +19,8 @@ android {
         applicationId = "com.breakthebarriers.unbar"
         minSdk = 21
         targetSdk = 35
-        versionCode = 121
-        versionName = "1.0.7"
+        versionCode = 132
+        versionName = "1.0.8"
 
         // F-Droid builds pass -Pfdroid: the in-app GitHub update check
         // is hidden there, since F-Droid delivers updates itself.
@@ -95,6 +95,10 @@ android {
             isMinifyEnabled = false
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            // (next) The debug app installs BESIDE the release app (other
+            // package, own data), so it gets its own label: app_name is
+            // overridden in src/debug/res (values + values-fa) as
+            // "Unbar (debug)" / «آنبار (دیباگ)». Release is unchanged.
         }
         release {
             isMinifyEnabled = true
