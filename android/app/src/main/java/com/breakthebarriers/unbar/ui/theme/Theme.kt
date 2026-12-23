@@ -45,8 +45,16 @@ val UnbarButtonShape = androidx.compose.foundation.shape.RoundedCornerShape(12.d
 val UnbarChipShape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
 
 // (1.0.8-beta5) The opaque top-bar surfaces (logo/title, Support,
-// Guide/logs/theme actions) are rounded rectangles like the buttons.
-val UnbarBarShape = UnbarButtonShape
+// Guide/logs/theme actions) are rounded rectangles, not capsules.
+// (1.0.8-beta6) 16dp: between the 12dp buttons and the 20dp Home tiles.
+val UnbarBarShape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+
+// (1.0.8-beta6) Home top bars: logo box and actions box share one height.
+val TopBarBoxHeight = 52.dp
+
+// (1.0.8-beta6) Home stat tiles: 20dp corners (24dp read as capsules on
+// 70dp-tall tiles) and a 16dp content inset like the status card.
+val StatCardRadius = 20.dp
 val UnbarOrangeDark = Color(0xFFF7954A)
 // Dark navy text on the light blue (#6E9FDB): white text on it is
 // too faint (~2.75:1). Same value as the dark theme's onPrimary,
@@ -250,9 +258,10 @@ private val UnbarTypographyEn: Typography = unbarTypography(Inter)
 // track, 2dp inset -> 8dp segment.)
 val OuterCardRadius = 24.dp
 val InnerPanelRadius = 8.dp
-// Connected status card: the VPN/Proxy switch (10dp track) sits 20dp from
-// its corner, so the card is 10 + 20 = 30dp (nested-radius rule).
-val HeroCardRadius = 30.dp
+// Connected status card: the VPN/Proxy switch (10dp track) sits 16dp from
+// its corner, so the card is 10 + 16 = 26dp (nested-radius rule).
+// (1.0.8-beta6) inset 20 -> 16dp, the same as the stat tiles.
+val HeroCardRadius = 26.dp
 
 private val UnbarShapes = Shapes(
     extraSmall = RoundedCornerShape(InnerPanelRadius), // text fields, menus

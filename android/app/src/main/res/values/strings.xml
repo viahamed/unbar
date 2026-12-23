@@ -114,12 +114,18 @@
     <string name="subscription_never_updated">Never updated</string>
     <string name="subscription_updating">Updating…</string>
     <string name="subscription_status_updated">Updated · %1$d servers from subscription</string>
-    <string name="subscription_status_pill">Updated · %1$d servers</string>
+    <plurals name="subscription_status_pill">
+        <item quantity="one">Updated · %1$d server</item>
+        <item quantity="other">Updated · %1$d servers</item>
+    </plurals>
     <string name="subscription_status_updated_skipped">Updated · %1$d servers, %2$d skipped</string>
     <string name="subscription_auto_update">Auto-update when the app opens</string>
     <string name="subscription_https_note">Only HTTPS links are accepted.</string>
     <string name="subscription_last_updated">Last updated: %1$s</string>
-    <string name="subscription_server_count">%1$d servers</string>
+    <plurals name="subscription_server_count">
+        <item quantity="one">%1$d server</item>
+        <item quantity="other">%1$d servers</item>
+    </plurals>
     <string name="subscription_refresh">Refresh</string>
     <string name="subscription_error_empty_url">Enter a subscription link.</string>
     <string name="subscription_error_http_scheme">Only HTTPS links are accepted — this link starts with http://.</string>

@@ -424,6 +424,9 @@ private fun ConnectionSection(
                 selected = connectionMode == ConnectionMode.VPN,
                 onClick = { onSetConnectionMode(ConnectionMode.VPN) },
                 label = { Text(stringResource(R.string.mode_vpn), maxLines = 1, softWrap = false) },
+                // (1.0.8-beta6) blue when chosen, like Back up (user).
+                selectedColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                 interactionSource = vpnSource,
                 modifier = Modifier.pressScale(vpnSource, 0.95f)
             )
@@ -431,6 +434,9 @@ private fun ConnectionSection(
                 selected = connectionMode == ConnectionMode.SOCKS,
                 onClick = { onSetConnectionMode(ConnectionMode.SOCKS) },
                 label = { Text(stringResource(R.string.mode_socks), maxLines = 1, softWrap = false) },
+                // (1.0.8-beta6) blue when chosen, like Back up (user).
+                selectedColor = MaterialTheme.colorScheme.primary,
+                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                 interactionSource = socksSource,
                 modifier = Modifier.pressScale(socksSource, 0.95f)
             )
@@ -1225,7 +1231,9 @@ private fun AppearanceSection(
     onSetThemeMode: (AppThemeMode) -> Unit
 ) {
     SettingsCard(title = stringResource(R.string.section_appearance)) {
-        Text("Language / زبان", style = MaterialTheme.typography.labelMedium)
+        // (1.0.8-beta6) Sub-headings share one style (bodyMedium SemiBold),
+        // like MTU and DNS answer size.
+        Text("Language / زبان", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = language == AppLanguage.SYSTEM,
@@ -1244,7 +1252,7 @@ private fun AppearanceSection(
             )
         }
 
-        Text(stringResource(R.string.theme_label), style = MaterialTheme.typography.labelMedium) // (1.0.5-beta48)
+        Text(stringResource(R.string.theme_label), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold) // (1.0.8-beta6)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             UnbarFilterChip(
                 selected = themeMode == AppThemeMode.SYSTEM,
@@ -1568,12 +1576,12 @@ private fun ScanCapsuleRow(
             color = if (running) stopBg else UnbarOrange,
             border = if (running) BorderStroke(1.dp, UnbarOrange.copy(alpha = 0.45f)) else null,
             modifier = Modifier
-                .heightIn(min = 40.dp)
+                .height(40.dp)
                 .alpha(if (enabled) 1f else 0.45f)
                 .scaleOnPress(enabled = enabled, onClick = if (running) onStop else onScan)
         ) {
             Box(
-                modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 22.dp),
+                modifier = Modifier.fillMaxHeight().padding(horizontal = 22.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -1619,7 +1627,8 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
     Row(
         modifier = Modifier
             .pressScale(segSource, 0.95f, enabled = enabled)
-            .height(IntrinsicSize.Min)
+            // (1.0.8-beta6) as tall as the Scan button beside it (40dp).
+            .height(40.dp)
             .clip(RoundedCornerShape(12.dp))
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             .alpha(if (enabled) 1f else 0.45f)
@@ -1641,7 +1650,7 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
                         role = Role.Button,
                         onClick = { onSelect(value) }
                     )
-                    .heightIn(min = 36.dp)
+                    .fillMaxHeight()
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {

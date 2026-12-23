@@ -114,12 +114,18 @@
     <string name="subscription_never_updated">هرگز به‌روزرسانی نشده</string>
     <string name="subscription_updating">در حال به‌روزرسانی…</string>
     <string name="subscription_status_updated">به‌روزرسانی شد · %1$d سرور از اشتراک</string>
-    <string name="subscription_status_pill">به‌روزرسانی شد · %1$d سرور</string>
+    <plurals name="subscription_status_pill">
+        <item quantity="one">به‌روزرسانی شد · %1$d سرور</item>
+        <item quantity="other">به‌روزرسانی شد · %1$d سرور</item>
+    </plurals>
     <string name="subscription_status_updated_skipped">به‌روزرسانی شد · %1$d سرور، %2$d مورد رد شد</string>
     <string name="subscription_auto_update">به‌روزرسانی خودکار هنگام باز شدن برنامه</string>
     <string name="subscription_https_note">فقط لینک‌های HTTPS پذیرفته می‌شوند.</string>
     <string name="subscription_last_updated">آخرین به‌روزرسانی: %1$s</string>
-    <string name="subscription_server_count">%1$d سرور</string>
+    <plurals name="subscription_server_count">
+        <item quantity="one">%1$d سرور</item>
+        <item quantity="other">%1$d سرور</item>
+    </plurals>
     <string name="subscription_refresh">تازه‌سازی</string>
     <string name="subscription_error_empty_url">لینک اشتراک را وارد کنید.</string>
     <string name="subscription_error_http_scheme">فقط لینک‌های HTTPS پذیرفته می‌شوند — این لینک با http:// شروع می‌شود.</string>

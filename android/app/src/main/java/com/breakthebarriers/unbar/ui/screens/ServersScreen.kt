@@ -1,5 +1,10 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.SpanStyle
+import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.annotation.StringRes
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
@@ -1168,10 +1173,11 @@ private fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
         is SubscriptionStatus.Updated -> {
             Surface(
                 color = UnbarOrange,
-                shape = RoundedCornerShape(16.dp)
+                // (1.0.8-beta6) 8dp like the other chips, not a capsule.
+                shape = UnbarChipShape
             ) {
                 Text(
-                    text = stringResource(R.string.subscription_status_pill, status.serverCount),
+                    text = pluralStringResource(R.plurals.subscription_status_pill, status.serverCount, status.serverCount),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = Color.White,
@@ -1309,23 +1315,27 @@ private fun SubscriptionRowCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = updatedText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Text(
-                        text = stringResource(R.string.subscription_server_count, subscription.serverCount),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                // (1.0.8-beta6) One line of text: "Last updated: … · 1 server".
+                // It wraps as a sentence on a narrow card, never as two
+                // columns with the count floating beside a broken date.
+                val countText = pluralStringResource(
+                    R.plurals.subscription_server_count,
+                    subscription.serverCount,
+                    subscription.serverCount
+                )
+                val countColor = MaterialTheme.colorScheme.primary
+                Text(
+                    text = buildAnnotatedString {
+                        append(updatedText)
+                        append(" · ")
+                        withStyle(SpanStyle(color = countColor, fontWeight = FontWeight.Medium)) {
+                            append(countText)
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -131,6 +131,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
+import com.breakthebarriers.unbar.ui.theme.StatCardRadius
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -240,7 +241,7 @@ Column(
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
         Column(
-            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // (1.0.5-beta22) No status line: the "You are
@@ -432,7 +433,7 @@ Column(
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -799,10 +800,14 @@ private fun HomeStatsGrid(
 //   quality:     at most the simple card
 @Composable
 private fun statCardHeight(): Dp {
+    // (1.0.8-beta6) 12dp top and bottom (was 10dp with the content
+    // hugging the top and ~18dp empty under it); content is centred.
+    //   simple card: 12+12 padding + 16sp label + 8 gap + 22sp value = 70dp
+    //   scan card:   12+12 padding + pill row (16sp + 6) + 6 gap + 18 nodes
     val f = LocalDensity.current.fontScale
-    val simple = 28f + 40f * f
-    val scan = 50f + 16f * f
-    return maxOf(74f, simple + 2f, scan + 2f).dp
+    val simple = 32f + 38f * f
+    val scan = 54f + 16f * f
+    return maxOf(70f, simple, scan).dp
 }
 
 @Composable
@@ -858,14 +863,15 @@ private fun StatCard(
 ) {
     Card(
         modifier = modifier.height(statCardHeight()),
-        shape = RoundedCornerShape(OuterCardRadius),
+        shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
             // (1.0.6-beta11) 8dp: the value sits 4dp lower under its label.
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            // (1.0.8-beta6) the label and value are centred in the tile.
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -937,14 +943,17 @@ private fun QualityStatCard(
 ) {
     Card(
         modifier = modifier.height(statCardHeight()),
-        shape = RoundedCornerShape(OuterCardRadius),
+        shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            // (1.0.8-beta6) centred like StatCard; with the bars the
+            // weighted spacer below takes the free space instead.
+            verticalArrangement = Arrangement.Center
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1082,14 +1091,14 @@ private fun ScanResolversCard(
     )
     Card(
         modifier = modifier.height(statCardHeight()),
-        shape = RoundedCornerShape(OuterCardRadius),
+        shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             val scanPill: @Composable () -> Unit = {
                 Surface(

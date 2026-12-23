@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui
 
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.theme.UnbarBarShape
+import com.breakthebarriers.unbar.ui.theme.TopBarBoxHeight
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
@@ -403,9 +404,13 @@ UnbarTheme(
                                     .graphicsLayer {
                                         alpha = if (route == Routes.HOME) splashTransition.headerLogoAlpha else 1f
                                     }
+                                    // (1.0.8-beta6) Every page: the title box is as tall
+                                    // as the actions box beside it (52dp), both centred.
+                                    .height(TopBarBoxHeight)
                                     .clip(UnbarBarShape)
                                     .background(MaterialTheme.colorScheme.surface)
-                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.CenterStart
                             ) {
                             when (route) {
                                 // (1.0.5): Home shows the approved logo
@@ -459,7 +464,10 @@ UnbarTheme(
                                 // label) in its own capsule, like the Guide icon.
                                 Row(
                                     modifier = Modifier
-                                        .padding(end = 8.dp)
+                                        // (1.0.8-beta6) 12dp + the bar's own 4dp: the
+                                        // box's right edge lines up with the cards (16dp).
+                                        .padding(end = 12.dp)
+                                        .height(TopBarBoxHeight)
                                         .clip(UnbarBarShape)
                                         .background(MaterialTheme.colorScheme.surface)
                                         .clickable { supportOpen = !supportOpen }
@@ -496,7 +504,10 @@ UnbarTheme(
                                 // opaque capsule over the see-through top.
                                 Row(
                                     modifier = Modifier
-                                        .padding(end = 8.dp)
+                                        // (1.0.8-beta6) 12dp + the bar's own 4dp: the
+                                        // box's right edge lines up with the cards (16dp).
+                                        .padding(end = 12.dp)
+                                        .height(TopBarBoxHeight)
                                         .clip(UnbarBarShape)
                                         .background(MaterialTheme.colorScheme.surface),
                                     verticalAlignment = Alignment.CenterVertically
