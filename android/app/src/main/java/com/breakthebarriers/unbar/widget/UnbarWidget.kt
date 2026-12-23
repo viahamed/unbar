@@ -103,10 +103,13 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
         }
         // (1.0.8) The power glyph is white on the Unbar colours; with
         // custom colours it turns dark on a light fill.
-        val onFill = com.breakthebarriers.unbar.ui.theme::onFill
         val powerFg = when {
-            isConnected -> themed(theme, onFill(WidgetPowerOnLight, Color.White), onFill(WidgetPowerOnDark, Color.White))
-            isBusy -> ColorProvider(onFill(UnbarOrange, Color.White))
+            isConnected -> themed(
+                theme,
+                com.breakthebarriers.unbar.ui.theme.onFill(WidgetPowerOnLight, Color.White),
+                com.breakthebarriers.unbar.ui.theme.onFill(WidgetPowerOnDark, Color.White)
+            )
+            isBusy -> ColorProvider(com.breakthebarriers.unbar.ui.theme.onFill(UnbarOrange, Color.White))
             else -> ColorProvider(Color.White)
         }
 
