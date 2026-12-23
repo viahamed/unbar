@@ -137,15 +137,15 @@
 2. آن را روی گوشی نصب کنید. آنبار به اندروید ۵٫۰ یا جدیدتر نیاز دارد.
 3. یک سرور اضافه کنید (بخش بعد) و وصل شوید.
 
-فایل‌های نسخهٔ 1.0.7 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.0.7)):
+فایل‌های نسخهٔ 1.0.8 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.0.8)):
 
 | فایل | مناسب برای | SHA-256 |
 |---|---|---|
-| `Unbar-1.0.7-universal.apk` (۱۱٫۹ مگابایت) | نمی‌دانید کدام؟ همین را بگیرید | `16707110427e5041c74d353c0de81de2e58e094ddfefb9ec72bf0ee892234e03` |
-| `Unbar-1.0.7-arm64-v8a.apk` (۸٫۵ مگابایت) | بیشتر گوشی‌های جدید | `995212ba97ddccced4c006feb809f173f305162106b637a9dd35d8171596769b` |
-| `Unbar-1.0.7-armeabi-v7a.apk` (۸٫۶ مگابایت) | گوشی‌های قدیمی‌تر ۳۲ بیتی | `b684560582cd777a53f47a5c55a51b443162f38f3e6378c6d621687e06442f73` |
+| `Unbar-1.0.8-universal.apk` (۱۱٫۵ مگابایت) | نمی‌دانید کدام؟ همین را بگیرید | `38f32f466148f5d6bb9dbf0ed785e1477de9c33b2e82c0983968fd0bdea33130` |
+| `Unbar-1.0.8-arm64-v8a.apk` (۸٫۰ مگابایت) | بیشتر گوشی‌های جدید | `e107e46d96ef69dacbc0805ba2575bbd25891c4e5e12926a36254fecddfc2e87` |
+| `Unbar-1.0.8-armeabi-v7a.apk` (۸٫۲ مگابایت) | گوشی‌های قدیمی‌تر ۳۲ بیتی | `c7cac9782c83190ea71f5f750dbdd8b66109e105dcb183847dd0c7bf6277f411` |
 
-از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.0.7 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
+از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.0.8 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
 
 نسخه‌های منتشرشده با کلید ریلیز پروژه امضا می‌شوند. نسخهٔ F-Droid با کلید F-Droid امضا می‌شود، پس نسخهٔ گیت‌هاب و F-Droid روی هم نصب نمی‌شوند؛ یکی را انتخاب کنید و به‌روزرسانی را از همان منبع بگیرید.
 
@@ -442,15 +442,15 @@ Unbar is available on [F-Droid](https://f-droid.org/packages/com.breakthebarrier
 2. Install it on your phone. Unbar requires Android 5.0 or newer.
 3. Add a server (next section) and connect.
 
-Release 1.0.7 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.0.7)):
+Release 1.0.8 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.0.8)):
 
 | File | For | SHA-256 |
 |---|---|---|
-| `Unbar-1.0.7-universal.apk` (11.9 MB) | not sure? take this one | `16707110427e5041c74d353c0de81de2e58e094ddfefb9ec72bf0ee892234e03` |
-| `Unbar-1.0.7-arm64-v8a.apk` (8.5 MB) | most newer phones | `995212ba97ddccced4c006feb809f173f305162106b637a9dd35d8171596769b` |
-| `Unbar-1.0.7-armeabi-v7a.apk` (8.6 MB) | older 32-bit phones | `b684560582cd777a53f47a5c55a51b443162f38f3e6378c6d621687e06442f73` |
+| `Unbar-1.0.8-universal.apk` (11.5 MB) | not sure? take this one | `38f32f466148f5d6bb9dbf0ed785e1477de9c33b2e82c0983968fd0bdea33130` |
+| `Unbar-1.0.8-arm64-v8a.apk` (8.0 MB) | most newer phones | `e107e46d96ef69dacbc0805ba2575bbd25891c4e5e12926a36254fecddfc2e87` |
+| `Unbar-1.0.8-armeabi-v7a.apk` (8.2 MB) | older 32-bit phones | `c7cac9782c83190ea71f5f750dbdd8b66109e105dcb183847dd0c7bf6277f411` |
 
-From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.0.7 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
+From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.0.8 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
 
 Published releases are signed with the project's release key. The F-Droid build is signed with F-Droid's key, so GitHub and F-Droid installs can't update each other; pick one and keep updating from the same source.
 
