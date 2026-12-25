@@ -873,7 +873,8 @@ internal fun ChipLabel(
         Text(
             text = text,
             maxLines = 1,
-            overflow = TextOverflow.Visible
+            overflow = TextOverflow.Visible,
+            modifier = Modifier.padding(horizontal = 1.dp)
         )
     }
 }
