@@ -95,7 +95,7 @@ class ServerAutoToggleChipsTest {
                     layoutResults.all { it.lineCount == 1 }
             )
             assertTrue(
-                "$label label ellipsized/overflowed: " + layoutResults.map { "${it.size} w=${it.didOverflowWidth} h=${it.didOverflowHeight}" },
+                "$label label ellipsized/overflowed: " + layoutResults.map { "${it.size} w=${it.didOverflowWidth} h=${it.didOverflowHeight} constraints=${it.layoutInput.constraints} bounds=${textNode.boundsInRoot}" },
                 layoutResults.all {
                     !it.didOverflowWidth && !it.didOverflowHeight
                 }
