@@ -3,6 +3,7 @@ package com.breakthebarriers.unbar.data.upgrade
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import com.breakthebarriers.unbar.UnbarApplication
 import com.breakthebarriers.unbar.service.UnbarTileService
 import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
@@ -37,7 +38,7 @@ class PackageReplacedReceiver : BroadcastReceiver() {
                     runCatching { UpgradeRunner.run(app, app.container) }
                     runCatching { UnbarWidgetUpdater.updateNow(app) }
                 }
-                UnbarTileService.requestUpdate(app)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) UnbarTileService.requestUpdate(app)
             } finally {
                 pending.finish()
             }
