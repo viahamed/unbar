@@ -108,7 +108,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon
         env:
           UNBAR_DEBUG_KEYSTORE: ${{ github.workspace }}/debug.keystore
           UNBAR_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.UNBAR_DEBUG_KEYSTORE_PASSWORD }}
@@ -230,7 +230,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon
         env:
           UNBAR_RELEASE_KEYSTORE: ${{ github.workspace }}/release.keystore
           UNBAR_KEYSTORE_PASSWORD: ${{ secrets.UNBAR_KEYSTORE_PASSWORD }}

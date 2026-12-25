@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.theme
 
+import android.content.Context
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
@@ -14,31 +15,30 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.node.DelegatableNode
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.model.AppThemeMode
+import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
 
-// 1.0.2 "Cloud" palette: softer, cleaner light and dark themes.
+// an older build "Cloud" palette: softer, cleaner light and dark themes.
 // Logo, icon and website use the same blue and orange.
-// (1.0.8, user 2026-12-23) Custom colours: the two colour roles (main =
+// Custom colours: the two colour roles (main =
 // blue, accent = orange) can be replaced by the user's own pair in
 // Settings > Appearance > Colors. These names stay the app-wide way to
 // read them; they are getters over UnbarPalette's snapshot state, so a
@@ -46,14 +46,14 @@ import com.breakthebarriers.unbar.model.AppThemeMode
 val UnbarBlue: Color get() = UnbarPalette.mainLight
 val UnbarBlueLight: Color get() = UnbarPalette.mainDark
 val UnbarOrange: Color get() = UnbarPalette.accentLight
-/** Text and icons on a filled accent (white on the default orange). */
+/** Text and icons on a filled accent (black on the default orange:
+ * its luminance ~0.37 is past the white/black split). */
 val UnbarOnOrange: Color get() = UnbarPalette.onAccentLight
 
-/** (1.0.8, user 2026-12-23) Text or icon colour on a filled brand
- *  colour: [default] with the Unbar colours (unchanged), and white or
- *  dark, whichever reads, with custom colours. */
-fun onFill(bg: Color, default: Color = Color.White): Color =
-    if (UnbarPalette.custom) UnbarPalette.readableOn(bg) else default
+/** Text or icon colour on any filled colour — default or custom,
+ * main or accent: white or black only, by the exact contrast-optimal
+ * luminance split (see UnbarPalette.readableOn). Never navy/brown. */
+fun onFill(bg: Color): Color = UnbarPalette.readableOn(bg)
 
 object UnbarPalette {
     val DefaultMainLight = Color(0xFF1A5BAA)
@@ -68,56 +68,63 @@ object UnbarPalette {
 
     var custom by mutableStateOf(false)
         private set
-    /** The colours the user picked (kept while Unbar is selected, so
-     *  choosing Custom again brings them back). */
+ /** The colours the user picked (kept while Unbar is selected, so
+ * choosing Custom again brings them back). */
     var pickedMain by mutableStateOf(DefaultMainLight)
         private set
     var pickedAccent by mutableStateOf(DefaultAccentLight)
         private set
 
-    // (1.0.8, user 2026-12-23) The picked colour is used exactly as
-    // picked in both themes (it used to be darkened to lightness 0.45 in
-    // the light theme and lightened to 0.62 in the dark theme, so very
-    // light or very dark picks did not show as chosen). Text on filled
-    // controls still picks white or dark by itself, and the low-contrast
-    // warning tells the user when a pick is hard to read.
+ // The picked colour is used exactly as
+ // picked in both themes (it used to be darkened to lightness 0.45 in
+ // the light theme and lightened to 0.62 in the dark theme, so very
+ // light or very dark picks did not show as chosen). Text on filled
+ // controls still picks white or dark by itself, and the low-contrast
+ // warning tells the user when a pick is hard to read.
     val mainLight: Color get() = if (custom) pickedMain else DefaultMainLight
     val mainDark: Color get() = if (custom) pickedMain else DefaultMainDark
     val accentLight: Color get() = if (custom) pickedAccent else DefaultAccentLight
     val accentDark: Color get() = if (custom) pickedAccent else DefaultAccentDark
-    val onMainLight: Color get() = if (custom) readableOn(mainLight) else Color.White
-    val onMainDark: Color get() = if (custom) readableOn(mainDark) else Color(0xFF0B1E36)
-    val onAccentLight: Color get() = if (custom) readableOn(accentLight) else Color.White
-    val onAccentDark: Color get() = if (custom) readableOn(accentDark) else Color(0xFF1F0C00)
+ // On-colours are white/black only, defaults included: main light
+ // (L~0.106) -> white; main dark (L~0.332) and both default oranges
+ // (L~0.37/0.42) -> black. Custom picks follow the same rule.
+    val onMainLight: Color get() = readableOn(mainLight)
+    val onMainDark: Color get() = readableOn(mainDark)
+    val onAccentLight: Color get() = readableOn(accentLight)
+    val onAccentDark: Color get() = readableOn(accentDark)
 
-    fun load(context: android.content.Context) {
-        val p = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+    fun load(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         custom = p.getBoolean(KEY_CUSTOM, false)
         pickedMain = Color(p.getInt(KEY_MAIN, DefaultMainLight.toArgb()))
         pickedAccent = Color(p.getInt(KEY_ACCENT, DefaultAccentLight.toArgb()))
     }
 
-    fun set(context: android.content.Context, custom: Boolean, main: Color = pickedMain, accent: Color = pickedAccent) {
+    fun set(context: Context, custom: Boolean, main: Color = pickedMain, accent: Color = pickedAccent) {
         this.custom = custom
         pickedMain = main.copy(alpha = 1f)
         pickedAccent = accent.copy(alpha = 1f)
-        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_CUSTOM, custom)
             .putInt(KEY_MAIN, pickedMain.toArgb())
             .putInt(KEY_ACCENT, pickedAccent.toArgb())
             .apply()
-        com.breakthebarriers.unbar.widget.UnbarWidgetUpdater.update(context)
+        UnbarWidgetUpdater.update(context)
     }
 
-    /** Back to Unbar's blue and orange; the picked pair is reset too. */
-    fun reset(context: android.content.Context) =
+ /** Back to Unbar's blue and orange; the picked pair is reset too. */
+    fun reset(context: Context) =
         set(context, false, DefaultMainLight, DefaultAccentLight)
 
-    /** White or dark navy, whichever reads better on [bg]. */
+ /** White or black on a filled colour, split at the exact
+ * contrast-optimal relative luminance L = 0.179: white and black
+ * contrast are equal there ((L+0.05)^2 = 1.05*0.05), so darker
+ * fills take white text and lighter fills black. No navy, no
+ * brown, no brand exception — defaults and custom picks alike. */
     fun readableOn(bg: Color): Color =
-        if (bg.luminance() > 0.40f) Color(0xFF0B1E36) else Color.White
+        if (bg.luminance() > 0.179f) Color.Black else Color.White
 
-    /** Contrast of [fg] on [bg] (WCAG ratio, 1 to 21). */
+ /** Contrast of [fg] on [bg] (WCAG ratio, 1 to 21). */
     fun contrast(fg: Color, bg: Color): Float {
         val a = fg.luminance() + 0.05f
         val b = bg.luminance() + 0.05f
@@ -125,31 +132,40 @@ object UnbarPalette {
     }
 }
 
-// (1.0.8-beta4) Buttons are rounded rectangles like the tabs and the
-// VPN/Proxy switch, never full capsules (user, 2026-12-23).
-val UnbarButtonShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+// Buttons are rounded rectangles like the tabs and the
+// VPN/Proxy switch, never full capsules (user, ).
+val UnbarButtonShape = RoundedCornerShape(12.dp)
 
-// (1.0.8-beta5) Small text chips (About hero chips, Home country chip)
+// Small text chips (About hero chips, Home country chip)
 // match the filter chips (Import, Built-in...): 8dp, never capsules.
-val UnbarChipShape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+val UnbarChipShape = RoundedCornerShape(8.dp)
 
-// (1.0.8-beta5) The opaque top-bar surfaces (logo/title, Support,
+// The opaque top-bar surfaces (logo/title, Support,
 // Guide/logs/theme actions) are rounded rectangles, not capsules.
-// (1.0.8-beta6) 16dp: between the 12dp buttons and the 20dp Home tiles.
-val UnbarBarShape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+// 16dp: between the 12dp buttons and the 20dp Home tiles.
+val UnbarBarShape = RoundedCornerShape(16.dp)
 
-// (1.0.8-beta6) Home top bars: logo box and actions box share one height.
+// Home top bars: logo box and actions box share one height.
 val TopBarBoxHeight = 52.dp
 
-// (1.0.8-beta6) Home stat tiles: 20dp corners (24dp read as capsules on
+// Home stat tiles: 20dp corners (24dp read as capsules on
 // 70dp-tall tiles) and a 16dp content inset like the status card.
 val StatCardRadius = 20.dp
 val UnbarOrangeDark: Color get() = UnbarPalette.accentDark
-// Dark navy text on the light blue (#6E9FDB): white text on it is
-// too faint (~2.75:1). Same value as the dark theme's onPrimary,
-// which was chosen for exactly this fill.
-val UnbarNavyOnBlueLight = Color(0xFF0B1E36)
+// Black text on the light blue (#6E9FDB, luminance ~0.33 > 0.179):
+// white text on it is too faint (~2.75:1). Same value as the dark
+// theme's onPrimary. Prefer onFill()/onPrimary; this names the pair.
+val UnbarBlackOnBlueLight = Color.Black
 val UnbarDarkBg = Color(0xFF101722)
+val UnbarLightOnSurface = Color(0xFF172338)
+val UnbarDarkOnSurface = Color(0xFFE3EAF3)
+// Neutral greys (switch off state, widget power-off): never tinted
+// by custom colours.
+val UnbarSwitchOffTrackLight = Color(0xFFE3E7EA)
+val UnbarSwitchOffBorderLight = Color(0xFFC9D2DA)
+val UnbarSwitchOffTrackDark = Color(0xFF2B3646)
+val UnbarSwitchOffBorderDark = Color(0xFF465469)
+val UnbarNeutralGrey = Color(0xFF3A4658)
 val UnbarDarkSurface = Color(0xFF18212E)
 val UnbarDarkSurfaceVariant = Color(0xFF202B3A)
 val UnbarLightBg = Color(0xFFF2F6FB)
@@ -157,23 +173,6 @@ val UnbarLightBg = Color(0xFFF2F6FB)
 val UnbarLightSplashBg = Color(0xFFF6F9FD)
 val UnbarLightSurface = Color(0xFFFFFFFF)
 val UnbarLightSurfaceVariant = Color(0xFFE9F0F8)
-// Floating menu capsule, per theme.
-val UnbarCapsuleLight = Color(0xFF173A6B)
-val UnbarCapsuleDark = Color(0xFF212C3C)
-
-private val LocalUnbarDark = staticCompositionLocalOf { false }
-
-val UnbarCapsuleBlue: Color
-    @Composable
-    @ReadOnlyComposable
-    get() = when {
-        LocalUnbarDark.current -> UnbarCapsuleDark
-        // (1.0.8) Custom colours: the light theme's dark-blue capsule
-        // takes a dark shade of the main colour instead.
-        UnbarPalette.custom -> lerp(Color.Black, UnbarBlue, 0.55f)
-        else -> UnbarCapsuleLight
-    }
-
 // Brand palette is ONLY blue (logo blue and its shades) and orange
 // (logo orange and its shades), in light and dark forms. No other
 // colour is used anywhere in the app — in particular the Material 3
@@ -182,7 +181,7 @@ val UnbarCapsuleBlue: Color
 // navigation bar. Every surface container tone is therefore set
 // explicitly to a blue-tinted neutral below.
 
-// (1.0.8) Built from UnbarPalette, so custom colours apply; with the
+// Built from UnbarPalette, so custom colours apply; with the
 // default palette every value is the same as before.
 private fun lightColors() = lightColorScheme(
     primary = UnbarBlue,
@@ -194,9 +193,9 @@ private fun lightColors() = lightColorScheme(
     secondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrange, 0.12f) else Color(0xFFFFEEDF),
     onSecondaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarOrange, 0.45f) else Color(0xFF6E330A),
     background = UnbarLightBg,
-    onBackground = Color(0xFF172338),
+    onBackground = UnbarLightOnSurface,
     surface = UnbarLightSurface,
-    onSurface = Color(0xFF172338),
+    onSurface = UnbarLightOnSurface,
     surfaceVariant = UnbarLightSurfaceVariant,
     onSurfaceVariant = Color(0xFF5B6B82),
     surfaceContainerLowest = Color(0xFFFFFFFF),
@@ -213,8 +212,8 @@ private fun lightColors() = lightColorScheme(
 
 private fun darkColors() = darkColorScheme(
     primary = UnbarBlueLight,
-    // (1.0.5) Dark navy on the light blue: white text on #6E9FDB was
-    // too faint on filled buttons.
+ // Black on the light blue: white text on #6E9FDB was too faint
+ // on filled buttons (luminance ~0.33, past the 0.179 split).
     onPrimary = UnbarPalette.onMainDark,
     primaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarBlueLight, 0.25f) else Color(0xFF1E3352),
     onPrimaryContainer = Color.White,
@@ -223,9 +222,9 @@ private fun darkColors() = darkColorScheme(
     secondaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarOrangeDark, 0.25f) else Color(0xFF3B2716),
     onSecondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrangeDark, 0.35f) else Color(0xFFFFD3B2),
     background = UnbarDarkBg,
-    onBackground = Color(0xFFE3EAF3),
+    onBackground = UnbarDarkOnSurface,
     surface = UnbarDarkSurface,
-    onSurface = Color(0xFFE3EAF3),
+    onSurface = UnbarDarkOnSurface,
     surfaceVariant = UnbarDarkSurfaceVariant,
     onSurfaceVariant = Color(0xFF8FA0B6),
     surfaceContainerLowest = Color(0xFF0C121B),
@@ -253,29 +252,26 @@ fun UnbarTheme(
         AppThemeMode.DARK -> true
     }
 
-    CompositionLocalProvider(LocalUnbarDark provides darkTheme) {
-        // Reads UnbarPalette's state, so picking a colour recomposes.
-        val scheme = if (darkTheme) darkColors() else lightColors()
-        MaterialTheme(
-            colorScheme = scheme,
-            typography = if (persian) UnbarTypographyFa else UnbarTypographyEn,
-            shapes = UnbarShapes
-        ) {
-            // (1.0.5) UX rule, app-wide: no touch ripple or grey press box on
-            // any button, menu item, row or icon. Material 3 components read
-            // LocalRippleConfiguration (null = no ripple); plain clickable()
-            // reads LocalIndication. Both must be set inside MaterialTheme,
-            // which provides the ripple defaults.
-            CompositionLocalProvider(
-                LocalRippleConfiguration provides null,
-                LocalIndication provides NoIndication,
-                content = content
-            )
-        }
+ // Reads UnbarPalette's state, so picking a colour recomposes.
+    val scheme = if (darkTheme) darkColors() else lightColors()
+    MaterialTheme(
+        colorScheme = scheme,
+        typography = if (persian) UnbarTypographyFa else UnbarTypographyEn,
+        shapes = UnbarShapes
+    ) {
+ // UX rule, app-wide: no touch ripple or grey press box on
+ // any button, menu item, row or icon. Material 3 components read
+ // LocalRippleConfiguration (null = no ripple); plain clickable()
+ // reads LocalIndication. Both must be set inside MaterialTheme,
+ // which provides the ripple defaults.
+        CompositionLocalProvider(
+            LocalRippleConfiguration provides null,
+            LocalIndication provides NoIndication,
+            content = content
+        )
     }
 }
-
-// (1.0.2) UX rule, app-wide: text is centred in its line box, so an
+// UX rule, app-wide: text is centred in its line box, so an
 // icon beside a label, or a label inside a chip, button or pill, has
 // equal space above and below. Same sizes as Material 3's defaults.
 private val CenteredLine = LineHeightStyle(
@@ -300,16 +296,16 @@ private fun TextStyle.controlLabel(): TextStyle = copy(
     platformStyle = PlatformTextStyle(includeFontPadding = false)
 )
 
-// (1.0.6) Embedded brand fonts: Vazirmatn for the Persian UI,
+// Embedded brand fonts: Vazirmatn for the Persian UI,
 // Inter for the English UI (same pairing as Unbar for Windows).
-// (1.0.8-beta3, size) ExtraBold was never requested anywhere and is
+// ExtraBold was never requested anywhere and is
 // gone; Inter is subset to Latin, Latin Extended, combining marks and
 // U+2000-2BFF punctuation/symbols (Cyrillic, Greek, Vietnamese and
 // private-use glyphs dropped; all OpenType features and hinting kept).
 // Other scripts fall back to the system font. Recipe:
-//   pyftsubset inter_<w>.ttf --unicodes=U+0000-036F,U+2000-2BFF,U+FEFF,U+FFFD
-//     --layout-features='*' --name-IDs='*' --name-languages='*'
-//     --notdef-outline --glyph-names --hinting
+// pyftsubset inter_<w>.ttf --unicodes=U+0000-036F,U+2000-2BFF,U+FEFF,U+FFFD
+// --layout-features='*' --name-IDs='*' --name-languages='*'
+// --notdef-outline --glyph-names --hinting
 // Both are SIL OFL 1.1 — see third_party/vazirmatn/OFL.txt and
 // third_party/inter/OFL.txt. Monospace spots (logs, addresses,
 // credentials) keep FontFamily.Monospace on purpose.
@@ -350,7 +346,7 @@ private fun unbarTypography(family: FontFamily): Typography = Typography().let {
 private val UnbarTypographyFa: Typography = unbarTypography(Vazirmatn)
 private val UnbarTypographyEn: Typography = unbarTypography(Inter)
 
-// (1.0.2) UX rule, app-wide: nested corner radius = outer radius -
+// UX rule, app-wide: nested corner radius = outer radius -
 // padding. Top-level cards are 24dp with 16dp padding, so panels,
 // list boxes, text fields and menus inside them are 8dp. (Capsule
 // menu: 16dp capsule, 5dp inset -> 11dp pill; mode switch: 10dp
@@ -359,17 +355,17 @@ val OuterCardRadius = 24.dp
 val InnerPanelRadius = 8.dp
 // Connected status card: the VPN/Proxy switch (10dp track) sits 16dp from
 // its corner, so the card is 10 + 16 = 26dp (nested-radius rule).
-// (1.0.8-beta6) inset 20 -> 16dp, the same as the stat tiles.
+// inset 20 -> 16dp, the same as the stat tiles.
 val HeroCardRadius = 26.dp
 
 private val UnbarShapes = Shapes(
     extraSmall = RoundedCornerShape(InnerPanelRadius), // text fields, menus
     small = RoundedCornerShape(InnerPanelRadius),
-    // Dialogs: 24dp content inset + 8dp inner fields/boxes = 32dp.
+ // Dialogs: 24dp content inset + 8dp inner fields/boxes = 32dp.
     extraLarge = RoundedCornerShape(32.dp)
 )
 
-// (1.0.5) Indication that draws nothing: no ripple, no pressed overlay.
+// Indication that draws nothing: no ripple, no pressed overlay.
 private object NoIndication : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode =
         object : Modifier.Node() {}

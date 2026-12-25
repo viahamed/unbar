@@ -8,13 +8,12 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
-import com.breakthebarriers.unbar.data.upgrade.UpgradeRunner
+import android.os.SystemClock
 import com.breakthebarriers.unbar.ForegroundTracker
-import com.breakthebarriers.unbar.data.datastore.ResolverHealthStore
 import com.breakthebarriers.unbar.data.datastore.NetworkIdentity
 import com.breakthebarriers.unbar.data.datastore.NetworkSettingsStore
-import com.breakthebarriers.unbar.model.NetTestResult
 import com.breakthebarriers.unbar.data.datastore.RememberedResolver
+import com.breakthebarriers.unbar.data.datastore.ResolverHealthStore
 import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.data.datastore.normalizeResolvers
 import com.breakthebarriers.unbar.data.db.ServerEntity
@@ -22,21 +21,34 @@ import com.breakthebarriers.unbar.data.db.SessionEntity
 import com.breakthebarriers.unbar.data.db.UnbarDao
 import com.breakthebarriers.unbar.data.db.UsageEntity
 import com.breakthebarriers.unbar.data.logs.LogStore
+import com.breakthebarriers.unbar.data.upgrade.UpgradeRunner
 import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.DiscoveryMode
 import com.breakthebarriers.unbar.model.DisplayStatus
 import com.breakthebarriers.unbar.model.DisplayStatusTracker
+import com.breakthebarriers.unbar.model.NetTestResult
 import com.breakthebarriers.unbar.model.SystemVpnProtection
-import com.breakthebarriers.unbar.model.userResolvers
 import com.breakthebarriers.unbar.model.TunnelStats
 import com.breakthebarriers.unbar.model.TunnelStatus
 import com.breakthebarriers.unbar.model.TunnelUiSnapshot
 import com.breakthebarriers.unbar.model.VerifiedResolver
+import com.breakthebarriers.unbar.model.userResolvers
 import com.breakthebarriers.unbar.service.UnbarTileService
 import com.breakthebarriers.unbar.service.UnbarVpnService
 import com.breakthebarriers.unbar.service.resolveMtu
+import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
 import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+import kotlin.math.round
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -49,7 +61,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -59,25 +70,23 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlin.math.roundToInt
 
-// (1.0.53): a silent background re-scan runs when the pool has
+// a silent background re-scan runs when the pool has
 // fewer fresh entries than the ladder threshold (32-64, see
 // maybeBackgroundRescan), or has not been refreshed in
 // STALE_AFTER_MS (7 days).
-// (1.0.5-beta13 review fix S5): the healthy floor (32) keeps a
+// (an older build review fix S5): the healthy floor (32) keeps a
 // bench of 8 candidates above the SEED_COUNT (24), so the pool
 // can decay 32 -> 24 and Discovery still has candidates to
 // refill Want 24. The middle rung is BACKGROUND_RESCAN_LOW_FRESH.
 private const val BACKGROUND_RESCAN_MIN_FRESH = 32
-// (1.0.5-beta13 review fix S5): the middle ladder rung — a pool
+// (an older build review fix S5): the middle ladder rung — a pool
 // below this is "low" and re-scans sooner. 48 = SEED_COUNT (24)
 // + a 24-entry bench.
 private const val BACKGROUND_RESCAN_LOW_FRESH = 48
 
-// (1.0.5-beta4, battery): the stats loop writes the resolver pool to
+// the stats loop writes the resolver pool to
 // DataStore at most this often (see syncVerifiedResolvers).
 private const val POOL_WRITE_MIN_INTERVAL_MS = 30_000L
 
@@ -86,24 +95,24 @@ data class ResolverScanStatus(
     val scanPaused: Boolean = false,
     val respondingResolvers: Int = 0,
     val verifiedCount: Int = 0,
-    // (1.0.33): the last scan's OWN Soar-vetted count (stage 2),
-    // from the scan itself — not the live client's paths. This
-    // is what the stepper's stage 2 shows.
+ // the last scan's OWN Soar-vetted count (stage 2),
+ // from the scan itself — not the live client's paths. This
+ // is what the stepper's stage 2 shows.
     val scanVerifiedCount: Int = 0,
     val testedResolvers: Int = 0,
     val totalResolvers: Int = 0,
-    // (1.0.3): addresses the core left out of the resolver list
-    // (ranges larger than /20 skipped, or the 5000 cap). 0 = none.
+ // addresses the core left out of the resolver list
+ // (ranges larger than /20 skipped, or the 5000 cap). 0 = none.
     val resolverListDropped: Int = 0,
-    // (next) the running scan's own Soar-verified resolvers, live, so
-    // the saved-resolvers box fills while a scan runs (every mode).
+ // (next) the running scan's own Soar-verified resolvers, live, so
+ // the saved-resolvers box fills while a scan runs (every mode).
     val scanVerifiedResolvers: List<VerifiedResolver> = emptyList(),
-    // (next) Pool id of the list / mode the running manual scan is for
-    // (ResolverHealthStore.id), null when no manual scan runs. Settings
-    // shows the live stepper only on that tab.
+ // (next) Pool id of the list / mode the running manual scan is for
+ // (ResolverHealthStore.id), null when no manual scan runs. Settings
+ // shows the live stepper only on that tab.
     val scanOwnerId: String? = null,
-    // (next) The last finished manual scan of each tab kind, with the
-    // pool id it belongs to. Each tab shows only its own finished scan.
+ // (next) The last finished manual scan of each tab kind, with the
+ // pool id it belongs to. Each tab shows only its own finished scan.
     val lastScans: Map<String, CompletedScan> = emptyMap()
 )
 
@@ -124,7 +133,7 @@ CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val _snapshot = MutableStateFlow(TunnelUiSnapshot())
 val snapshot: StateFlow<TunnelUiSnapshot> = _snapshot.asStateFlow()
 
-// (1.0.5, F1) The DISPLAY state — the single source every surface
+// The DISPLAY state — the single source every surface
 // (home pill, notification, widget, tile) reads. NOT gated by
 // statsChangedMaterially: the stats loop feeds it the fresh stats
 // directly each tick, so a growing serverSilentMs flips the pill
@@ -163,12 +172,12 @@ private fun refreshDisplayStatus(
     }
 }
 
-// (1.0.5) Kill switch: true while the service holds all traffic in
+// Kill switch: true while the service holds all traffic in
 // a blackhole VPN interface and keeps retrying (the tunnel failed
 // and the user did not ask to disconnect). Home shows the orange
 // "Traffic blocked until reconnected" line. Cleared by a connect,
 // a disconnect or an error that ends the session.
-// (1.0.5) The MTU Auto resolved to for the running VPN session
+// The MTU Auto resolved to for the running VPN session
 // (0: not connected, not VPN mode, or a manual MTU). This is the
 // value actually applied to the TUN interface and hev bridge.
 // Settings shows it under the MTU Auto chip, like the live DNS
@@ -271,7 +280,7 @@ val killSwitchHolding: StateFlow<Boolean> = _killSwitchHolding.asStateFlow()
 private val _killSwitchReason = MutableStateFlow<String?>(null)
 val killSwitchReason: StateFlow<String?> = _killSwitchReason.asStateFlow()
 
-// (1.0.5) Android's Always-on VPN / lockdown state for this app, as
+// Android's Always-on VPN / lockdown state for this app, as
 // read by the running VpnService (API 29+). Null = unknown (service
 // not connected, or API < 29): Settings then shows no status at all
 // rather than a guess.
@@ -282,7 +291,7 @@ fun setSystemVpnProtection(value: SystemVpnProtection?) {
     _systemVpnProtection.value = value
 }
 
-// (1.0.5-beta4, battery) Whether the screen is on, from the VPN
+// Whether the screen is on, from the VPN
 // service's ACTION_SCREEN_ON/OFF receiver (initialised from
 // PowerManager.isInteractive). True by default, so nothing slows down
 // before the service reports. Also forwarded to the Go core (its
@@ -292,13 +301,13 @@ val screenOn: StateFlow<Boolean> = _screenOn.asStateFlow()
 val isScreenOn: Boolean get() = _screenOn.value
 
 fun setScreenOn(on: Boolean) {
-    com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel.setScreenOn(on)
+    HevSocks5Tunnel.setScreenOn(on)
     _screenOn.value = on
     bridge.setScreenOn(on)
     if (on) wakeStatsLoop()
 }
 
-// (1.0.5-beta4, battery) Whether the Home screen is visible (its
+// Whether the Home screen is visible (its
 // destination is STARTED). The latency re-ping runs only while this
 // is true and the screen is on.
 @Volatile
@@ -309,7 +318,7 @@ fun setHomeVisible(visible: Boolean) {
     if (visible) wakeStatsLoop()
 }
 
-// (1.0.5-beta4, battery) Wakes a slow (10s) stats tick early when
+// Wakes a slow (10s) stats tick early when
 // someone starts watching again (screen on, app or Home visible), so
 // the UI gets fresh numbers at once. Conflated: one pending wake.
 private val statsLoopWake = Channel<Unit>(Channel.CONFLATED)
@@ -318,7 +327,7 @@ fun wakeStatsLoop() {
     statsLoopWake.trySend(Unit)
 }
 
-// (1.0.5-beta48) statsJob is started from the connect path and
+// statsJob is started from the connect path and
 // cancelled from markDisconnected/markError/markKillSwitchHolding,
 // which run on different threads. Every read-cancel-write goes
 // through statsJobLock so a stop can never miss a loop that is
@@ -379,7 +388,7 @@ private var lastRecordedUp = 0L
 private var lastRecordedDown = 0L
 private var lastRawUp = 0L
 private var lastRawDown = 0L
-// (1.0.38, e-i): usage deltas accumulate in memory and flush to
+// usage deltas accumulate in memory and flush to
 // Room every ~30s / on disconnect — the old code ran
 // getDailyUsage()+upsertUsage() on every 1.5s stats tick.
 private var pendingUsageUp = 0L
@@ -392,32 +401,32 @@ private var lastPersistedServerIp = ""
 // snapshot; the smoothed value keeps the quality bars from
 // flickering. Reset to null on disconnect (raw score -1).
 private var smoothedQualityScore: Double? = null
-// DIAGNOSTIC (1.0.7): highest Go dial-error sequence already
+// DIAGNOSTIC highest Go dial-error sequence already
 // logged to View logs, so each failed dial is logged exactly once.
 private var lastDialErrorSeqSeen = 0L
 
-// (1.0.16, item 4, Model A): the remembered healthy resolvers.
+// the remembered healthy resolvers.
 // The store is built here (not injected) so the app container
 // needs no change. rememberedAddrs is the in-memory cache
 // (fresh entries only), used by resolveListForSettings for the
 // fast reconnect; lastSyncedVerifiedSnapshot is the verified
 // snapshot already written to the store — addr -> (rttMs, loss)
 // — so the store is not rewritten on every 1.5s stats tick
-// whose values did not change (1.0.5-beta13 review fix B1:
+// whose values did not change (an older build review fix B1:
 // an address set alone froze the ranking, because a re-scan
 // returning the same resolvers with changed loss never reached
 // the store).
 private val healthStore = ResolverHealthStore(context.applicationContext)
 @Volatile
 private var rememberedAddrs: List<String> = emptyList()
-// (1.0.5-beta51) Which pool rememberedAddrs was loaded from (the
+// Which pool rememberedAddrs was loaded from (the
 // store id: "" Built-in, "custom#<sig>|" / "import#<sig>|"). The
 // list builders use the cache only when it matches the mode and list
 // being connected, so a pool never leaks across modes or lists.
 @Volatile
 private var rememberedStoreId: String = ""
 
-// (1.0.5-beta51) The pool store for the current mode and list:
+// The pool store for the current mode and list:
 // Custom and Import keep their own Soar-verified pool, like Built-in.
 // Network mode: its own pool for the current network ("network#<key>|").
 private fun poolStore(settings: AppSettings): ResolverHealthStore =
@@ -430,7 +439,7 @@ private fun poolStore(settings: AppSettings): ResolverHealthStore =
             ResolverHealthStore.forMode(context.applicationContext, settings.discoveryMode, settings.userResolvers())
     }
 
-// (1.0.5-beta51) The cached pool, or empty when it was loaded for
+// The cached pool, or empty when it was loaded for
 // another mode or list. Network mode: only entries that are still one
 // of this network's DNS servers (a DHCP change on the same network, or
 // a pool row written before a mode switch, never leaks in).
@@ -445,7 +454,7 @@ private fun rememberedFor(settings: AppSettings): List<String> {
 // (set with the pool key in onUnderlyingNetworkChanged), so the lists
 // below read the same network the connect reads.
 @Volatile
-private var sessionNetwork: android.net.Network? = null
+private var sessionNetwork: Network? = null
 
 /**
  * Network mode: the resolver list — the current underlying network's
@@ -482,18 +491,18 @@ private fun resolverHostKey(addr: String): String = runCatching {
     if (bare.isEmpty() || !bare.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }) {
         a
     } else {
-        java.net.InetAddress.getByName(bare).hostAddress ?: a
+        InetAddress.getByName(bare).hostAddress ?: a
     }
 }.getOrDefault(addr)
 
 private var lastSyncedVerifiedSnapshot: Map<String, Pair<Int, Double?>> = emptyMap()
 private var lastSeenProbeAddrs: Set<String> = emptySet()
-// (1.0.53): the probe list last handed to the Go core, so the
+// the probe list last handed to the Go core, so the
 // merge can tell which stored resolvers the 30s loop evicted
 // (last handed minus the core's current probe list).
 private var lastHandedProbeAddrs: Set<String> = emptySet()
 private var lastBackgroundRescanCheckMs = 0L
-// (1.0.5-beta4, battery) Debounced resolver-pool writes: the stats
+// Debounced resolver-pool writes: the stats
 // loop writes the pool at most once per POOL_WRITE_MIN_INTERVAL_MS;
 // a change inside that window is parked here (newest wins) and
 // written when the window ends, or on disconnect.
@@ -502,7 +511,7 @@ private class PendingPoolWrite(
     val probeAddrs: Set<String>,
     val store: ResolverHealthStore?
 )
-private val pendingPoolWrite = java.util.concurrent.atomic.AtomicReference<PendingPoolWrite?>(null)
+private val pendingPoolWrite = AtomicReference<PendingPoolWrite?>(null)
 @Volatile
 private var lastPoolWriteMs = 0L
 // (next) Custom / Import: the pool of the list the running session
@@ -515,7 +524,7 @@ private var sessionPoolStore: ResolverHealthStore? = null
 @Volatile
 private var sessionPoolMode: DiscoveryMode? = null
 
-// (1.0.17, fix 3): whether a Test-resolvers scan is running.
+// whether a Test-resolvers scan is running.
 // The snapshot stats only update while connected, so the scan
 // state lives here instead: set true the moment Test is tapped
 // and cleared when a direct bridge.stats() poll sees
@@ -529,7 +538,7 @@ private val _scanOwnerId = MutableStateFlow<String?>(null)
 // keyed by scanKind(ownerId).
 private val _lastScans = MutableStateFlow<Map<String, CompletedScan>>(loadCompletedScans())
 
-// (next, 1.0.8-beta2) Finished-scan records survive an app restart, so a
+// (next, an older build) Finished-scan records survive an app restart, so a
 // scanned tab keeps its stepper and box and an unscanned tab stays empty.
 // Plain prefs; not part of Backup.
 private fun scanPrefs() = context.getSharedPreferences("scan_last", Context.MODE_PRIVATE)
@@ -580,7 +589,7 @@ private var testScanJob: Job? = null
 // preparation coroutine has handed the scan to the Go core, when
 // bridge.stopScan() alone would still be a no-op and the scan
 // would then start anyway.
-private val scanStopRequested = java.util.concurrent.atomic.AtomicBoolean(false)
+private val scanStopRequested = AtomicBoolean(false)
 
 // Narrow flow for Settings: emits ONLY when scan state or
 // responder/verified counts change, never on 1.5s speed/byte ticks.
@@ -615,11 +624,11 @@ val resolverScanStatus: StateFlow<ResolverScanStatus> = combine(
     ResolverScanStatus()
 )
 
-// (1.0.15, C8): the open connection-history session row, and the
+// the open connection-history session row, and the
 // session byte totals accumulated across watchdog reconnects
 // (the Go core restarts on a reconnect, so its per-leg counters
 // reset — the accumulators keep the whole session's total).
-// (1.0.5-beta5, H6) The row's start time lives here too, in
+// The row's start time lives here too, in
 // sessionStartedAtMs — NOT in the UI snapshot. The snapshot is
 // rebuilt from scratch by markConnecting, which used to reset
 // connectedSinceMs to null on every reconnect and let
@@ -632,56 +641,56 @@ private var sessionBytesUp = 0L
 private var sessionBytesDown = 0L
 
 init {
-    // Drop sessions left open by a killed process so the history
-    // never shows a half-open row.
+ // Drop sessions left open by a killed process so the history
+ // never shows a half-open row.
     scope.launch {
         runCatching { dao.deleteUnfinishedSessions() }
     }
-    // (1.0.16, item 4): load the remembered healthy resolvers
-    // into memory at startup, so the next connect can start
-    // from known-healthy paths without waiting on disk. Stale
-    // entries (>7 days) are filtered out by load() and fall
-    // back to a full scan on connect.
+ // load the remembered healthy resolvers
+ // into memory at startup, so the next connect can start
+ // from known-healthy paths without waiting on disk. Stale
+ // entries (>7 days) are filtered out by load() and fall
+ // back to a full scan on connect.
     scope.launch {
-        // (next) The upgrade run may clear the remembered pools (new
-        // scan logic); load them only after it, bounded.
+ // (next) The upgrade run may clear the remembered pools (new
+ // scan logic); load them only after it, bounded.
         UpgradeRunner.awaitDone()
-        // (1.0.5, privacy): rename/drop pre-1.0.5 network pool keys
-        // before anything reads them (runs once).
+ // rename/drop pre-an older build network pool keys
+ // before anything reads them (runs once).
         runCatching { healthStore.migrateLegacyNetworkKeys() }
         val startStore = runCatching { poolStore(settingsRepo.current()) }.getOrDefault(healthStore)
         rememberedAddrs = runCatching { startStore.load() }.getOrDefault(emptyList()).map { it.addr }
         rememberedStoreId = startStore.id
-        // (1.0.53): app start is a re-scan trigger (likely
-        // disconnected): a thin/stale pool refreshes silently.
+ // app start is a re-scan trigger (likely
+ // disconnected): a thin/stale pool refreshes silently.
         maybeBackgroundRescan()
     }
 }
 
-// (1.0.3): per-network resolver memory. Called by the VPN service
+// per-network resolver memory. Called by the VPN service
 // when the underlying (non-VPN) network changes and before every
 // connect: records the network key and reloads the in-memory pool
 // (this network's own pool, else the global pool), so the next
 // connect starts from resolvers known healthy on THIS network.
-suspend fun onUnderlyingNetworkChanged(networkKey: String?, network: android.net.Network? = null) {
+suspend fun onUnderlyingNetworkChanged(networkKey: String?, network: Network? = null) {
     val previous = ResolverHealthStore.currentNetworkKey.value
     sessionNetwork = network
-    // (1.0.5-beta4): a pool change parked by the debounce belongs to
-    // the old network: write it under the old key before switching.
+ // a pool change parked by the debounce belongs to
+ // the old network: write it under the old key before switching.
     if (previous != networkKey) {
         pendingPoolWrite.getAndSet(null)?.let {
-            lastPoolWriteMs = android.os.SystemClock.elapsedRealtime()
+            lastPoolWriteMs = SystemClock.elapsedRealtime()
             writeVerifiedPoolNow(it.verifiedLive, it.probeAddrs, it.store)
         }
     }
     ResolverHealthStore.setCurrentNetworkKey(networkKey)
-    // (1.0.5-beta51) the pool of the mode/list about to connect.
+ // the pool of the mode/list about to connect.
     val store = runCatching { poolStore(settingsRepo.current()) }.getOrDefault(healthStore)
     val pool = runCatching { store.load() }.getOrDefault(emptyList())
     rememberedAddrs = pool.map { it.addr }
     rememberedStoreId = store.id
-    // A different network: the probe list handed to the core and
-    // the last-synced verified snapshot belong to the old network.
+ // A different network: the probe list handed to the core and
+ // the last-synced verified snapshot belong to the old network.
     if (previous != networkKey) {
         lastSyncedVerifiedSnapshot = emptyMap()
         lastSeenProbeAddrs = emptySet()
@@ -690,7 +699,7 @@ suspend fun onUnderlyingNetworkChanged(networkKey: String?, network: android.net
     }
 }
 
-// (1.0.5-beta48) Returns false when Android refuses to start the service
+// Returns false when Android refuses to start the service
 // from the background (Android 12+ ForegroundServiceStartNotAllowedException,
 // an IllegalStateException), so the widget can open the app instead of
 // crashing or doing nothing.
@@ -731,21 +740,21 @@ fun requestDisconnect(): Boolean {
 }
 
 fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
-    // A (re)connect is starting: stop accepting live-settings
-    // submissions and defer any snapshot already accepted while
-    // CONNECTED until markConnected. The service applies the
-    // settings it read at connect start directly on the bridge
-    // before markConnected, and that read can predate the newest
-    // accepted snapshot, so applying the snapshot mid-connect
-    // could be overwritten by those connect-time writes; applying
-    // it right after markConnected makes the newest snapshot the
-    // final state instead. The pending snapshot is kept, not
-    // invalidated — see invalidateLiveSettings for the terminal
-    // transitions, where the next connect reads fresh settings.
+ // A (re)connect is starting: stop accepting live-settings
+ // submissions and defer any snapshot already accepted while
+ // CONNECTED until markConnected. The service applies the
+ // settings it read at connect start directly on the bridge
+ // before markConnected, and that read can predate the newest
+ // accepted snapshot, so applying the snapshot mid-connect
+ // could be overwritten by those connect-time writes; applying
+ // it right after markConnected makes the newest snapshot the
+ // final state instead. The pending snapshot is kept, not
+ // invalidated — see invalidateLiveSettings for the terminal
+ // transitions, where the next connect reads fresh settings.
     setLiveSettingsAccepting(false)
-    // (1.0.5, S3-temp) No tunnel yet, but one is being established:
-    // suppress the direct fallback until a terminal state clears it
-    // (markConnected / markDisconnected / markError).
+ // No tunnel yet, but one is being established:
+ // suppress the direct fallback until a terminal state clears it
+ // (markConnected / markDisconnected / markError).
     TunnelHttp.suppressDirect = true
     _autoMtu.value = 0
     lastRecordedUp = 0L
@@ -758,10 +767,10 @@ fun markConnecting(mode: ConnectionMode, server: ServerEntity) {
         connectedServerName = server.name,
         connectedServerZone = server.zone,
         connectedServerIp = server.lastServerIp.orEmpty(),
-        // (1.0.5-beta5, H6) A fresh snapshot, but NOT a fresh session:
-        // when a session row is still open (watchdog reconnect), its
-        // start time survives the rebuild; a genuinely new connect
-        // has none yet, so this stays null until markConnected.
+ // A fresh snapshot, but NOT a fresh session:
+ // when a session row is still open (watchdog reconnect), its
+ // start time survives the rebuild; a genuinely new connect
+ // has none yet, so this stays null until markConnected.
         connectedSinceMs = sessionStartedAtMs
     )
     refreshDisplayStatus()
@@ -780,35 +789,35 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
             connectedServerZone = server.zone,
             connectedServerIp = resolvedIp,
             errorMessage = null,
-            // (1.0.5-beta5, H6) The session start comes from
-            // sessionStartedAtMs, not from the snapshot: a watchdog
-            // reconnect re-enters markConnected for the same logical
-            // session and keeps the original start time (and the open
-            // history row) instead of restarting both. A fresh
-            // connect has none yet, so it starts now.
+ // The session start comes from
+ // sessionStartedAtMs, not from the snapshot: a watchdog
+ // reconnect re-enters markConnected for the same logical
+ // session and keeps the original start time (and the open
+ // history row) instead of restarting both. A fresh
+ // connect has none yet, so it starts now.
             connectedSinceMs = sessionStartedAtMs ?: nowMs
         )
     }
-    // Connected: accept live-settings submissions again. The
-    // service's connect-time bridge writes all happened before
-    // this call, so a snapshot deferred across the (re)connect is
-    // kicked at the end of this function and lands after them.
+ // Connected: accept live-settings submissions again. The
+ // service's connect-time bridge writes all happened before
+ // this call, so a snapshot deferred across the (re)connect is
+ // kicked at the end of this function and lands after them.
     setLiveSettingsAccepting(true)
     refreshDisplayStatus()
     startStatsLoop(server.id, resolvedIp, server.zone)
-    // (1.0.5, privacy): the app's own fetches use the tunnel now.
+ // the app's own fetches use the tunnel now.
     TunnelHttp.route = bridge
-    // (1.0.5, S3-temp) Connected: the route above is what fetch()
-    // uses, so the suppression is no longer needed. Cleared after
-    // the route write, so a racing fetch sees the tunnel, never a
-    // direct fallback.
+ // Connected: the route above is what fetch()
+ // uses, so the suppression is no longer needed. Cleared after
+ // the route write, so a racing fetch sees the tunnel, never a
+ // direct fallback.
     TunnelHttp.suppressDirect = false
-    // (1.0.15, C8): open a history session only if none is open
-    // (a reconnect reuses the existing row); reset the byte
-    // accumulators for a genuinely new session. The start time is
-    // recorded synchronously, before the insert lands, so a
-    // disconnect in between cannot leave a row adopted by a later
-    // session.
+ // open a history session only if none is open
+ // (a reconnect reuses the existing row); reset the byte
+ // accumulators for a genuinely new session. The start time is
+ // recorded synchronously, before the insert lands, so a
+ // disconnect in between cannot leave a row adopted by a later
+ // session.
     if (currentSessionId == null && sessionStartedAtMs == null) {
         sessionBytesUp = 0L
         sessionBytesDown = 0L
@@ -822,95 +831,95 @@ fun markConnected(mode: ConnectionMode, server: ServerEntity, resolvedIp: String
                         startedAtMs = nowMs
                     )
                 )
-                // Adopt the row only if this session is still the
-                // current one: a disconnect that landed before the
-                // insert finished clears sessionStartedAtMs, and the
-                // orphaned row stays unfinished for the next app
-                // start to drop (deleteUnfinishedSessions) instead
-                // of being adopted by a later session.
+ // Adopt the row only if this session is still the
+ // current one: a disconnect that landed before the
+ // insert finished clears sessionStartedAtMs, and the
+ // orphaned row stays unfinished for the next app
+ // start to drop (deleteUnfinishedSessions) instead
+ // of being adopted by a later session.
                 if (sessionStartedAtMs == nowMs) currentSessionId = id
             }
         }
     }
-    // (1.0.15, C1/C7): refresh the Quick Settings tile and the
-    // home-screen widget so both show the connected state. The
-    // tile guard is at the CALL SITE: TileService is API 24+,
-    // so referencing the class below API 24 would crash on
-    // class load. The widget updater is library code (Glance,
-    // API 21+), so it needs no guard.
+ // refresh the Quick Settings tile and the
+ // home-screen widget so both show the connected state. The
+ // tile guard is at the CALL SITE: TileService is API 24+,
+ // so referencing the class below API 24 would crash on
+ // class load. The widget updater is library code (Glance,
+ // API 21+), so it needs no guard.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         UnbarTileService.requestUpdate(context)
     }
     UnbarWidgetUpdater.update(context)
-    // Apply a live-settings snapshot deferred across this
-    // (re)connect, if one is pending (no-op otherwise).
+ // Apply a live-settings snapshot deferred across this
+ // (re)connect, if one is pending (no-op otherwise).
     kickLiveSettingsDrainer()
 }
 
 fun markDisconnecting() {
-    // The session is ending: drop any pending live-settings
-    // snapshot and stop accepting new ones. The stored settings
-    // are read fresh by the next connect, which re-applies every
-    // live field on the bridge, so nothing is lost by dropping it.
+ // The session is ending: drop any pending live-settings
+ // snapshot and stop accepting new ones. The stored settings
+ // are read fresh by the next connect, which re-applies every
+ // live field on the bridge, so nothing is lost by dropping it.
     invalidateLiveSettings()
     TunnelHttp.route = null
-    // (1.0.5, S3-temp) suppressDirect is deliberately left alone
-    // here: this state is transient and markDisconnected follows it
-    // at once (same disconnect path) and clears it, so a fetch in
-    // this window still fails closed instead of going direct.
+ // suppressDirect is deliberately left alone
+ // here: this state is transient and markDisconnected follows it
+ // at once (same disconnect path) and clears it, so a fetch in
+ // this window still fails closed instead of going direct.
     _snapshot.update { it.copy(status = TunnelStatus.DISCONNECTING) }
     refreshDisplayStatus()
     UnbarWidgetUpdater.update(context)
 }
 
 fun markDisconnected() {
-    // See markDisconnecting: no pending live-settings snapshot may
-    // survive into the next session.
+ // See markDisconnecting: no pending live-settings snapshot may
+ // survive into the next session.
     invalidateLiveSettings()
     TunnelHttp.route = null
-    // (1.0.5, S3-temp) Fully disconnected: direct fallback is
-    // allowed again — this is the bootstrap case.
+ // Fully disconnected: direct fallback is
+ // allowed again — this is the bootstrap case.
     TunnelHttp.suppressDirect = false
     _autoMtu.value = 0
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
     _systemVpnProtection.value = null
-    cancelStatsJob() // (1.0.5-beta48)
+    cancelStatsJob()
     flushPendingUsage()
     flushPendingPoolWrite()
-    // (1.0.15, C8): close the open history session with the final
-    // totals before the snapshot is reset (which clears them).
+ // close the open history session with the final
+ // totals before the snapshot is reset (which clears them).
     finishCurrentSession()
     _snapshot.value = TunnelUiSnapshot(status = TunnelStatus.DISCONNECTED)
     refreshDisplayStatus()
-    // (1.0.15, C1/C7): refresh the tile and widget (tile
-    // guard at the call site — TileService is API 24+).
+ // refresh the tile and widget (tile
+ // guard at the call site — TileService is API 24+).
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         UnbarTileService.requestUpdate(context)
     }
     UnbarWidgetUpdater.update(context)
-    // (1.0.53): disconnect is a re-scan trigger: a thin/stale
-    // pool refreshes silently now that nothing is live.
+ // disconnect is a re-scan trigger: a thin/stale
+ // pool refreshes silently now that nothing is live.
     maybeBackgroundRescan()
 }
 
 fun markError(message: String) {
-    // See markDisconnecting: the next connect reads the stored
-    // settings fresh, so a pending snapshot is dropped, not kept.
+ // See markDisconnecting: the next connect reads the stored
+ // settings fresh, so a pending snapshot is dropped, not kept.
     invalidateLiveSettings()
     TunnelHttp.route = null
-    // (1.0.5, S3-temp) Error with no hold: direct fallback is
-    // allowed again — same bootstrap case as disconnected.
+ // Error with no hold: direct fallback is
+ // allowed again — same bootstrap case as disconnected.
     TunnelHttp.suppressDirect = false
     _autoMtu.value = 0
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
     _systemVpnProtection.value = null
-    cancelStatsJob() // (1.0.5-beta48)
+    cancelStatsJob()
     flushPendingUsage()
     flushPendingPoolWrite()
-    // (1.0.15, C8): an error after a real session closes it too;
-    // a failed connect (never connected) has no session to close.
+ // an error after a real session closes it too;
+ // a failed connect (never connected) has no session to close.
     finishCurrentSession()
     _snapshot.update {
         it.copy(
@@ -921,38 +930,38 @@ fun markError(message: String) {
         )
     }
     refreshDisplayStatus()
-    // (1.0.15, C1/C7): refresh the tile and widget (tile
-    // guard at the call site — TileService is API 24+).
+ // refresh the tile and widget (tile
+ // guard at the call site — TileService is API 24+).
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         UnbarTileService.requestUpdate(context)
     }
     UnbarWidgetUpdater.update(context)
 }
 
-// (1.0.5) Kill switch hold: the tunnel failed but the service keeps a
+// Kill switch hold: the tunnel failed but the service keeps a
 // blackhole VPN interface up and retries. Like markError for the
 // session (stats stop, usage flushed, the history row closes; the
 // next markConnected opens a new one), but the status stays
 // CONNECTING — so the Home footer, the tile and the widget all offer
 // Disconnect — and no error text is shown.
 fun markKillSwitchHolding(reason: String?) {
-    // See markDisconnecting: the hold's retry reads the stored
-    // settings fresh at connect start, so a pending snapshot is
-    // dropped, not deferred across the hold. (The status stays
-    // CONNECTING here, so this invalidation — not the status — is
-    // what keeps the snapshot from being deferred and applied
-    // after the retry connects.)
+ // See markDisconnecting: the hold's retry reads the stored
+ // settings fresh at connect start, so a pending snapshot is
+ // dropped, not deferred across the hold. (The status stays
+ // CONNECTING here, so this invalidation — not the status — is
+ // what keeps the snapshot from being deferred and applied
+ // after the retry connects.)
     invalidateLiveSettings()
     TunnelHttp.route = null
-    // (1.0.5, S3-temp) The blackhole is up and the tunnel is down:
-    // suppress the direct fallback until the retry connects
-    // (markConnected) or the hold ends (markDisconnected/markError).
+ // The blackhole is up and the tunnel is down:
+ // suppress the direct fallback until the retry connects
+ // (markConnected) or the hold ends (markDisconnected/markError).
     TunnelHttp.suppressDirect = true
-    cancelStatsJob() // (1.0.5-beta48)
+    cancelStatsJob()
     flushPendingUsage()
     flushPendingPoolWrite()
-    // (1.0.5-beta5, H6) The hold ends the session row like an error
-    // does: the next markConnected opens a new one.
+ // The hold ends the session row like an error
+ // does: the next markConnected opens a new one.
     finishCurrentSession()
     _snapshot.update {
         it.copy(
@@ -971,7 +980,7 @@ fun markKillSwitchHolding(reason: String?) {
     UnbarWidgetUpdater.update(context)
 }
 
-// (1.0.15, C8) + (1.0.5-beta5, H6): close the open history session
+// + close the open history session
 // row with the accumulated byte totals and the duration, then prune
 // to the last 30. No-op when no session is open. The start time
 // comes from sessionStartedAtMs — the session's own state, not the
@@ -1000,7 +1009,7 @@ private fun finishCurrentSession() {
     }
 }
 
-// (1.0.5-beta5, H6) Close the open session row WITHOUT ending the
+// Close the open session row WITHOUT ending the
 // connection state: a failover switch to another server ends the old
 // server's session here, so the new server's bytes are never
 // attributed to the old one. The next markConnected opens a fresh row
@@ -1011,23 +1020,23 @@ fun closeCurrentSession() {
 }
 
 fun applyLiveSettings(settings: AppSettings) {
-    // (1.0.38): MTU is deliberately NOT applied here — it only
-    // takes effect on next connect (TUN + bridge + Go tunstack
-    // are all sized at connect time), and the Settings screen
-    // says so. No auto-reconnect is triggered.
-    //
-    // The snapshot is not applied on a fresh IO coroutine any
-    // more: it becomes the single pending snapshot (replacing any
-    // older pending one) and the one drainer applies it in
-    // generation order, so an older snapshot can never finish
-    // after a newer one and re-apply stale fields. Acceptance is
-    // checked atomically with the enqueue under liveSettingsLock:
-    // a submission racing a disconnect either lands before the
-    // disconnect's invalidation (and is dropped by it) or sees
-    // accepting == false / status != CONNECTED and is rejected,
-    // exactly like the old early return while not connected. The
-    // stored value is unaffected either way; the next connect
-    // reads it fresh.
+ // MTU is deliberately NOT applied here — it only
+ // takes effect on next connect (TUN + bridge + Go tunstack
+ // are all sized at connect time), and the Settings screen
+ // says so. No auto-reconnect is triggered.
+
+ // The snapshot is not applied on a fresh IO coroutine any
+ // more: it becomes the single pending snapshot (replacing any
+ // older pending one) and the one drainer applies it in
+ // generation order, so an older snapshot can never finish
+ // after a newer one and re-apply stale fields. Acceptance is
+ // checked atomically with the enqueue under liveSettingsLock:
+ // a submission racing a disconnect either lands before the
+ // disconnect's invalidation (and is dropped by it) or sees
+ // accepting == false / status != CONNECTED and is rejected,
+ // exactly like the old early return while not connected. The
+ // stored value is unaffected either way; the next connect
+ // reads it fresh.
     synchronized(liveSettingsLock) {
         if (!liveSettingsAccepting ||
             _snapshot.value.status != TunnelStatus.CONNECTED
@@ -1078,14 +1087,14 @@ private fun kickLiveSettingsDrainer() {
     val job = scope.launch { drainLiveSettings(token) }
     job.invokeOnCompletion { cause ->
         if (cause == null) return@invokeOnCompletion
-        // The drainer was cancelled or failed. If it never ran,
-        // its finally never executed either, so clear the guard
-        // here (token-checked: a newer drainer must not be
-        // disturbed) and restart it, or the newest pending
-        // snapshot would be stranded with every later kick
-        // seeing a drainer that no longer exists. Not restarted
-        // when the manager scope itself is cancelled — the new
-        // job would only complete cancelled again and spin.
+ // The drainer was cancelled or failed. If it never ran,
+ // its finally never executed either, so clear the guard
+ // here (token-checked: a newer drainer must not be
+ // disturbed) and restart it, or the newest pending
+ // snapshot would be stranded with every later kick
+ // seeing a drainer that no longer exists. Not restarted
+ // when the manager scope itself is cancelled — the new
+ // job would only complete cancelled again and spin.
         val wasCurrent = synchronized(liveSettingsLock) {
             if (liveSettingsDrainerToken != token) {
                 false
@@ -1138,18 +1147,18 @@ private fun drainLiveSettings(token: Long) {
 // Gate checked before every field of a snapshot (and once after
 // the last one). False means: stop applying this snapshot.
 // - Superseded or invalidated (a newer generation exists): the
-//   newer pending snapshot carries every field, so the rest of
-//   this one is redundant stale state; the drainer applies the
-//   newer one next, which is what makes the final state newest.
+// newer pending snapshot carries every field, so the rest of
+// this one is redundant stale state; the drainer applies the
+// newer one next, which is what makes the final state newest.
 // - A (re)connect started meanwhile (status CONNECTING, or
-//   CONNECTED with accepting already switched off by
-//   markConnecting before it published the new status): re-queue
-//   the whole snapshot so markConnected re-applies it after the
-//   connect-time bridge writes, instead of losing it or letting
-//   those writes overwrite it.
+// CONNECTED with accepting already switched off by
+// markConnecting before it published the new status): re-queue
+// the whole snapshot so markConnected re-applies it after the
+// connect-time bridge writes, instead of losing it or letting
+// those writes overwrite it.
 // - Any other non-connected status: the session ended without an
-//   invalidation reaching us first; drop the snapshot (the next
-//   connect reads the stored settings fresh).
+// invalidation reaching us first; drop the snapshot (the next
+// connect reads the stored settings fresh).
 // The check and the bridge write after it are not atomic — no
 // lock is held across the write — so one field can still land
 // just after a transition; the re-queue/invalidation rules above
@@ -1178,24 +1187,24 @@ private fun shouldApplyLiveSettingsField(
 }
 
 private fun applyLiveSettingsSnapshot(generation: Long, settings: AppSettings) {
-    // Same fields, same order as before. Each write is attempted
-    // even if an earlier one threw (the old runCatching skipped
-    // the rest), so one failing setter cannot keep the remaining
-    // newest fields from landing; the first failure is logged.
+ // Same fields, same order as before. Each write is attempted
+ // even if an earlier one threw (the old runCatching skipped
+ // the rest), so one failing setter cannot keep the remaining
+ // newest fields from landing; the first failure is logged.
     val writes: List<() -> Unit> = listOf(
         { bridge.setBandwidthLimit(settings.uploadLimitBps, settings.downloadLimitBps) },
         { bridge.setGeoBypass(settings.iranGeoBypass) },
-        // (1.0.3): the answer size is stored on the Go tunnel here
-        // but only takes effect on the NEXT connect (Soar fixes
-        // each path's answer class at path creation) — the log
-        // says so instead of claiming it was applied live.
-        // (next) the EFFECTIVE value: this network's saved size when
-        // there is one, else the global one (as connect and the network
-        // test do), so a later scan or network test never reads the
-        // global value over this network's.
+ // the answer size is stored on the Go tunnel here
+ // but only takes effect on the NEXT connect (Soar fixes
+ // each path's answer class at path creation) — the log
+ // says so instead of claiming it was applied live.
+ // (next) the EFFECTIVE value: this network's saved size when
+ // there is one, else the global one (as connect and the network
+ // test do), so a later scan or network test never reads the
+ // global value over this network's.
         { bridge.setMaxAnswer(effectiveMaxAnswer(settings.maxAnswer)) },
-        // (1.0.3): scan transport — the next scan and the
-        // background pool probe pick it up at once.
+ // scan transport — the next scan and the
+ // background pool probe pick it up at once.
         { bridge.setScanTransport(settings.scanUdpTcp) },
         { bridge.setBypassDomains(settings.customBypassList) }
     )
@@ -1205,10 +1214,10 @@ private fun applyLiveSettingsSnapshot(generation: Long, settings: AppSettings) {
         try {
             write()
         } catch (e: CancellationException) {
-            // Never swallow cancellation, but do not lose the
-            // newest snapshot to it either: re-queue it (unless a
-            // newer one is already pending) and let the drainer's
-            // completion handler restart the drain.
+ // Never swallow cancellation, but do not lose the
+ // newest snapshot to it either: re-queue it (unless a
+ // newer one is already pending) and let the drainer's
+ // completion handler restart the drain.
             synchronized(liveSettingsLock) {
                 if (generation == liveSettingsGeneration &&
                     pendingLiveSettings == null
@@ -1222,10 +1231,10 @@ private fun applyLiveSettingsSnapshot(generation: Long, settings: AppSettings) {
             if (failure == null) failure = e
         }
     }
-    // A transition during the last write re-queues (reconnect) or
-    // supersedes (newer snapshot) the whole snapshot, so it is
-    // re-applied after the connect-time writes / by the newer
-    // snapshot instead of being logged as the final state.
+ // A transition during the last write re-queues (reconnect) or
+ // supersedes (newer snapshot) the whole snapshot, so it is
+ // re-applied after the connect-time writes / by the newer
+ // snapshot instead of being logged as the final state.
     if (!shouldApplyLiveSettingsField(generation, settings)) return
     val error = failure
     if (error != null) {
@@ -1245,24 +1254,24 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
         val probeBridge = CoreTunnelBridge()
         val resolvers = resolveListForSettings(settings)
         val discovery = isDiscoveryEnabled(settings)
-        // Network mode with no network DNS: fail instead of letting the
-        // core substitute the bundled list for an empty explicit list.
+ // Network mode with no network DNS: fail instead of letting the
+ // core substitute the bundled list for an empty explicit list.
         if (settings.discoveryMode == DiscoveryMode.NETWORK && resolvers.isEmpty()) {
             throw IllegalStateException("No network DNS available (Network mode)")
         }
         logStore.info("ServerTest", "Testing ${server.name} (${server.zone})")
 
         try {
-            // (1.0.4, H7): the probe tunnel follows the Diagnostic
-            // logs setting too, so its dial errors carry no
-            // destinations while the switch is off.
-            // This probe uses its own bridge instance, so a fixed
-            // non-zero owner is enough for the session-ownership API.
+ // the probe tunnel follows the Diagnostic
+ // logs setting too, so its dial errors carry no
+ // destinations while the switch is off.
+ // This probe uses its own bridge instance, so a fixed
+ // non-zero owner is enough for the session-ownership API.
             val probeOwner = 1L
             probeBridge.beginSession(probeOwner)
             probeBridge.setDiagnosticLogging(settings.diagnosticLogsEnabled)
-            // (next) same per-network override as connect: settings the
-            // user saved for this network win over the global ones.
+ // (next) same per-network override as connect: settings the
+ // user saved for this network win over the global ones.
             val saved = networkSettings.get(currentNetworkKeyForTest())
             probeBridge.setMaxAnswer(saved?.maxAnswer ?: settings.maxAnswer)
             val probeStarted = probeBridge.start(
@@ -1277,20 +1286,20 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
             if (!probeStarted) {
                 throw IllegalStateException("probe tunnel superseded")
             }
-            // Health check (dial-based): confirms the tunnel works
-            // at all. test() only opens a stream on an established
-            // session, so its ~1ms is NOT a real latency — it is
-            // kept for connectivity only, never displayed. -1
-            // means the dial failed, so the server is unhealthy.
+ // Health check (dial-based): confirms the tunnel works
+ // at all. test() only opens a stream on an established
+ // session, so its ~1ms is NOT a real latency — it is
+ // kept for connectivity only, never displayed. -1
+ // means the dial failed, so the server is unhealthy.
             val dialRtt = probeBridge.test()
             if (dialRtt < 0L) {
                 throw IllegalStateException("dial failed")
             }
-            // Real latency (1.0.15, C6): the SAME generate_204
-            // probe the Home card shows, so the server badge and
-            // the Home latency are comparable numbers. Falls back
-            // to the dial RTT (labelled "dial" on the badge) when
-            // generate_204 fails but the dial worked.
+ // Real latency the SAME generate_204
+ // probe the Home card shows, so the server badge and
+ // the Home latency are comparable numbers. Falls back
+ // to the dial RTT (labelled "dial" on the badge) when
+ // generate_204 fails but the dial worked.
             val latency204 = probeBridge.testLatency()
             val (rtt, probe) = if (latency204 > 0L) {
                 latency204 to "204"
@@ -1298,11 +1307,11 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
                 dialRtt to "dial"
             }
             val stats = probeBridge.stats()
-            // Server IP from the Go core only (it resolves the
-            // zone through the tunnel). No system-DNS fallback
-            // (removed 1.0.15): a direct lookup would leave the
-            // tunnel and leak the server zone. Blank when Go has
-            // not resolved it yet — the RTT is what matters here.
+ // Server IP from the Go core only (it resolves the
+ // zone through the tunnel). No system-DNS fallback
+ // (removed an older build): a direct lookup would leave the
+ // tunnel and leak the server zone. Blank when Go has
+ // not resolved it yet — the RTT is what matters here.
             val ip = stats.serverIp
             dao.updateServerTestResult(
                 id = server.id,
@@ -1330,29 +1339,29 @@ suspend fun testServer(server: ServerEntity): Result<Pair<Long, String>> = withC
     }
 }
 
-// Resolver Discovery only (1.0.16): Built-in or Custom, no
+// Resolver Discovery only Built-in or Custom, no
 // on/off toggle and no country field. The Go core maps the pair:
 // - Built-in + remembered pool -> the top SEED_COUNT (Model A fast
-//   reconnect, 1.0.53): the tunnel starts from paths known healthy
-//   instead of re-scanning the whole bundled list. The rest of the
-//   pool goes as Discovery candidates (candidateListForSettings);
-//   the background probe loop gets the whole pool
-//   (probeListForSettings).
+// reconnect, an older build): the tunnel starts from paths known healthy
+// instead of re-scanning the whole bundled list. The rest of the
+// pool goes as Discovery candidates (candidateListForSettings);
+// the background probe loop gets the whole pool
+// (probeListForSettings).
 // - Built-in, no remembered list -> empty list: the tunnel
-//   client uses its bundled Iranian resolvers via discovery
-//   (one full scan, then the result is remembered).
+// client uses its bundled Iranian resolvers via discovery
+// (one full scan, then the result is remembered).
 // - Custom -> the user's own resolvers (normalized,
-//   comma-separated) only; discovery is off so the bundled
-//   list is not added.
+// comma-separated) only; discovery is off so the bundled
+// list is not added.
 fun resolveListForSettings(settings: AppSettings): List<String> {
     return when (settings.discoveryMode) {
         DiscoveryMode.BUILTIN -> rememberedAddrs.take(ResolverHealthStore.SEED_COUNT)
-        // (1.0.5-beta51): like Built-in — start from this list's
-        // verified pool when it has one (the rest of the list goes to
-        // the core as user candidates, see userCandidatesForSettings);
-        // with no pool yet, the whole list as before.
-        // Network mode: the same, with the live network DNS as the list
-        // (the pool holds the ones a scan or session verified on it).
+ // like Built-in — start from this list's
+ // verified pool when it has one (the rest of the list goes to
+ // the core as user candidates, see userCandidatesForSettings);
+ // with no pool yet, the whole list as before.
+ // Network mode: the same, with the live network DNS as the list
+ // (the pool holds the ones a scan or session verified on it).
         DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT, DiscoveryMode.NETWORK -> {
             val pool = rememberedFor(settings)
             if (pool.isNotEmpty()) pool.take(ResolverHealthStore.SEED_COUNT)
@@ -1361,7 +1370,7 @@ fun resolveListForSettings(settings: AppSettings): List<String> {
     }
 }
 
-// (1.0.5-beta51): Custom / Import with a verified pool — the rest of
+// Custom / Import with a verified pool — the rest of
 // the pool first, then the user's whole list (raw entries; the Go core
 // expands ranges and drops what is already a seed), vetted by Soar
 // Discovery like the Built-in candidates, but with no bundled list.
@@ -1372,9 +1381,9 @@ fun userCandidatesForSettings(settings: AppSettings): List<String> {
     val pool = rememberedFor(settings)
     if (pool.isEmpty()) return emptyList()
     if (settings.discoveryMode == DiscoveryMode.NETWORK) {
-        // Network mode: the network DNS not already a seed (compared by
-        // address: the pool is in the core's spelling, the list in
-        // Android's), so Soar vets the ones that did not answer yet.
+ // Network mode: the network DNS not already a seed (compared by
+ // address: the pool is in the core's spelling, the list in
+ // Android's), so Soar vets the ones that did not answer yet.
         val seeds = pool.take(ResolverHealthStore.SEED_COUNT).map { resolverHostKey(it) }.toSet()
         return pool.drop(ResolverHealthStore.SEED_COUNT) +
             networkModeResolvers().filter { resolverHostKey(it) !in seeds }
@@ -1382,7 +1391,7 @@ fun userCandidatesForSettings(settings: AppSettings): List<String> {
     return pool.drop(ResolverHealthStore.SEED_COUNT) + normalizeResolvers(settings.userResolvers().joinToString(","))
 }
 
-// (1.0.53): the rest of the remembered pool (pool minus the
+// the rest of the remembered pool (pool minus the
 // fast-start seed), quality-ordered — the Soar client vets them as
 // Discovery candidates at connect and keeps Want=24 healthy,
 // replacing dead ones itself. Custom mode has no pool: empty.
@@ -1393,13 +1402,13 @@ fun candidateListForSettings(settings: AppSettings): List<String> {
     }
 }
 
-// (1.0.53): the list the Go core's 30s loop re-probes — the
+// the list the Go core's 30s loop re-probes — the
 // whole pool in Built-in mode (it rotates 16 per round), the
 // user's own resolvers in Custom mode (unchanged).
 fun probeListForSettings(settings: AppSettings): List<String> {
     return when (settings.discoveryMode) {
         DiscoveryMode.BUILTIN -> rememberedAddrs
-        // (1.0.5-beta51): the pool when there is one, like Built-in.
+ // the pool when there is one, like Built-in.
         DiscoveryMode.CUSTOM, DiscoveryMode.IMPORT, DiscoveryMode.NETWORK -> {
             val pool = rememberedFor(settings)
             if (pool.isNotEmpty()) pool
@@ -1408,7 +1417,7 @@ fun probeListForSettings(settings: AppSettings): List<String> {
     }
 }
 
-// (1.0.53): hand the probe list to the Go core and remember what
+// hand the probe list to the Go core and remember what
 // was handed, so the merge can tell evicted resolvers apart.
 fun handProbeList(addrs: List<String>) {
     lastHandedProbeAddrs = addrs.toSet()
@@ -1418,7 +1427,7 @@ fun handProbeList(addrs: List<String>) {
 // (next) Called by the service at connect with the settings the
 // session starts from: Custom / Import pin the pool of that list (see
 // sessionPoolStore); every other mode clears the pin.
-// (next, 1.0.8-beta2) Every mode is pinned now: a Built-in or Network
+// (next, an older build) Every mode is pinned now: a Built-in or Network
 // session used to write its live resolvers into the pool of whatever tab
 // was chosen later (Import, Custom, Network) while still connected.
 // Network keeps following the network, so only its mode is pinned and
@@ -1464,7 +1473,7 @@ suspend fun clearListModePools(mode: DiscoveryMode) {
 fun isDiscoveryEnabled(settings: AppSettings): Boolean =
     settings.discoveryMode == DiscoveryMode.BUILTIN
 
-// (1.0.16, items 4/5) + (1.0.17, fix 3): run a one-off full
+// + run a one-off full
 // resolver scan — the ONLY full scan; connects never trigger
 // one. Non-blocking: the Go core runs it in a goroutine and
 // Stats() reports scanRunning while it runs. Safe to call while
@@ -1482,7 +1491,7 @@ fun isDiscoveryEnabled(settings: AppSettings): Boolean =
 // false: wait up to 5s for it to be observed running, then
 // until it stops, with a 240s cap so the state never sticks
 // if the scan never starts or never reports back. (240s covers
-// the 1.0.33 worst case: 2,486 resolvers / 32 concurrent x 2s
+// an older build worst case: 2,486 resolvers / 32 concurrent x 2s
 // per-probe deadline is ~2.5 min for stage 1, plus up to 15s
 // for the stage-2 Soar vetting.)
 fun testResolvers() {
@@ -1490,7 +1499,7 @@ fun testResolvers() {
     launchFullScan(manual = true)
 }
 
-// (1.0.53): run a full resolver scan. A manual scan (the Scan
+// run a full resolver scan. A manual scan (the Scan
 // button) clears the previous results, sets _testScanRunning and
 // pushes live progress into the snapshot; a silent background
 // scan does none of that — it only refreshes the pool via
@@ -1499,10 +1508,10 @@ fun testResolvers() {
 private fun launchFullScan(manual: Boolean) {
     scanStopRequested.set(false)
     if (manual) {
-        // (1.0.33, fix 3): clear the previous scan's results up
-        // front, so a new scan never shows stale numbers from the
-        // last one (e.g. a Custom scan showing the Built-in
-        // scan's Tested/Responding while its own list is empty).
+ // clear the previous scan's results up
+ // front, so a new scan never shows stale numbers from the
+ // last one (e.g. a Custom scan showing the Built-in
+ // scan's Tested/Responding while its own list is empty).
         clearScanResults()
         _testScanRunning.value = true
     }
@@ -1514,15 +1523,15 @@ private fun launchFullScan(manual: Boolean) {
         try {
             runCatching {
                 val settings = settingsRepo.current()
-                // (next) The scan's results land in the pool of the list
-                // it scans, pinned here: a list edited while the scan runs
-                // never receives them, and the old list never does either.
+ // (next) The scan's results land in the pool of the list
+ // it scans, pinned here: a list edited while the scan runs
+ // never receives them, and the old list never does either.
                 scanStore = poolStore(settings)
                 if (manual) _scanOwnerId.value = scanStore?.id
-                // (next) Custom / Import, like Built-in: a manual scan of
-                // a new list (typed or imported) first deletes the saved
-                // results of the previous list, silently. Re-scanning the
-                // same list keeps its pool and merges into it.
+ // (next) Custom / Import, like Built-in: a manual scan of
+ // a new list (typed or imported) first deletes the saved
+ // results of the previous list, silently. Re-scanning the
+ // same list keeps its pool and merges into it.
                 if (manual &&
                     (settings.discoveryMode == DiscoveryMode.CUSTOM || settings.discoveryMode == DiscoveryMode.IMPORT)
                 ) {
@@ -1533,8 +1542,8 @@ private fun launchFullScan(manual: Boolean) {
                 val resolversCsv = if (discovery) {
                     ""
                 } else {
-                    // Network mode: the live network DNS only (an empty
-                    // list makes the scan a no-op — never the bundled list).
+ // Network mode: the live network DNS only (an empty
+ // list makes the scan a no-op — never the bundled list).
                     modeResolverList(settings).joinToString(",")
                 }
                 if (settings.discoveryMode == DiscoveryMode.NETWORK) {
@@ -1545,13 +1554,13 @@ private fun launchFullScan(manual: Boolean) {
                         logStore.info("TunnelManager", "Network DNS mode: scanning $n network DNS")
                     }
                 }
-                // (1.0.35): hand the selected server's credentials
-                // to the scan's stage-2 vetting, so it can Soar-vet
-                // its responders even before the first connect in
-                // this app session (the Go core used to get them
-                // only from Start()). No active server → clear the
-                // stored credentials, so the scan cannot vet against
-                // a previous server's zone/key (1.0.5-beta5, claim 3).
+ // hand the selected server's credentials
+ // to the scan's stage-2 vetting, so it can Soar-vet
+ // its responders even before the first connect in
+ // this app session (the Go core used to get them
+ // only from Start()). No active server → clear the
+ // stored credentials, so the scan cannot vet against
+ // a previous server's zone/key .
                 runCatching {
                     val activeId = settings.activeServerId
                     val active = if (activeId != null) dao.getServerById(activeId) else null
@@ -1567,31 +1576,31 @@ private fun launchFullScan(manual: Boolean) {
                     }
                 }
                 bridge.setProbeResolvers(resolversCsv, discovery)
-                // (1.0.3): scan over UDP or UDP + TCP (Settings).
-                // (1.0.5-beta8): auto-enable UDP+TCP for THIS scan
-                // only when the stored pool already proves TCP-only
-                // resolvers exist on this network — a stored
-                // transport=="tcp" entry means UDP never answered
-                // there, so a UDP-only scan would miss it. The
-                // Settings toggle is NEVER written (no
-                // setScanUdpTcp call): the stored OFF value still
-                // applies on the next connect / live apply.
+ // scan over UDP or UDP + TCP (Settings).
+ // auto-enable UDP+TCP for THIS scan
+ // only when the stored pool already proves TCP-only
+ // resolvers exist on this network — a stored
+ // transport=="tcp" entry means UDP never answered
+ // there, so a UDP-only scan would miss it. The
+ // Settings toggle is NEVER written (no
+ // setScanUdpTcp call): the stored OFF value still
+ // applies on the next connect / live apply.
                 val scanUdpTcp = settings.scanUdpTcp || runCatching {
-                    // (1.0.5-beta51): this mode's own pool.
+ // this mode's own pool.
                     poolStore(settings).load().any { it.transport == "tcp" }
                 }.getOrDefault(false)
                 if (scanUdpTcp && !settings.scanUdpTcp) {
                     logStore.info("TunnelManager", "Scan transport: UDP+TCP for this scan (stored TCP-only resolvers found)")
                 }
                 bridge.setScanTransport(scanUdpTcp)
-                // Stop tapped during preparation: never hand the
-                // scan to the core at all.
+ // Stop tapped during preparation: never hand the
+ // scan to the core at all.
                 if (!scanStopRequested.get()) {
                     handedToCore = true
                     bridge.testResolvers()
-                    // Stop may have landed while the core was
-                    // starting and before its cancel func was
-                    // registered; repeat it now that it exists.
+ // Stop may have landed while the core was
+ // starting and before its cancel func was
+ // registered; repeat it now that it exists.
                     if (scanStopRequested.get()) bridge.stopScan()
                 }
             }.onFailure {
@@ -1605,22 +1614,22 @@ private fun launchFullScan(manual: Boolean) {
                 delay(200L)
                 sawRunning = runCatching { bridge.stats().scanRunning }.getOrDefault(false)
             }
-            // (1.0.33, fix 3): an empty probe list (e.g. a Custom
-            // range too large to scan) makes the core's
-            // TestResolvers a no-op, so scanRunning never goes
-            // true — do not sit in the polling loop showing a
-            // fake running scan. sawRunning stays false and the
-            // refresh below lands the (empty) result at once.
+ // an empty probe list (e.g. a Custom
+ // range too large to scan) makes the core's
+ // TestResolvers a no-op, so scanRunning never goes
+ // true — do not sit in the polling loop showing a
+ // fake running scan. sawRunning stays false and the
+ // refresh below lands the (empty) result at once.
             while (isActive && sawRunning && System.currentTimeMillis() - startedAtMs < 240_000L) {
                 delay(1000L)
                 val polled = runCatching { bridge.stats() }.getOrNull()
                 sawRunning = polled?.scanRunning ?: false
-                // Live scan progress for the stepper: the snapshot
-                // stats loop only runs while connected, so push the
-                // scan fields here (1s cadence, scan fields only)
-                // so "tested X / total" moves while a disconnected
-                // scan runs. Harmless while connected — the stats
-                // loop writes the same fresh values.
+ // Live scan progress for the stepper: the snapshot
+ // stats loop only runs while connected, so push the
+ // scan fields here (1s cadence, scan fields only)
+ // so "tested X / total" moves while a disconnected
+ // scan runs. Harmless while connected — the stats
+ // loop writes the same fresh values.
                 if (polled != null && manual) {
                     _snapshot.update { current ->
                         current.copy(
@@ -1643,19 +1652,19 @@ private fun launchFullScan(manual: Boolean) {
                     refreshStatsAfterScan(scanStore)
                     if (manual) recordCompletedScan(scanStore)
                 } else if (manual) {
-                    // Stopped during preparation: the core never
-                    // ran this scan, so its stats still describe
-                    // the previous one — keep the cleared counts
-                    // instead of resurrecting them.
+ // Stopped during preparation: the core never
+ // ran this scan, so its stats still describe
+ // the previous one — keep the cleared counts
+ // instead of resurrecting them.
                     clearScanResults()
                 }
             } else {
                 logStore.warn("TunnelManager", "Test resolvers timed out after 240s")
-                // (1.0.5-beta13 review fix S6): the timeout path used
-                // to skip the refresh entirely — a scan that finished
-                // its vetting but never reported scanRunning=false
-                // lost its pool save and its live feed. Land whatever
-                // the core has.
+ // (an older build review fix S6): the timeout path used
+ // to skip the refresh entirely — a scan that finished
+ // its vetting but never reported scanRunning=false
+ // lost its pool save and its live feed. Land whatever
+ // the core has.
                 refreshStatsAfterScan(scanStore)
                 if (manual) recordCompletedScan(scanStore)
             }
@@ -1668,7 +1677,7 @@ private fun launchFullScan(manual: Boolean) {
     }
 }
 
-// (1.0.53): silent background re-scan. Runs only in Built-in
+// silent background re-scan. Runs only in Built-in
 // mode, only when the pool is thin (fewer than the ladder
 // threshold, 32-64 fresh entries) or stale (not
 // refreshed in 7 days), at most once a day, never while a manual
@@ -1684,21 +1693,21 @@ private fun maybeBackgroundRescan() {
             val fresh = healthStore.load()
             val lastTest = healthStore.lastTestMs()
             val nowMs = System.currentTimeMillis()
-            // (1.0.5-beta8): adapt the thin-pool threshold (32-64)
-            // and the re-scan interval (12-48h) to the pool's
-            // health, recomputed on every check (at most once a
-            // minute) — pure locals, no restart. A critically thin
-            // pool or a near-failed last scan raises the threshold
-            // to 64 and shortens the interval to 12h so the pool
-            // refills sooner; a healthy pool lowers the threshold
-            // to 32 (BACKGROUND_RESCAN_MIN_FRESH: SEED_COUNT + an
-            // 8-entry candidate bench, review fix S5) and lengthens
-            // the interval to 48h so the radio stays quiet. The
-            // yield is the last scan's responding/tested from the
-            // snapshot (the Go core keeps the last scan's counts in
-            // Stats); tested < 100 means no usable scan on record
-            // (e.g. a tiny custom scan), so the yield is assumed
-            // healthy and the pool size alone drives the ladder.
+ // adapt the thin-pool threshold (32-64)
+ // and the re-scan interval (12-48h) to the pool's
+ // health, recomputed on every check (at most once a
+ // minute) — pure locals, no restart. A critically thin
+ // pool or a near-failed last scan raises the threshold
+ // to 64 and shortens the interval to 12h so the pool
+ // refills sooner; a healthy pool lowers the threshold
+ // to 32 (BACKGROUND_RESCAN_MIN_FRESH: SEED_COUNT + an
+ // 8-entry candidate bench, review fix S5) and lengthens
+ // the interval to 48h so the radio stays quiet. The
+ // yield is the last scan's responding/tested from the
+ // snapshot (the Go core keeps the last scan's counts in
+ // Stats); tested < 100 means no usable scan on record
+ // (e.g. a tiny custom scan), so the yield is assumed
+ // healthy and the pool size alone drives the ladder.
             val lastStats = _snapshot.value.stats
             val lastYield = if (lastStats.testedResolvers >= 100) {
                 lastStats.respondingResolvers.toDouble() / lastStats.testedResolvers.toDouble()
@@ -1726,7 +1735,7 @@ private fun maybeBackgroundRescan() {
             if (nowMs - lastBg < rescanIntervalMs) return@runCatching
             val connected = _snapshot.value.status == TunnelStatus.CONNECTED
             if (connected && (ForegroundTracker.isForeground || !isCharging(context))) return@runCatching
-            // An active server is needed for stage-2 vetting.
+ // An active server is needed for stage-2 vetting.
             val activeId = settings.activeServerId
             val active = if (activeId != null) dao.getServerById(activeId) else null
             if (active == null) return@runCatching
@@ -1739,7 +1748,7 @@ private fun maybeBackgroundRescan() {
     }
 }
 
-// (1.0.53): true when the device is on external power, via the
+// true when the device is on external power, via the
 // sticky battery intent (no permission, works on all API levels).
 private fun isCharging(context: Context): Boolean {
     val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -1747,7 +1756,7 @@ private fun isCharging(context: Context): Boolean {
     return plugged != 0 && plugged != -1
 }
 
-// (1.0.32): stop / pause / resume a running full scan, from the
+// stop / pause / resume a running full scan, from the
 // Home Stop pill and the Settings Stop / Pause / Resume buttons.
 // Stop delegates to the Go core and also sets scanStopRequested,
 // so a Stop tapped during scan preparation prevents the scan
@@ -1770,7 +1779,7 @@ fun resumeScan() {
     bridge.resumeScan()
 }
 
-// (1.0.33, fix 3): clear the displayed scan results (counts).
+// clear the displayed scan results (counts).
 // Called when the resolver mode changes (Built-in <-> Custom),
 // so a scan's results never linger under the other mode's
 // heading, and from testResolvers() via the same clearing at
@@ -1815,14 +1824,14 @@ fun clearScanResults() {
     }
 }
 
-// (1.0.17, fix 3): stats refresh after a Test scan finishes.
+// stats refresh after a Test scan finishes.
 // Pulls the final counts straight from the Go core and syncs
 // the verified list, so the results show immediately instead
 // of waiting for the next connected stats tick. Only the
 // scan-result fields are copied into the snapshot — the live
 // latency, speeds and session byte totals stay the stats
 // loop's own values.
-// (1.0.33): the scan now vets its own responders (stage 2),
+// the scan now vets its own responders (stage 2),
 // so the remembered list updates from the SCAN's verified
 // list — not only from the live client's paths, and NOT only
 // while connected: a disconnected scan's vetted list syncs
@@ -1834,22 +1843,22 @@ private fun refreshStatsAfterScan(store: ResolverHealthStore? = null) {
     val stats = runCatching { bridge.stats() }.getOrNull() ?: return
     if (stats.scanVerifiedResolvers.isNotEmpty()) {
         syncVerifiedResolvers(stats.copy(verifiedResolvers = stats.scanVerifiedResolvers, verifiedCount = stats.scanVerifiedCount), immediate = true, store = store)
-        // (1.0.5-beta13, scan #1) Live candidate feed: the scan just
-        // Soar-verified resolvers the running session has never
-        // tried — hand them to the client, so Discovery vets them
-        // instead of waiting for the next connect. The Go side
-        // dedups against its paths and queued candidates, and the
-        // fed candidates jump the unconsumed queue — but Discovery
-        // only vets them while healthy < Want, at its configured
-        // pace (review fix S7: not "at once"). Session-only network
-        // resolvers must never enter the client this way (same
-        // exclusion as the pool sync). Safe while disconnected:
-        // the Go side stages them for the next Start (review fix S6).
+ // Live candidate feed: the scan just
+ // Soar-verified resolvers the running session has never
+ // tried — hand them to the client, so Discovery vets them
+ // instead of waiting for the next connect. The Go side
+ // dedups against its paths and queued candidates, and the
+ // fed candidates jump the unconsumed queue — but Discovery
+ // only vets them while healthy < Want, at its configured
+ // pace (review fix S7: not "at once"). Session-only network
+ // resolvers must never enter the client this way (same
+ // exclusion as the pool sync). Safe while disconnected:
+ // the Go side stages them for the next Start (review fix S6).
         val sessionOnly = stats.networkResolvers.toSet()
         bridge.addDiscoveryCandidates(stats.scanVerifiedResolvers.map { it.addr }.filter { it !in sessionOnly })
     } else {
-        // (next) The scan verified nothing: its pool gets nothing. The
-        // live session's paths go only to the session's own pool.
+ // (next) The scan verified nothing: its pool gets nothing. The
+ // live session's paths go only to the session's own pool.
         syncVerifiedResolvers(stats, immediate = true)
     }
     _snapshot.update { current ->
@@ -1869,7 +1878,7 @@ private fun refreshStatsAfterScan(store: ResolverHealthStore? = null) {
     }
 }
 
-// (1.0.16, item 4, Model A) + (1.0.53): remember the Soar-verified
+// + remember the Soar-verified
 // resolvers. ONLY the verified list ever enters the memory —
 // the plain-DNS "responding" count never does. The sync MERGES:
 // the live verified set joins the stored pool, so a resolver that
@@ -1878,13 +1887,13 @@ private fun refreshStatsAfterScan(store: ResolverHealthStore? = null) {
 // Built-in mode only: Custom-mode paths are the user's own
 // resolvers, not the built-in pool. Compared as addr -> (rttMs,
 // loss), so a re-scan returning the same resolvers with changed
-// loss still reaches the store (1.0.5-beta13 review fix B1); a
+// loss still reaches the store (an older build review fix B1); a
 // tick whose values did not change does not rewrite it. (Live
 // RTTs drift, so the merge runs often while connected — the
 // 30s debounce below still bounds the DataStore writes.)
 // Shared by the connected stats loop and the post-scan refresh.
-//
-// (1.0.5-beta4, battery) Debounced: from the stats loop the pool is
+
+// Debounced: from the stats loop the pool is
 // written at most once per POOL_WRITE_MIN_INTERVAL_MS (path
 // suspensions flap the verified set); a change inside the window is
 // parked and written when it ends (flushPendingPoolWriteIfDue) or on
@@ -1894,10 +1903,10 @@ private fun refreshStatsAfterScan(store: ResolverHealthStore? = null) {
 // it scanned); null = the session's pinned pool, else the current one.
 private fun syncVerifiedResolvers(stats: TunnelStats, immediate: Boolean = false, store: ResolverHealthStore? = null) {
     val target = store ?: sessionTargetStore() ?: return
-    // (2026-12-04): the network's own DNS servers are session-only
-    // resolvers (Tunnel.SetNetworkResolvers) — they must never enter the
-    // stored pool, which is shared across networks (the global pool) and
-    // outlives this network. The core lists them in Stats().
+ // the network's own DNS servers are session-only
+ // resolvers (Tunnel.SetNetworkResolvers) — they must never enter the
+ // stored pool, which is shared across networks (the global pool) and
+ // outlives this network. The core lists them in Stats().
     val sessionOnly = stats.networkResolvers.toSet()
     val verifiedLive = stats.verifiedResolvers.filter { it.addr !in sessionOnly }
     val verifiedSnapshot = verifiedLive.associate { it.addr to (it.rttMs to it.loss) }
@@ -1907,7 +1916,7 @@ private fun syncVerifiedResolvers(stats: TunnelStats, immediate: Boolean = false
     ) return
     lastSyncedVerifiedSnapshot = verifiedSnapshot
     lastSeenProbeAddrs = probeAddrs
-    val nowMs = android.os.SystemClock.elapsedRealtime()
+    val nowMs = SystemClock.elapsedRealtime()
     if (!immediate && lastPoolWriteMs != 0L && nowMs - lastPoolWriteMs < POOL_WRITE_MIN_INTERVAL_MS) {
         pendingPoolWrite.set(PendingPoolWrite(verifiedLive, probeAddrs, target))
         return
@@ -1917,20 +1926,20 @@ private fun syncVerifiedResolvers(stats: TunnelStats, immediate: Boolean = false
     writeVerifiedPool(verifiedLive, probeAddrs, target)
 }
 
-// (1.0.5-beta4) Writes a parked pool change once its window has passed.
+// Writes a parked pool change once its window has passed.
 private fun flushPendingPoolWriteIfDue() {
     if (pendingPoolWrite.get() == null) return
-    val nowMs = android.os.SystemClock.elapsedRealtime()
+    val nowMs = SystemClock.elapsedRealtime()
     if (nowMs - lastPoolWriteMs < POOL_WRITE_MIN_INTERVAL_MS) return
     val pending = pendingPoolWrite.getAndSet(null) ?: return
     lastPoolWriteMs = nowMs
     writeVerifiedPool(pending.verifiedLive, pending.probeAddrs, pending.store)
 }
 
-// (1.0.5-beta4) Writes a parked pool change now (disconnect / error).
+// Writes a parked pool change now (disconnect / error).
 private fun flushPendingPoolWrite() {
     val pending = pendingPoolWrite.getAndSet(null) ?: return
-    lastPoolWriteMs = android.os.SystemClock.elapsedRealtime()
+    lastPoolWriteMs = SystemClock.elapsedRealtime()
     writeVerifiedPool(pending.verifiedLive, pending.probeAddrs, pending.store)
 }
 
@@ -1944,48 +1953,48 @@ private suspend fun writeVerifiedPoolNow(
     pinned: ResolverHealthStore? = null
 ) {
     runCatching {
-        // (1.0.5-beta51): every mode keeps a pool now — Custom and
-        // Import write their own (per list), never Built-in's.
-        // (next) A pinned pool (the scanned list's, or the session's)
-        // that is no longer the chosen list's (the list was edited,
-        // replaced or the mode changed meanwhile) is not written at all:
-        // its resolvers belong to a list the user left, and writing them
-        // would also drop the new list's pool (dropOtherLists).
+ // every mode keeps a pool now — Custom and
+ // Import write their own (per list), never Built-in's.
+ // (next) A pinned pool (the scanned list's, or the session's)
+ // that is no longer the chosen list's (the list was edited,
+ // replaced or the mode changed meanwhile) is not written at all:
+ // its resolvers belong to a list the user left, and writing them
+ // would also drop the new list's pool (dropOtherLists).
         val store = poolStore(settingsRepo.current())
         if (pinned == null) {
             logStore.info("TunnelManager", "Resolver pool not saved: no scan or session pool")
             return@runCatching
         }
-        // (next) Built-in and Network pools belong to no list: a session
-        // or scan of them still saves into its own pool after the user
-        // moves to another tab. A Custom / Import pin must still be the
-        // chosen list's pool.
+ // (next) Built-in and Network pools belong to no list: a session
+ // or scan of them still saves into its own pool after the user
+ // moves to another tab. A Custom / Import pin must still be the
+ // chosen list's pool.
         val listPin = pinned.id.startsWith("custom#") || pinned.id.startsWith("import#")
         if (listPin && pinned.id != store.id) {
             logStore.info("TunnelManager", "Resolver pool not saved: the list changed since this scan or session started")
             return@runCatching
         }
         val nowMs = System.currentTimeMillis()
-        // Evicted by the 30s loop since the last handoff: in
-        // the handed set but no longer in the core's probe
-        // list. They leave the pool here — the loop's 3-miss
-        // verdict is the pool's death path (staleness is the
-        // backstop for entries the loop never re-probes). An
-        // empty probe list means the core predates the field
-        // (or never received a list): evict nothing.
+ // Evicted by the 30s loop since the last handoff: in
+ // the handed set but no longer in the core's probe
+ // list. They leave the pool here — the loop's 3-miss
+ // verdict is the pool's death path (staleness is the
+ // backstop for entries the loop never re-probes). An
+ // empty probe list means the core predates the field
+ // (or never received a list): evict nothing.
         val evicted = if (probeAddrs.isNotEmpty() && (sessionTargetStore()?.id ?: pinned.id) == pinned.id) {
             lastHandedProbeAddrs - probeAddrs
         } else {
             emptySet()
         }
-        // (1.0.3): merged into the global pool AND the current
-        // network's own pool (carrier MCC-MNC / hashed Wi-Fi id).
-        // Rows with a 0 ping (saved by pre-fix builds: a
-        // verified path that never produced a measurable answer
-        // time) are dropped by the store. The returned list is
-        // the effective pool: this network's, else the global.
-        // (next) Written into the pinned pool (the scanned list's or the
-        // session's), never into the pool of the tab shown now.
+ // merged into the global pool AND the current
+ // network's own pool (carrier MCC-MNC / hashed Wi-Fi id).
+ // Rows with a 0 ping (saved by pre-fix builds: a
+ // verified path that never produced a measurable answer
+ // time) are dropped by the store. The returned list is
+ // the effective pool: this network's, else the global.
+ // (next) Written into the pinned pool (the scanned list's or the
+ // session's), never into the pool of the tab shown now.
         val merged = pinned.mergeVerified(
             verified = verifiedLive.map { v -> RememberedResolver(v.addr, v.rttMs, nowMs, v.transport, loss = v.loss) },
             evicted = evicted
@@ -1995,11 +2004,11 @@ private suspend fun writeVerifiedPoolNow(
             rememberedAddrs = mergedAddrs
             rememberedStoreId = store.id
         }
-        // Hand the pool to the Go core when it changed, so its
-        // 30s loop rotates over the fresh pool. (The old code
-        // handed the list on every sync — that reset the loop's
-        // miss counters and rotation cursor each time.) (next) Only
-        // the running session's own pool goes to the core.
+ // Hand the pool to the Go core when it changed, so its
+ // 30s loop rotates over the fresh pool. (The old code
+ // handed the list on every sync — that reset the loop's
+ // miss counters and rotation cursor each time.) (next) Only
+ // the running session's own pool goes to the core.
         val sessionId = sessionTargetStore()?.id
         if ((sessionId == null || pinned.id == sessionId) && mergedAddrs.toSet() != lastHandedProbeAddrs) {
             handProbeList(mergedAddrs)
@@ -2009,7 +2018,7 @@ private suspend fun writeVerifiedPoolNow(
     }
 }
 
-// (1.0.15): no system-DNS fallback for the server IP. The old
+// no system-DNS fallback for the server IP. The old
 // resolveServerIpFallback did a direct InetAddress lookup outside
 // the tunnel, leaking the server zone to the system resolver.
 // The Go core resolves the zone through the tunnel; the IP stays
@@ -2017,35 +2026,35 @@ private suspend fun writeVerifiedPoolNow(
 // meanwhile.
 
 private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
-    // (1.0.5-beta48) Built LAZY, then swapped in under statsJobLock and
-    // only then started, so the new loop never runs unregistered.
+ // Built LAZY, then swapped in under statsJobLock and
+ // only then started, so the new loop never runs unregistered.
     val newJob = scope.launch(start = CoroutineStart.LAZY) {
-        // The Go core resolves the server IP asynchronously (NS
-        // lookup), so stats.serverIp is usually blank on the first
-        // ticks. Keep retrying the zone A-lookup until an IP is
-        // found and cache it, so the status card shows the server
-        // IP even if the Go resolution is slow or fails.
+ // The Go core resolves the server IP asynchronously (NS
+ // lookup), so stats.serverIp is usually blank on the first
+ // ticks. Keep retrying the zone A-lookup until an IP is
+ // found and cache it, so the status card shows the server
+ // IP even if the Go resolution is slow or fails.
         var effectiveIp = initialIp
         var tick = 0
-        // DIAGNOSTIC (1.0.8): last [Streams] log time, so the
-        // live stream count is logged every 20s, not every tick.
-        // Written by the latency-ping child job and read by the loop;
-        // AtomicLong so the cross-coroutine access is safe.
-        val liveLatencyMs = java.util.concurrent.atomic.AtomicLong(0L)
-        // (1.0.38, j): one latency ping at a time. testLatency()
-        // is a blocking Go call (its own 15s HTTP timeout); a
-        // stalled tunnel used to let a new ping launch every 30s
-        // while the old ones were still stuck, each holding a Go
-        // stream toward the 256 cap. A ping already in flight is
-        // skipped, and the wait is bounded at 30s in Kotlin so a
-        // stuck ping can never wedge the guard itself. The child
-        // job belongs to this stats loop, so it dies on disconnect.
-        // (1.0.5) Home latency re-ping interval (was 30s).
-        // (1.0.5-beta8): a var — launchLatencyPing backs it off to
-        // 60s while the latency is stable, back to 10s on a jump.
-        // Declared before launchLatencyPing: its child job reads
-        // and writes it, and a lambda may not reference a local
-        // declared after it.
+ // DIAGNOSTIC last [Streams] log time, so the
+ // live stream count is logged every 20s, not every tick.
+ // Written by the latency-ping child job and read by the loop;
+ // AtomicLong so the cross-coroutine access is safe.
+        val liveLatencyMs = AtomicLong(0L)
+ // one latency ping at a time. testLatency()
+ // is a blocking Go call (its own 15s HTTP timeout); a
+ // stalled tunnel used to let a new ping launch every 30s
+ // while the old ones were still stuck, each holding a Go
+ // stream toward the 256 cap. A ping already in flight is
+ // skipped, and the wait is bounded at 30s in Kotlin so a
+ // stuck ping can never wedge the guard itself. The child
+ // job belongs to this stats loop, so it dies on disconnect.
+ // Home latency re-ping interval (was 30s).
+ // a var — launchLatencyPing backs it off to
+ // 60s while the latency is stable, back to 10s on a jump.
+ // Declared before launchLatencyPing: its child job reads
+ // and writes it, and a lambda may not reference a local
+ // declared after it.
         var latencyPingIntervalMs = 10_000L
         val loopScope = this
         var latencyPingJob: Job? = null
@@ -2057,52 +2066,52 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 }
                 if (pingMs != null && pingMs > 0L) {
                     val prevMs = liveLatencyMs.getAndSet(pingMs)
-                    // (1.0.5-beta8): back the ping interval off while
-                    // the latency is stable, back to 10s on a jump.
-                    // Each ping is an HTTPS GET through the tunnel
-                    // and opens a tunnel stream, so a stable line
-                    // saves up to 5 of 6 pings (battery). Stable =
-                    // successive readings within ~±20%; a jump is
-                    // 2x or +200ms. Logged once per change.
-                    val stable = prevMs > 0L && kotlin.math.abs(pingMs - prevMs) * 100L <= prevMs * 20L
+ // back the ping interval off while
+ // the latency is stable, back to 10s on a jump.
+ // Each ping is an HTTPS GET through the tunnel
+ // and opens a tunnel stream, so a stable line
+ // saves up to 5 of 6 pings (battery). Stable =
+ // successive readings within ~±20%; a jump is
+ // 2x or +200ms. Logged once per change.
+                    val stable = prevMs > 0L && abs(pingMs - prevMs) * 100L <= prevMs * 20L
                     val jumped = prevMs > 0L && (pingMs >= prevMs * 2L || pingMs - prevMs >= 200L)
                     val nextIntervalMs = when {
                         jumped -> 10_000L
                         stable -> 60_000L
                         else -> latencyPingIntervalMs
                     }
-                    // (1.0.7) interval changes are no longer logged (noise).
+ // interval changes are no longer logged (noise).
                     latencyPingIntervalMs = nextIntervalMs
                 }
             }
         }
-        // Initial latency (1.0.10): measure once right after
-        // connect with the real generate_204 probe instead of
-        // showing the Go connect-time rttMs (a dial on an
-        // established tunnel session reads ~1ms). Same child-job
-        // pattern as the 30s re-ping below, so a slow tunnel
-        // never stalls the stats loop.
-        var lastLatencyPingMs = android.os.SystemClock.elapsedRealtime()
+ // Initial latency measure once right after
+ // connect with the real generate_204 probe instead of
+ // showing the Go connect-time rttMs (a dial on an
+ // established tunnel session reads ~1ms). Same child-job
+ // pattern as the 30s re-ping below, so a slow tunnel
+ // never stalls the stats loop.
+        var lastLatencyPingMs = SystemClock.elapsedRealtime()
         launchLatencyPing()
-        // (1.0.5-beta4, battery) Real time since the previous tick, so
-        // the live speed stays right when the tick is 10s (unwatched)
-        // instead of 1.5s. 0 = no tick yet (the first uses 1.5s).
+ // Real time since the previous tick, so
+ // the live speed stays right when the tick is 10s (unwatched)
+ // instead of 1.5s. 0 = no tick yet (the first uses 1.5s).
         var lastTickElapsedMs = 0L
-        // (2026-12-04): the IPv6 state last logged ("ok" | "no" |
-        // "unknown"), so each change is logged once.
+ // the IPv6 state last logged ("ok" | "no" |
+ // "unknown"), so each change is logged once.
         var lastIpv6State = ""
         while (isActive) {
-            // (1.0.5-beta5, H7) One Room error used to kill the whole
-            // loop — live speeds and usage recording died silently
-            // with it. Each tick is guarded: the error is logged and
-            // the loop paces itself (1.5s) and ticks on. Cancellation
-            // is rethrown, never swallowed. (The tick body below is
-            // intentionally not re-indented, so the diff stays small.)
+ // One Room error used to kill the whole
+ // loop — live speeds and usage recording died silently
+ // with it. Each tick is guarded: the error is logged and
+ // the loop paces itself (1.5s) and ticks on. Cancellation
+ // is rethrown, never swallowed. (The tick body below is
+ // intentionally not re-indented, so the diff stays small.)
             var tickFailed = false
             runCatching {
-            // One Stats() fetch, parsed once into counters + paths
-            // (bridge.statsSnapshot): the paths feed the Home
-            // quality score below, so the loop needs both.
+ // One Stats() fetch, parsed once into counters + paths
+ // (bridge.statsSnapshot): the paths feed the Home
+ // quality score below, so the loop needs both.
             val snap = bridge.statsSnapshot()
             val stats = snap.stats
             if (stats.ipv6State.isNotEmpty() && stats.ipv6State != lastIpv6State) {
@@ -2112,39 +2121,39 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                     "IPv6 through the tunnel: ${stats.ipv6State} (phone IPv6: ${if (stats.deviceIpv6) "yes" else "no"})"
                 )
             }
-            // (1.0.16, items 4/5): remember the Soar-verified
-            // resolvers (Model A). Runs only while connected —
-            // the stats loop does not run when disconnected.
+ // remember the Soar-verified
+ // resolvers (Model A). Runs only while connected —
+ // the stats loop does not run when disconnected.
             syncVerifiedResolvers(stats)
             flushPendingPoolWriteIfDue()
-            // (1.0.53): while connected, a thin/stale pool refreshes
-            // only when the app is backgrounded and charging —
-            // checked at most once a minute from here.
+ // while connected, a thin/stale pool refreshes
+ // only when the app is backgrounded and charging —
+ // checked at most once a minute from here.
             val checkMs = System.currentTimeMillis()
             if (checkMs - lastBackgroundRescanCheckMs > 60_000L) {
                 lastBackgroundRescanCheckMs = checkMs
                 maybeBackgroundRescan()
             }
-            // Server IP from the Go core only; blank until Go
-            // resolves the zone (it does so through the tunnel).
-            // No system-DNS fallback (see above).
+ // Server IP from the Go core only; blank until Go
+ // resolves the zone (it does so through the tunnel).
+ // No system-DNS fallback (see above).
             var resolvedIp = stats.serverIp.ifBlank { effectiveIp }
-            // (1.0.5) The connect log line runs before Go has
-            // resolved the zone, so the IP is logged here once it lands.
+ // The connect log line runs before Go has
+ // resolved the zone, so the IP is logged here once it lands.
             if (resolvedIp.isNotBlank() && resolvedIp != effectiveIp) {
                 logStore.info("TunnelManager", "Server IP: $resolvedIp")
             }
             if (resolvedIp.isNotBlank()) effectiveIp = resolvedIp
 
-            // DIAGNOSTIC (1.0.7): failed SOCKS dials from the Go
-            // core. The Go core keeps the last few (addr + error)
-            // in Stats(); log each one exactly once (by sequence
-            // number) as an ERROR so it is always kept in View
-            // logs, even with diagnostic logging off. This is how
-            // we learn WHY the tunnel cannot establish the
-            // connection (timeout/DNS/refused) — Go logs nothing
-            // otherwise. The Go ring caps at 20 entries, so a
-            // burst logs at most 20 lines per tick.
+ // DIAGNOSTIC failed SOCKS dials from the Go
+ // core. The Go core keeps the last few (addr + error)
+ // in Stats(); log each one exactly once (by sequence
+ // number) as an ERROR so it is always kept in View
+ // logs, even with diagnostic logging off. This is how
+ // we learn WHY the tunnel cannot establish the
+ // connection (timeout/DNS/refused) — Go logs nothing
+ // otherwise. The Go ring caps at 20 entries, so a
+ // burst logs at most 20 lines per tick.
             if (stats.dialErrors.isNotEmpty()) {
                 var maxSeq = lastDialErrorSeqSeen
                 for (e in stats.dialErrors) {
@@ -2156,80 +2165,80 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 lastDialErrorSeqSeen = maxSeq
             }
 
-            // (1.0.5-beta48) The stream count now rides on the merged
-            // "Stats" line UnbarVpnService writes every 20s.
+ // The stream count now rides on the merged
+ // "Stats" line UnbarVpnService writes every 20s.
 
-            // Latency ping every 10s (1.0.5; was 30s): the Go core
-            // only measures RTT once at connect, so re-measure
-            // periodically instead of showing a stale value. The ping runs in
-            // its own child job so a slow/broken tunnel never stalls
-            // the stats loop.
-            //
-            // 1.0.10: the displayed latency is the REAL one —
-            // testLatency() times an HTTP GET to
-            // https://www.gstatic.com/generate_204 through the
-            // tunnel. The old dial-based test() only opened a
-            // stream on an established tunnel session and read ~1ms.
-            // test() is kept for health/connectivity checks only
-            // (UnbarVpnService watchdog, testServer) — never for
-            // the displayed latency.
+ // Latency ping every 10s the Go core
+ // only measures RTT once at connect, so re-measure
+ // periodically instead of showing a stale value. The ping runs in
+ // its own child job so a slow/broken tunnel never stalls
+ // the stats loop.
+
+ // an older build: the displayed latency is the REAL one —
+ // testLatency() times an HTTP GET to
+ // https://www.gstatic.com/generate_204 through the
+ // tunnel. The old dial-based test() only opened a
+ // stream on an established tunnel session and read ~1ms.
+ // test() is kept for health/connectivity checks only
+ // (UnbarVpnService watchdog, testServer) — never for
+ // the displayed latency.
             tick++
-            // (1.0.5) Every 10s (was 30s, tick % 20), by the clock since
-            // a tick is 1.5s. A ping still in flight is skipped.
-            // (1.0.5-beta4, battery) Only while Home is visible and the
-            // screen is on: each ping opens a tunnel stream, and an open
-            // stream keeps Soar in its busy poll floor. Nobody sees the
-            // value otherwise.
+ // Every 10s (was 30s, tick % 20), by the clock since
+ // a tick is 1.5s. A ping still in flight is skipped.
+ // Only while Home is visible and the
+ // screen is on: each ping opens a tunnel stream, and an open
+ // stream keeps Soar in its busy poll floor. Nobody sees the
+ // value otherwise.
             if (homeVisible && isScreenOn &&
-                android.os.SystemClock.elapsedRealtime() - lastLatencyPingMs >= latencyPingIntervalMs
+                SystemClock.elapsedRealtime() - lastLatencyPingMs >= latencyPingIntervalMs
             ) {
-                lastLatencyPingMs = android.os.SystemClock.elapsedRealtime()
+                lastLatencyPingMs = SystemClock.elapsedRealtime()
                 launchLatencyPing()
             }
             val latencyMs = liveLatencyMs.get().let { if (it > 0L) it else stats.latencyMs }
 
-            // (1.0.51) Deltas from the TRUE wire counters
-            // (wireUpSession/wireDownSession: acked upstream payload
-            // + data-answer downstream payload), NOT from
-            // bytesUp/DownSession (countingConn bytes handed to the
-            // Soar streams — they inflate under backlog, e.g. 1 MB/s
-            // shown while the wire carries ~60 KB/s). Both the live
-            // speed and the session totals below are real wire bytes
-            // now; the UI reads the same fields, unchanged.
-            // A watchdog reconnect restarts the Go core and its
-            // counters start again from 0: then the whole new value is
-            // the delta (it used to be dropped).
+ // Deltas from the TRUE wire counters
+ // (wireUpSession/wireDownSession: acked upstream payload
+ // + data-answer downstream payload), NOT from
+ // bytesUp/DownSession (countingConn bytes handed to the
+ // Soar streams — they inflate under backlog, e.g. 1 MB/s
+ // shown while the wire carries ~60 KB/s). Both the live
+ // speed and the session totals below are real wire bytes
+ // now; the UI reads the same fields, unchanged.
+ // A watchdog reconnect restarts the Go core and its
+ // counters start again from 0: then the whole new value is
+ // the delta (it used to be dropped).
             fun counterDelta(now: Long, last: Long) = if (now >= last) now - last else now
             val deltaUp = counterDelta(stats.wireUpSession, lastRecordedUp)
             val deltaDown = counterDelta(stats.wireDownSession, lastRecordedDown)
             lastRecordedUp = stats.wireUpSession
             lastRecordedDown = stats.wireDownSession
-            // (1.0.8, usage review 2026-12-23) Usage counts every DNS
-            // byte the network carried (raw counters: queries, answers,
-            // empty polls, resends, headers), not only the payload
-            // inside, so session/today/month match the data plan. The
-            // live speed below stays payload, what the user gets.
-            // An older core without raw counters falls back to payload.
+ // Usage counts every DNS
+ // byte the network carried (raw counters: queries, answers,
+ // empty polls, resends, headers), not only the payload
+ // inside, so session/today/month match the data plan. The
+ // live speed below stays payload, what the user gets.
+ // An older core without raw counters falls back to payload.
             val haveRaw = stats.rawUpSession > 0L || stats.rawDownSession > 0L
             val usageUp = if (haveRaw) counterDelta(stats.rawUpSession, lastRawUp) else deltaUp
             val usageDown = if (haveRaw) counterDelta(stats.rawDownSession, lastRawDown) else deltaDown
             lastRawUp = stats.rawUpSession
             lastRawDown = stats.rawDownSession
 
-            // (1.0.15, C8): accumulate the session totals here,
-            // not from the Go counters — a watchdog reconnect
-            // restarts the Go core and its counters reset, but
-            // these keep the whole session's bytes.
+ // accumulate the session totals here,
+ // not from the Go counters — a watchdog reconnect
+ // restarts the Go core and its counters reset, but
+ // these keep the whole session's bytes.
             sessionBytesUp += usageUp
             sessionBytesDown += usageDown
 
-            // Live speed is the per-tick byte delta over the tick —
-            // the Go core only reports cumulative bytes.
-            // (1.0.5-beta4) Over the REAL time since the last tick (the
-            // tick is 1.5s or 10s, and a wake can cut a 10s wait short),
-            // not an assumed 1.5s. Floor 1s so a tick that follows an
-            // early wake closely cannot inflate the speed.
-            val tickNowMs = android.os.SystemClock.elapsedRealtime()
+ // Live speed is the per-tick byte delta over the tick —
+ // the Go core only reports cumulative bytes.
+ // Over the REAL time since the last tick (the
+ // tick is 1.5s or 10s, and a wake can cut a 10s wait short),
+ // not an assumed 1.5s. Floor 1s so a tick that follows an
+ // early wake closely cannot inflate the speed.
+            val tickNowMs = SystemClock.elapsedRealtime()
             val tickElapsedMs = if (lastTickElapsedMs == 0L) 1500L
                 else (tickNowMs - lastTickElapsedMs).coerceAtLeast(1000L)
             lastTickElapsedMs = tickNowMs
@@ -2241,15 +2250,15 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 latencyMs = latencyMs,
                 speedUpBps = speedUpBps,
                 speedDownBps = speedDownBps,
-                // Session totals are the accumulators (they
-                // survive a watchdog reconnect); the Go
-                // per-leg counters would restart from 0.
+ // Session totals are the accumulators (they
+ // survive a watchdog reconnect); the Go
+ // per-leg counters would restart from 0.
                 bytesUpSession = sessionBytesUp,
                 bytesDownSession = sessionBytesDown,
-                // Home quality card: smoothed aggregate score
-                // (see computeQualityScore). EMA (alpha 0.3) keeps
-                // the bars from flickering — loss is a 20-outcome
-                // window, so the raw score jumps each snapshot.
+ // Home quality card: smoothed aggregate score
+ // (see computeQualityScore). EMA (alpha 0.3) keeps
+ // the bars from flickering — loss is a 20-outcome
+ // window, so the raw score jumps each snapshot.
                 qualityScore = run {
                     val raw = computeQualityScore(snap.paths, stats.serverSilentMs)
                     if (raw < 0) { smoothedQualityScore = null; -1 }
@@ -2264,20 +2273,20 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
             )
             _snapshot.update { current ->
                 val newIp = resolvedIp.ifBlank { current.connectedServerIp }
-                // (1.0.38, e-ii): only emit when something
-                // materially changed — the loop ticks every 1.5s
-                // even when idle, and every emit re-renders the
-                // observers (Home, notification collector).
-                // Returning `current` itself emits nothing
-                // (StateFlow skips an unchanged value).
+ // only emit when something
+ // materially changed — the loop ticks every 1.5s
+ // even when idle, and every emit re-renders the
+ // observers (Home, notification collector).
+ // Returning `current` itself emits nothing
+ // (StateFlow skips an unchanged value).
                 if (newIp == current.connectedServerIp && !statsChangedMaterially(current.stats, newStats)) current
                 else current.copy(connectedServerIp = newIp, stats = newStats)
             }
-            // (1.0.5, F1) The display state is fed the fresh stats
-            // directly — serverSilentMs is NOT "material" above, so
-            // the snapshot may not emit while silence grows, but the
-            // pill still flips. A change here refreshes the widget
-            // and the tile at once.
+ // The display state is fed the fresh stats
+ // directly — serverSilentMs is NOT "material" above, so
+ // the snapshot may not emit while silence grows, but the
+ // pill still flips. A change here refreshes the widget
+ // and the tile at once.
             refreshDisplayStatus(
                 status = _snapshot.value.status,
                 stats = newStats,
@@ -2285,43 +2294,43 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 notifySurfaces = true
             )
 
-            // (1.0.38, e-i): accumulate usage in memory; flush to
-            // Room every ~30s (or on disconnect via
-            // flushPendingUsage), not on every 1.5s tick.
+ // accumulate usage in memory; flush to
+ // Room every ~30s (or on disconnect via
+ // flushPendingUsage), not on every 1.5s tick.
             if (usageUp > 0L || usageDown > 0L) {
                 pendingUsageUp += usageUp
                 pendingUsageDown += usageDown
                 val nowMs = System.currentTimeMillis()
-                // (1.0.8) Every 10 s (was 30 s): Today lagged the
-                // Session card by up to half a minute.
+ // Every 10 s (was 30 s): Today lagged the
+ // Session card by up to half a minute.
                 if (nowMs - lastUsageFlushMs >= 10_000L) {
                     lastUsageFlushMs = nowMs
                     flushPendingUsageNow()
                 }
             }
 
-            // Persist the server row only when the IP changed or at
-            // most every 30s — not on every 1.5s stats tick, which
-            // kept the database (and the UI observing it) churning.
-            // (1.0.5-beta4, battery) every 5 min (was 30s).
+ // Persist the server row only when the IP changed or at
+ // most every 30s — not on every 1.5s stats tick, which
+ // kept the database (and the UI observing it) churning.
+ // every 5 min (was 30s).
             if (resolvedIp.isNotBlank()) {
                 val nowMs = System.currentTimeMillis()
                 if (resolvedIp != lastPersistedServerIp || nowMs - lastServerPersistMs >= 300_000L) {
                     lastPersistedServerIp = resolvedIp
                     lastServerPersistMs = nowMs
-                    // (1.0.5-beta5, H9) The persisted latency is the
-                    // REAL generate_204 ping the loop already measures
-                    // (liveLatencyMs, re-pinged every 10s while Home is
-                    // visible) — labelled "204", like the badge. The
-                    // old code persisted stats.latencyMs, the Go
-                    // connect-time rttMs set once in probe(), under
-                    // the same "204" label, so the badge showed a
-                    // stale connect-time number as a fresh
-                    // measurement. When no live ping exists yet (Home
-                    // never visible), the connect-time value is still
-                    // persisted, but labelled "dial" — the badge
-                    // already shows "(dial)" for that probe — so it
-                    // is never mistaken for a real RTT.
+ // The persisted latency is the
+ // REAL generate_204 ping the loop already measures
+ // (liveLatencyMs, re-pinged every 10s while Home is
+ // visible) — labelled "204", like the badge. The
+ // old code persisted stats.latencyMs, the Go
+ // connect-time rttMs set once in probe(), under
+ // the same "204" label, so the badge showed a
+ // stale connect-time number as a fresh
+ // measurement. When no live ping exists yet (Home
+ // never visible), the connect-time value is still
+ // persisted, but labelled "dial" — the badge
+ // already shows "(dial)" for that probe — so it
+ // is never mistaken for a real RTT.
                     val livePingMs = liveLatencyMs.get().takeIf { it > 0L }
                     val persistedLatencyMs = livePingMs
                         ?: stats.latencyMs.takeIf { it > 0L }
@@ -2339,10 +2348,10 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                     )
                 }
             }
-            // (1.0.5-beta4, battery) 1.5s while watched: screen on and
-            // either the app is in the foreground or traffic moved this
-            // tick (the notification shows live speeds). Otherwise 10s,
-            // woken early by wakeStatsLoop() when someone looks again.
+ // 1.5s while watched: screen on and
+ // either the app is in the foreground or traffic moved this
+ // tick (the notification shows live speeds). Otherwise 10s,
+ // woken early by wakeStatsLoop() when someone looks again.
             val watched = isScreenOn && (ForegroundTracker.isForeground || deltaUp > 0L || deltaDown > 0L)
             if (watched) {
                 statsLoopWake.tryReceive() // a stale wake must not cut the next slow wait short
@@ -2355,8 +2364,8 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 tickFailed = true
                 logStore.warn("TunnelManager", "Stats tick failed: ${e.message}")
             }
-            // A tick that died before its own wait must not spin: pace
-            // the retry. A healthy tick already waited above.
+ // A tick that died before its own wait must not spin: pace
+ // the retry. A healthy tick already waited above.
             if (tickFailed) delay(1500L)
         }
     }
@@ -2367,7 +2376,7 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
     newJob.start()
 }
 
-// (1.0.38, e-ii): "material" for a 1.5s stats tick. Session
+// "material" for a 1.5s stats tick. Session
 // bytes changing means real traffic (emit); speeds are ignored
 // below 1 KB/s of jitter so an idle-but-noisy link does not
 // re-render the UI every tick; latency, server IP,
@@ -2385,15 +2394,15 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
 // at 40 — RTT is what the user feels on every query. -1 when
 // no live verified path exists (disconnected / nothing
 // verified yet) — the card shows "—" then.
-// (1.0.8, quality review 2026-12-23) Recalibrated for a DNS tunnel:
+// Recalibrated for a DNS tunnel:
 // - Redundancy counts only real paths: discovery candidates not yet
-//   vetted are not "dead" (they used to fill the denominator, so the
-//   penalty sat near its full 20 whenever discovery ran).
+// vetted are not "dead" (they used to fill the denominator, so the
+// penalty sat near its full 20 whenever discovery ran).
 // - RTT penalty starts at 300 ms (was 80 ms, which no DNS tunnel
-//   reaches, so a perfect link showed 3 bars), ramps (rtt-300)/20,
-//   capped at 40.
+// reaches, so a perfect link showed 3 bars), ramps (rtt-300)/20,
+// capped at 40.
 // - Server silent for 10 s or more while queries wait: the tunnel is
-//   not delivering, whatever the resolvers report, so 1 bar.
+// not delivering, whatever the resolvers report, so 1 bar.
 internal fun computeQualityScore(
     paths: List<CoreTunnelBridge.SoarPathStat>,
     serverSilentMs: Long = 0L
@@ -2415,8 +2424,8 @@ private fun statsChangedMaterially(old: TunnelStats, new: TunnelStats): Boolean 
     if (old.serverIp != new.serverIp) return true
     if (old.latencyMs != new.latencyMs) return true
     if (old.bytesUpSession != new.bytesUpSession || old.bytesDownSession != new.bytesDownSession) return true
-    if (kotlin.math.abs(old.speedUpBps - new.speedUpBps) > 1024L) return true
-    if (kotlin.math.abs(old.speedDownBps - new.speedDownBps) > 1024L) return true
+    if (abs(old.speedUpBps - new.speedUpBps) > 1024L) return true
+    if (abs(old.speedDownBps - new.speedDownBps) > 1024L) return true
     if (old.healthyResolvers != new.healthyResolvers || old.totalResolvers != new.totalResolvers) return true
     if (old.verifiedCount != new.verifiedCount || old.scanVerifiedCount != new.scanVerifiedCount) return true
     if (old.scanRunning != new.scanRunning || old.scanPaused != new.scanPaused) return true
@@ -2428,7 +2437,7 @@ private fun statsChangedMaterially(old: TunnelStats, new: TunnelStats): Boolean 
     return false
 }
 
-// (1.0.38, e-i): flush the accumulated usage deltas to Room
+// flush the accumulated usage deltas to Room
 // (suspend — called from the stats loop). The accumulators are
 // reset BEFORE the write, so a delta that lands mid-flush is
 // kept for the next flush instead of being double-counted.
@@ -2447,8 +2456,8 @@ private suspend fun flushPendingUsageNow() {
 // negligible for daily usage totals.
 private fun flushPendingUsage() {
     if (pendingUsageUp <= 0L && pendingUsageDown <= 0L) return
-    // (1.0.5-beta5, H7) A Room error here used to go to the scope's
-    // uncaught handler with no log; guard it like the stats tick.
+ // A Room error here used to go to the scope's
+ // uncaught handler with no log; guard it like the stats tick.
     scope.launch {
         runCatching { flushPendingUsageNow() }.onFailure {
             if (it is CancellationException) throw it
@@ -2478,7 +2487,7 @@ private suspend fun recordUsageDelta(deltaUp: Long, deltaDown: Long) {
     dao.upsertUsage(updated)
 }
 
-// ---- (1.0.5) Network test + per-network memory of working settings ----
+// ---- Network test + per-network memory of working settings ----
 
 val networkSettings = NetworkSettingsStore(context.applicationContext)
 
@@ -2507,11 +2516,11 @@ fun effectiveMaxAnswer(globalMaxAnswer: Int): Int =
 fun startNetworkTest(): Boolean {
     if (networkTestJob?.isActive == true || _testScanRunning.value) return false
     val system = networkDnsServers()
-    // (1.0.5-beta5, B4-M1) Capture the network key NOW, at test start
-    // — the DNS list above is this network's, and the result must be
-    // filed under the same network. Reading the key at write time
-    // (after up to 180s of polling) filed network A's DNS under
-    // network B's key when the user switched Wi-Fi mid-test.
+ // Capture the network key NOW, at test start
+ // — the DNS list above is this network's, and the result must be
+ // filed under the same network. Reading the key at write time
+ // (after up to 180s of polling) filed network A's DNS under
+ // network B's key when the user switched Wi-Fi mid-test.
     val testNetworkKey = currentNetworkKeyForTest()
     networkTestJob = scope.launch {
         val settings = settingsRepo.current()
@@ -2521,9 +2530,9 @@ fun startNetworkTest(): Boolean {
             if (active != null) {
                 bridge.setVetCredentials(active.zone, active.publicKeyB64, settings.discoveryCountry, settings.tcpMode)
             } else {
-                // (1.0.5-beta5, claim 3): no server selected — clear
-                // any stale vet credentials, so the test cannot run
-                // stages 2-3 against the previous server's zone/key.
+ // no server selected — clear
+ // any stale vet credentials, so the test cannot run
+ // stages 2-3 against the previous server's zone/key.
                 bridge.setVetCredentials("", "", "", settings.tcpMode)
             }
         }
@@ -2531,12 +2540,12 @@ fun startNetworkTest(): Boolean {
         val custom = normalizeResolvers(settings.userResolvers().joinToString(","))
             .filter { !it.contains('/') }
         val others = (pool.take(8) + custom).distinct()
-        // (1.0.5-beta5, claim 14): apply this network's effective
-        // answer-size cap before the test, so the suggestion cap uses
-        // this network's value — not whatever the last connect left
-        // in the core. Harmless for a running tunnel: SetMaxAnswer
-        // takes effect on the next connect only, and connect
-        // re-applies the effective value anyway.
+ // apply this network's effective
+ // answer-size cap before the test, so the suggestion cap uses
+ // this network's value — not whatever the last connect left
+ // in the core. Harmless for a running tunnel: SetMaxAnswer
+ // takes effect on the next connect only, and connect
+ // re-applies the effective value anyway.
         bridge.setMaxAnswer(networkSettings.get(testNetworkKey)?.maxAnswer ?: settings.maxAnswer)
         val started = bridge.startNetworkTest(system.joinToString(","), others.joinToString(","))
         if (!started) {
@@ -2554,16 +2563,16 @@ fun startNetworkTest(): Boolean {
         }
         _networkTest.value?.let {
             logStore.info("TunnelManager", "Network test: ${it.summary.verdict} (verified ${it.summary.verified}/${it.summary.tested})")
-            // (2026-12-04): remember which of this network's own DNS
-            // servers carried the tunnel, so the next connect on this
-            // network puts them first (see connect: setNetworkResolvers).
-            // Only a finished, uncancelled test with server credentials
-            // counts; a later test replaces the set.
+ // remember which of this network's own DNS
+ // servers carried the tunnel, so the next connect on this
+ // network puts them first (see connect: setNetworkResolvers).
+ // Only a finished, uncancelled test with server credentials
+ // counts; a later test replaces the set.
             if (!it.running && !it.canceled && !it.noServer && it.stage >= 4) {
-                // (1.0.5-beta5, B4-M1) Write under the key captured at
-                // test start; if the network changed mid-test, skip
-                // the write instead of corrupting the new network's
-                // record with the old network's DNS.
+ // Write under the key captured at
+ // test start; if the network changed mid-test, skip
+ // the write instead of corrupting the new network's
+ // record with the old network's DNS.
                 if (currentNetworkKeyForTest() != testNetworkKey) {
                     logStore.warn("TunnelManager", "Network test: network changed mid-test; not saving network DNS")
                 } else {
@@ -2587,7 +2596,7 @@ fun stopNetworkTest() {
 
 /**
  * The underlying (non-VPN) network's DNS servers, as "ip:53" or
- * "[v6]:53" (2026-12-04: public so the connect can hand them to the core
+ * "[v6]:53" (: public so the connect can hand them to the core
  * as session-only resolvers). [network] is the network to read (the VPN
  * service's current underlying network); null picks the first non-VPN
  * network with internet. Private, ULA and link-local servers are kept —
@@ -2595,8 +2604,8 @@ fun stopNetworkTest() {
  * decides; a link-local IPv6 server keeps its zone ("[fe80::1%wlan0]:53"),
  * without which it cannot be reached at all. At most 4.
  */
-fun networkDnsServers(network: android.net.Network? = null): List<String> = runCatching {
-    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return emptyList()
+fun networkDnsServers(network: Network? = null): List<String> = runCatching {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
     val underlying = if (network != null) {
         network
     } else {
@@ -2607,13 +2616,13 @@ fun networkDnsServers(network: android.net.Network? = null): List<String> = runC
         }
         networks.distinct().firstOrNull { n ->
             val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
-            !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) &&
-                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } ?: return emptyList()
     }
     cm.getLinkProperties(underlying)?.dnsServers.orEmpty().mapNotNull { addr ->
         val full = addr.hostAddress ?: return@mapNotNull null
-        if (addr is java.net.Inet6Address) {
+        if (addr is Inet6Address) {
             val host = if (addr.isLinkLocalAddress) full else full.substringBefore('%')
             "[$host]:53"
         } else {

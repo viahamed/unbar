@@ -17,7 +17,7 @@ class SplashTransitionState(active: Boolean) {
     var contentAlpha by mutableFloatStateOf(if (active) 0f else 1f)
     var headerLogoAlpha by mutableFloatStateOf(if (active) 0f else 1f)
     var headerLogoBounds by mutableStateOf<Rect?>(null)
-    /** Body (not the top bar) settles from slightly smaller/lower. */
+ /** Body (not the top bar) settles from slightly smaller/lower. */
     var contentScale by mutableFloatStateOf(1f)
     var contentOffsetY by mutableFloatStateOf(0f)
     var finished by mutableStateOf(!active)
@@ -33,7 +33,7 @@ class SplashTransitionState(active: Boolean) {
 }
 
 /** Where the splash icon view must end up for its inner logo to land
- *  exactly on the header logo. */
+ * exactly on the header logo. */
 data class SplashLanding(
     val scale: Float,
     val translationX: Float,
@@ -43,9 +43,9 @@ data class SplashLanding(
 )
 
 object SplashTransitionGeometry {
-    // splash_icon_*.xml: one 288dp canvas; the approved lockup is
-    // 148.48x64dp, centred horizontally and 30dp above canvas centre
-    // (translateY 82.02 + 64/2 = 114.02 of 288).
+ // splash_icon_*.xml: one 288dp canvas; the approved lockup is
+ // 148.48x64dp, centred horizontally and 30dp above canvas centre
+ // (translateY 82.02 + 64/2 = 114.02 of 288).
     const val CANVAS = 288f
     const val LOGO_HEIGHT = 64f
     const val LOGO_CENTER_Y_FRACTION = 114.02f / CANVAS
@@ -64,8 +64,8 @@ object SplashTransitionGeometry {
         val pivotY = iconHeight * LOGO_CENTER_Y_FRACTION
         val logoCenterX = iconLeft + pivotX
         val logoCenterY = iconTop + pivotY
-        // The lockup occupies LOGO_HEIGHT/CANVAS of the icon view's
-        // height; scale so that becomes the header logo height.
+ // The lockup occupies LOGO_HEIGHT/CANVAS of the icon view's
+ // height; scale so that becomes the header logo height.
         val currentLogoHeight = iconHeight * (LOGO_HEIGHT / CANVAS)
         return SplashLanding(
             scale = header.height / currentLogoHeight,
@@ -76,14 +76,14 @@ object SplashTransitionGeometry {
         )
     }
 
-    /**
-     * Landing computed from where the lockup is ACTUALLY drawn
-     * (logo = its visible pixel bounds in window coordinates).
-     * Preferred over [landing]: Android 12+ and OEM splash renderers
-     * do not draw the 288dp canvas at the icon view's size (the
-     * framework scales/masks it), so assuming canvas == view made
-     * the logo land too large/offset and jump at the hand-off.
-     */
+ /**
+ * Landing computed from where the lockup is ACTUALLY drawn
+ * (logo = its visible pixel bounds in window coordinates).
+ * Preferred over [landing]: Android 12+ and OEM splash renderers
+ * do not draw the 288dp canvas at the icon view's size (the
+ * framework scales/masks it), so assuming canvas == view made
+ * the logo land too large/offset and jump at the hand-off.
+ */
     fun landingFromLogo(
         logo: Rect,
         iconLeft: Float,
@@ -92,7 +92,7 @@ object SplashTransitionGeometry {
     ): SplashLanding? {
         if (logo.width <= 0f || logo.height <= 0f ||
             header.width <= 0f || header.height <= 0f) return null
-        // Fit by height, but never overshoot the header width.
+ // Fit by height, but never overshoot the header width.
         val scale = minOf(header.height / logo.height, header.width / logo.width)
         return SplashLanding(
             scale = scale,
@@ -103,14 +103,14 @@ object SplashTransitionGeometry {
         )
     }
 
-    /** Body entry: starts at this scale and this far lower (dp). */
+ /** Body entry: starts at this scale and this far lower (dp). */
     const val ENTRY_SCALE_FROM = 0.97f
     const val ENTRY_RISE_DP = 14f
 
     fun entryScale(f: Float): Float =
         ENTRY_SCALE_FROM + (1f - ENTRY_SCALE_FROM) * f.coerceIn(0f, 1f)
 
-    /** Content starts fading slightly after the logo starts moving. */
+ /** Content starts fading slightly after the logo starts moving. */
     fun contentAlpha(fraction: Float): Float =
         ((fraction - 0.15f) / 0.85f).coerceIn(0f, 1f)
 }

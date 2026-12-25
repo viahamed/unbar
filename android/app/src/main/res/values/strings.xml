@@ -9,7 +9,6 @@
     <string name="nav_about">About</string>
 
     <!-- Status Card (Model B) -->
-    <string name="status_protected">You are protected.</string>
     <string name="status_connecting">Establishing DNS tunnel…</string>
     <string name="status_disconnecting">Disconnecting…</string>
     <!-- F1 status pill (1.0.5): the eight display states of the home
@@ -117,7 +116,6 @@
     </plurals>
     <string name="subscription_status_updated_skipped">Updated · %1$d servers, %2$d skipped</string>
     <string name="subscription_auto_update">Auto-update when the app opens</string>
-    <string name="subscription_https_note">Only HTTPS links are accepted.</string>
     <string name="subscription_last_updated">Last updated: %1$s</string>
     <plurals name="subscription_server_count">
         <item quantity="one">%1$d server</item>
@@ -138,9 +136,6 @@
     <string name="section_resolvers">Resolvers</string>
     <string name="section_proxy">Local SOCKS proxy</string>
     <string name="section_bandwidth">Bandwidth limit</string>
-    <string name="bandwidth_upload_kbps">Upload limit (KB/s)</string>
-    <string name="bandwidth_zero_unlimited">0 = unlimited</string>
-    <string name="bandwidth_download_kbps">Download limit (KB/s)</string>
     <string name="section_routing">Routing</string>
     <string name="section_appearance">Appearance &amp; language</string>
     <string name="section_diagnostics">System &amp; diagnostics</string>
@@ -159,19 +154,9 @@
     <string name="pause_scan">Pause</string>
     <string name="resume_scan">Resume</string>
     <string name="test_resolvers_button">Scan</string>
-    <string name="resolvers_responding">Answering: %1$d</string>
-    <string name="resolvers_verified">Verified: %1$d</string>
     <string name="remembered_resolvers_title">Saved working resolvers</string>
-    <string name="remembered_resolvers_more">and %1$d more saved</string>
-    <string name="resolvers_spread_note">%1$d resolvers passed the check. Unbar uses the best of them and swaps in another when one stops working.</string>
     <string name="copy_all_resolvers">Copy all %1$d</string>
-    <string name="custom_pool_filling">Working resolvers from the new list appear here as they pass.</string>
     <string name="custom_pool_empty">No resolver verified yet…</string>
-    <string name="scan_stage_screening">Finding resolvers that answer</string>
-    <string name="scan_stage_handshake">Checking they reach your server</string>
-    <string name="scan_stage_ranking">Ranking and saving the best</string>
-    <string name="scan_tested">Scanned: %1$d / %2$d</string>
-    <string name="scan_saved">Saved: %1$d</string>
     <string name="custom_resolvers_cidr_note">CIDR ranges are supported too — e.g. 0.0.0.0/24 scans the whole range.</string>
     <string name="tcp_mode_explanation">Adds a TCP path next to UDP for every resolver.</string>
     <string name="mtu_label">MTU (VPN mode only)</string>
@@ -263,7 +248,7 @@
     <string name="tutorial_servers_group_add">Add a server</string>
     <string name="tutorial_servers_group_choose">Choose and manage</string>
     <string name="tutorial_home_menu_title">Tab bar and Guide</string>
-    <string name="tutorial_home_menu_body">The tab bar at the bottom always stays in place: tap Home, Servers, Settings or About, or swipe left and right to move between pages. The orange tab is the page you are on. The book icon at the top opens this Guide on Home, Servers and Settings; tap outside it, press Back or change page to close it. On About, Support Unbar at the top opens the same kind of card with ways to support the project. Long-press the Unbar icon on your home screen for three shortcuts: Connect / Disconnect, Scan resolvers, and Add server with QR.</string>
+    <string name="tutorial_home_menu_body">The tab bar at the bottom always stays in place: tap Home, Servers, Settings or About, or swipe left and right to move between pages. The highlighted tab is the page you are on. The book icon at the top opens this Guide on Home, Servers and Settings; tap outside it, press Back or change page to close it. On About, Support Unbar at the top opens the same kind of card with ways to support the project. Long-press the Unbar icon on your home screen for three shortcuts: Connect / Disconnect, Scan resolvers, and Add server with QR.</string>
     <string name="tutorial_servers_add_title">Add server</string>
     <string name="tutorial_servers_add_body">Tap the orange + beside Fastest and Auto switch, at the top of the list above Subscription, and enter the server\'s name, its zone (the tunnel domain) and its public key. You get these from whoever runs the server, or from your own server setup. Tap Add, check the zone and key fingerprint Unbar shows, and confirm; the server is then selected, ready to connect or scan. Without a server, Unbar cannot connect. A shorter zone name leaves more room for data in each DNS lookup, so it is a little faster.</string>
     <string name="tutorial_servers_import_title">Import a link or QR code</string>
@@ -385,10 +370,8 @@
     <string name="copied">Copied</string>
     <!-- 1.0.3: TCP mode label, scan transport, resolver list check -->
     <string name="tcp_mode_label">TCP Mode</string>
-    <string name="scan_over_label">Scan over</string>
     <string name="scan_over_udp" translatable="false">UDP</string>
     <string name="scan_over_udp_tcp" translatable="false">UDP + TCP</string>
-    <string name="scan_over_note">UDP + TCP also keeps resolvers that answer only over TCP; the scan takes longer.</string>
     <string name="resolver_list_check_count">This list will use %1$d resolvers.</string>
     <string name="resolver_list_check_dropped">%1$d addresses will be left out (ranges wider than /20 are skipped; the list is capped at 5000).</string>
     <string name="tutorial_servers_failover_title">Auto switch</string>
@@ -519,18 +502,14 @@
     <string name="tutorial_home_detectability_body">Your traffic inside the tunnel is encrypted, so no one watching the network can read what you send or receive. But they can still tell you are using a DNS tunnel: all your lookups go to one tunnel domain, and their shape, timing and volume stand out from ordinary DNS traffic. While a session lasts, it can also be linked across the resolvers it uses. This is how DNS tunneling works, not a flaw in the app — anyone who can see your DNS traffic, such as your network operator, can tell a tunnel is in use, even though they cannot read what is inside it.</string>
 
     <!-- (1.0.5-beta48) Former hard-coded UI text, now translated. -->
-    <string name="cd_open_menu">Open menu</string>
-    <string name="cd_close_menu">Close menu</string>
     <string name="cd_theme_to_light">Switch to light theme</string>
     <string name="cd_theme_to_dark">Switch to dark theme</string>
     <string name="cd_btb_logo">Break The Barriers</string>
     <string name="cd_config_qr">Config QR code</string>
-    <string name="socks_port_label">Port (default 1080)</string>
     <string name="socks_auth_label">Require password</string>
     <string name="socks_auth_subtitle">Apps must sign in to use the proxy</string>
     <string name="socks_username_label">Username (optional)</string>
     <string name="socks_password_label">Password (optional, stored in Android Keystore)</string>
-    <string name="custom_bypass_list_label">%1$s (one domain/IP per line)</string>
     <string name="custom_bypass_list_hint">One domain or IP per line.</string>
     <string name="option_system">System</string>
     <string name="theme_label">Theme</string>

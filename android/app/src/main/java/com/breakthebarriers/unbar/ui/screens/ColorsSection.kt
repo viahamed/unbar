@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -36,12 +35,15 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
+import com.breakthebarriers.unbar.ui.components.UnbarAlertDialog
 import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
+import com.breakthebarriers.unbar.ui.components.WarningBox
+import com.breakthebarriers.unbar.ui.components.neutralTextButtonColors
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarPalette
 
-// (1.0.8, user 2026-12-23, approved live preview) Colors, under Theme in
+// Colors, under Theme in
 // Appearance: Unbar (the default blue and orange) or Custom, where the
 // user picks the main and the accent colour freely (no suggested
 // colours). One pick serves both themes; text on filled controls turns
@@ -63,7 +65,7 @@ internal fun ColorsSubsection() {
             selected = !custom,
             onClick = { UnbarPalette.set(context, false) },
             label = { Text(stringResource(R.string.colors_unbar), maxLines = 1, softWrap = false) },
-            // The default: blue, like System.
+ // The default: blue, like System.
             selectedColor = MaterialTheme.colorScheme.primary,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimary
         )
@@ -88,11 +90,12 @@ internal fun ColorsSubsection() {
         val low = UnbarPalette.contrast(MaterialTheme.colorScheme.primary, card) < 3f ||
             UnbarPalette.contrast(UnbarOrange, card) < 3f
         if (low) {
-            com.breakthebarriers.unbar.ui.components.WarningBox(text = stringResource(R.string.colors_low_contrast))
+            WarningBox(text = stringResource(R.string.colors_low_contrast))
         }
         CompactOutlinedButton(
             text = stringResource(R.string.colors_reset),
-            onClick = { UnbarPalette.reset(context) }
+            onClick = { UnbarPalette.reset(context) },
+            contentColor = UnbarOrange
         )
     }
 
@@ -143,7 +146,7 @@ private fun ColorPickerDialog(
     var l by remember { mutableFloatStateOf(start[2]) }
     val current = Color(ColorUtils.HSLToColor(floatArrayOf(h, s, l)))
 
-    AlertDialog(
+    UnbarAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -174,7 +177,7 @@ private fun ColorPickerDialog(
             TextButton(onClick = { onPick(current) }) { Text(stringResource(R.string.colors_apply)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+            TextButton(onClick = onDismiss, colors = neutralTextButtonColors()) { Text(stringResource(R.string.cancel)) }
         }
     )
 }

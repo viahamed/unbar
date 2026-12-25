@@ -7,65 +7,65 @@
     android:viewportWidth="48"
     android:viewportHeight="48">
     <path
-        android:fillColor="@color/shortcut_icon_bg"
+        android:fillColor="@color/shortcut_accent_bg"
         android:pathData="M24,2 A22,22 0 1,1 23.99,2 Z" />
     <group
         android:translateX="12"
         android:translateY="12">
         <path
             android:fillColor="#00000000"
-            android:strokeColor="@color/shortcut_icon_fg"
+            android:strokeColor="@color/shortcut_accent_fg"
             android:strokeWidth="1.8"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:pathData="M4,8.5 L4,5.5 A1.5,1.5 0 0,1 5.5,4 L8.5,4" />
         <path
             android:fillColor="#00000000"
-            android:strokeColor="@color/shortcut_icon_fg"
+            android:strokeColor="@color/shortcut_accent_fg"
             android:strokeWidth="1.8"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:pathData="M15.5,4 L18.5,4 A1.5,1.5 0 0,1 20,5.5 L20,8.5" />
         <path
             android:fillColor="#00000000"
-            android:strokeColor="@color/shortcut_icon_fg"
+            android:strokeColor="@color/shortcut_accent_fg"
             android:strokeWidth="1.8"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:pathData="M20,15.5 L20,18.5 A1.5,1.5 0 0,1 18.5,20 L15.5,20" />
         <path
             android:fillColor="#00000000"
-            android:strokeColor="@color/shortcut_icon_fg"
+            android:strokeColor="@color/shortcut_accent_fg"
             android:strokeWidth="1.8"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:pathData="M8.5,20 L5.5,20 A1.5,1.5 0 0,1 4,18.5 L4,15.5" />
         <path
             android:fillColor="#00000000"
-            android:strokeColor="@color/shortcut_icon_fg"
+            android:strokeColor="@color/shortcut_accent_fg"
             android:strokeWidth="1.6"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:pathData="M8,8 L11,8 L11,11 L8,11 Z" />
         <path
             android:fillColor="#00000000"
-            android:strokeColor="@color/shortcut_icon_fg"
+            android:strokeColor="@color/shortcut_accent_fg"
             android:strokeWidth="1.6"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:pathData="M13,8 L16,8 L16,11 L13,11 Z" />
         <path
             android:fillColor="#00000000"
-            android:strokeColor="@color/shortcut_icon_fg"
+            android:strokeColor="@color/shortcut_accent_fg"
             android:strokeWidth="1.6"
             android:strokeLineCap="round"
             android:strokeLineJoin="round"
             android:pathData="M8,13 L11,13 L11,16 L8,16 Z" />
         <path
-            android:fillColor="@color/shortcut_icon_fg"
+            android:fillColor="@color/shortcut_accent_fg"
             android:pathData="M13,13 L14.8,13 L14.8,14.8 L13,14.8 Z" />
         <path
-            android:fillColor="@color/shortcut_icon_fg"
+            android:fillColor="@color/shortcut_accent_fg"
             android:pathData="M14.8,14.8 L16.6,14.8 L16.6,16.6 L14.8,16.6 Z" />
     </group>
 </vector>

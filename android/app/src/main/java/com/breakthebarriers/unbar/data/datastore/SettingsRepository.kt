@@ -6,10 +6,12 @@ import android.content.res.Configuration
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -24,6 +26,9 @@ import com.breakthebarriers.unbar.model.DEFAULT_AUTO_FAILOVER
 import com.breakthebarriers.unbar.model.DiscoveryMode
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 import com.breakthebarriers.unbar.model.ResolverMode
+import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
+import java.lang.Long
+import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -43,11 +48,11 @@ import kotlinx.serialization.json.longOrNull
 
 private val Context.unbarDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "unbar_settings",
-    // (1.0.7) A damaged file (power loss mid-write) threw
-    // CorruptionException on every read and closed the app at launch;
-    // start from defaults instead.
-    corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler {
-        androidx.datastore.preferences.core.emptyPreferences()
+ // A damaged file (power loss mid-write) threw
+ // CorruptionException on every read and closed the app at launch;
+ // start from defaults instead.
+    corruptionHandler = ReplaceFileCorruptionHandler {
+        emptyPreferences()
     }
 )
 
@@ -62,36 +67,36 @@ class SettingsRepository(
         private const val THEME_PREFS_KEY = "theme_mode"
         private const val THEME_APPLIED_KEY = "theme_mode_applied_to_system"
 
-        /**
-         * Synchronous best-effort read of the stored app language, for
-         * use in Activity.attachBaseContext (which runs before any
-         * coroutine scope exists). The locale must be applied before
-         * the activity is created: if it is only applied later via
-         * AppCompatDelegate.setApplicationLocales, AppCompat recreates
-         * the activity on cold start and the screen flashes black
-         * while nothing is drawn.
-         *
-         * The language lives in SharedPreferences (a synchronous,
-         * millisecond read, no timeout, no race) — the old DataStore
-         * read could time out at 200 ms on a cold start and return
-         * SYSTEM even though a language was stored, which is exactly
-         * the race that recreated the activity. If SharedPreferences
-         * has no value yet (a user who set a language before this
-         * change), fall back to one DataStore read and seed
-         * SharedPreferences from it, so every later cold start is
-         * fast. Never throws — on any failure it falls back to SYSTEM.
-         */
+ /**
+ * Synchronous best-effort read of the stored app language, for
+ * use in Activity.attachBaseContext (which runs before any
+ * coroutine scope exists). The locale must be applied before
+ * the activity is created: if it is only applied later via
+ * AppCompatDelegate.setApplicationLocales, AppCompat recreates
+ * the activity on cold start and the screen flashes black
+ * while nothing is drawn.
+ *
+ * The language lives in SharedPreferences (a synchronous,
+ * millisecond read, no timeout, no race) — the old DataStore
+ * read could time out at 200 ms on a cold start and return
+ * SYSTEM even though a language was stored, which is exactly
+ * the race that recreated the activity. If SharedPreferences
+ * has no value yet (a user who set a language before this
+ * change), fall back to one DataStore read and seed
+ * SharedPreferences from it, so every later cold start is
+ * fast. Never throws — on any failure it falls back to SYSTEM.
+ */
         fun readLanguageSync(context: Context): AppLanguage {
             val prefs = context.getSharedPreferences(LANGUAGE_PREFS_NAME, Context.MODE_PRIVATE)
             prefs.getString(LANGUAGE_PREFS_KEY, null)?.let { raw ->
                 return runCatching { enumValueOf<AppLanguage>(raw) }
                     .getOrDefault(AppLanguage.SYSTEM)
             }
-            // (next) null = DataStore did not answer in time (or failed).
-            // Then SYSTEM is only this start's guess and is NOT written:
-            // persisting it froze the mirror on SYSTEM for good although
-            // a language was stored. resyncAppearanceMirrors seeds the
-            // mirror from DataStore once DataStore has loaded.
+ // (next) null = DataStore did not answer in time (or failed).
+ // Then SYSTEM is only this start's guess and is NOT written:
+ // persisting it froze the mirror on SYSTEM for good although
+ // a language was stored. resyncAppearanceMirrors seeds the
+ // mirror from DataStore once DataStore has loaded.
             val fromDataStore: AppLanguage? = runCatching {
                 runBlocking {
                     withTimeoutOrNull(200) {
@@ -108,23 +113,23 @@ class SettingsRepository(
             return fromDataStore
         }
 
-        /**
-         * Synchronous best-effort read of the stored theme mode, so the
-         * first Compose splash frame already uses a forced light/dark
-         * theme instead of flipping when DataStore emits. Falls back to
-         * one bounded DataStore read for users who set a theme before
-         * this mirror existed, then seeds SharedPreferences.
-         */
+ /**
+ * Synchronous best-effort read of the stored theme mode, so the
+ * first Compose splash frame already uses a forced light/dark
+ * theme instead of flipping when DataStore emits. Falls back to
+ * one bounded DataStore read for users who set a theme before
+ * this mirror existed, then seeds SharedPreferences.
+ */
         fun readThemeModeSync(context: Context): AppThemeMode =
             readThemeModeSyncOrNull(context) ?: AppThemeMode.SYSTEM
 
-        /**
-         * (next) Like [readThemeModeSync], but null when the theme is
-         * not known yet: no mirror and DataStore did not answer within
-         * 200 ms. Nothing is persisted or applied to the system then
-         * (the old code wrote SYSTEM permanently on a timeout);
-         * resyncAppearanceMirrors fixes the mirror once DataStore loads.
-         */
+ /**
+ * (next) Like [readThemeModeSync], but null when the theme is
+ * not known yet: no mirror and DataStore did not answer within
+ * 200 ms. Nothing is persisted or applied to the system then
+ * (the old code wrote SYSTEM permanently on a timeout);
+ * resyncAppearanceMirrors fixes the mirror once DataStore loads.
+ */
         private fun readThemeModeSyncOrNull(context: Context): AppThemeMode? {
             val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
             prefs.getString(THEME_PREFS_KEY, null)?.let { raw ->
@@ -146,29 +151,29 @@ class SettingsRepository(
             return fromDataStore
         }
 
-        /**
-         * Persists a theme change synchronously and tells Android
-         * itself which night mode this app uses. This is the part
-         * that makes the NEXT cold-start splash correct from its
-         * first frame: on Android 12+ the system draws that splash
-         * before app code runs, resolving the starting theme with
-         * the per-application night mode persisted by
-         * UiModeManager.setApplicationNightMode. Merely calling
-         * setTheme() in MainActivity.onCreate is too late for that
-         * first frame when the forced app theme differs from the
-         * phone theme. Below Android 12, AppCompatDelegate is the
-         * equivalent local night-mode switch and is re-applied in
-         * Application.onCreate on every process start.
-         */
+ /**
+ * Persists a theme change synchronously and tells Android
+ * itself which night mode this app uses. This is the part
+ * that makes the NEXT cold-start splash correct from its
+ * first frame: on Android 12+ the system draws that splash
+ * before app code runs, resolving the starting theme with
+ * the per-application night mode persisted by
+ * UiModeManager.setApplicationNightMode. Merely calling
+ * setTheme() in MainActivity.onCreate is too late for that
+ * first frame when the forced app theme differs from the
+ * phone theme. Below Android 12, AppCompatDelegate is the
+ * equivalent local night-mode switch and is re-applied in
+ * Application.onCreate on every process start.
+ */
         fun mirrorThemeMode(context: Context, themeMode: AppThemeMode) {
             context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(THEME_PREFS_KEY, themeMode.name).commit()
             applyThemeModeToSystem(context, themeMode)
-            // (1.0.8) The home-screen widget follows the app's theme.
-            com.breakthebarriers.unbar.widget.UnbarWidgetUpdater.update(context)
+ // The home-screen widget follows the app's theme.
+            UnbarWidgetUpdater.update(context)
         }
 
-        /** (1.0.8) The theme the widget draws with; SYSTEM when unknown. */
+ /** The theme the widget draws with; SYSTEM when unknown. */
         fun storedThemeModeName(context: Context): String =
             context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(THEME_PREFS_KEY, null) ?: AppThemeMode.SYSTEM.name
@@ -187,17 +192,17 @@ class SettingsRepository(
                 AppThemeMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
             }
 
-        /**
-         * Migration/startup hook: users who chose Light/Dark before
-         * this existed only have the DataStore/SharedPreferences
-         * value, so register it with Android once. The applied
-         * marker avoids re-issuing the same mode (and a needless
-         * configuration change) on every cold start; a forced mode
-         * whose current configuration disagrees is always repaired.
-         */
+ /**
+ * Migration/startup hook: users who chose Light/Dark before
+ * this existed only have the DataStore/SharedPreferences
+ * value, so register it with Android once. The applied
+ * marker avoids re-issuing the same mode (and a needless
+ * configuration change) on every cold start; a forced mode
+ * whose current configuration disagrees is always repaired.
+ */
         fun applyStoredThemeModeToSystem(context: Context) {
-            // (next) Unknown yet (DataStore timed out): leave the system
-            // as it is; resyncAppearanceMirrors applies it later.
+ // (next) Unknown yet (DataStore timed out): leave the system
+ // as it is; resyncAppearanceMirrors applies it later.
             val themeMode = readThemeModeSyncOrNull(context) ?: return
             val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
             val configDark = (context.resources.configuration.uiMode and
@@ -210,16 +215,16 @@ class SettingsRepository(
             if (forcedMismatch || prefs.getString(THEME_APPLIED_KEY, null) != themeMode.name) {
                 applyThemeModeToSystem(context, themeMode)
             } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                // AppCompat's default is process-local, unlike the
-                // system-persisted Android 12+ mode above.
+ // AppCompat's default is process-local, unlike the
+ // system-persisted Android 12+ mode above.
                 AppCompatDelegate.setDefaultNightMode(appCompatNightModeFor(themeMode))
             }
         }
 
         private fun applyThemeModeToSystem(context: Context, themeMode: AppThemeMode) {
-            // Idempotent: re-issuing the same mode can trigger a
-            // needless configuration change (setThemeMode mirrors
-            // twice: synchronously in the ViewModel, then here).
+ // Idempotent: re-issuing the same mode can trigger a
+ // needless configuration change (setThemeMode mirrors
+ // twice: synchronously in the ViewModel, then here).
             val prefs = context.getSharedPreferences(THEME_PREFS_NAME, Context.MODE_PRIVATE)
             val configDark = (context.resources.configuration.uiMode and
                 Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -244,11 +249,11 @@ class SettingsRepository(
             }
         }
 
-        /**
-         * (next) Sizes of the lists in a backup's settings block, for the
-         * restore confirm dialog. Reads the same keys as
-         * [restoreBackupSettings]; a missing or malformed value counts 0.
-         */
+ /**
+ * (next) Sizes of the lists in a backup's settings block, for the
+ * restore confirm dialog. Reads the same keys as
+ * [restoreBackupSettings]; a missing or malformed value counts 0.
+ */
         fun backupListCounts(values: JsonObject): BackupListCounts {
             fun str(name: String): String =
                 (values[name] as? JsonPrimitive)?.takeIf { it.isString }?.content.orEmpty()
@@ -263,7 +268,7 @@ class SettingsRepository(
             )
         }
 
-        /** Mirrors a language change into SharedPreferences (see above). */
+ /** Mirrors a language change into SharedPreferences (see above). */
         fun mirrorLanguage(context: Context, language: AppLanguage) {
             context.getSharedPreferences(LANGUAGE_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().putString(LANGUAGE_PREFS_KEY, language.name).commit()
@@ -291,12 +296,12 @@ class SettingsRepository(
         val SHARE_ENABLED = booleanPreferencesKey("share_enabled")
         val SHARE_PORT = intPreferencesKey("share_port")
         val SHARE_REQUIRE_AUTH = booleanPreferencesKey("share_require_auth")
-        // (1.0.5-beta48) Legacy plaintext share password. Read only to
-        // migrate it into SocksPasswordStore's share slot, then deleted.
+ // Legacy plaintext share password. Read only to
+ // migrate it into SocksPasswordStore's share slot, then deleted.
         val SHARE_PASSWORD = stringPreferencesKey("share_password")
-        // (1.0.5-beta48) Bumped whenever the encrypted share password
-        // changes, so settingsFlow re-emits (the secret itself lives
-        // outside DataStore, like the SOCKS password).
+ // Bumped whenever the encrypted share password
+ // changes, so settingsFlow re-emits (the secret itself lives
+ // outside DataStore, like the SOCKS password).
         val SHARE_PASSWORD_REV = longPreferencesKey("share_password_rev")
         val SHARE_USERNAME = stringPreferencesKey("share_username")
         val DIAGNOSTIC_LOGS_ENABLED = booleanPreferencesKey("diagnostic_logs_enabled")
@@ -305,10 +310,10 @@ class SettingsRepository(
         val UPLOAD_LIMIT_BPS = longPreferencesKey("upload_limit_bps")
         val DOWNLOAD_LIMIT_BPS = longPreferencesKey("download_limit_bps")
         val IRAN_GEO_BYPASS = booleanPreferencesKey("iran_geo_bypass")
-        // (next) Install-origin marker, NOT a user choice: true only on
-        // an install that already had settings from before the Iran
-        // geo bypass existed and never stored a choice, so it keeps its
-        // old implicit off. Written once by the upgrade runner.
+ // (next) Install-origin marker, NOT a user choice: true only on
+ // an install that already had settings from before the Iran
+ // geo bypass existed and never stored a choice, so it keeps its
+ // old implicit off. Written once by the upgrade runner.
         val IRAN_GEO_BYPASS_LEGACY_OFF = booleanPreferencesKey("iran_geo_bypass_legacy_off")
         val CUSTOM_BYPASS_LIST = stringPreferencesKey("custom_bypass_list")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
@@ -321,13 +326,13 @@ class SettingsRepository(
         val IMPORTED_AT_MS = longPreferencesKey("imported_at_ms")
     }
 
-    // Migration from the pre-round-3 resolver settings (DISCOVERY /
-    // POOL / MANUAL + pool/manual fields): if the new Custom list was
-    // never saved, carry the old pool/manual over as Custom so a
-    // user's resolvers are not lost by the redesign.
-    // (next) Shared by settingsFlow and the setters below, which
-    // compare against these effective values so they only write a
-    // key the user actually changed.
+ // Migration from the pre-round-3 resolver settings (DISCOVERY /
+ // POOL / MANUAL + pool/manual fields): if the new Custom list was
+ // never saved, carry the old pool/manual over as Custom so a
+ // user's resolvers are not lost by the redesign.
+ // (next) Shared by settingsFlow and the setters below, which
+ // compare against these effective values so they only write a
+ // key the user actually changed.
     private fun effectiveCustomResolvers(prefs: Preferences): List<String> {
         val legacyPool = parseLineList(prefs[Keys.RESOLVER_POOL])
         val legacyManual = prefs[Keys.MANUAL_RESOLVER]?.trim().orEmpty()
@@ -375,14 +380,14 @@ class SettingsRepository(
     private fun effectivePerAppPackages(prefs: Preferences): Set<String> =
         prefs[Keys.PER_APP_PACKAGES] ?: emptySet()
 
-    /**
-     * (next) Write [value] only when it differs from what the user
-     * sees now ([effective]) or when the key is already stored. A key
-     * that is still on its read-time default stays absent, so a later
-     * version can change that default for this user too (the old
-     * setters wrote every sibling key and froze then-current defaults).
-     * The effective value afterwards is [value] either way.
-     */
+ /**
+ * (next) Write [value] only when it differs from what the user
+ * sees now ([effective]) or when the key is already stored. A key
+ * that is still on its read-time default stays absent, so a later
+ * version can change that default for this user too (the old
+ * setters wrote every sibling key and froze then-current defaults).
+ * The effective value afterwards is [value] either way.
+ */
     private fun <T> MutablePreferences.putIfChanged(key: Preferences.Key<T>, value: T, effective: T) {
         if (this[key] != null || value != effective) this[key] = value
     }
@@ -400,9 +405,9 @@ class SettingsRepository(
             discoveryCountry = effectiveDiscoveryCountry(prefs),
             tcpMode = prefs[Keys.TCP_MODE] ?: false,
             scanUdpTcp = prefs[Keys.SCAN_UDP_TCP] ?: false,
-            // MTU: 0 = Auto (mirror the underlying interface MTU at
-            // connect, clamped to 1280..1500); otherwise
-            // 1280/1400/1500. Anything else is stored as Auto (0).
+ // MTU: 0 = Auto (mirror the underlying interface MTU at
+ // connect, clamped to 1280..1500); otherwise
+ // 1280/1400/1500. Anything else is stored as Auto (0).
             mtu = validMtu(prefs[Keys.MTU] ?: 0),
             maxAnswer = validMaxAnswer(prefs[Keys.MAX_ANSWER] ?: 0),
             showSpeedsInNotification = prefs[Keys.SHOW_SPEEDS_IN_NOTIFICATION] ?: true,
@@ -414,8 +419,8 @@ class SettingsRepository(
             shareRequireAuth = prefs[Keys.SHARE_REQUIRE_AUTH] ?: true,
             shareUsername = prefs[Keys.SHARE_USERNAME]?.takeIf { ShareCredentials.validUsername(it) }
                 ?: ShareCredentials.DEFAULT_USERNAME,
-            // (1.0.5-beta48) encrypted store; the legacy plaintext value
-            // is only a fallback until the one-time migration has run.
+ // encrypted store; the legacy plaintext value
+ // is only a fallback until the one-time migration has run.
             sharePassword = readSharePassword().ifEmpty { prefs[Keys.SHARE_PASSWORD].orEmpty() },
             diagnosticLogsEnabled = prefs[Keys.DIAGNOSTIC_LOGS_ENABLED] ?: false,
             socksPort = effectiveSocksPort(prefs),
@@ -452,8 +457,8 @@ class SettingsRepository(
         }
     }
 
-    // Resolver Discovery only. Every change auto-saves immediately —
-    // there is no Save button in the Resolvers section anymore.
+ // Resolver Discovery only. Every change auto-saves immediately —
+ // there is no Save button in the Resolvers section anymore.
     suspend fun setResolverConfig(
         discoveryEnabled: Boolean,
         mode: DiscoveryMode,
@@ -461,7 +466,7 @@ class SettingsRepository(
         country: String
     ) {
         val normalized = normalizeResolvers(customResolvers.joinToString(","))
-        // (next) Only the fields that changed are written (putIfChanged).
+ // (next) Only the fields that changed are written (putIfChanged).
         context.unbarDataStore.edit {
             it.putIfChanged(Keys.DISCOVERY_ENABLED, discoveryEnabled, effectiveDiscoveryEnabled(it))
             it.putIfChanged(Keys.DISCOVERY_MODE, mode.name, effectiveDiscoveryMode(it).name)
@@ -478,8 +483,8 @@ class SettingsRepository(
         }
     }
 
-    // (1.0.2): store an imported (already cleaned) resolver list and
-    // switch to Import mode in one edit. The Custom list is untouched.
+ // store an imported (already cleaned) resolver list and
+ // switch to Import mode in one edit. The Custom list is untouched.
     suspend fun setImportedResolvers(entries: List<String>, fileName: String, atMs: Long) {
         context.unbarDataStore.edit {
             it[Keys.IMPORTED_RESOLVERS] = entries.joinToString(",")
@@ -490,8 +495,8 @@ class SettingsRepository(
         }
     }
 
-    // (1.0.2): forget the imported list (Clear). Stays in Import
-    // mode with an empty list, like an empty Custom field.
+ // forget the imported list (Clear). Stays in Import
+ // mode with an empty list, like an empty Custom field.
     suspend fun clearImportedResolvers() {
         context.unbarDataStore.edit {
             it.remove(Keys.IMPORTED_RESOLVERS)
@@ -500,11 +505,11 @@ class SettingsRepository(
         }
     }
 
-    // (1.0.5-beta48) The share password is kept encrypted in
-    // SocksPasswordStore (same mechanism as the SOCKS password), not in
-    // plaintext DataStore. One lock serialises the migration, the
-    // first-start password and user edits; the decrypted value is cached
-    // in memory so settingsFlow does not hit the Keystore on every emit.
+ // The share password is kept encrypted in
+ // SocksPasswordStore (same mechanism as the SOCKS password), not in
+ // plaintext DataStore. One lock serialises the migration, the
+ // first-start password and user edits; the decrypted value is cached
+ // in memory so settingsFlow does not hit the Keystore on every emit.
     private val sharePasswordLock = Mutex()
     @Volatile private var sharePasswordCache: String? = null
 
@@ -524,13 +529,13 @@ class SettingsRepository(
         prefs[Keys.SHARE_PASSWORD_REV] = (prefs[Keys.SHARE_PASSWORD_REV] ?: 0L) + 1L
     }
 
-    /**
-     * (1.0.5-beta48) One-time migration: an install from before beta48
-     * has the share password in plaintext DataStore. Save it encrypted,
-     * check it reads back, then delete the plaintext key. If encryption
-     * fails the plaintext stays (and keeps working) and the next start
-     * tries again. Call with [sharePasswordLock] held.
-     */
+ /**
+ * One-time migration: an install from before beta48
+ * has the share password in plaintext DataStore. Save it encrypted,
+ * check it reads back, then delete the plaintext key. If encryption
+ * fails the plaintext stays (and keeps working) and the next start
+ * tries again. Call with [sharePasswordLock] held.
+ */
     private suspend fun migrateSharePasswordLocked() {
         val legacy = context.unbarDataStore.data.first()[Keys.SHARE_PASSWORD] ?: return
         if (legacy.isNotEmpty() && readSharePassword().isEmpty()) {
@@ -548,14 +553,14 @@ class SettingsRepository(
         }
     }
 
-    // True when neither the encrypted store nor a not-yet-migrated
-    // plaintext value holds a password. Call with the lock held.
+ // True when neither the encrypted store nor a not-yet-migrated
+ // plaintext value holds a password. Call with the lock held.
     private suspend fun noSharePasswordLocked(): Boolean =
         readSharePassword().isEmpty() &&
             context.unbarDataStore.data.first()[Keys.SHARE_PASSWORD].isNullOrEmpty()
 
-    // (1.0.5) Connection sharing. Turning it on makes a password if
-    // there is none yet, so the QR code always carries one.
+ // Connection sharing. Turning it on makes a password if
+ // there is none yet, so the QR code always carries one.
     suspend fun setShareEnabled(enabled: Boolean) {
         sharePasswordLock.withLock {
             runCatching { migrateSharePasswordLocked() }
@@ -572,22 +577,22 @@ class SettingsRepository(
         context.unbarDataStore.edit { it[Keys.SHARE_PORT] = port.coerceIn(1024, 65535) }
     }
 
-    // (1.0.5-beta9) Whether sharing requires the username and password.
-    // Default true (the 1.0.5 behaviour). When false, sharing runs with
-    // no password at all — for a hotspot or Wi-Fi the user trusts — and
-    // the Settings screen warns while it is off. The stored credentials
-    // stay saved, so turning it back on needs no retyping.
+ // Whether sharing requires the username and password.
+ // Default true (an older build behaviour). When false, sharing runs with
+ // no password at all — for a hotspot or Wi-Fi the user trusts — and
+ // the Settings screen warns while it is off. The stored credentials
+ // stay saved, so turning it back on needs no retyping.
     suspend fun setShareRequireAuth(enabled: Boolean) {
         context.unbarDataStore.edit { it[Keys.SHARE_REQUIRE_AUTH] = enabled }
     }
 
-    /**
-     * The user's own username and password. Saved only when both are
-     * valid (ShareCredentials); an invalid value is never stored, so the
-     * proxy keeps running with the last good pair.
-     * (1.0.5-beta48) The password goes to the encrypted store; any
-     * leftover plaintext copy is deleted in the same edit.
-     */
+ /**
+ * The user's own username and password. Saved only when both are
+ * valid (ShareCredentials); an invalid value is never stored, so the
+ * proxy keeps running with the last good pair.
+ * The password goes to the encrypted store; any
+ * leftover plaintext copy is deleted in the same edit.
+ */
     suspend fun setShareCredentials(username: String, password: String): Boolean {
         if (!ShareCredentials.validUsername(username) || !ShareCredentials.validPassword(password)) return false
         return sharePasswordLock.withLock {
@@ -604,13 +609,13 @@ class SettingsRepository(
         }
     }
 
-    /**
-     * Each install gets its own random password the first time the app
-     * starts (ShareManager calls this). After that it only changes when
-     * the user types a new one; there is no "random new password" button.
-     * (1.0.5-beta48) Also runs the one-time plaintext -> encrypted
-     * migration, since ShareManager calls this on every app start.
-     */
+ /**
+ * Each install gets its own random password the first time the app
+ * starts (ShareManager calls this). After that it only changes when
+ * the user types a new one; there is no "random new password" button.
+ * Also runs the one-time plaintext -> encrypted
+ * migration, since ShareManager calls this on every app start.
+ */
     suspend fun ensureSharePassword() {
         sharePasswordLock.withLock {
             runCatching { migrateSharePasswordLocked() }
@@ -621,11 +626,11 @@ class SettingsRepository(
         }
     }
 
-    // 12 characters from an alphabet without look-alikes (no 0/o, 1/l/i),
-    // easy to type on a TV remote: ~60 bits.
+ // 12 characters from an alphabet without look-alikes (no 0/o, 1/l/i),
+ // easy to type on a TV remote: ~60 bits.
     private fun newSharePassword(): String {
         val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
-        val rnd = java.security.SecureRandom()
+        val rnd = SecureRandom()
         return (1..12).map { alphabet[rnd.nextInt(alphabet.length)] }.joinToString("")
     }
 
@@ -653,14 +658,14 @@ class SettingsRepository(
         context.unbarDataStore.edit { it[Keys.TCP_MODE] = enabled }
     }
 
-    // (1.0.3): resolver scan over UDP only (false, default) or
-    // UDP + TCP (true).
+ // resolver scan over UDP only (false, default) or
+ // UDP + TCP (true).
     suspend fun setScanUdpTcp(enabled: Boolean) {
         context.unbarDataStore.edit { it[Keys.SCAN_UDP_TCP] = enabled }
     }
 
-    // MTU (1.0.34): 0 = Auto, otherwise 1280/1400/1500.
-    // Anything else is stored as Auto (0).
+ // MTU 0 = Auto, otherwise 1280/1400/1500.
+ // Anything else is stored as Auto (0).
     suspend fun setMtu(mtu: Int) {
         context.unbarDataStore.edit { it[Keys.MTU] = validMtu(mtu) }
     }
@@ -669,10 +674,10 @@ class SettingsRepository(
         return if (value == 0 || value == 1280 || value == 1400 || value == 1500) value else 0
     }
 
-    // DNS answer-size cap (1.0.28; 1.0.3 class boundaries): 0 = Auto,
-    // 1232 = manual top size from the first query (guarded fallback),
-    // otherwise a stored exact class size (see normalizeMaxAnswer). Anything else
-    // is stored as Auto (0).
+ // DNS answer-size cap 0 = Auto,
+ // 1232 = manual top size from the first query (guarded fallback),
+ // otherwise a stored exact class size (see normalizeMaxAnswer). Anything else
+ // is stored as Auto (0).
     suspend fun setMaxAnswer(value: Int) {
         context.unbarDataStore.edit { it[Keys.MAX_ANSWER] = validMaxAnswer(value) }
     }
@@ -714,9 +719,9 @@ class SettingsRepository(
     }
 
     suspend fun setLanguage(language: AppLanguage) {
-        // Mirror into SharedPreferences synchronously (commit) so the
-        // next cold start reads the right locale without a DataStore
-        // round-trip; DataStore stays the source for settingsFlow.
+ // Mirror into SharedPreferences synchronously (commit) so the
+ // next cold start reads the right locale without a DataStore
+ // round-trip; DataStore stays the source for settingsFlow.
         mirrorLanguage(context, language)
         context.unbarDataStore.edit { it[Keys.LANGUAGE] = language.name }
     }
@@ -726,16 +731,16 @@ class SettingsRepository(
         context.unbarDataStore.edit { it[Keys.THEME_MODE] = themeMode.name }
     }
 
-    /**
-     * (next) Brings the language/theme SharedPreferences mirrors in line
-     * with DataStore (the source of truth) once DataStore has loaded.
-     * Repairs a mirror frozen on SYSTEM by an old timeout seed, seeds a
-     * missing mirror, and makes any DataStore-side change visible to the
-     * next cold start. A stored DataStore value always wins; with no
-     * DataStore value an existing mirror is left alone (it may hold a
-     * choice whose DataStore write was cut off). Writes only when the
-     * values differ. Safe on every start.
-     */
+ /**
+ * (next) Brings the language/theme SharedPreferences mirrors in line
+ * with DataStore (the source of truth) once DataStore has loaded.
+ * Repairs a mirror frozen on SYSTEM by an old timeout seed, seeds a
+ * missing mirror, and makes any DataStore-side change visible to the
+ * next cold start. A stored DataStore value always wins; with no
+ * DataStore value an existing mirror is left alone (it may hold a
+ * choice whose DataStore write was cut off). Writes only when the
+ * values differ. Safe on every start.
+ */
     suspend fun resyncAppearanceMirrors() {
         val prefs = context.unbarDataStore.data.first()
         val storedLanguage = prefs[Keys.LANGUAGE]?.let { raw ->
@@ -754,20 +759,20 @@ class SettingsRepository(
         }
         val wantTheme = storedTheme ?: if (mirroredTheme == null) AppThemeMode.SYSTEM else null
         if (wantTheme != null && wantTheme.name != mirroredTheme) {
-            // AppCompatDelegate (below Android 12) wants the main thread.
+ // AppCompatDelegate (below Android 12) wants the main thread.
             withContext(Dispatchers.Main) { mirrorThemeMode(context, wantTheme) }
         }
     }
 
-    // ---- (next) Backup & restore (data/backup/BackupManager) ----
-    //
-    // The user's stored choices only: a key the user never changed is
-    // absent from the file and is left absent by a restore, so read-time
-    // defaults (Auto switch off, Fastest off, ...) are never written as if
-    // they were choices. Not here on purpose: the SOCKS and share
-    // passwords (Keystore, SocksPasswordStore), the share-password
-    // revision, the active server (a device row id; BackupManager keeps
-    // it by zone + key), the Iran geo bypass install marker.
+ // ---- (next) Backup & restore (data/backup/BackupManager) ----
+
+ // The user's stored choices only: a key the user never changed is
+ // absent from the file and is left absent by a restore, so read-time
+ // defaults (Auto switch off, Fastest off, ...) are never written as if
+ // they were choices. Not here on purpose: the SOCKS and share
+ // passwords (Keystore, SocksPasswordStore), the share-password
+ // revision, the active server (a device row id; BackupManager keeps
+ // it by zone + key), the Iran geo bypass install marker.
     private val backupBooleanKeys = listOf(
         Keys.DISCOVERY_ENABLED, Keys.TCP_MODE, Keys.SCAN_UDP_TCP,
         Keys.SHOW_SPEEDS_IN_NOTIFICATION, Keys.AUTO_FAILOVER, Keys.AUTO_SELECT_ON_CONNECT,
@@ -781,11 +786,11 @@ class SettingsRepository(
         Keys.SHARE_USERNAME, Keys.SOCKS_USERNAME, Keys.CUSTOM_BYPASS_LIST, Keys.PER_APP_MODE,
         Keys.LANGUAGE, Keys.THEME_MODE, Keys.IMPORTED_RESOLVERS, Keys.IMPORT_FILE_NAME
     )
-    // Pre-round-3 resolver fields: exported as their effective Custom
-    // list / mode instead, and cleared by a restore.
+ // Pre-round-3 resolver fields: exported as their effective Custom
+ // list / mode instead, and cleared by a restore.
     private val legacyResolverKeys = listOf(Keys.RESOLVER_MODE, Keys.RESOLVER_POOL, Keys.MANUAL_RESOLVER)
 
-    /** The user's stored settings, keyed by their DataStore names. */
+ /** The user's stored settings, keyed by their DataStore names. */
     suspend fun exportBackupSettings(): JsonObject {
         val prefs = context.unbarDataStore.data.first()
         val out = LinkedHashMap<String, JsonElement>()
@@ -796,7 +801,7 @@ class SettingsRepository(
         prefs[Keys.PER_APP_PACKAGES]?.let { set ->
             out[Keys.PER_APP_PACKAGES.name] = JsonArray(set.sorted().map { JsonPrimitive(it) })
         }
-        // A list still only in the legacy fields goes out as Custom.
+ // A list still only in the legacy fields goes out as Custom.
         if (prefs[Keys.CUSTOM_RESOLVERS] == null) {
             val legacy = effectiveCustomResolvers(prefs)
             if (legacy.isNotEmpty()) out[Keys.CUSTOM_RESOLVERS.name] = JsonPrimitive(legacy.joinToString(","))
@@ -805,21 +810,21 @@ class SettingsRepository(
             val mode = effectiveDiscoveryMode(prefs)
             if (mode != DiscoveryMode.BUILTIN) out[Keys.DISCOVERY_MODE.name] = JsonPrimitive(mode.name)
         }
-        // A legacy install shows Iran geo bypass off without a stored
-        // choice; keep what the user saw.
+ // A legacy install shows Iran geo bypass off without a stored
+ // choice; keep what the user saw.
         if (prefs[Keys.IRAN_GEO_BYPASS] == null && prefs[Keys.IRAN_GEO_BYPASS_LEGACY_OFF] == true) {
             out[Keys.IRAN_GEO_BYPASS.name] = JsonPrimitive(false)
         }
         return JsonObject(out)
     }
 
-    /**
-     * Replaces the user's settings with a backup's: every backup key is
-     * cleared, then the file's valid values are written (clamped and
-     * checked like the setters do). Unknown names and wrong types are
-     * ignored. Language/theme mirrors follow, so the next cold start uses
-     * the restored ones.
-     */
+ /**
+ * Replaces the user's settings with a backup's: every backup key is
+ * cleared, then the file's valid values are written (clamped and
+ * checked like the setters do). Unknown names and wrong types are
+ * ignored. Language/theme mirrors follow, so the next cold start uses
+ * the restored ones.
+ */
     suspend fun restoreBackupSettings(values: JsonObject) {
         fun prim(name: String): JsonPrimitive? = values[name] as? JsonPrimitive
         fun bool(name: String): Boolean? = prim(name)?.takeIf { !it.isString }?.booleanOrNull
@@ -881,7 +886,7 @@ class SettingsRepository(
         }
         val restored = current()
         mirrorLanguage(context, restored.language)
-        // AppCompatDelegate (below Android 12) wants the main thread.
+ // AppCompatDelegate (below Android 12) wants the main thread.
         withContext(Dispatchers.Main) { mirrorThemeMode(context, restored.themeMode) }
     }
 
@@ -892,19 +897,19 @@ class SettingsRepository(
         context.unbarDataStore.edit { it[Keys.AUTO_UPDATE_SUBSCRIPTIONS] = enabled }
     }
 
-    // DNS answer-size cap. (1.0.3): Soar only works in answer-size
-    // classes of 512+48k bytes (512, 560, ... 1184, 1232) and floors
-    // any other value to its class, so the manual choices are class
-    // boundaries; selectable chips are Auto (0) / 512 / 1232. Auto probes
-    // from 512 up to 1232; manual 1232 starts at the top size and
-    // only steps down if large answers are dropped. Legacy values
-    // are migrated: 768 -> 752 and 1024 -> 992 (what Soar actually
-    // used for them). Any other class boundary up to 1232 is kept as
-    // is; anything else reads back as Auto.
+ // DNS answer-size cap. Soar only works in answer-size
+ // classes of 512+48k bytes (512, 560, ... 1184, 1232) and floors
+ // any other value to its class, so the manual choices are class
+ // boundaries; selectable chips are Auto (0) / 512 / 1232. Auto probes
+ // from 512 up to 1232; manual 1232 starts at the top size and
+ // only steps down if large answers are dropped. Legacy values
+ // are migrated: 768 -> 752 and 1024 -> 992 (what Soar actually
+ // used for them). Any other class boundary up to 1232 is kept as
+ // is; anything else reads back as Auto.
     private fun validMaxAnswer(value: Int): Int = normalizeMaxAnswer(value)
 
-    // (1.0.3): persist the migration once, so the stored value
-    // matches what the UI shows (the read path already normalizes).
+ // persist the migration once, so the stored value
+ // matches what the UI shows (the read path already normalizes).
     suspend fun migrateMaxAnswer() {
         context.unbarDataStore.edit { prefs ->
             val stored = prefs[Keys.MAX_ANSWER] ?: return@edit
@@ -913,21 +918,21 @@ class SettingsRepository(
         }
     }
 
-    /**
-     * Default migration for Iran geo bypass, run once by the upgrade
-     * runner (never on a fresh install). A fresh install reads the
-     * default (on). An install that already had settings from before
-     * this option existed, and never stored a choice, keeps its old
-     * implicit off.
-     *
-     * (next) It no longer writes iran_geo_bypass itself: the old code
-     * stored the resolved default on every start, which made it look
-     * exactly like a user choice, so the default could never change
-     * again. Now only an install-origin marker is written, and only
-     * for those legacy installs; iran_geo_bypass stays absent until
-     * the user taps the switch. A stored value (the user's, or one an
-     * older version stored) is always kept. Idempotent.
-     */
+ /**
+ * Default migration for Iran geo bypass, run once by the upgrade
+ * runner (never on a fresh install). A fresh install reads the
+ * default (on). An install that already had settings from before
+ * this option existed, and never stored a choice, keeps its old
+ * implicit off.
+ *
+ * (next) It no longer writes iran_geo_bypass itself: the old code
+ * stored the resolved default on every start, which made it look
+ * exactly like a user choice, so the default could never change
+ * again. Now only an install-origin marker is written, and only
+ * for those legacy installs; iran_geo_bypass stays absent until
+ * the user taps the switch. A stored value (the user's, or one an
+ * older version stored) is always kept. Idempotent.
+ */
     suspend fun migrateIranGeoBypassDefault() {
         context.unbarDataStore.edit { prefs ->
             if (prefs[Keys.IRAN_GEO_BYPASS] == null &&
@@ -963,19 +968,19 @@ data class BackupListCounts(
 
 /**
  * Normalizes resolver input to the standard comma-separated form
- * ("1.1.1.1:53,8.8.8.8:53"), whatever format it was typed in: lines,
+ * ("an older build.1:53,8.8.8.8:53"), whatever format it was typed in: lines,
  * commas, spaces or semicolons as separators; a missing port becomes
  * :53; extra spaces, symbols and letters are stripped. Entries that are
  * not a valid IPv4 address with an optional port are dropped.
  *
- * Dot-as-separator (1.0.16): a dot between two complete IPv4
- * addresses separates them — "1.1.1.1.8.8.8.8" becomes two
- * resolvers, "1.1.1.1:53.8.8.8.8" too, and a chain splits at every
+ * Dot-as-separator a dot between two complete IPv4
+ * addresses separates them — "an older build.an older build.8.8" becomes two
+ * resolvers, "an older build.1:53.8.8.8.8" too, and a chain splits at every
  * such dot. A trailing dot after the last IP is dropped, so
- * "1.1.1.1. 8.8.8.8" becomes "1.1.1.1:53, 8.8.8.8:53". The rule
+ * "an older build.1. 8.8.8.8" becomes "an older build.1:53, 8.8.8.8:53". The rule
  * applies ONLY when both sides of the dot are a complete IPv4;
  * dots inside an address are untouched, and an incomplete
- * right-hand side ("1.1.1.1.8.8.8") is not split — the whole token
+ * right-hand side ("an older build.an older build.8") is not split — the whole token
  * is dropped as invalid instead.
  */
 fun normalizeResolvers(raw: String): List<String> {
@@ -984,7 +989,7 @@ fun normalizeResolvers(raw: String): List<String> {
         .distinct()
 }
 
-// expandedResolverCount (1.0.33): how many addresses the raw
+// expandedResolverCount how many addresses the raw
 // input expands to — the number the scan will actually probe.
 // Mirrors the Go core's expandResolverEntries: a CIDR range
 // counts as 2^(32-prefix) addresses, a plain IP as 1; a range
@@ -993,7 +998,7 @@ fun normalizeResolvers(raw: String): List<String> {
 // The Custom field's count used to count TOKENS (a /24 showed
 // "1 resolvers"), which read as "one IP" — now it shows the
 // real expanded count.
-// (2026-12-04, IPv6): an IPv6 range counts 2^(128-prefix), with the
+// an IPv6 range counts 2^(128-prefix), with the
 // same /20-sized (4096-address) cap as IPv4 — i.e. /116 or narrower.
 fun expandedResolverCount(raw: String): Int {
     var total = 0
@@ -1011,12 +1016,12 @@ fun expandedResolverCount(raw: String): Int {
     return total
 }
 
-// (2026-12-04): address size in bits of a normalized range token:
+// address size in bits of a normalized range token:
 // 128 for an IPv6 range ("2001:db8::/120"), 32 for IPv4.
 private fun resolverRangeBits(token: String): Int =
     if (token.substringBefore('/').contains(':')) 128 else 32
 
-// oversizeResolverRanges (1.0.33): the CIDR ranges in the raw
+// oversizeResolverRanges the CIDR ranges in the raw
 // input that are too large to scan (>4096 addresses, prefix
 // < 20) — the core skips them silently, so the UI warns
 // instead of letting the user wonder why the range never
@@ -1031,8 +1036,8 @@ fun oversizeResolverRanges(raw: String): List<String> {
 }
 
 // A dot joining two complete IPv4 addresses (the first may carry a
-// port: "1.1.1.1:53.8.8.8.8"). Replaced with a comma, repeatedly, so
-// chains ("1.1.1.1.8.8.8.8.9.9.9.9") split at every dot.
+// port: "an older build.1:53.8.8.8.8"). Replaced with a comma, repeatedly, so
+// chains ("an older build.an older build.8.8.9.9.9.9") split at every dot.
 private val IPV4_DOT_IPV4 = Regex("""((?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?)\.((?:\d{1,3}\.){3}\d{1,3})""")
 
 private fun splitDotSeparatedIps(raw: String): String {
@@ -1045,17 +1050,17 @@ private fun splitDotSeparatedIps(raw: String): String {
 }
 
 private fun splitResolverTokens(raw: String): List<String> {
-    // (1.0.2): Persian/Arabic digits and separators become their
-    // ASCII forms first, and dash ranges ("a.b.c.d-a.b.c.e") turn
-    // into the exact CIDR blocks that cover them, so typed text and
-    // imported files read the same way.
+ // Persian/Arabic digits and separators become their
+ // ASCII forms first, and dash ranges ("a.b.c.d-a.b.c.e") turn
+ // into the exact CIDR blocks that cover them, so typed text and
+ // imported files read the same way.
     val prepared = expandDashRanges(asciiResolverText(raw))
     return splitDotSeparatedIps(prepared).split(',', ';', '\n', '\r', '\t', ' ')
         .map { it.trim() }
         .filter { it.isNotEmpty() }
 }
 
-// (1.0.2): Persian (U+06F0..06F9) and Arabic-Indic (U+0660..0669)
+// Persian (U+06F0..06F9) and Arabic-Indic (U+0660..0669)
 // digits -> ASCII; Persian comma / semicolon / full stop and the
 // zero-width joiners Persian keyboards insert -> ASCII or removed.
 internal fun asciiResolverText(raw: String): String {
@@ -1077,7 +1082,7 @@ internal fun asciiResolverText(raw: String): String {
 
 private val DASH_RANGE = Regex("""(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})\s*[-\u2013\u2014]\s*(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])""")
 
-// (1.0.2): "2.188.21.1-2.188.21.254" -> the minimal CIDR blocks
+// "2.188.21.1-2.188.21.254" -> the minimal CIDR blocks
 // covering exactly that range ("2.188.21.1/32,2.188.21.2/31,...").
 // A reversed range is swapped; an invalid address leaves the text
 // as-is so it is reported as ignored.
@@ -1091,8 +1096,8 @@ internal fun expandDashRanges(raw: String): String {
     }
 }
 
-// (1.0.2): an IPv4 address in canonical form, or null. Leading
-// zeros are dropped ("010.001.2.3" -> "10.1.2.3") instead of the
+// an IPv4 address in canonical form, or null. Leading
+// zeros are dropped ("010.001.2.3" -> "10.an older build") instead of the
 // whole entry being rejected.
 internal fun canonicalIpv4(ip: String): String? {
     val octets = ip.split('.')
@@ -1119,7 +1124,7 @@ internal fun rangeToCidrs(start: Long, end: Long): List<String> {
     val out = ArrayList<String>()
     var cur = start
     while (cur <= end) {
-        var size = if (cur == 0L) 32 else java.lang.Long.numberOfTrailingZeros(cur).coerceAtMost(32)
+        var size = if (cur == 0L) 32 else Long.numberOfTrailingZeros(cur).coerceAtMost(32)
         while (size > 0 && cur + (1L shl size) - 1 > end) size--
         out.add("${longToIpv4(cur)}/${32 - size}")
         cur += 1L shl size
@@ -1132,13 +1137,13 @@ internal fun rangeToCidrs(start: Long, end: Long): List<String> {
 // through unchanged, or null when it is neither a valid IPv4 with
 // an optional port nor a valid CIDR range. Plain IPs keep only
 // digits, dots and colons — strips spaces, symbols and stray
-// letters — and drop a stray dot at either end ("1.1.1.1." ->
-// "1.1.1.1"). A CIDR range ("2.188.21.0/24", 1.0.32) is validated
+// letters — and drop a stray dot at either end ("an older build.1." ->
+// "an older build.1"). A CIDR range ("2.188.21.0/24", an older build) is validated
 // (IPv4 + prefix 0-32, no leading zeros, no port) and returned
 // as-is — the Go core expands it to every address in the range
 // (each with :53) when scanning/connecting.
-//
-// (2026-12-04, IPv6): a token that looks like IPv6 (starts with "[" or
+
+// a token that looks like IPv6 (starts with "[" or
 // has two or more ":") is cleaned by cleanIpv6ResolverToken instead:
 // "2001:db8::1", "[2001:db8::1]" and "[2001:db8::1]:53" become
 // "[2001:db8::1]:53" (canonical RFC 5952 form, bracketed, the form the
@@ -1154,12 +1159,12 @@ private fun cleanResolverToken(token: String): String? {
         if (cidrParts.size != 2) return null
         val ip = canonicalIpv4(cidrParts[0].filter { it in '0'..'9' || it == '.' }.trim('.')) ?: return null
         val prefix = cidrParts[1].trim()
-        // Prefix must be a plain 0-32 number, no port.
+ // Prefix must be a plain 0-32 number, no port.
         if (prefix.isEmpty() || prefix.length > 2 || !prefix.all { it in '0'..'9' }) return null
         val prefixNum = prefix.toIntOrNull() ?: return null
         if (prefixNum !in 0..32) return null
-        // (1.0.2): host bits set ("5.200.14.7/24") -> the range's
-        // network address ("5.200.14.0/24"), the range the user meant.
+ // host bits set ("5.200.14.7/24") -> the range's
+ // network address ("5.200.14.0/24"), the range the user meant.
         return "${cidrNetwork(ip, prefixNum)}/$prefixNum"
     }
     val cleaned = token.filter { it in '0'..'9' || it == '.' || it == ':' }.trim('.')
@@ -1172,7 +1177,7 @@ private fun cleanResolverToken(token: String): String? {
     return "$ip:$portNum"
 }
 
-// (2026-12-04) IPv6 resolver token -> "[addr]:port" or "addr/prefix",
+// IPv6 resolver token -> "[addr]:port" or "addr/prefix",
 // or null. No zone (a user-typed resolver never needs one).
 private fun cleanIpv6ResolverToken(t: String): String? {
     if (t.contains('/')) {
@@ -1204,9 +1209,9 @@ private fun cleanIpv6ResolverToken(t: String): String? {
     return "[$canon]:$port"
 }
 
-// (2026-12-04) An IPv6 address in canonical RFC 5952 form
+// An IPv6 address in canonical RFC 5952 form
 // ("2001:db8::1"), or null. Accepts "::" compression and an IPv4 tail
-// ("::ffff:1.2.3.4"); no brackets, no zone. Parsed by hand on purpose:
+// ("::ffff:an older build.4"); no brackets, no zone. Parsed by hand on purpose:
 // InetAddress.getByName would fall back to a DNS lookup for text that
 // is not a literal.
 internal fun canonicalIpv6(ip: String): String? {
@@ -1221,15 +1226,15 @@ internal fun parseIpv6Groups(raw: String): IntArray? {
     for (ch in text) {
         if (!(ch in '0'..'9' || ch in 'a'..'f' || ch == ':' || ch == '.')) return null
     }
-    // An IPv4 tail ("::ffff:1.2.3.4") becomes two hex groups.
+ // An IPv4 tail ("::ffff:an older build.4") becomes two hex groups.
     val lastColon = text.lastIndexOf(':')
     val after = text.substring(lastColon + 1)
     if (after.contains('.')) {
         val v4 = canonicalIpv4(after) ?: return null
         val n = ipv4ToLong(v4)
         text = text.substring(0, lastColon + 1) +
-            java.lang.Long.toHexString((n shr 16) and 0xFFFF) + ":" +
-            java.lang.Long.toHexString(n and 0xFFFF)
+            Long.toHexString((n shr 16) and 0xFFFF) + ":" +
+            Long.toHexString(n and 0xFFFF)
     }
     val dbl = text.indexOf("::")
     if (dbl >= 0 && dbl != text.lastIndexOf("::")) return null
@@ -1317,8 +1322,8 @@ internal fun cidrNetwork(ip: String, prefix: Int): String {
 
 /**
  * The resolver entries the user typed that normalization DROPS
- * (B5, 1.0.15): hostnames and malformed addresses are not valid
- * resolvers, so they are ignored. (2026-12-04: IPv6 addresses and
+ * (B5, an older build): hostnames and malformed addresses are not valid
+ * resolvers, so they are ignored. (: IPv6 addresses and
  * ranges are accepted now, see cleanResolverToken.) Returns
  * the ORIGINAL tokens (what the user typed), so the Settings screen
  * can show them as a warning instead of dropping them silently.
@@ -1347,7 +1352,7 @@ fun normalizeMaxAnswer(value: Int): Int = when {
     else -> 0
 }
 
-// (1.0.5) Rules for the shared proxy's own username and password.
+// Rules for the shared proxy's own username and password.
 // ASCII only, so every client (Telegram links, socks5:// URIs, HTTP Basic,
 // TV and router proxy fields) accepts them unchanged; no colon in the
 // username (HTTP Basic splits on it); RFC 1929 allows at most 255 bytes,

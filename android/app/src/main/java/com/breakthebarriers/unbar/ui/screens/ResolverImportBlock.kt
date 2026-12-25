@@ -1,20 +1,16 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.components.WarningBox
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,14 +19,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -43,19 +36,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.breakthebarriers.unbar.R
-import com.breakthebarriers.unbar.ui.components.pressScale
-import com.breakthebarriers.unbar.ui.components.CompactFilledButton
-import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
-import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_IMPORT_MAX_BYTES
 import com.breakthebarriers.unbar.data.datastore.RESOLVER_SCAN_CAP
 import com.breakthebarriers.unbar.data.datastore.ResolverImportResult
@@ -63,13 +50,18 @@ import com.breakthebarriers.unbar.data.datastore.cleanResolverFile
 import com.breakthebarriers.unbar.data.datastore.decodeResolverFile
 import com.breakthebarriers.unbar.data.datastore.oversizeResolverRanges
 import com.breakthebarriers.unbar.data.datastore.resolverAddressCount
+import com.breakthebarriers.unbar.ui.components.CompactFilledButton
+import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
+import com.breakthebarriers.unbar.ui.components.WarningBox
+import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// (1.0.2) Import mode of the Resolvers card: pick a .txt file with the
+// Import mode of the Resolvers card: pick a .txt file with the
 // system file picker (no storage permission), clean it with the same
 // rules as the Custom field plus de-duplication and sorting, store the
 // result, and show what was fixed. Scanning is the unchanged shared
@@ -128,8 +120,8 @@ internal fun ResolverImportBlock(
             val read = try {
                 withContext(Dispatchers.IO) { readResolverFile(context, uri) }
             } finally {
-                // Error or cancellation: never leave the button
-                // stuck in its reading state.
+ // Error or cancellation: never leave the button
+ // stuck in its reading state.
                 reading = false
             }
             when (read) {
@@ -137,7 +129,7 @@ internal fun ResolverImportBlock(
                 ImportReadResult.Unreadable -> errorRes = R.string.import_error_unreadable
                 is ImportReadResult.Ok -> {
                     if (read.result.entries.isEmpty()) {
-                        // Nothing usable: keep the previous list.
+ // Nothing usable: keep the previous list.
                         errorRes = R.string.import_error_empty
                         report = read.result
                     } else {
@@ -165,6 +157,7 @@ internal fun ResolverImportBlock(
         )
         CompactFilledButton(
             text = stringResource(R.string.import_choose_file),
+            containerColor = UnbarOrange,
             onClick = pick,
             enabled = !reading
         )
@@ -182,7 +175,7 @@ internal fun ResolverImportBlock(
                 Icon(
                     imageVector = Icons.Rounded.Description,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = UnbarOrange,
                     modifier = Modifier.size(28.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -209,12 +202,14 @@ internal fun ResolverImportBlock(
             CompactOutlinedButton(
                 text = stringResource(R.string.import_replace_file),
                 onClick = pick,
-                enabled = !reading
+                enabled = !reading,
+                contentColor = UnbarOrange
             )
             CompactOutlinedButton(
                 text = stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list),
                 onClick = { showList = !showList },
-                enabled = !reading
+                enabled = !reading,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
             )
             CompactOutlinedButton(
                 text = stringResource(R.string.import_clear),
@@ -234,8 +229,8 @@ internal fun ResolverImportBlock(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                 )
             ) {
-                // Only the first 200 entries are composed; the count
-                // of the rest is shown below them.
+ // Only the first 200 entries are composed; the count
+ // of the rest is shown below them.
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(
                     modifier = Modifier
@@ -273,7 +268,7 @@ internal fun ResolverImportBlock(
 
     if (reading) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = UnbarOrange)
             Text(stringResource(R.string.import_reading), style = MaterialTheme.typography.bodySmall)
         }
     }
@@ -281,7 +276,7 @@ internal fun ResolverImportBlock(
         WarningBox(text = stringResource(it))
     }
 
-    // What the last import fixed (this session only).
+ // What the last import fixed (this session only).
     report?.let { r ->
         val lines = buildList {
             if (r.cleaned > 0) add(stringResource(R.string.import_fix_cleaned, r.cleaned))

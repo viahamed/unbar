@@ -27,8 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.breakthebarriers.unbar.ui.theme.onFill
 
-// Approved compact action buttons (1.0.6): content-fit width,
+// Approved compact action buttons content-fit width,
 // 32dp visual height, 13sp semibold, 10dp horizontal padding,
 // 16dp radius, centred in a 48dp touch target. The outer box
 // owns the click and merged button semantics; the inner box
@@ -69,12 +70,12 @@ fun CompactFilledButton(
     containerColor: Color? = null,
     contentColor: Color? = null
 ) {
-    // Blue buttons match VPN mode: theme blue with its onPrimary text
-    // (dark navy on light blue in the dark theme), user 2026-12-23.
+ // Filled buttons: main by default; an explicit container (accent)
+ // takes white/black text by the 0.179 luminance split (onFill).
     val container = containerColor ?: MaterialTheme.colorScheme.primary
     val content = contentColor
         ?: if (containerColor == null) MaterialTheme.colorScheme.onPrimary
-        else com.breakthebarriers.unbar.ui.theme.onFill(containerColor)
+        else onFill(containerColor)
     CompactButtonShell(
         text = text,
         onClick = onClick,
