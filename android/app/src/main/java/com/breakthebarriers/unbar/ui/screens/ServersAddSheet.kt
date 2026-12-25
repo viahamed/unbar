@@ -709,7 +709,8 @@ internal fun SubscriptionRowCard(
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = stringResource(R.string.subscription_refresh)
+                            contentDescription = stringResource(R.string.subscription_refresh),
+                            tint = UnbarOrange
                         )
                     }
                 }
