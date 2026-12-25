@@ -40,6 +40,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -661,40 +663,30 @@ internal fun ServerAutoToggleChips(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        UnbarFilterChip(
+        ServerToggleChip(
             selected = autoSelectOnConnect,
             onClick = { onSetAutoSelectOnConnect(!autoSelectOnConnect) },
-            label = {
-                ChipLabel(
-                    selected = autoSelectOnConnect,
-                    busy = isAutoSelecting,
-                    icon = Icons.Rounded.AutoFixHigh,
-                    text = stringResource(R.string.auto_select_short)
-                )
-            },
-            modifier = Modifier
-                .weight(1f)
-                .height(32.dp),
-            selectedColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-        )
-        UnbarFilterChip(
+            modifier = Modifier.weight(1f)
+        ) {
+            ChipLabel(
+                selected = autoSelectOnConnect,
+                busy = isAutoSelecting,
+                icon = Icons.Rounded.AutoFixHigh,
+                text = stringResource(R.string.auto_select_short)
+            )
+        }
+        ServerToggleChip(
             selected = autoFailover,
             onClick = { onSetAutoFailover(!autoFailover) },
-            label = {
-                ChipLabel(
-                    selected = autoFailover,
-                    busy = false,
-                    icon = Icons.Rounded.SwapHoriz,
-                    text = stringResource(R.string.auto_failover_short)
-                )
-            },
-            modifier = Modifier
-                .weight(1f)
-                .height(32.dp),
-            selectedColor = MaterialTheme.colorScheme.primary,
-            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-        )
+            modifier = Modifier.weight(1f)
+        ) {
+            ChipLabel(
+                selected = autoFailover,
+                busy = false,
+                icon = Icons.Rounded.SwapHoriz,
+                text = stringResource(R.string.auto_failover_short)
+            )
+        }
  // Orange + (approved row): 40dp wide, 32dp high, 8dp
  // corners, 10dp gap from Auto switch; the touch target is
  // 48dp high. Mirrors with the row in Persian (RTL).
@@ -730,3 +722,57 @@ internal fun ServerAutoToggleChips(
     }
     }
     }
+
+@Composable
+private fun ServerToggleChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    label: @Composable () -> Unit
+) {
+    val source = remember { MutableInteractionSource() }
+    val container = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+    val content = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .pressScale(source, 0.95f)
+            .selectable(
+                selected = selected,
+                interactionSource = source,
+                indication = null,
+                role = Role.Checkbox,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = container,
+            contentColor = content,
+            shape = RoundedCornerShape(8.dp),
+            border = if (selected) null else BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.outline
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CompositionLocalProvider(
+                    LocalContentColor provides content,
+                    LocalTextStyle provides MaterialTheme.typography.labelLarge
+                ) {
+                    label()
+                }
+            }
+        }
+    }
+}
