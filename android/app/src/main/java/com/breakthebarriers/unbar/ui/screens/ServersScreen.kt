@@ -48,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,12 +56,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.db.ServerEntity
@@ -646,6 +649,13 @@ internal fun ServerAutoToggleChips(
     onSetAutoFailover: (Boolean) -> Unit,
     onAddServer: () -> Unit = {}
 ) {
+    // The 32dp row is fixed geometry: cap label scaling like the
+    // capsule bar so large system fonts cannot clip the labels.
+    val density = LocalDensity.current
+    val chipDensity = remember(density) {
+        Density(density.density, density.fontScale.coerceAtMost(1.1f))
+    }
+    CompositionLocalProvider(LocalDensity provides chipDensity) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -717,5 +727,7 @@ internal fun ServerAutoToggleChips(
                 }
             }
         }
+    }
+    }
     }
 }
