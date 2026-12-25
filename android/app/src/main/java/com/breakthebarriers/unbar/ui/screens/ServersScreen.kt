@@ -653,7 +653,7 @@ internal fun ServerAutoToggleChips(
     // capsule bar so large system fonts cannot clip the labels.
     val density = LocalDensity.current
     val chipDensity = remember(density) {
-        Density(density.density, density.fontScale.coerceAtMost(1.1f))
+        Density(density.density, density.fontScale.coerceAtMost(1.0f))
     }
     CompositionLocalProvider(LocalDensity provides chipDensity) {
     Row(

@@ -115,6 +115,11 @@ jobs:
           UNBAR_DEBUG_KEY_ALIAS: ${{ secrets.UNBAR_DEBUG_KEY_ALIAS }}
           UNBAR_DEBUG_KEY_PASSWORD: ${{ secrets.UNBAR_DEBUG_KEY_PASSWORD }}
 
+      - name: Show unit-test failures
+        if: failure()
+        run: |
+          grep -R -h -A3 '<failure' android/app/build/test-results/testDebugUnitTest/*.xml || true
+
       - name: Upload debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -236,6 +241,11 @@ jobs:
           UNBAR_KEYSTORE_PASSWORD: ${{ secrets.UNBAR_KEYSTORE_PASSWORD }}
           UNBAR_KEY_ALIAS: ${{ secrets.UNBAR_KEY_ALIAS }}
           UNBAR_KEY_PASSWORD: ${{ secrets.UNBAR_KEY_PASSWORD }}
+
+      - name: Show unit-test failures
+        if: failure()
+        run: |
+          grep -R -h -A3 '<failure' android/app/build/test-results/testDebugUnitTest/*.xml || true
 
       - name: Rename release APKs and write checksums
         run: |
