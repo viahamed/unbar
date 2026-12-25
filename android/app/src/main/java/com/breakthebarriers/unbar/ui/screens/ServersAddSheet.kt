@@ -37,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.breakthebarriers.unbar.R
@@ -872,6 +874,7 @@ internal fun ChipLabel(
         Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = text,
+            style = LocalTextStyle.current.copy(letterSpacing = 0.sp),
             maxLines = 1,
             overflow = TextOverflow.Visible,
             modifier = Modifier.padding(horizontal = 1.dp)
