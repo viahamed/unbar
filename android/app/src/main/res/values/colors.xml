@@ -13,16 +13,16 @@
          res/values-night/colors.xml; the widget reads them by
          resource id (ColorProvider(R.color.*)), so the OS picks the
          right variant for the current theme. -->
-    <color name="widget_bg">#FFFFFFFF</color>
     <color name="widget_title">#1A5BAA</color>
-    <color name="widget_body">#172338</color>
-    <color name="widget_muted">#5B6B82</color>
     <!-- (1.0.7) power button while not connected. -->
-    <color name="widget_power_off">#3A4658</color>
 
     <!-- (next) Launcher app-shortcut icons (long-press the app icon):
          one brand-blue line glyph on a soft circle. Night values in
          res/values-night/colors.xml. -->
     <color name="shortcut_icon_bg">#EAF1FA</color>
     <color name="shortcut_icon_fg">#1A5BAA</color>
+    <!-- Scan / QR shortcuts are accent-role (static launcher icons
+         cannot follow custom colours; brand accent only). -->
+    <color name="shortcut_accent_bg">#FDEBDD</color>
+    <color name="shortcut_accent_fg">#F7853A</color>
 </resources>

@@ -23,7 +23,7 @@ import javax.security.auth.x500.X500Principal
  * - API 23+: Direct AES-256-GCM SecretKey inside AndroidKeyStore.
  * - API 21-22: Random AES-256 key wrapped with an RSA key pair in AndroidKeyStore.
  * The plaintext password is never persisted to disk and never included in config exports.
- * (1.0.5-beta48) Also holds the connection-sharing password in a second slot
+ * Also holds the connection-sharing password in a second slot
  * (see saveSharePassword), using the same key and storage.
  */
 class SocksPasswordStore(private val context: Context) {
@@ -36,8 +36,8 @@ class SocksPasswordStore(private val context: Context) {
         private const val PREF_CIPHERTEXT = "socks_pass_ct"
         private const val PREF_IV = "socks_pass_iv"
         private const val PREF_WRAPPED_AES = "socks_wrapped_aes"
-        // (1.0.5-beta48) The connection-sharing password, kept the same
-        // way as the SOCKS password (same Keystore key, same prefs file).
+ // The connection-sharing password, kept the same
+ // way as the SOCKS password (same Keystore key, same prefs file).
         private const val PREF_SHARE_CIPHERTEXT = "share_pass_ct"
         private const val PREF_SHARE_IV = "share_pass_iv"
         private const val AES_GCM = "AES/GCM/NoPadding"
@@ -54,13 +54,9 @@ class SocksPasswordStore(private val context: Context) {
 
     fun getPassword(): String = getFrom(PREF_CIPHERTEXT, PREF_IV)
 
-    fun clearPassword() = clearIn(PREF_CIPHERTEXT, PREF_IV)
-
-    // (1.0.5-beta48) Connection-sharing password slot. As with
-    // savePassword, an encryption failure throws, so a caller migrating
-    // a plaintext value can keep it instead of losing it.
-    fun hasSharePassword(): Boolean = hasIn(PREF_SHARE_CIPHERTEXT)
-
+ // Connection-sharing password slot. As with
+ // savePassword, an encryption failure throws, so a caller migrating
+ // a plaintext value can keep it instead of losing it.
     fun saveSharePassword(password: String) = saveIn(PREF_SHARE_CIPHERTEXT, PREF_SHARE_IV, password)
 
     fun getSharePassword(): String = getFrom(PREF_SHARE_CIPHERTEXT, PREF_SHARE_IV)
@@ -110,8 +106,8 @@ class SocksPasswordStore(private val context: Context) {
             .apply()
     }
 
-    // (1.0.5-beta48) Synchronized: two slots now share one key, and on
-    // API 21-22 two first-time callers must not each wrap a new AES key.
+ // Synchronized: two slots now share one key, and on
+ // API 21-22 two first-time callers must not each wrap a new AES key.
     @Synchronized
     private fun getOrCreateSecretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -133,7 +129,7 @@ class SocksPasswordStore(private val context: Context) {
             return keyGen.generateKey()
         }
 
-        // Fallback for Android 5.0 - 5.1 (API 21 - 22)
+ // Fallback for Android 5.0 - 5.1 (API 21 - 22)
         if (!keyStore.containsAlias(KEY_ALIAS_RSA)) {
             val start = Calendar.getInstance()
             val end = Calendar.getInstance().apply { add(Calendar.YEAR, 25) }

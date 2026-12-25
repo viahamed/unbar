@@ -2,7 +2,7 @@ package com.breakthebarriers.unbar.model
 
 import kotlinx.serialization.Serializable
 
-/** (1.0.5) Core NetworkTestResult JSON (core/nettest.go). */
+/** Core NetworkTestResult JSON (core/nettest.go). */
 @Serializable
 data class NetTestRow(
     val resolver: String = "",

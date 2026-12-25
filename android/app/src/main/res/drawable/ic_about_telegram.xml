@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- (1.0.3) About links: Telegram paper plane (tinted by the caller). -->
+<!-- (1.0 0.3) About links: Telegram paper plane (tinted by the caller). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -7,5 +7,5 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FF000000"
-        android:pathData="M21.9 4.3 18.7 19.4c-.2 1-.9 1.3-1.8.8l-4.9-3.6-2.4 2.3c-.3.3-.5.5-1 .5l.4-5 9.1-8.2c.4-.4-.1-.6-.6-.2L6.3 13 1.5 11.5c-1-.3-1-1 .2-1.5L20.6 2.8c.9-.3 1.6.2 1.3 1.5z" />
+        android:pathData="M21.9 4.3 18.7 19.4c-0.2 1-0.9 1.3-1.8 0.8l-4.9-3.6-2.4 2.3c-0.3 0.3-0.5 0.5-1 0.5l0.4-5 9.1-8.2c0.4-0.4-0.1-0.6-0.6-0.2L6.3 13 1.5 11.5c-1-0.3-1-1 0.2-1.5L20.6 2.8c0.9-0.3 1.6 0.2 1.3 1.5z" />
 </vector>

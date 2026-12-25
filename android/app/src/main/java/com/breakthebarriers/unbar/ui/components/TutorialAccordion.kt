@@ -3,13 +3,11 @@ package com.breakthebarriers.unbar.ui.components
 import androidx.annotation.StringRes
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
@@ -69,7 +69,7 @@ fun TutorialAccordion(
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        // (1.0.6-beta11) Slimmer collapsed header: ~52dp instead of 80dp.
+ // Slimmer collapsed header: ~52dp instead of 80dp.
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             val headerState = stringResource(
                 if (expanded) R.string.state_expanded else R.string.state_collapsed
@@ -80,8 +80,8 @@ fun TutorialAccordion(
                     .heightIn(min = 44.dp)
                     .semantics { stateDescription = headerState }
                     .plainClickable(
-                        // (1.0.5) No grey press box on expand headers;
-                        // the chevron turning is the feedback.
+ // No grey press box on expand headers;
+ // the chevron turning is the feedback.
                         interactionSource = headerSource,
                         pressState = headerPress
                     ) { expanded = !expanded },
@@ -146,8 +146,8 @@ internal fun TutorialTopicRow(topic: TutorialTopic) {
                 .heightIn(min = 48.dp)
                 .semantics { stateDescription = topicState }
                 .plainClickable(
-                    // (1.0.5) No grey press box on expand headers;
-                    // the chevron turning is the feedback.
+ // No grey press box on expand headers;
+ // the chevron turning is the feedback.
                     interactionSource = headerSource,
                     pressState = headerPress
                 ) { expanded = !expanded }

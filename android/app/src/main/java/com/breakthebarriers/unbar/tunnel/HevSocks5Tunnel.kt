@@ -15,53 +15,52 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The bridge is a widely used, battle-tested engine on
  * Android. Unbar vendors the upstream
- * release 2.21.0 (1.0.5-beta47; 2.20.0 before)
- * with TWO local additions: the 1.0.13 ICMP reject (H1) — QUIC
+ * release 2.21.0  * with TWO local additions: an older build ICMP reject (H1) — QUIC
  * (UDP/443) and non-DNS UDP are answered with ICMP Port Unreachable
  * so apps fall back to TCP at once (setRejectQuic /
- * setRejectNonDnsUdp below; both ON since 1.0.37, IPv6 included) — and the 1.0.14
+ * setRejectNonDnsUdp below; both ON since an older build, IPv6 included) — and an older build
  * LOG-ONLY instrumentation (E). Everything else is exactly
- * upstream 2.21.0 — the 1.0.9 GSO removal and netif->mtu fixes
- * were reverted in 1.0.10, and the 1.0.9 ICMP reject patch was
- * reverted then too; 1.0.13 brings back only the ICMP reject,
+ * upstream 2.21.0 — an older build GSO removal and netif->mtu fixes
+ * were reverted in an older build, and an older build ICMP reject patch was
+ * reverted then too; an older build brings back only the ICMP reject,
  * rewritten for the 2.20.0 layout.
  *
  * How Unbar's setup differs:
- * - **Fake DNS is OFF (1.0.10).** DNS is no longer
- *   answered inside the bridge. Instead the Go core handles DNS: app DNS
- *   queries are forwarded through the DNS tunnel (UDP ASSOCIATE /
- *   DNS-via-DoH in the Go core), so no fake IPs and no bridge DNS
- *   table are involved at all. The TUN DNS server is a plain
- *   public resolver (8.8.8.8, set in UnbarVpnService) — the Go
- *   side intercepts all port-53 queries regardless of destination.
- * - **UDP over TCP (1.0.14).** The bridge forwards app UDP to the Go core
- *   as length-prefixed datagrams over the SOCKS5 TCP connection
- *   (`udp: 'tcp'`, FWD_UDP cmd 0x05). The Go core answers DNS via
- *   DoH through the DNS tunnel and drops non-DNS UDP, so apps fall
- *   back to TCP. UDP ASSOCIATE is still served too, for SOCKS-mode
- *   clients.
+ * - **Fake DNS is OFF .** DNS is no longer
+ * answered inside the bridge. Instead the Go core handles DNS: app DNS
+ * queries are forwarded through the DNS tunnel (UDP ASSOCIATE /
+ * DNS-via-DoH in the Go core), so no fake IPs and no bridge DNS
+ * table are involved at all. The TUN DNS server is a plain
+ * public resolver (8.8.8.8, set in UnbarVpnService) — the Go
+ * side intercepts all port-53 queries regardless of destination.
+ * - **UDP over TCP .** The bridge forwards app UDP to the Go core
+ * as length-prefixed datagrams over the SOCKS5 TCP connection
+ * (`udp: 'tcp'`, FWD_UDP cmd 0x05). The Go core answers DNS via
+ * DoH through the DNS tunnel and drops non-DNS UDP, so apps fall
+ * back to TCP. UDP ASSOCIATE is still served too, for SOCKS-mode
+ * clients.
  * - **MTU 1400 / TUN address 10.0.0.2**, matching Unbar's VpnService.
- * - **Bridge C logs to a file (1.0.14).** The config sets
- *   `log-file:` and a tailer feeds each line into LogStore, so the
- *   diagnostic E lines (tcp_write errors etc.) appear in the
- *   in-app log. Without a file the bridge logs nothing.
+ * - **Bridge C logs to a file .** The config sets
+ * `log-file:` and a tailer feeds each line into LogStore, so the
+ * diagnostic E lines (tcp_write errors etc.) appear in the
+ * in-app log. Without a file the bridge logs nothing.
  */
 object HevSocks5Tunnel {
     private const val TAG = "HevSocks5Tunnel"
 
-    // (1.0.38, o): bridge C-log tailer poll cadence (1.5s, was
-    // 500ms) and the per-drain read cap (64 KB).
+ // bridge C-log tailer poll cadence (1.5s, was
+ // 500ms) and the per-drain read cap (64 KB).
     private const val LOG_TAILER_POLL_MS = 1500L
-    // (1.0.8-beta3, battery) With the screen off nobody reads the log live:
-    // the tailer wakes every 10s instead of 1.5s, and turning the screen
-    // back on wakes it at once (setScreenOn). Nothing is lost: each pass
-    // drains what was written meanwhile.
+ // With the screen off nobody reads the log live:
+ // the tailer wakes every 10s instead of 1.5s, and turning the screen
+ // back on wakes it at once (setScreenOn). Nothing is lost: each pass
+ // drains what was written meanwhile.
     private const val LOG_TAILER_POLL_SLOW_MS = 10_000L
     private val tailerLock = Object()
     @Volatile
     private var tailerSlow = false
 
-    /** Screen on/off from the VPN service (via TunnelManager.setScreenOn). */
+ /** Screen on/off from the VPN service (via TunnelManager.setScreenOn). */
     fun setScreenOn(on: Boolean) {
         tailerSlow = !on
         if (on) synchronized(tailerLock) { tailerLock.notifyAll() }
@@ -73,25 +72,24 @@ object HevSocks5Tunnel {
     private var logTailThread: Thread? = null
     private val logTailRunning = AtomicBoolean(false)
 
-    /**
-     * Optional sink for bridge lifecycle/failure messages, wired by the
-     * app (UnbarApplication) to LogStore so bridge errors appear in the
-     * in-app diagnostic log, not just Android logcat. Set once at app
-     * start; null until wired.
-     *
-     * This also carries the bridge's own internal C logs: when start() is
-     * given a log file path, the bridge writes its C logs there (1.0.14)
-     * and the tailer below feeds each line into this sink, so the
-     * diagnostic E lines appear in the in-app log.
-     */
+ /**
+ * Optional sink for bridge lifecycle/failure messages, wired by the
+ * app (UnbarApplication) to LogStore so bridge errors appear in the
+ * in-app diagnostic log, not just Android logcat. Set once at app
+ * start; null until wired.
+ *
+ * This also carries the bridge's own internal C logs: when start() is
+ * given a log file path, the bridge writes its C logs there  * and the tailer below feeds each line into this sink, so the
+ * diagnostic E lines appear in the in-app log.
+ */
     var logSink: ((LogLevel, String) -> Unit)? = null
 
-    // Bridge C-log tailer (1.0.14): the bridge writes its own logs to a file
-    // (log-file: in the config); this thread polls the file and feeds
-    // each new line into logSink so the diagnostic E lines appear in
-    // the in-app log. The file is deleted on every start (the bridge opens
-    // it O_APPEND and never truncates), so it never grows across
-    // sessions; E lines are error-only and rate-limited.
+ // Bridge C-log tailer the bridge writes its own logs to a file
+ // (log-file: in the config); this thread polls the file and feeds
+ // each new line into logSink so the diagnostic E lines appear in
+ // the in-app log. The file is deleted on every start (the bridge opens
+ // it O_APPEND and never truncates), so it never grows across
+ // sessions; E lines are error-only and rate-limited.
 
     init {
         try {
@@ -106,21 +104,21 @@ object HevSocks5Tunnel {
         }
     }
 
-    /**
-     * Start the tunnel.
-     *
-     * @param tunFd TUN file descriptor from VpnService
-     * @param socksAddress SOCKS5 server address (the local tunnel SOCKS5)
-     * @param socksPort SOCKS5 server port
-     * @param socksUsername SOCKS5 username (optional)
-     * @param socksPassword SOCKS5 password (optional)
-     * @param mtu MTU size (must match the TUN MTU)
-     * @param ipv4Address IPv4 address of the TUN interface
-     * @param logFilePath path for the bridge's own C log file (null = disabled);
-     *   when set, the file is deleted first and a tailer feeds new lines
-     *   into logSink
-     * @return Result indicating success or failure
-     */
+ /**
+ * Start the tunnel.
+ *
+ * @param tunFd TUN file descriptor from VpnService
+ * @param socksAddress SOCKS5 server address (the local tunnel SOCKS5)
+ * @param socksPort SOCKS5 server port
+ * @param socksUsername SOCKS5 username (optional)
+ * @param socksPassword SOCKS5 password (optional)
+ * @param mtu MTU size (must match the TUN MTU)
+ * @param ipv4Address IPv4 address of the TUN interface
+ * @param logFilePath path for the bridge's own C log file (null = disabled);
+ * when set, the file is deleted first and a tailer feeds new lines
+ * into logSink
+ * @return Result indicating success or failure
+ */
     fun start(
         tunFd: ParcelFileDescriptor,
         socksAddress: String,
@@ -141,9 +139,9 @@ object HevSocks5Tunnel {
             Log.w(TAG, "Tunnel already running, stopping first...")
             logSink?.invoke(LogLevel.WARN, "Tunnel bridge already running, stopping first")
             stop()
-            // (1.0.38, l): no fixed 500ms sleep — stop() already
-            // polls isRunning() for up to 3s, so wait (bounded)
-            // only until the bridge actually reports stopped.
+ // no fixed 500ms sleep — stop() already
+ // polls isRunning() for up to 3s, so wait (bounded)
+ // only until the bridge actually reports stopped.
             val stopDeadlineMs = System.currentTimeMillis() + 3_000L
             while (isRunning() && System.currentTimeMillis() < stopDeadlineMs) {
                 try {
@@ -159,8 +157,8 @@ object HevSocks5Tunnel {
             }
         }
 
-        // Fresh bridge log file per session (1.0.14): the bridge opens the file
-        // O_APPEND and never truncates, so delete the old one first.
+ // Fresh bridge log file per session the bridge opens the file
+ // O_APPEND and never truncates, so delete the old one first.
         if (logFilePath != null) {
             runCatching { File(logFilePath).delete() }
         }
@@ -176,11 +174,11 @@ object HevSocks5Tunnel {
             logFilePath = logFilePath
         )
 
-        // Answer QUIC (UDP/443) and non-DNS UDP with ICMP Port
-        // Unreachable so apps fall back to TCP immediately instead of
-        // waiting out a UDP timeout (1.0.13, IPv6 in 1.0.37). Both
-        // rejections are ON: the tunnel cannot carry UDP at all, so a
-        // fast ICMP failure beats a silent drop for every UDP app.
+ // Answer QUIC (UDP/443) and non-DNS UDP with ICMP Port
+ // Unreachable so apps fall back to TCP immediately instead of
+ // waiting out a UDP timeout . Both
+ // rejections are ON: the tunnel cannot carry UDP at all, so a
+ // fast ICMP failure beats a silent drop for every UDP app.
         nativeSetRejectQuic(true)
         nativeSetRejectNonDnsUdp(true)
 
@@ -194,11 +192,11 @@ object HevSocks5Tunnel {
 
         return try {
             val fd = tunFd.fd
-            HevStallCounter.reset() // (1.0.5-beta48) fresh stall count per start
+            HevStallCounter.reset() // fresh stall count per start
             val result = nativeStart(config, fd)
             if (result == 0) {
                 Log.i(TAG, "Tunnel started successfully")
-                // (1.0.7) not logged here: UnbarVpnService logs the same start line.
+ // not logged here: UnbarVpnService logs the same start line.
                 if (logFilePath != null) {
                     startLogTailer(logFilePath)
                 }
@@ -215,10 +213,10 @@ object HevSocks5Tunnel {
         }
     }
 
-    /**
-     * Stop the tunnel. Blocks until the tunnel has stopped or the
-     * timeout is reached.
-     */
+ /**
+ * Stop the tunnel. Blocks until the tunnel has stopped or the
+ * timeout is reached.
+ */
     fun stop() {
         if (!isLibraryLoaded) {
             return
@@ -251,18 +249,18 @@ object HevSocks5Tunnel {
             Log.e(TAG, "Error stopping tunnel", e)
             logSink?.invoke(LogLevel.ERROR, "Error stopping the tunnel bridge: ${e.message}")
         }
-        // Stop the C-log tailer last, so final bridge lines are captured.
+ // Stop the C-log tailer last, so final bridge lines are captured.
         stopLogTailer()
     }
 
-    /**
-     * Start the bridge C-log tailer: polls the bridge log file and feeds
-     * each new complete line into logSink as WARN. Runs on a daemon
-     * thread; stopped by stopLogTailer(). (1.0.38, o): 1.5s cadence
-     * (was 500ms) with capped reads — each drain reads at most
-     * 64 KB, so a chatty bridge log cannot allocate unbounded
-     * buffers or flood LogStore in one poll.
-     */
+ /**
+ * Start the bridge C-log tailer: polls the bridge log file and feeds
+ * each new complete line into logSink as WARN. Runs on a daemon
+ * thread; stopped by stopLogTailer(). 1.5s cadence
+ * (was 500ms) with capped reads — each drain reads at most
+ * 64 KB, so a chatty bridge log cannot allocate unbounded
+ * buffers or flood LogStore in one poll.
+ */
     private fun startLogTailer(path: String) {
         stopLogTailer()
         logTailRunning.set(true)
@@ -293,10 +291,10 @@ object HevSocks5Tunnel {
                                         pending.delete(0, idx + 1)
                                         idx = pending.indexOf('\n')
                                     }
-                                    // A single line longer than the cap
-                                    // must not grow `pending` without
-                                    // bound: flush it (truncated) as one
-                                    // line instead of buffering forever.
+ // A single line longer than the cap
+ // must not grow `pending` without
+ // bound: flush it (truncated) as one
+ // line instead of buffering forever.
                                     if (pending.length > MAX_TAILER_READ_BYTES.toInt()) {
                                         logSink?.invoke(LogLevel.WARN, pending.substring(0, MAX_TAILER_READ_BYTES.toInt()))
                                         pending.clear()
@@ -306,7 +304,7 @@ object HevSocks5Tunnel {
                         }
                     }
                 } catch (_: Exception) {
-                    // Tailer must never crash the tunnel; retry on next poll.
+ // Tailer must never crash the tunnel; retry on next poll.
                 }
             }
             while (logTailRunning.get()) {
@@ -325,19 +323,19 @@ object HevSocks5Tunnel {
         thread.start()
     }
 
-    /** Stop the bridge C-log tailer (up to 1s join). */
+ /** Stop the bridge C-log tailer (up to 1s join). */
     private fun stopLogTailer() {
         if (!logTailRunning.getAndSet(false)) return
         logTailThread?.interrupt()
         try {
             logTailThread?.join(1000)
         } catch (_: InterruptedException) {
-            // Ignore: stopping anyway.
+ // Ignore: stopping anyway.
         }
         logTailThread = null
     }
 
-    /** Check if the tunnel is running. */
+ /** Check if the tunnel is running. */
     fun isRunning(): Boolean {
         if (!isLibraryLoaded) return false
         return try {
@@ -347,7 +345,7 @@ object HevSocks5Tunnel {
         }
     }
 
-    /** Traffic statistics, or null if the tunnel is not running. */
+ /** Traffic statistics, or null if the tunnel is not running. */
     fun getStats(): TrafficStats? {
         if (!isLibraryLoaded || !isRunning()) return null
 
@@ -373,9 +371,9 @@ object HevSocks5Tunnel {
         }
     }
 
-    // (1.0.38, n): the config carries the SOCKS password in
-    // cleartext — never log it as-is. The password line is
-    // replaced with a placeholder before the config is logged.
+ // the config carries the SOCKS password in
+ // cleartext — never log it as-is. The password line is
+ // replaced with a placeholder before the config is logged.
     private fun maskConfigPassword(config: String): String {
         return config.replace(Regex("(?m)^(\\s*password:\\s*).*$"), "$1'***'")
     }
@@ -396,26 +394,26 @@ object HevSocks5Tunnel {
         sb.appendLine("  mtu: $mtu")
         sb.appendLine("  ipv4: $ipv4Address")
         sb.appendLine("  ipv6: $ipv6Address")
-        // No offload block: the bridge defaults to TCP|UDP|JUMBO on.
-        // (1.0.9 fixed the GSO super-segments in the vendored
-        // source; 1.0.10 reverted the bridge to pristine upstream, so the
-        // config again carries no offload lines.)
+ // No offload block: the bridge defaults to TCP|UDP|JUMBO on.
+ // (an older build fixed the GSO super-segments in the vendored
+ // source; an older build reverted the bridge to pristine upstream, so the
+ // config again carries no offload lines.)
         sb.appendLine()
 
         sb.appendLine("socks5:")
         sb.appendLine("  address: $socksAddress")
         sb.appendLine("  port: $socksPort")
-        // `udp: 'tcp'` (1.0.14): the bridge forwards app UDP (DNS) to the
-        // Go core as length-prefixed datagrams over this same TCP
-        // connection (FWD_UDP, cmd 0x05) instead of a separate UDP
-        // socket; the Go core answers DNS via DoH through the DNS
-        // tunnel and drops non-DNS UDP. QUIC (UDP/443) is the one
-        // exception: it is answered with ICMP Port Unreachable
-        // (1.0.13, nativeSetRejectQuic below) so apps fall back to
-        // TCP at once instead of waiting out a timeout.
+ // `udp: 'tcp'` the bridge forwards app UDP (DNS) to the
+ // Go core as length-prefixed datagrams over this same TCP
+ // connection (FWD_UDP, cmd 0x05) instead of a separate UDP
+ // socket; the Go core answers DNS via DoH through the DNS
+ // tunnel and drops non-DNS UDP. QUIC (UDP/443) is the one
+ // exception: it is answered with ICMP Port Unreachable
+ // so apps fall back to
+ // TCP at once instead of waiting out a timeout.
         sb.appendLine("  udp: 'tcp'")
-        // No fake-DNS block (1.0.10): fake DNS is OFF — the Go
-        // core answers DNS, the bridge must not intercept it.
+ // No fake-DNS block fake DNS is OFF — the Go
+ // core answers DNS, the bridge must not intercept it.
 
         if (!socksUsername.isNullOrBlank() && !socksPassword.isNullOrBlank()) {
             val escapedUser = socksUsername.replace("'", "''")
@@ -427,15 +425,15 @@ object HevSocks5Tunnel {
         sb.appendLine()
 
         sb.appendLine("misc:")
-        // 5min TCP timeout: the DNS tunnel is slow and high
-        // latency, so a short timeout would kill connections that are
-        // merely slow.
+ // 5min TCP timeout: the DNS tunnel is slow and high
+ // latency, so a short timeout would kill connections that are
+ // merely slow.
         sb.appendLine("  tcp-read-write-timeout: 300000")  // 5min TCP timeout
         sb.appendLine("  udp-read-write-timeout: 60000")   // 60s UDP timeout
-        // The bridge's own C logs (1.0.14): warning level, written to the
-        // given file when set (the tailer feeds them into LogStore);
-        // without a file hev logs nothing. The 1.0.6 debug level +
-        // log tailer were removed; this is a fresh minimal tailer.
+ // The bridge's own C logs warning level, written to the
+ // given file when set (the tailer feeds them into LogStore);
+ // without a file hev logs nothing. The an older build debug level +
+ // log tailer were removed; this is a fresh minimal tailer.
         sb.appendLine("  log-level: warning")
         if (logFilePath != null) {
             val escapedPath = logFilePath.replace("'", "''")
@@ -450,13 +448,13 @@ object HevSocks5Tunnel {
         val txBytes: Long,
         val rxPackets: Long,
         val rxBytes: Long,
-        // (1.0.5-beta36) UDP the bridge rejected with ICMP (QUIC/non-DNS).
-        // Included in txPackets/txBytes; their ICMP replies are in rx.
+ // UDP the bridge rejected with ICMP (QUIC/non-DNS).
+ // Included in txPackets/txBytes; their ICMP replies are in rx.
         val udpRejectPackets: Long = 0L,
         val udpRejectBytes: Long = 0L,
-        // (1.0.5-beta38) lwIP TCP input counters (segments): fully
-        // duplicate, outside the window, and data dropped with no PCB
-        // (RST sent), on ooseq copy failure, or on other input paths.
+ // lwIP TCP input counters (segments): fully
+ // duplicate, outside the window, and data dropped with no PCB
+ // (RST sent), on ooseq copy failure, or on other input paths.
         val dupSeg: Long = 0L,
         val oowSeg: Long = 0L,
         val dropNoPcb: Long = 0L,
@@ -464,7 +462,7 @@ object HevSocks5Tunnel {
         val dropOther: Long = 0L
     )
 
-    // Native methods (hev_jni.c)
+ // Native methods (hev_jni.c)
     private external fun nativeStart(config: String, tunFd: Int): Int
     private external fun nativeStop()
     private external fun nativeIsRunning(): Boolean

@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-// Migration 1 -> 2 (1.0.15): connection history (C8) + per-server
+// Migration 1 -> 2 connection history (C8) + per-server
 // latency probe label (C6). Additive only — the servers and
 // usage_daily tables are untouched, so no user data is lost.
 private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -27,7 +27,7 @@ private val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-// Migration 2 -> 3 (1.0.18): subscription links + optional subscriptionId
+// Migration 2 -> 3 subscription links + optional subscriptionId
 // on servers. Additive only — existing servers keep subscriptionId = NULL.
 private val MIGRATION_2_3 = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {

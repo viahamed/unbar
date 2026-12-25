@@ -1,6 +1,5 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.widget.Toast
@@ -19,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,8 +45,13 @@ import com.breakthebarriers.unbar.data.backup.RestorePreview
 import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.CompactFilledButton
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
+import com.breakthebarriers.unbar.ui.components.UnbarAlertDialog
+import com.breakthebarriers.unbar.ui.components.accentButtonColors
+import com.breakthebarriers.unbar.ui.components.neutralTextButtonColors
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
+import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.StateFlow
@@ -94,6 +97,7 @@ internal fun BackupSection(
             CompactFilledButton(
                 text = stringResource(R.string.backup_create),
                 icon = Icons.Rounded.Backup,
+                containerColor = UnbarOrange,
                 enabled = !busy,
                 onClick = {
                     try {
@@ -106,11 +110,12 @@ internal fun BackupSection(
             CompactOutlinedButton(
                 text = stringResource(R.string.backup_restore),
                 icon = Icons.Rounded.Restore,
+                contentColor = UnbarOrange,
                 enabled = !busy,
                 onClick = {
                     try {
-                        // .json is often labelled octet-stream or text by
-                        // file managers; the content is checked anyway.
+ // .json is often labelled octet-stream or text by
+ // file managers; the content is checked anyway.
                         openLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream"))
                     } catch (e: ActivityNotFoundException) {
                         noPicker()
@@ -118,11 +123,11 @@ internal fun BackupSection(
                 }
             )
             if (busy) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = UnbarOrange)
             }
         }
-        // (1.0.8, user 2026-12-23) The "not in the file" note under the
-        // buttons is gone: the Guide's Backup topic says it.
+ // The "not in the file" note under the
+ // buttons is gone: the Guide's Backup topic says it.
     }
 }
 
@@ -146,7 +151,7 @@ internal fun BackupRestoreHost(
     val pending by pendingRestoreFlow.collectAsStateWithLifecycle()
     val connected by connectedFlow.collectAsStateWithLifecycle()
 
-    // One toast per result.
+ // One toast per result.
     LaunchedEffect(message) {
         val m = message ?: return@LaunchedEffect
         val text = when (m) {
@@ -175,8 +180,8 @@ internal fun BackupRestoreHost(
         onConsumeMessage()
     }
 
-    // Kept until the exit animation ends, so confirming (which clears
-    // the pending restore at once) still animates the dialog out.
+ // Kept until the exit animation ends, so confirming (which clears
+ // the pending restore at once) still animates the dialog out.
     var dialogPreview by remember { mutableStateOf<RestorePreview?>(null) }
     LaunchedEffect(pending) { if (pending != null) dialogPreview = pending }
     val preview = dialogPreview
@@ -203,7 +208,8 @@ private fun RestoreConfirmDialog(
     val confirmSource = remember { MutableInteractionSource() }
     val cancelSource = remember { MutableInteractionSource() }
     AnimatedDialog(onDismiss = onDismiss) { dismiss ->
-        AlertDialog(
+        UnbarAlertDialog(
+            warningIcon = true,
             onDismissRequest = dismiss,
             title = { Text(text = stringResource(R.string.backup_restore_title)) },
             text = {
@@ -264,6 +270,7 @@ private fun RestoreConfirmDialog(
             confirmButton = {
                 Button(
                     shape = UnbarButtonShape,
+                    colors = accentButtonColors(),
                     onClick = { confirm { onConfirm() } },
                     interactionSource = confirmSource,
                     modifier = Modifier.pressScale(confirmSource, 0.95f)
@@ -274,6 +281,7 @@ private fun RestoreConfirmDialog(
             dismissButton = {
                 TextButton(
                     onClick = dismiss,
+                    colors = neutralTextButtonColors(),
                     interactionSource = cancelSource,
                     modifier = Modifier.pressScale(cancelSource, 0.95f)
                 ) {

@@ -1,8 +1,8 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import android.text.format.DateFormat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,14 +15,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -30,23 +28,23 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.db.SessionEntity
+import com.breakthebarriers.unbar.ui.components.BackIconButton
 import com.breakthebarriers.unbar.ui.components.formatBytes
 import com.breakthebarriers.unbar.ui.components.formatElapsed
-import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 
-// (1.0.15, C8): connection history — the last ~30 sessions, kept
+// connection history — the last ~30 sessions, kept
 // locally. Each row shows when it ran, which server it used, how
 // long it lasted and how much data it moved, so a slow or stalled
 // server is visible the next day. The monthly total above the list
@@ -58,26 +56,19 @@ fun HistoryScreen(
     monthlyUsageBytes: Long,
     onBack: () -> Unit
 ) {
-    // (1.0.5-beta48) Month names and digits follow the app language
-    // (Persian in fa) instead of always English.
+ // Month names and digits follow the app language
+ // (Persian in fa) instead of always English.
     val dateFmt = remember {
         val loc = Locale.getDefault()
-        SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(loc, "MMMd HHmm"), loc)
+        SimpleDateFormat(DateFormat.getBestDateTimePattern(loc, "MMMd HHmm"), loc)
     }
-    val backSource = remember { MutableInteractionSource() }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.history_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        interactionSource = backSource,
-                        modifier = Modifier.pressScale(backSource, 0.85f)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back)) // (1.0.5-beta48)
-                    }
+                    BackIconButton(onBack)
                 }
             )
         }
@@ -89,8 +80,8 @@ fun HistoryScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Monthly total (B4): the usage already recorded in
-            // usage_daily, summed for this month.
+ // Monthly total (B4): the usage already recorded in
+ // usage_daily, summed for this month.
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(OuterCardRadius),

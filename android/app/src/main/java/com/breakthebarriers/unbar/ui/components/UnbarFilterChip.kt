@@ -7,12 +7,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
+import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
 /**
- * A FilterChip whose selected state uses the bold brand orange
- * (UnbarOrange) with white text, matching the Connect button —
+ * A FilterChip whose selected state uses the bold accent
+ * (UnbarOrange) with white/black text by the 0.179 split —
  * instead of the pale secondaryContainer tint the Material default
  * uses. The unselected state is left at the Material default
  * (transparent with an outline).
@@ -28,22 +28,22 @@ fun UnbarFilterChip(
     enabled: Boolean = true,
     label: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    // (1.0.5) The Servers-screen toggle chips fill blue when on.
+ // The Servers-screen toggle chips fill blue when on.
     selectedColor: Color = UnbarOrange,
     selectedLabelColor: Color = UnbarOnOrange,
-    // (1.0.5-beta13) Passed through so a call site can share the
-    // press state with Modifier.pressScale on the chip.
+ // Passed through so a call site can share the
+ // press state with Modifier.pressScale on the chip.
     interactionSource: MutableInteractionSource? = null
 ) {
-    // (1.0.5-beta13) Fallback source so every chip scales on press
-    // even when the call site passes none — e.g. chips inside
-    // forEach loops, where a per-item source would mean
-    // restructuring the loop. The remember is unconditional (never
-    // inside a conditional branch) and the source is picked
-    // afterwards. Call sites that pass their own source already
-    // apply pressScale themselves, so the component only scales
-    // when it created the source; otherwise the chip would
-    // double-scale to 0.9025.
+ // Fallback source so every chip scales on press
+ // even when the call site passes none — e.g. chips inside
+ // forEach loops, where a per-item source would mean
+ // restructuring the loop. The remember is unconditional (never
+ // inside a conditional branch) and the source is picked
+ // afterwards. Call sites that pass their own source already
+ // apply pressScale themselves, so the component only scales
+ // when it created the source; otherwise the chip would
+ // double-scale to 0.9025.
     val fallbackSource = remember { MutableInteractionSource() }
     val source = interactionSource ?: fallbackSource
     FilterChip(

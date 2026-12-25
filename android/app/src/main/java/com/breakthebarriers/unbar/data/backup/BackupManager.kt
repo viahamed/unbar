@@ -10,6 +10,11 @@ import com.breakthebarriers.unbar.data.db.ServerEntity
 import com.breakthebarriers.unbar.data.db.SubscriptionEntity
 import com.breakthebarriers.unbar.data.db.UnbarDao
 import com.breakthebarriers.unbar.data.subscription.SubscriptionFetcher
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -20,8 +25,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
 
 // (next) Full backup file. Field names are the file format: change them
 // only together with BACKUP_SCHEMA (and keep reading the old schema).
@@ -30,9 +33,9 @@ data class BackupServer(
     val name: String = "",
     val zone: String,
     val pubkey: String,
-    // The subscription this server came from (its URL), null for a
-    // server the user added by hand. Room row ids are device-local, so
-    // the relation is kept by URL.
+ // The subscription this server came from (its URL), null for a
+ // server the user added by hand. Room row ids are device-local, so
+ // the relation is kept by URL.
     val subscriptionUrl: String? = null
 )
 
@@ -59,17 +62,17 @@ data class UnbarBackup(
     val servers: List<BackupServer> = emptyList(),
     val subscriptions: List<BackupSubscription> = emptyList(),
     val activeServer: BackupServerRef? = null,
-    // The user's stored choices (SettingsRepository.exportBackupSettings):
-    // only keys the user changed are present.
+ // The user's stored choices (SettingsRepository.exportBackupSettings):
+ // only keys the user changed are present.
     val settings: JsonObject = JsonObject(emptyMap())
 )
 
 /** What a backup file holds, shown in the restore confirm dialog. */
 data class RestorePreview(
     val backup: UnbarBackup,
-    // Servers that pass ServerValidation (zone + key); duplicates of
-    // servers already on this device are still counted here and skipped
-    // on restore.
+ // Servers that pass ServerValidation (zone + key); duplicates of
+ // servers already on this device are still counted here and skipped
+ // on restore.
     val servers: Int,
     val subscriptions: Int,
     val lists: BackupListCounts
@@ -84,7 +87,7 @@ sealed class BackupParseResult {
 
 data class RestoreResult(
     val serversAdded: Int,
-    // Already on this device (same zone + key) or not valid.
+ // Already on this device (same zone + key) or not valid.
     val serversSkipped: Int,
     val subscriptionsAdded: Int,
     val subscriptionsSkipped: Int
@@ -139,15 +142,15 @@ class BackupManager(
             prettyPrint = true
         }
 
-        /** unbar-backup-YYYY-MM-DD.json, the file name the picker suggests. */
+ /** unbar-backup-YYYY-MM-DD.json, the file name the picker suggests. */
         fun defaultFileName(nowMs: Long = System.currentTimeMillis()): String {
-            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-                .format(java.util.Date(nowMs))
+            val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                .format(Date(nowMs))
             return "unbar-backup-$day.json"
         }
     }
 
-    // ---- Backup ----
+ // ---- Backup ----
 
     suspend fun buildBackup(): UnbarBackup {
         val servers = dao.getAllServers()
@@ -173,11 +176,11 @@ class BackupManager(
         )
     }
 
-    /** Writes a backup to [uri] (from CreateDocument). Returns the server count. */
+ /** Writes a backup to [uri] (from CreateDocument). Returns the server count. */
     suspend fun writeBackup(resolver: ContentResolver, uri: Uri): Int = withContext(Dispatchers.IO) {
         val backup = buildBackup()
         val bytes = json.encodeToString(backup).toByteArray(Charsets.UTF_8)
-        // "wt" truncates an existing file; some providers only know "w".
+ // "wt" truncates an existing file; some providers only know "w".
         val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
             ?: resolver.openOutputStream(uri, "w")
             ?: throw IllegalStateException("Cannot open output")
@@ -185,7 +188,7 @@ class BackupManager(
         backup.servers.size
     }
 
-    // ---- Restore: read + validate ----
+ // ---- Restore: read + validate ----
 
     suspend fun readBackup(resolver: ContentResolver, uri: Uri): BackupParseResult =
         withContext(Dispatchers.IO) {
@@ -201,8 +204,8 @@ class BackupManager(
             parse(bytes)
         }
 
-    // Reads at most MAX_BYTES + 1 bytes, so an oversized file is detected
-    // without loading all of it.
+ // Reads at most MAX_BYTES + 1 bytes, so an oversized file is detected
+ // without loading all of it.
     private fun readBounded(input: InputStream): ByteArray {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(16 * 1024)
@@ -253,15 +256,15 @@ class BackupManager(
             .filter { it.length <= MAX_URL && SubscriptionFetcher.validateHttpsUrl(it) == null }
             .distinct()
 
-    // ---- Restore: apply ----
+ // ---- Restore: apply ----
 
-    /**
-     * Merges servers and subscriptions, then replaces the settings.
-     * Call [readBackup]/[parse] first; only a parsed backup reaches here.
-     */
+ /**
+ * Merges servers and subscriptions, then replaces the settings.
+ * Call [readBackup]/[parse] first; only a parsed backup reaches here.
+ */
     suspend fun restore(backup: UnbarBackup): RestoreResult = withContext(Dispatchers.IO) {
-        // Subscriptions: same URL already here -> skipped (its servers
-        // stay linked to the existing one).
+ // Subscriptions: same URL already here -> skipped (its servers
+ // stay linked to the existing one).
         val lastUpdatedByUrl = backup.subscriptions.associate { it.url.trim() to it.lastUpdatedMs }
         val subIdByUrl = HashMap<String, Long>()
         val newSubs = HashMap<Long, SubscriptionEntity>()
@@ -285,9 +288,9 @@ class BackupManager(
             }
         }
 
-        // Servers: validated like the add dialog (ServerValidation);
-        // same zone + key as one already here (or earlier in the file)
-        // -> skipped. createdAtMs keeps the file's order.
+ // Servers: validated like the add dialog (ServerValidation);
+ // same zone + key as one already here (or earlier in the file)
+ // -> skipped. createdAtMs keeps the file's order.
         val known = dao.getAllServers().toMutableList()
         val countByNewSub = HashMap<Long, Int>()
         val base = System.currentTimeMillis()
@@ -323,11 +326,11 @@ class BackupManager(
             if (n > 0) dao.updateSubscription(sub.copy(serverCount = n))
         }
 
-        // Settings: replaced (keys absent from the file go back to their
-        // defaults; nothing is defaulted on).
+ // Settings: replaced (keys absent from the file go back to their
+ // defaults; nothing is defaulted on).
         settingsRepo.restoreBackupSettings(backup.settings)
 
-        // The selected server, matched by zone + key.
+ // The selected server, matched by zone + key.
         backup.activeServer?.let { ref ->
             val zone = ref.zone.trim()
             val key = ref.pubkey.trim()

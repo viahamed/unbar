@@ -32,7 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -49,7 +48,7 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
-// (1.0.7) Guide popover (design C, user's choice 2026-12-21). The Guide no
+// Guide popover (design C, user's choice ). The Guide no
 // longer sits as an accordion card at the top of Home, Servers and Settings;
 // the book icon in the top bar opens this card instead. It grows out of the
 // icon (scale 0.6 -> 1 from the icon's x, 350 ms ease out, with a fade),
@@ -57,7 +56,7 @@ import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 // bottom tab bar, scrolling inside when the topics are long. A tap outside,
 // Back, or switching page closes it (250 ms). Topics expand one paragraph
 // at a time, as before; they start collapsed on every open.
-//
+
 // anchor: bottom-centre of the book icon, in root coordinates (px).
 // bottomLimitPx: root y (px) the card must stay above (top of the tab bar).
 @Composable
@@ -94,7 +93,7 @@ fun GuidePopover(
     }
 }
 
-// (1.0.7) The card the Guide opens, shared with Support Unbar on About:
+// The card the Guide opens, shared with Support Unbar on About:
 // grows out of its top-bar button, caret at the button, scrolls inside,
 // closes on an outside tap, Back or a page change.
 @Composable
@@ -150,10 +149,10 @@ fun AnchoredPopover(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // taps inside the card must not reach the scrim
+ // taps inside the card must not reach the scrim
                     .pointerInput(Unit) { detectTapGestures { } }
             ) {
-                // caret pointing up at the book icon
+ // caret pointing up at the book icon
                 Canvas(modifier = Modifier.fillMaxWidth().height(9.dp)) {
                     val half = 9.dp.toPx()
                     val p = Path().apply {

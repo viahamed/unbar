@@ -1,6 +1,5 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
@@ -16,20 +15,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -52,12 +46,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.breakthebarriers.unbar.R
+import com.breakthebarriers.unbar.ui.components.BackIconButton
 import com.breakthebarriers.unbar.ui.components.pressScale
-import com.breakthebarriers.unbar.ui.theme.UnbarBlue
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -93,7 +89,6 @@ fun QrScannerScreen(
     }
     var permissionDenied by remember { mutableStateOf(false) }
     var scanned by remember { mutableStateOf(false) }
-    val backSource = remember { MutableInteractionSource() }
     val cancelSource = remember { MutableInteractionSource() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -112,18 +107,12 @@ fun QrScannerScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.scan_qr_code)) },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        interactionSource = backSource,
-                        modifier = Modifier.pressScale(backSource, 0.85f)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back))
-                    }
+                    BackIconButton(onBack)
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = UnbarBlue,
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
                 )
             )
         }
@@ -143,8 +132,8 @@ fun QrScannerScreen(
                         }
                     }
                 )
-                // Framing guide: a dashed orange rounded rect in the
-                // centre of the screen.
+ // Framing guide: a dashed orange rounded rect in the
+ // centre of the screen.
                 BoxWithConstraints(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -189,7 +178,11 @@ fun QrScannerScreen(
                     Button(
                         shape = UnbarButtonShape,
                         onClick = onBack,
-                        colors = ButtonDefaults.buttonColors(containerColor = UnbarOrange),
+ // Cancel = neutral, even on the black camera page.
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
                         modifier = Modifier.padding(top = 16.dp).pressScale(cancelSource, 0.95f),
                         interactionSource = cancelSource
                     ) {
@@ -211,10 +204,10 @@ private fun CameraPreview(
     DisposableEffect(Unit) {
         onDispose { cameraExecutor.shutdown() }
     }
-    // The analyzer runs on cameraExecutor, but onQrFound navigates
-    // (popBackStack), which must run on the main thread. The latch
-    // lets exactly one decoded frame through; the result is then
-    // posted to the main executor.
+ // The analyzer runs on cameraExecutor, but onQrFound navigates
+ // (popBackStack), which must run on the main thread. The latch
+ // lets exactly one decoded frame through; the result is then
+ // posted to the main executor.
     val currentOnQrFound by rememberUpdatedState(onQrFound)
     val foundLatch = remember { AtomicBoolean(false) }
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
@@ -303,13 +296,13 @@ private class QrCodeAnalyzer(
             }
             result.text?.let(onQrFound)
         } catch (e: NotFoundException) {
-            // No QR code in this frame: the normal case, keep scanning.
+ // No QR code in this frame: the normal case, keep scanning.
         } catch (e: ReaderException) {
             Log.w("QrScanner", "QR decode failed", e)
         } catch (e: Exception) {
             Log.w("QrScanner", "Frame analysis failed", e)
         } finally {
-            // Always close the frame, or the pipeline stalls.
+ // Always close the frame, or the pipeline stalls.
             imageProxy.close()
         }
     }

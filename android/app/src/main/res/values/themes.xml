@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.Unbar" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:statusBarColor">#F6F9FD</item>
         <item name="android:navigationBarColor">#F6F9FD</item>
@@ -7,8 +7,8 @@
              res/drawable/launch_background.xml), so the window is
              never a blank color before Compose draws its first
              frame. -->
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLightStatusBar" tools:ignore="NewApi">true</item>
+        <item name="android:windowLightNavigationBar" tools:ignore="NewApi">true</item>
         <item name="android:windowBackground">@drawable/launch_background</item>
     </style>
     <!-- The ONLY splash: AndroidX core-splashscreen holds this
@@ -30,8 +30,8 @@
         <item name="android:windowBackground">@drawable/launch_background_light</item>
         <item name="android:statusBarColor">@color/unbar_light_bg</item>
         <item name="android:navigationBarColor">@color/unbar_light_bg</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLightStatusBar" tools:ignore="NewApi">true</item>
+        <item name="android:windowLightNavigationBar" tools:ignore="NewApi">true</item>
     </style>
     <!-- Explicit forced themes: never inherit the system-qualified
          Starting style, or forced Light on a dark phone (and vice
@@ -43,8 +43,8 @@
         <item name="android:windowBackground">@drawable/launch_background_light</item>
         <item name="android:statusBarColor">@color/unbar_light_bg</item>
         <item name="android:navigationBarColor">@color/unbar_light_bg</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowLightStatusBar" tools:ignore="NewApi">true</item>
+        <item name="android:windowLightNavigationBar" tools:ignore="NewApi">true</item>
     </style>
     <style name="Theme.Unbar.StartingDark" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/unbar_dark_bg</item>
@@ -53,7 +53,7 @@
         <item name="android:windowBackground">@drawable/launch_background_dark</item>
         <item name="android:statusBarColor">@color/unbar_dark_bg</item>
         <item name="android:navigationBarColor">@color/unbar_dark_bg</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLightStatusBar" tools:ignore="NewApi">false</item>
+        <item name="android:windowLightNavigationBar" tools:ignore="NewApi">false</item>
     </style>
 </resources>

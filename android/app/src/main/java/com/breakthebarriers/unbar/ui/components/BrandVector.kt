@@ -1,6 +1,7 @@
 package com.breakthebarriers.unbar.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
@@ -14,27 +15,36 @@ import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarPalette
 
-// (1.0.8, user 2026-12-23) The two-tone icons (Home stat cards, the
+// The two-tone icons (Home stat cards, the
 // warning icon, the quality and scan icons) are drawn in the app's blue
 // #1A5BAA and orange #F7853A. This loads such an icon and repaints those
 // two colours with the current main and accent colours, so custom colours
-// reach them too. With the default palette the icon is unchanged. Logos
-// are never loaded through this.
+// reach them too. With the default palette the icon is unchanged. The
+// About/splash logos are never loaded through this (brand exception);
+// the Home header logo is, with themedMain = true, so its blue layer
+// follows the theme's main colour (light blue in the dark theme) and
+// both layers follow custom colours.
+// Source-colour keys only: these are the colours as drawn in the
+// drawable files, matched for repainting — never shown as-is when a
+// custom palette or the themed header logo is in use.
 private val DrawableBlue = Color(0xFF1A5BAA)
+private val DrawableBlueDark = Color(0xFF6E9FDB)
 private val DrawableOrange = Color(0xFFF7853A)
 
 @Composable
-fun brandVectorResource(@DrawableRes id: Int): ImageVector {
+fun brandVectorResource(@DrawableRes id: Int, themedMain: Boolean = false): ImageVector {
     val base = ImageVector.vectorResource(id)
-    val main = UnbarBlue
+    val main = if (themedMain) MaterialTheme.colorScheme.primary else UnbarBlue
     val accent = UnbarOrange
     val custom = UnbarPalette.custom
-    return remember(base, main, accent, custom) {
-        // Default palette: the icon exactly as drawn, in both themes.
-        if (!custom) base
+    return remember(base, main, accent, custom, themedMain) {
+ // Default palette: the icon exactly as drawn, in both themes
+ // (the themed header logo's drawn blue already is the theme
+ // main colour, so repainting it changes nothing by default).
+        if (!custom && !themedMain) base
         else base.recolor { c ->
             when (c) {
-                DrawableBlue -> main
+                DrawableBlue, DrawableBlueDark -> main
                 DrawableOrange -> accent
                 else -> c
             }

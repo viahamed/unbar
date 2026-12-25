@@ -48,7 +48,7 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import kotlinx.coroutines.delay
 
-// (1.0.7) Support Unbar (user's request 2026-12-21): the donation card left
+// Support Unbar (user's request ): the donation card left
 // the About page. A "Support Unbar" button (orange heart + label) in the
 // About top bar opens this popover, the same card the Guide opens: it grows
 // from the button, scrolls inside, and closes on an outside tap, Back or a
@@ -109,8 +109,8 @@ private fun DonationAddress(label: String, address: String) {
         textAlign = TextAlign.Start
     )
     Spacer(modifier = Modifier.height(6.dp))
-    // Address + copy button stay LTR in Persian too (the address is
-    // Latin; the copy button sits after it, as in the mockup).
+ // Address + copy button stay LTR in Persian too (the address is
+ // Latin; the copy button sits after it, as in the mockup).
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -124,7 +124,7 @@ private fun DonationAddress(label: String, address: String) {
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                // Long-press selects the address too; the button copies it whole.
+ // Long-press selects the address too; the button copies it whole.
                 SelectionContainer {
                 Text(
                     text = address,
@@ -146,8 +146,8 @@ private fun DonationAddress(label: String, address: String) {
                     .plainClickable(interactionSource = copySource, pressState = copyPress) {
                         clipboard.setText(AnnotatedString(address))
                         copied = true
-                        // Android 13+ shows its own clipboard
-                        // confirmation; older versions get a toast.
+ // Android 13+ shows its own clipboard
+ // confirmation; older versions get a toast.
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                             Toast.makeText(context, context.getString(R.string.copied), Toast.LENGTH_SHORT).show()
                         }
@@ -157,7 +157,8 @@ private fun DonationAddress(label: String, address: String) {
                 Icon(
                     if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                     contentDescription = stringResource(R.string.copy),
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    tint = if (copied) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp).pressScale(copyPress, 0.85f)
                 )
             }

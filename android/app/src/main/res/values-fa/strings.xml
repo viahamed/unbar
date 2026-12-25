@@ -9,7 +9,6 @@
     <string name="nav_about">درباره</string>
 
     <!-- Status Card (Model B) -->
-    <string name="status_protected">شما محافظت می‌شوید.</string>
     <string name="status_connecting">در حال برقراری تونل DNS…</string>
     <string name="status_disconnecting">در حال قطع اتصال…</string>
     <!-- F1 status pill (1.0.5): the eight display states of the home
@@ -117,7 +116,6 @@
     </plurals>
     <string name="subscription_status_updated_skipped">به‌روزرسانی شد · %1$d سرور، %2$d مورد رد شد</string>
     <string name="subscription_auto_update">به‌روزرسانی خودکار هنگام باز شدن برنامه</string>
-    <string name="subscription_https_note">فقط لینک‌های HTTPS پذیرفته می‌شوند.</string>
     <string name="subscription_last_updated">آخرین به‌روزرسانی: %1$s</string>
     <plurals name="subscription_server_count">
         <item quantity="one">%1$d سرور</item>
@@ -138,9 +136,6 @@
     <string name="section_resolvers">ریزالورها</string>
     <string name="section_proxy">پراکسی SOCKS محلی</string>
     <string name="section_bandwidth">محدودیت پهنای باند</string>
-    <string name="bandwidth_upload_kbps">سقف ارسال (کیلوبایت/ثانیه)</string>
-    <string name="bandwidth_zero_unlimited">۰ یعنی نامحدود.</string>
-    <string name="bandwidth_download_kbps">سقف دریافت (کیلوبایت/ثانیه)</string>
     <string name="section_routing">مسیریابی</string>
     <string name="section_appearance">ظاهر و زبان</string>
     <string name="section_diagnostics">سیستم و عیب‌یابی</string>
@@ -159,19 +154,9 @@
     <string name="pause_scan">مکث</string>
     <string name="resume_scan">ادامه</string>
     <string name="test_resolvers_button">اسکن</string>
-    <string name="resolvers_responding">پاسخ‌دهنده: %1$d</string>
-    <string name="resolvers_verified">تأییدشده: %1$d</string>
     <string name="remembered_resolvers_title">ریزالورهای سالم ذخیره‌شده</string>
-    <string name="remembered_resolvers_more">و %1$d مورد ذخیره‌شدهٔ دیگر</string>
-    <string name="resolvers_spread_note">%1$d ریزالور بررسی را با موفقیت پشت سر گذاشتند. آنبار از بهترین‌های آن‌ها استفاده می‌کند و اگر یکی از کار بیفتد، دیگری را جایگزینش می‌کند.</string>
     <string name="copy_all_resolvers">کپی همهٔ %1$d</string>
-    <string name="custom_pool_filling">ریزالورهای سالمِ لیست جدید همین‌جا اضافه می‌شوند.</string>
     <string name="custom_pool_empty">هنوز ریزالوری تأیید نشده…</string>
-    <string name="scan_stage_screening">پیدا کردن ریزالورهایی که جواب می‌دهند</string>
-    <string name="scan_stage_handshake">بررسی رسیدن به سرور شما</string>
-    <string name="scan_stage_ranking">رتبه‌بندی و ذخیرهٔ بهترین‌ها</string>
-    <string name="scan_tested">اسکن‌شده: %1$d از %2$d</string>
-    <string name="scan_saved">ذخیره‌شده: %1$d</string>
     <string name="custom_resolvers_cidr_note">بازه‌های CIDR هم پشتیبانی می‌شوند — مثلاً 0.0.0.0/24 کل بازه را اسکن می‌کند.</string>
     <string name="tcp_mode_explanation">کنار UDP برای هر ریزالور یک مسیر TCP هم اضافه می‌کند.</string>
     <string name="mtu_label">MTU (فقط حالت VPN)</string>
@@ -263,7 +248,7 @@
     <string name="tutorial_servers_group_add">افزودن سرور</string>
     <string name="tutorial_servers_group_choose">انتخاب و مدیریت</string>
     <string name="tutorial_home_menu_title">نوار پایین و راهنما</string>
-    <string name="tutorial_home_menu_body">نوار پایین همیشه سر جایش می‌ماند: روی خانه، سرورها، تنظیمات یا درباره بزنید، یا برای جابه‌جایی بین صفحه‌ها به چپ و راست بکشید. زبانهٔ نارنجی صفحه‌ای است که در آن هستید. آیکون کتاب در بالای صفحه همین راهنما را در خانه، سرورها و تنظیمات باز می‌کند؛ برای بستنش بیرون از آن بزنید، دکمهٔ برگشت را بزنید یا صفحه را عوض کنید. در صفحهٔ درباره، دکمهٔ «حمایت از آنبار» در بالا کارت مشابهی با راه‌های حمایت از پروژه باز می‌کند. اگر انگشتتان را روی آیکون آنبار در صفحهٔ اصلی گوشی نگه دارید، سه میانبر می‌بینید: «اتصال / قطع اتصال»، «اسکن ریزالورها» و «افزودن سرور با QR».</string>
+    <string name="tutorial_home_menu_body">نوار پایین همیشه سر جایش می‌ماند: روی خانه، سرورها، تنظیمات یا درباره بزنید، یا برای جابه‌جایی بین صفحه‌ها به چپ و راست بکشید. زبانهٔ برجسته صفحه‌ای است که در آن هستید. آیکون کتاب در بالای صفحه همین راهنما را در خانه، سرورها و تنظیمات باز می‌کند؛ برای بستنش بیرون از آن بزنید، دکمهٔ برگشت را بزنید یا صفحه را عوض کنید. در صفحهٔ درباره، دکمهٔ «حمایت از آنبار» در بالا کارت مشابهی با راه‌های حمایت از پروژه باز می‌کند. اگر انگشتتان را روی آیکون آنبار در صفحهٔ اصلی گوشی نگه دارید، سه میانبر می‌بینید: «اتصال / قطع اتصال»، «اسکن ریزالورها» و «افزودن سرور با QR».</string>
     <string name="tutorial_servers_add_title">افزودن سرور</string>
     <string name="tutorial_servers_add_body">روی + نارنجی کنار «سریع‌ترین» و «تعویض خودکار»، بالای فهرست و بالای «اشتراک»، بزنید و نام سرور، زون (دامنهٔ تونل) و کلید عمومی آن را وارد کنید. این مشخصات را از کسی که سرور را راه انداخته، یا از تنظیمات سرور خودتان می‌گیرید. روی «افزودن» بزنید، زون و اثر انگشت کلیدی را که آنبار نشان می‌دهد بررسی و تأیید کنید؛ سرور انتخاب می‌شود و برای اتصال یا اسکن آماده است. بدون سرور، آنبار نمی‌تواند وصل شود. هرچه نام زون کوتاه‌تر باشد، در هر درخواست DNS جای بیشتری برای داده می‌ماند و اتصال کمی سریع‌تر می‌شود.</string>
     <string name="tutorial_servers_import_title">وارد کردن لینک یا کد QR</string>
@@ -385,8 +370,6 @@
     <string name="copied">کپی شد</string>
     <!-- 1.0.3: TCP mode label, scan transport, resolver list check -->
     <string name="tcp_mode_label">حالت TCP</string>
-    <string name="scan_over_label">اسکن روی</string>
-    <string name="scan_over_note">‏UDP + TCP ریزالورهایی را هم نگه می‌دارد که فقط از راه TCP جواب می‌دهند؛ اسکن طولانی‌تر می‌شود.</string>
     <string name="resolver_list_check_count">این لیست از %1$d ریزالور استفاده می‌کند.</string>
     <string name="resolver_list_check_dropped">%1$d آدرس کنار گذاشته می‌شود (بازه‌های بزرگ‌تر از ‎/20‎ رد می‌شوند و لیست حداکثر ۵۰۰۰ تاست).</string>
     <string name="tutorial_servers_failover_title">تعویض خودکار</string>
@@ -517,18 +500,14 @@
     <string name="tutorial_home_detectability_body">ترافیکی که داخل تونل می‌رود رمزگذاری شده است، پس کسی که شبکه را زیر نظر دارد نمی‌تواند ببیند چه می‌فرستید یا چه می‌گیرید. اما می‌تواند بفهمد که دارید از یک تونل DNS استفاده می‌کنید: همهٔ درخواست‌های شما به یک دامنهٔ تونل می‌روند و شکل، زمان‌بندی و حجم آن‌ها با DNS معمولی فرق دارد. تا وقتی یک نشست ادامه دارد، می‌توان آن را بین ریزالورهای مختلف هم به هم پیوند داد. این ذات تونل DNS است، نه اشکال برنامه — هر کسی که ترافیک DNS شما را ببیند، مثل اپراتور شبکه‌تان، می‌تواند بفهمد تونلی در کار است، هرچند نمی‌تواند ببیند داخل آن چیست.</string>
 
     <!-- (1.0.5-beta48) Former hard-coded UI text, now translated. -->
-    <string name="cd_open_menu">باز کردن منو</string>
-    <string name="cd_close_menu">بستن منو</string>
     <string name="cd_theme_to_light">رفتن به پوستهٔ روشن</string>
     <string name="cd_theme_to_dark">رفتن به پوستهٔ تیره</string>
     <string name="cd_btb_logo">Break The Barriers</string>
     <string name="cd_config_qr">کد QR تنظیمات</string>
-    <string name="socks_port_label">پورت (پیش‌فرض ۱۰۸۰)</string>
     <string name="socks_auth_label">رمز عبور لازم باشد</string>
     <string name="socks_auth_subtitle">برنامه‌ها برای استفاده از پراکسی باید وارد شوند</string>
     <string name="socks_username_label">نام کاربری (اختیاری)</string>
     <string name="socks_password_label">رمز (اختیاری، در Android Keystore ذخیره می‌شود)</string>
-    <string name="custom_bypass_list_label">%1$s (هر دامنه یا IP در یک خط)</string>
     <string name="custom_bypass_list_hint">هر دامنه یا IP در یک خط.</string>
     <string name="option_system">سیستم</string>
     <string name="theme_label">پوسته</string>

@@ -2,6 +2,10 @@ package com.breakthebarriers.unbar.data.logs
 
 import com.breakthebarriers.unbar.model.LogEntry
 import com.breakthebarriers.unbar.model.LogLevel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -11,10 +15,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Thread-safe, size-capped ring buffer for diagnostic logs.
@@ -22,7 +22,7 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class LogStore {
     companion object {
-        const val MAX_ENTRIES = 1000 // (1.0.7) 1000 lines (beta29 had 2000, earlier 500)
+        const val MAX_ENTRIES = 1000 // 1000 lines (an older build had 2000, earlier 500)
     }
 
     private val lock = Any()
@@ -31,12 +31,12 @@ class LogStore {
     private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
     val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
 
-    // Publishing copies the whole ring (up to MAX_ENTRIES) into the
-    // StateFlow, so append() publishes only while someone collects
-    // [logs] (the Logs screen, lifecycle-aware). When a collector
-    // subscribes, a fresh snapshot is published so it never sees a
-    // stale list. The watcher takes [lock], so an append that skipped
-    // publishing just before the subscription is still included.
+ // Publishing copies the whole ring (up to MAX_ENTRIES) into the
+ // StateFlow, so append() publishes only while someone collects
+ // [logs] (the Logs screen, lifecycle-aware). When a collector
+ // subscribes, a fresh snapshot is published so it never sees a
+ // stale list. The watcher takes [lock], so an append that skipped
+ // publishing just before the subscription is still included.
     private val watcherScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     init {
@@ -50,15 +50,15 @@ class LogStore {
         }
     }
 
-    // Diagnostic logging switch (Settings > System & Diagnostics). When
-    // off, INFO/WARN entries are not recorded at all, so the log buffer
-    // (and the work that fills it) costs no battery or resources.
-    // ERROR entries are always kept — they are rare and needed to see
-    // that something failed at all.
-    // (1.0.4, H7): off by default, matching the stored setting's
-    // default (false) — the app applies the saved value on start
-    // (UnbarApplication) and on every toggle, so a fresh install
-    // never records diagnostic logs before the first settings read.
+ // Diagnostic logging switch (Settings > System & Diagnostics). When
+ // off, INFO/WARN entries are not recorded at all, so the log buffer
+ // (and the work that fills it) costs no battery or resources.
+ // ERROR entries are always kept — they are rare and needed to see
+ // that something failed at all.
+ // off by default, matching the stored setting's
+ // default (false) — the app applies the saved value on start
+ // (UnbarApplication) and on every toggle, so a fresh install
+ // never records diagnostic logs before the first settings read.
     @Volatile
     var enabled: Boolean = false
 
@@ -73,7 +73,7 @@ class LogStore {
             timestampMs = System.currentTimeMillis(),
             level = level,
             tag = tag,
-            message = message.take(4096) // (1.0.7-beta30) was 1024: cut the per-tick Telegram stream records
+            message = message.take(4096) // was 1024: cut the per-tick Telegram stream records
         )
         synchronized(lock) {
             if (buffer.size >= MAX_ENTRIES) {

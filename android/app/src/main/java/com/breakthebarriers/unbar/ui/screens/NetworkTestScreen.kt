@@ -3,7 +3,6 @@ package com.breakthebarriers.unbar.ui.screens
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,20 +12,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,18 +38,18 @@ import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.datastore.NetworkSettingsStore
 import com.breakthebarriers.unbar.data.datastore.normalizeMaxAnswer
-import com.breakthebarriers.unbar.ui.components.pressScale
+import com.breakthebarriers.unbar.model.NetTestResult
+import com.breakthebarriers.unbar.model.NetTestRow
+import com.breakthebarriers.unbar.ui.components.BackIconButton
 import com.breakthebarriers.unbar.ui.components.CompactFilledButton
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.components.CompactTextButton
-import com.breakthebarriers.unbar.model.NetTestResult
-import com.breakthebarriers.unbar.model.NetTestRow
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
 /**
- * (1.0.5) Network test: what gets through on the network the phone is on
+ * Network test: what gets through on the network the phone is on
  * (plain DNS, DNS reaching the server, a real tunnel handshake), with a
  * suggestion the user can save for this network only. Read-only until
  * the user taps "Use for this network". Colours: brand blue (primary) for
@@ -80,20 +72,13 @@ fun NetworkTestScreen(
     val running = result?.running == true
     val blue = MaterialTheme.colorScheme.primary
     val orange = UnbarOrange
-    val backSource = remember { MutableInteractionSource() }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.network_test)) },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        interactionSource = backSource,
-                        modifier = Modifier.pressScale(backSource, 0.85f)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.back)) // (1.0.5-beta48)
-                    }
+                    BackIconButton(onBack)
                 }
             )
         }
@@ -115,12 +100,14 @@ fun NetworkTestScreen(
                         if (running) {
                             CompactOutlinedButton(
                                 text = stringResource(R.string.network_test_stop),
-                                onClick = onStop
+                                onClick = onStop,
+                                contentColor = orange
                             )
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = blue)
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = orange)
                         } else {
                             CompactFilledButton(
                                 text = stringResource(R.string.network_test_start),
+                                containerColor = orange,
                                 onClick = { notStarted = !onStart() }
                             )
                         }
@@ -131,7 +118,7 @@ fun NetworkTestScreen(
                             2 -> R.string.network_test_stage_2
                             else -> R.string.network_test_stage_3
                         }
-                        Text(stringResource(stage), style = MaterialTheme.typography.bodySmall, color = blue)
+                        Text(stringResource(stage), style = MaterialTheme.typography.bodySmall, color = orange)
                     }
                     if (notStarted && !running) {
                         Text(stringResource(R.string.network_test_not_started), style = MaterialTheme.typography.bodySmall, color = orange)
@@ -168,12 +155,12 @@ fun NetworkTestScreen(
                             Text(stringResource(R.string.network_test_canceled), style = MaterialTheme.typography.bodySmall, color = orange)
                         }
                         if (s.hasRec) {
-                            // The app's TCP switch offers auto/on; "only" is shown and saved as on.
+ // The app's TCP switch offers auto/on; "only" is shown and saved as on.
                             val tcpOn = s.recTcpMode == "on" || s.recTcpMode == "only"
-                            // Same normalization as every other stored
-                            // size, so what is shown, compared and
-                            // saved is the canonical value (legacy
-                            // 768/1024 -> 752/992, invalid -> Auto).
+ // Same normalization as every other stored
+ // size, so what is shown, compared and
+ // saved is the canonical value (legacy
+ // 768/1024 -> 752/992, invalid -> Auto).
                             val recMaxAnswer = normalizeMaxAnswer(s.recMaxAnswer)
                             val tcpLabel = stringResource(if (tcpOn) R.string.network_test_tcp_on else R.string.network_test_tcp_auto)
                             val sizeLabel = if (recMaxAnswer == 0) stringResource(R.string.network_test_size_auto) else localizedNumber(recMaxAnswer)
@@ -194,6 +181,7 @@ fun NetworkTestScreen(
                         }
                         CompactOutlinedButton(
                             text = stringResource(R.string.network_test_share),
+                            contentColor = orange,
                             onClick = {
                                 val send = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
@@ -220,7 +208,8 @@ fun NetworkTestScreen(
                         Text(stringResource(R.string.network_test_saved, tcpLabel, sizeLabel), style = MaterialTheme.typography.bodyMedium)
                         CompactTextButton(
                             text = stringResource(R.string.network_test_forget),
-                            onClick = onForget
+                            onClick = onForget,
+                            contentColor = orange
                         )
                     }
                 }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- produceState producers assign value via withContext; the
+         checker cannot see through the suspension. -->
+    <issue id="ProduceStateDoesNotAssignValue" severity="warning" />
+    <!-- Initial value only, read once for collectAsStateWithLifecycle. -->
+    <issue id="StateFlowValueCalledInComposition" severity="warning" />
+    <!-- Inner Scaffold padding intentionally unused: the parent
+         Scaffold already insets this content (see ServersScreen). -->
+    <issue id="UnusedMaterial3ScaffoldPaddingParameter" severity="warning" />
+    <!-- Guarded compat: PendingIntent overload on API 34+, deprecated
+         Intent overload only below it (see UnbarTileService). -->
+    <issue id="StartActivityAndCollapseDeprecated" severity="warning" />
+</lint>

@@ -2,16 +2,16 @@ package com.breakthebarriers.unbar.data.subscription
 
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.data.config.ExportedUnbarConfig
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
-import java.io.BufferedReader
 import com.breakthebarriers.unbar.data.tunnel.TunnelHttp
+import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 
 enum class SubscriptionErrorKind {
     EMPTY_URL,
@@ -103,9 +103,9 @@ object SubscriptionFetcher {
     }
 
     private fun executeHttpsGet(startUrl: URL): HttpReadResult {
-        // (1.0.5, privacy): through the tunnel while connected, with
-        // no direct fallback (see TunnelHttp). Same rules as below:
-        // HTTPS only, every redirect included, at most 5 hops.
+ // through the tunnel while connected, with
+ // no direct fallback (see TunnelHttp). Same rules as below:
+ // HTTPS only, every redirect included, at most 5 hops.
         when (val r = TunnelHttp.fetch(
             startUrl.toString(),
             "application/json, text/plain;q=0.9, */*;q=0.8",

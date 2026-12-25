@@ -9,17 +9,17 @@ import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import com.breakthebarriers.unbar.data.tunnel.TunnelHttp
 import java.io.BufferedReader
 import java.io.File
-import com.breakthebarriers.unbar.data.tunnel.TunnelHttp
 import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
  * Checks GitHub Releases for a newer build of the app, and downloads
@@ -33,7 +33,7 @@ import java.security.MessageDigest
  * release APK is signed with the release key, so it installs over
  * the previous release build.
  *
- * (1.0.4, M7): an update is only offered when the release publishes
+ * an update is only offered when the release publishes
  * a SHA-256 for its APK — from the "<apk>.sha256" release asset
  * (the CI publishes one per APK) or from the release notes — and
  * the downloaded file is verified against that hash, plus its
@@ -43,14 +43,14 @@ import java.security.MessageDigest
  */
 data class ReleaseInfo(
     val tag: String,
-    /** Tag without the leading "v" — the version shown to the user. */
+ /** Tag without the leading "v" — the version shown to the user. */
     val version: String,
     val notes: String,
     val apkUrl: String,
     val apkName: String,
-    /** Expected SHA-256 of the APK (lowercase hex); "" when unknown. */
+ /** Expected SHA-256 of the APK (lowercase hex); "" when unknown. */
     val sha256: String = "",
-    /** Download URL of the "<apk>.sha256" asset; "" when the release has none. */
+ /** Download URL of the "<apk>.sha256" asset; "" when the release has none. */
     val sha256Url: String = ""
 )
 
@@ -58,7 +58,7 @@ enum class UpdateFailureKind {
     NETWORK,
     BAD_RESPONSE,
     NO_APK,
-    /** The release publishes no SHA-256 for its APK — fail closed, do not install. */
+ /** The release publishes no SHA-256 for its APK — fail closed, do not install. */
     NO_HASH
 }
 
@@ -78,11 +78,11 @@ object AppUpdateChecker {
     private const val MAX_NOTES_CHARS = 5000
     private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
-    /**
-     * Fetches the latest release and compares it with [currentVersion]
-     * (the installed version name, e.g. "1.0.53-debug"). One attempt,
-     * no retries: a failure is reported, not repeated.
-     */
+ /**
+ * Fetches the latest release and compares it with [currentVersion]
+ * (the installed version name, e.g. "an older build-debug"). One attempt,
+ * no retries: a failure is reported, not repeated.
+ */
     suspend fun checkForUpdate(currentVersion: String): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             val body = try {
@@ -95,21 +95,21 @@ object AppUpdateChecker {
             if (compareVersions(release.version, currentVersion) <= 0) {
                 return@withContext UpdateCheckResult.UpToDate
             }
-            // A newer release is only offered when its APK hash is
-            // known — a release with no published SHA-256 fails
-            // closed (NO_HASH) instead of installing unverified.
+ // A newer release is only offered when its APK hash is
+ // known — a release with no published SHA-256 fails
+ // closed (NO_HASH) instead of installing unverified.
             val verified = resolveExpectedHash(release)
                 ?: return@withContext UpdateCheckResult.Failed(UpdateFailureKind.NO_HASH)
             UpdateCheckResult.Available(verified)
         }
 
-    /**
-     * Resolves the expected SHA-256 for [release]: the hash parsed
-     * from the release notes if parseRelease found one, otherwise
-     * the "<apk>.sha256" asset (fetched here, HTTPS-only, same
-     * fetch as the release JSON). Null when no hash can be
-     * established — the caller fails closed.
-     */
+ /**
+ * Resolves the expected SHA-256 for [release]: the hash parsed
+ * from the release notes if parseRelease found one, otherwise
+ * the "<apk>.sha256" asset (fetched here, HTTPS-only, same
+ * fetch as the release JSON). Null when no hash can be
+ * established — the caller fails closed.
+ */
     private suspend fun resolveExpectedHash(release: ReleaseInfo): ReleaseInfo? =
         withContext(Dispatchers.IO) {
             if (release.sha256.isNotBlank()) return@withContext release
@@ -124,13 +124,13 @@ object AppUpdateChecker {
             release.copy(sha256 = hash)
         }
 
-    /**
-     * The SHA-256 hex token in [text] for [apkName]: prefer a token
-     * on a line naming the APK (the `sha256sum` "<hash>  <file>"
-     * format), otherwise the single token in the text when there
-     * is exactly one. Null when there is no token, or several
-     * unrelated ones and none names the APK — never guess.
-     */
+ /**
+ * The SHA-256 hex token in [text] for [apkName]: prefer a token
+ * on a line naming the APK (the `sha256sum` "<hash> <file>"
+ * format), otherwise the single token in the text when there
+ * is exactly one. Null when there is no token, or several
+ * unrelated ones and none names the APK — never guess.
+ */
     internal fun parseSha256(text: String, apkName: String): String? {
         val hex = Regex("[0-9a-fA-F]{64}")
         for (line in text.lines()) {
@@ -142,15 +142,15 @@ object AppUpdateChecker {
         return if (all.size == 1) all[0] else null
     }
 
-    /**
-     * Compares dotted version numbers ("1.0.53" vs "v1.0.0"). A leading
-     * "v" and build metadata ("+…") are ignored; a pre-release suffix
-     * ("-debug", "-beta") ranks below the same plain version, and
-     * missing parts count as zero ("1.0" == "1.0.0"). Non-numeric
-     * segments count as zero instead of crashing the compare. Returns
-     * a negative number when [a] is older than [b], zero when equal,
-     * a positive number when [a] is newer.
-     */
+ /**
+ * Compares dotted version numbers ("an older build" vs "v1.0.0"). A leading
+ * "v" and build metadata ("+…") are ignored; a pre-release suffix
+ * ("-debug", "-beta") ranks below the same plain version, and
+ * missing parts count as zero ("1.0" == "an older build"). Non-numeric
+ * segments count as zero instead of crashing the compare. Returns
+ * a negative number when [a] is older than [b], zero when equal,
+ * a positive number when [a] is newer.
+ */
     fun compareVersions(a: String, b: String): Int {
         val (coreA, preA) = splitVersion(a)
         val (coreB, preB) = splitVersion(b)
@@ -162,7 +162,7 @@ object AppUpdateChecker {
             val y = partsB.getOrNull(i)?.leadingDigits() ?: 0
             if (x != y) return x.compareTo(y)
         }
-        // Same numbers: a plain release outranks a pre-release.
+ // Same numbers: a plain release outranks a pre-release.
         return when {
             preA == null && preB == null -> 0
             preA == null -> 1
@@ -183,7 +183,7 @@ object AppUpdateChecker {
         return digits.toIntOrNull() ?: 0
     }
 
-    /** Parses a GitHub latest-release response. Null when it is not one. */
+ /** Parses a GitHub latest-release response. Null when it is not one. */
     internal fun parseRelease(body: String): ReleaseInfo? {
         val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val tag = root.optString("tag_name").trim()
@@ -193,9 +193,9 @@ object AppUpdateChecker {
 
         var apkUrl: String? = null
         var apkName: String? = null
-        // "<apk>.sha256" asset URLs, by asset name — the APK is
-        // picked first, then its checksum asset is matched to it
-        // (assets may arrive in any order).
+ // "<apk>.sha256" asset URLs, by asset name — the APK is
+ // picked first, then its checksum asset is matched to it
+ // (assets may arrive in any order).
         val sha256AssetUrls = mutableMapOf<String, String>()
         val assets = root.optJSONArray("assets")
         if (assets != null) {
@@ -209,10 +209,10 @@ object AppUpdateChecker {
                     continue
                 }
                 if (!name.endsWith(".apk", ignoreCase = true)) continue
-                // Prefer the release APK when a release ships more than
-                // one .apk asset; otherwise take the first .apk.
-                // (No early break: the .sha256 assets must all be
-                // collected too, and they may follow the APK.)
+ // Prefer the release APK when a release ships more than
+ // one .apk asset; otherwise take the first .apk.
+ // (No early break: the .sha256 assets must all be
+ // collected too, and they may follow the APK.)
                 if (apkUrl == null || name.contains("release", ignoreCase = true)) {
                     apkUrl = url
                     apkName = name.substringAfterLast('/')
@@ -222,9 +222,9 @@ object AppUpdateChecker {
         if (apkUrl == null || apkName.isNullOrEmpty()) return null
 
         val notes = root.optString("body").trim().take(MAX_NOTES_CHARS)
-        // Expected hash: the release notes first (a hash printed
-        // there), otherwise the "<apk>.sha256" asset — exact name
-        // match, else an asset named after the same APK base.
+ // Expected hash: the release notes first (a hash printed
+ // there), otherwise the "<apk>.sha256" asset — exact name
+ // match, else an asset named after the same APK base.
         val notesHash = parseSha256(notes, apkName)
         val apkBase = apkName.removeSuffix(".apk")
         val sha256Url = sha256AssetUrls["$apkName.sha256"]
@@ -243,11 +243,11 @@ object AppUpdateChecker {
         )
     }
 
-    /** HTTPS-only GET, following redirects by hand like the subscription fetch. */
+ /** HTTPS-only GET, following redirects by hand like the subscription fetch. */
     @Throws(IOException::class)
     private fun fetchText(startUrl: URL): String {
-        // (1.0.5, privacy): through the tunnel while connected, with
-        // no direct fallback (see TunnelHttp).
+ // through the tunnel while connected, with
+ // no direct fallback (see TunnelHttp).
         when (val r = TunnelHttp.fetch(startUrl.toString(), "application/vnd.github+json", MAX_BODY_CHARS.toLong() * 4)) {
             is TunnelHttp.Result.Ok -> {
                 if (r.body.length > MAX_BODY_CHARS) throw IOException("Response too large")
@@ -311,16 +311,16 @@ object AppUpdateChecker {
         throw IOException("Too many redirects")
     }
 
-    /**
-     * Enqueues the release APK with DownloadManager, into the app's own
-     * external files dir (no storage permission needed). Returns the
-     * download id, or -1 when the download could not start. A stale
-     * file with the same name is deleted first, so only bytes from
-     * this download can ever be installed — and the download id the
-     * caller keeps is bound to this [release] (its name + hash):
-     * the completion receiver must verify against that same release
-     * before installing.
-     */
+ /**
+ * Enqueues the release APK with DownloadManager, into the app's own
+ * external files dir (no storage permission needed). Returns the
+ * download id, or -1 when the download could not start. A stale
+ * file with the same name is deleted first, so only bytes from
+ * this download can ever be installed — and the download id the
+ * caller keeps is bound to this [release] (its name + hash):
+ * the completion receiver must verify against that same release
+ * before installing.
+ */
     fun enqueueDownload(context: Context, release: ReleaseInfo): Long {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
             ?: return -1
@@ -337,7 +337,7 @@ object AppUpdateChecker {
         return runCatching { dm.enqueue(request) }.getOrDefault(-1)
     }
 
-    /** The APK file of a previous download, if it is still on disk. */
+ /** The APK file of a previous download, if it is still on disk. */
     fun downloadedApkFile(context: Context, apkName: String): File? {
         val file = File(
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
@@ -346,18 +346,18 @@ object AppUpdateChecker {
         return if (file.exists()) file else null
     }
 
-    /** Deletes a downloaded APK file, if one is on disk. True when nothing remains. */
+ /** Deletes a downloaded APK file, if one is on disk. True when nothing remains. */
     fun deleteDownloadedApk(context: Context, apkName: String): Boolean {
         val file = downloadedApkFile(context, apkName) ?: return true
         return runCatching { file.delete() }.getOrDefault(false)
     }
 
-    /**
-     * (next) Upgrade cleanup: deletes every leftover update APK in the
-     * download folder (the release that was just installed, or an
-     * older one). Only *.apk files there; nothing else is touched.
-     * Returns how many files were deleted.
-     */
+ /**
+ * (next) Upgrade cleanup: deletes every leftover update APK in the
+ * download folder (the release that was just installed, or an
+ * older one). Only *.apk files there; nothing else is touched.
+ * Returns how many files were deleted.
+ */
     fun deleteAllDownloadedApks(context: Context): Int {
         val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return 0
         val files = dir.listFiles() ?: return 0
@@ -367,7 +367,7 @@ object AppUpdateChecker {
         }
     }
 
-    /** SHA-256 of a file (lowercase hex), or null on any read failure. */
+ /** SHA-256 of a file (lowercase hex), or null on any read failure. */
     fun sha256Hex(file: File): String? {
         return try {
             val digest = MessageDigest.getInstance("SHA-256")
@@ -385,15 +385,15 @@ object AppUpdateChecker {
         }
     }
 
-    /**
-     * Verifies a downloaded APK against [release] before it may be
-     * installed: the file must exist, its SHA-256 must equal the
-     * release's published hash, and its package must be this app
-     * with the release's version. A stale, tampered or wrong-version
-     * file fails and is deleted, never installed. Fail closed: a
-     * release with no known hash, or any check that cannot be
-     * performed, returns false.
-     */
+ /**
+ * Verifies a downloaded APK against [release] before it may be
+ * installed: the file must exist, its SHA-256 must equal the
+ * release's published hash, and its package must be this app
+ * with the release's version. A stale, tampered or wrong-version
+ * file fails and is deleted, never installed. Fail closed: a
+ * release with no known hash, or any check that cannot be
+ * performed, returns false.
+ */
     fun verifyDownloadedApk(context: Context, release: ReleaseInfo): Boolean {
         if (release.sha256.isBlank()) return false
         val file = downloadedApkFile(context, release.apkName) ?: return false
@@ -422,30 +422,30 @@ object AppUpdateChecker {
         return true
     }
 
-    /**
-     * Opens the package installer for a downloaded APK — but only
-     * after [verifyDownloadedApk] passes. A stale, tampered or
-     * wrong-version file is deleted and never installed; returns
-     * false in that case, and when the file is simply not there
-     * (the caller then starts a fresh download).
-     */
+ /**
+ * Opens the package installer for a downloaded APK — but only
+ * after [verifyDownloadedApk] passes. A stale, tampered or
+ * wrong-version file is deleted and never installed; returns
+ * false in that case, and when the file is simply not there
+ * (the caller then starts a fresh download).
+ */
     fun installDownloadedApk(context: Context, release: ReleaseInfo): Boolean {
         if (!verifyDownloadedApk(context, release)) return false
         return launchInstaller(context, release)
     }
 
-    /**
-     * Same as [installDownloadedApk], but the SHA-256 of the ~30 MB
-     * APK and the archive parse run on [Dispatchers.IO]; only the
-     * installer launch runs on the caller's (main) thread.
-     */
+ /**
+ * Same as [installDownloadedApk], but the SHA-256 of the ~30 MB
+ * APK and the archive parse run on [Dispatchers.IO]; only the
+ * installer launch runs on the caller's (main) thread.
+ */
     suspend fun installDownloadedApkAsync(context: Context, release: ReleaseInfo): Boolean {
         val verified = withContext(Dispatchers.IO) { verifyDownloadedApk(context, release) }
         if (!verified) return false
         return launchInstaller(context, release)
     }
 
-    /** Opens the package installer for an APK already verified by [verifyDownloadedApk]. */
+ /** Opens the package installer for an APK already verified by [verifyDownloadedApk]. */
     private fun launchInstaller(context: Context, release: ReleaseInfo): Boolean {
         val file = downloadedApkFile(context, release.apkName) ?: return false
         val uri = runCatching {
@@ -466,12 +466,12 @@ object AppUpdateChecker {
         }.getOrDefault(false)
     }
 
-    /** True when the app may install unknown apps (Android 8+ gate). */
+ /** True when the app may install unknown apps (Android 8+ gate). */
     fun canInstallUnknownApps(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             context.packageManager.canRequestPackageInstalls()
 
-    /** Opens the system screen where the user allows unknown-app installs for this app. */
+ /** Opens the system screen where the user allows unknown-app installs for this app. */
     fun openInstallUnknownAppsSettings(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
@@ -480,7 +480,7 @@ object AppUpdateChecker {
         runCatching { context.startActivity(intent) }
     }
 
-    /** True when the given DownloadManager download finished successfully. */
+ /** True when the given DownloadManager download finished successfully. */
     fun isDownloadSuccessful(context: Context, downloadId: Long): Boolean {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
             ?: return false

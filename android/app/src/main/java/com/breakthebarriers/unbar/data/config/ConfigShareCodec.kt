@@ -36,9 +36,9 @@ object ConfigShareCodec {
         encodeDefaults = true
     }
 
-    // Exported link is just the scheme plus the config code — no
-    // "import" host and no "data" parameter, for a cleaner link:
-    // unbar://<base64url-json>
+ // Exported link is just the scheme plus the config code — no
+ // "import" host and no "data" parameter, for a cleaner link:
+ // unbar://<base64url-json>
     fun exportToUri(
         name: String,
         zone: String,
@@ -64,26 +64,6 @@ object ConfigShareCodec {
         return "$SCHEME://$encoded"
     }
 
-    fun exportToJson(
-        name: String,
-        zone: String,
-        publicKeyB64: String,
-        resolverMode: ResolverMode,
-        resolvers: List<String>,
-        country: String
-    ): String {
-        val payload = ExportedUnbarConfig(
-            v = 1,
-            name = name.trim(),
-            zone = zone.trim(),
-            pubkey = publicKeyB64.trim(),
-            resolverMode = resolverMode.name,
-            resolvers = resolvers.map { it.trim() }.filter { it.isNotEmpty() },
-            country = country.trim().ifBlank { "IR" }
-        )
-        return json.encodeToString(payload)
-    }
-
     fun importFromString(input: String): Result<ExportedUnbarConfig> = runCatching {
         val trimmed = input.trim()
         require(trimmed.isNotEmpty()) { "Empty config" }
@@ -91,7 +71,7 @@ object ConfigShareCodec {
         val parsed = when {
             trimmed.startsWith("$SCHEME://", ignoreCase = true) -> {
                 val uri = Uri.parse(trimmed)
-                // Old format (kept working): unbar://import?data=<base64>
+ // Old format (kept working): unbar://import?data=<base64>
                 val dataParam = uri.getQueryParameter("data")
                 if (!dataParam.isNullOrBlank()) {
                     val decodedBytes = Base64.decode(
@@ -100,8 +80,8 @@ object ConfigShareCodec {
                     )
                     json.decodeFromString<ExportedUnbarConfig>(String(decodedBytes, Charsets.UTF_8))
                 } else {
-                    // New format: unbar://<base64> — the code is the
-                    // whole part after the scheme (up to any "?").
+ // New format: unbar://<base64> — the code is the
+ // whole part after the scheme (up to any "?").
                     val afterScheme = trimmed.substringAfter("://", "")
                         .substringBefore("?")
                         .trim()
@@ -115,7 +95,7 @@ object ConfigShareCodec {
                     if (code != null && code.trim().startsWith("{")) {
                         json.decodeFromString<ExportedUnbarConfig>(code)
                     } else {
-                        // Legacy param-style link: unbar://<zone>?pubkey=...
+ // Legacy param-style link: unbar://<zone>?pubkey=...
                         val zone = uri.getQueryParameter("zone")
                             ?: uri.host?.takeIf { it != HOST_IMPORT }
                             ?: throw IllegalArgumentException("Missing zone in URI")

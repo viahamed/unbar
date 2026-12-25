@@ -4,7 +4,7 @@ import android.util.Base64
 import com.breakthebarriers.unbar.data.db.ServerEntity
 
 /**
- * Server entry validation (B5, 1.0.15): the public key and the zone
+ * Server entry validation (B5, an older build): the public key and the zone
  * are validated at entry (add/edit dialog and config import), and
  * duplicates are rejected — before, any non-blank key/zone was
  * accepted and a bad key only failed later at connect time with a
@@ -13,7 +13,7 @@ import com.breakthebarriers.unbar.data.db.ServerEntity
  */
 object ServerValidation {
 
-    /** An Ed25519 public key is exactly 32 bytes, base64-encoded. */
+ /** An Ed25519 public key is exactly 32 bytes, base64-encoded. */
     fun validatePublicKeyB64(key: String): String? {
         val clean = key.trim()
         if (clean.isBlank()) return "Public key is required"
@@ -26,7 +26,7 @@ object ServerValidation {
         return null
     }
 
-    /** A zone is a DNS hostname: labels of letters/digits/hyphens, dot-separated. */
+ /** A zone is a DNS hostname: labels of letters/digits/hyphens, dot-separated. */
     fun validateZone(zone: String): String? {
         val clean = zone.trim()
         if (clean.isBlank()) return "Zone is required"
@@ -39,7 +39,7 @@ object ServerValidation {
         return null
     }
 
-    /** True when another server (not the one being edited) already has this zone + key. */
+ /** True when another server (not the one being edited) already has this zone + key. */
     fun isDuplicate(
         servers: List<ServerEntity>,
         excludeId: Long?,
@@ -53,7 +53,7 @@ object ServerValidation {
         }
     }
 
-    /** Full entry check: zone, then key, then duplicate. Returns the first error, or null. */
+ /** Full entry check: zone, then key, then duplicate. Returns the first error, or null. */
     fun validateEntry(
         servers: List<ServerEntity>,
         excludeId: Long?,
