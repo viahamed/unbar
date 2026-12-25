@@ -119,6 +119,8 @@ jobs:
         if: failure()
         run: |
           grep -R -h -A3 '<failure' android/app/build/test-results/testDebugUnitTest/*.xml || true
+          grep -h 'Error:' android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | sed -E 's/.*\[([A-Za-z]+)\]/\1/' | sort | uniq -c | sort -rn || true
+          grep -h 'Error:' android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | head -140 || true
 
       - name: Upload debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -246,6 +248,8 @@ jobs:
         if: failure()
         run: |
           grep -R -h -A3 '<failure' android/app/build/test-results/testDebugUnitTest/*.xml || true
+          grep -h 'Error:' android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | sed -E 's/.*\[([A-Za-z]+)\]/\1/' | sort | uniq -c | sort -rn || true
+          grep -h 'Error:' android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | head -140 || true
 
       - name: Rename release APKs and write checksums
         run: |
