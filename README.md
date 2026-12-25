@@ -67,6 +67,12 @@
   <a href="fastlane/metadata/android/fa/images/phoneScreenshots/16.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/16.png" width="180"></a>
   <a href="fastlane/metadata/android/fa/images/phoneScreenshots/17.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/17.png" width="180"></a>
   <a href="fastlane/metadata/android/fa/images/phoneScreenshots/18.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/18.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/19.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/19.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/20.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/20.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/21.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/21.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/22.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/22.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/23.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/23.png" width="180"></a>
+  <a href="fastlane/metadata/android/fa/images/phoneScreenshots/24.png"><img src="fastlane/metadata/android/fa/images/phoneScreenshots/24.png" width="180"></a>
 </p>
 
 ## آنبار چیست
@@ -371,6 +377,12 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
   <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/16.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/16.png" width="180"></a>
   <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/17.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/17.png" width="180"></a>
   <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/18.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/18.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/19.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/19.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/20.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/20.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/21.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/21.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/22.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/22.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/23.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/23.png" width="180"></a>
+  <a href="fastlane/metadata/android/en-US/images/phoneScreenshots/24.png"><img src="fastlane/metadata/android/en-US/images/phoneScreenshots/24.png" width="180"></a>
 </p>
 
 ## What Unbar is
