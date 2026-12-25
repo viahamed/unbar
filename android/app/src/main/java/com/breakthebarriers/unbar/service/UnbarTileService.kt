@@ -9,6 +9,7 @@ import android.net.VpnService
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import androidx.annotation.RequiresApi
 import com.breakthebarriers.unbar.MainActivity
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.UnbarApplication
@@ -34,6 +35,7 @@ import kotlinx.coroutines.withContext
 // (same process), so it never shows a stale state. The app asks the
 // tile to refresh (requestUpdate) whenever the tunnel state changes
 // (TunnelManager.markConnected/markDisconnected/markError).
+@RequiresApi(Build.VERSION_CODES.N)
 class UnbarTileService : TileService() {
 
     private val serviceJob = SupervisorJob()

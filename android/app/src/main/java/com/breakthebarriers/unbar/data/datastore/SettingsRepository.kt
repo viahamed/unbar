@@ -238,7 +238,7 @@ class SettingsRepository(
             ) return
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val uiModeManager = context.getSystemService(UiModeManager::class.java)
+                    val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
                     uiModeManager?.setApplicationNightMode(applicationNightModeFor(themeMode))
                 } else {
                     AppCompatDelegate.setDefaultNightMode(appCompatNightModeFor(themeMode))

@@ -99,7 +99,7 @@ object NetworkIdentity {
  /** The key for [network], or null when no stable id is available. */
     fun keyFor(context: Context, network: Network?): String? {
         if (network == null) return null
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
         val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return null
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return null
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
@@ -143,7 +143,7 @@ object NetworkIdentity {
  * that have no Network object (app start, the Settings screen).
  */
     fun currentKey(context: Context): String? {
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
         val candidates = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 runCatching { cm.activeNetwork }.getOrNull()?.let { add(it) }
@@ -161,7 +161,7 @@ object NetworkIdentity {
     }
 
     private fun cellularOperator(context: Context): String? {
-        val base = context.getSystemService(TelephonyManager::class.java) ?: return null
+        val base = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return null
         val tm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             val subId = SubscriptionManager.getDefaultDataSubscriptionId()
             if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {

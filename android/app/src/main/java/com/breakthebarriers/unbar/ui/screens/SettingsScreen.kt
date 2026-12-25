@@ -896,7 +896,7 @@ private const val SOCKS_AUTH_ANIM_MS = 250
 // Network mode: whether a non-VPN network with internet lists any DNS
 // server (the same networks TunnelManager.networkDnsServers reads).
 private fun networkHasDns(context: Context): Boolean = runCatching {
-    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
     cm.allNetworks.any { n ->
         val caps = cm.getNetworkCapabilities(n) ?: return@any false
         !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
@@ -1987,7 +1987,7 @@ private fun pathDiagnosticsReport(paths: List<CoreTunnelBridge.SoarPathStat>): S
 // fa), for chip labels that are not built from a string resource.
 @Composable
 internal fun localizedNumber(value: Int): String =
-    String.format(LocalConfiguration.current.locales[0], "%d", value)
+    String.format(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) LocalConfiguration.current.locales[0] else @Suppress("DEPRECATION") LocalConfiguration.current.locale, "%d", value)
 
 // Auto sizes each resolver path on its own, starting at 512 and
 // trying larger classes up to 1232. Show only the largest size

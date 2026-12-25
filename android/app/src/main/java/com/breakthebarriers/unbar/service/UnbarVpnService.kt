@@ -334,7 +334,7 @@ class UnbarVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        connectivityManager = getSystemService(ConnectivityManager::class.java)
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
  // Seed the underlying-network selection synchronously so the
  // first connect already uses the right network for MTU,
  // resolver pool, per-network settings and network DNS,
@@ -503,7 +503,7 @@ class UnbarVpnService : VpnService() {
  // the captured fd is closed; a fresh session's blackhole is
  // a different fd and is never touched here.
         runCatching { capturedBlackhole?.close() }
-        runCatching { setUnderlyingNetworks(null) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) runCatching { setUnderlyingNetworks(null) }
  // Only publish "disconnected" if no newer session has taken
  // over in the meantime.
         if (isLatest(generation)) {
@@ -1337,7 +1337,7 @@ class UnbarVpnService : VpnService() {
                 tunOwnerGeneration = generation
             }
             runCatching {
-                setUnderlyingNetworks(underlyingNetwork?.let { arrayOf(it) })
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) setUnderlyingNetworks(underlyingNetwork?.let { arrayOf(it) })
             }
             established
         }
@@ -1476,7 +1476,7 @@ class UnbarVpnService : VpnService() {
                 blackholeOwnerGeneration = owner
             }
             runCatching {
-                setUnderlyingNetworks(underlyingNetwork?.let { arrayOf(it) })
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) setUnderlyingNetworks(underlyingNetwork?.let { arrayOf(it) })
             }
             true
         }
@@ -1834,10 +1834,10 @@ class UnbarVpnService : VpnService() {
                                 container.logStore.info("SoarPath", summary)
                             }
                             val nowMs = System.currentTimeMillis()
- // the path list is short: every 2 minutes,
- // only the 8 widest paths, plus how many are left out.
- // a resolver has one path per transport, so
- // TCP paths carry a /tcp tag and health is tracked per path.
+                            // the path list is short: every 2 minutes,
+                            // only the 8 widest paths, plus how many are left out.
+                            // a resolver has one path per transport, so
+                            // TCP paths carry a /tcp tag and health is tracked per path.
                             fun key(p: CoreTunnelBridge.SoarPathStat) =
                                 if (p.transport.equals("tcp", ignoreCase = true)) "${p.resolver}/tcp" else p.resolver
                             if (nowMs - lastPathListMs >= 120_000L) {
@@ -2056,7 +2056,7 @@ class UnbarVpnService : VpnService() {
                 )
                 closeBlackholeUpTo(targetBlackholeOwner)
                 if (isLatest(generation)) {
-                    runCatching { setUnderlyingNetworks(null) }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) runCatching { setUnderlyingNetworks(null) }
                     container.logStore.info(TAG, "Disconnected")
                     container.tunnelManager.markDisconnected()
                     if (setLifecycleState(generation, LifecycleState.IDLE)) {
@@ -2249,7 +2249,7 @@ class UnbarVpnService : VpnService() {
  // Tell Android which network the live TUN/blackhole rides,
  // so system accounting/default-network logic stays correct.
         if (hasTunInterface() || hasBlackhole()) {
-            runCatching { setUnderlyingNetworks(selected?.let { arrayOf(it) }) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) runCatching { setUnderlyingNetworks(selected?.let { arrayOf(it) }) }
         }
         if (userRequestedStop) return
         when (lifecycleState) {
@@ -2630,7 +2630,7 @@ class UnbarVpnService : VpnService() {
                 description = getString(R.string.notif_channel_desc)
                 setShowBadge(false)
             }
-            val nm = getSystemService(NotificationManager::class.java)
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.createNotificationChannel(channel)
         }
     }

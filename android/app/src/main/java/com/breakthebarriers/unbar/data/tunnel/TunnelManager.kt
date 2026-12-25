@@ -2605,7 +2605,7 @@ fun stopNetworkTest() {
  * without which it cannot be reached at all. At most 4.
  */
 fun networkDnsServers(network: Network? = null): List<String> = runCatching {
-    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return emptyList()
     val underlying = if (network != null) {
         network
     } else {

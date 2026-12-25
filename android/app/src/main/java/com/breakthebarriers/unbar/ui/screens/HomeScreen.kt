@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import android.os.Build
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -299,7 +301,7 @@ Column(
  // name in the app language, a dot, then the
  // IP muted (no monospace, no flag).
                             val country = snapshot.stats.serverCountry
-                            val appLocale = LocalConfiguration.current.locales[0]
+                            val appLocale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) LocalConfiguration.current.locales[0] else @Suppress("DEPRECATION") LocalConfiguration.current.locale
                             val countryName = remember(country, appLocale) {
                                 if (country.length == 2) {
                                     Locale("", country.uppercase())
