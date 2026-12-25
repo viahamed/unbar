@@ -16,7 +16,9 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        mavenCentral()
+        // Google-hosted Maven Central mirror: avoids repo.maven.apache.org
+        // rate limits (HTTP 429) breaking CI dependency downloads.
+        maven("https://maven-central.storage-download.googleapis.com/maven2")
     }
 }
 
