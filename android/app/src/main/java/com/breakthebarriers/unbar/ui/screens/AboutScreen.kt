@@ -562,7 +562,8 @@ private fun AboutUpdateRow(context: Context, isDark: Boolean) {
         else -> null
     }
     AboutLinkRow(
-        icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(20.dp)) }, // phone + arrow         title = stringResource(R.string.update_check),
+        icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(20.dp)) },
+        title = stringResource(R.string.update_check),
  // Persian text with the Latin version isolated LTR, so the
  // label reads first in Persian.
         subtitle = if (upToDate) {

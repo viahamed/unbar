@@ -27,7 +27,6 @@ import com.breakthebarriers.unbar.model.DiscoveryMode
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 import com.breakthebarriers.unbar.model.ResolverMode
 import com.breakthebarriers.unbar.widget.UnbarWidgetUpdater
-import java.lang.Long
 import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -1124,7 +1123,7 @@ internal fun rangeToCidrs(start: Long, end: Long): List<String> {
     val out = ArrayList<String>()
     var cur = start
     while (cur <= end) {
-        var size = if (cur == 0L) 32 else Long.numberOfTrailingZeros(cur).coerceAtMost(32)
+        var size = if (cur == 0L) 32 else java.lang.Long.numberOfTrailingZeros(cur).coerceAtMost(32)
         while (size > 0 && cur + (1L shl size) - 1 > end) size--
         out.add("${longToIpv4(cur)}/${32 - size}")
         cur += 1L shl size
@@ -1233,8 +1232,8 @@ internal fun parseIpv6Groups(raw: String): IntArray? {
         val v4 = canonicalIpv4(after) ?: return null
         val n = ipv4ToLong(v4)
         text = text.substring(0, lastColon + 1) +
-            Long.toHexString((n shr 16) and 0xFFFF) + ":" +
-            Long.toHexString(n and 0xFFFF)
+            java.lang.Long.toHexString((n shr 16) and 0xFFFF) + ":" +
+            java.lang.Long.toHexString(n and 0xFFFF)
     }
     val dbl = text.indexOf("::")
     if (dbl >= 0 && dbl != text.lastIndexOf("::")) return null

@@ -617,7 +617,7 @@ fun ServersScreen(
     }
 }
 
-private enum class AddSheetPage { Cards, Import, Manual, Subscription }
+internal enum class AddSheetPage { Cards, Import, Manual, Subscription }
 
 // Two toggle chips, side by side, in the app's own chip
 // style (like VPN / SOCKS in Settings). "Fastest" picks the
