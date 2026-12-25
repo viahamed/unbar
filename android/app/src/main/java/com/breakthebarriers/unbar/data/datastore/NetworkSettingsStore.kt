@@ -115,7 +115,6 @@ class NetworkSettingsStore(context: Context) {
  // Only the network's own servers are kept here, never pool entries.
 
     private val dnsOk = MutableStateFlow(loadDnsOk())
-        networkKey?.let { dnsOk.value[it]?.addrs } ?: emptySet()
 
     @Synchronized
     fun putNetworkDnsOk(networkKey: String, addrs: Set<String>) {
