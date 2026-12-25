@@ -761,11 +761,11 @@ THEME_XML = """<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
     <int name="colors_main" value="%d" />
     <int name="colors_accent" value="%d" />
 </map>
-""" % (argb("#7C3AED"), argb("#06B6D4"))
+""" % (argb("#6D28D9"), argb("#0E7490"))
 
 
 def write_theme_pair():
-    """App closed: store the picked pair (#7C3AED / #06B6D4) with Custom
+    """App closed: store the picked pair (#6D28D9 / #0E7490) with Custom
     off, the way the app keeps it (UnbarPalette, prefs unbar_theme), so
     tapping Custom brings it in. Read once at app start."""
     shell(f"am force-stop {PKG}")
@@ -879,9 +879,9 @@ def cap_extra():
     if n:
         shot("24")
         back()
-    # Update check at the bottom of Settings.
-    nav("nav_settings")
-    scroll_top()
+    # Update check at the bottom of About.
+    nav("nav_about")
+    scroll_top(3)
     n = scroll_to(1200, text=S("update_check"))
     if n:
         shot("25")
