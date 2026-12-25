@@ -136,16 +136,6 @@ android {
             // Robolectric layout/render regression tests read the
             // real resources (strings, fonts, themes).
             isIncludeAndroidResources = true
-            all {
-                // Robolectric downloads its android-all runtime at
-                // test time; use the Google Maven Central mirror
-                // (repo.maven.apache.org rate-limits CI with 429).
-                systemProperty(
-                    "robolectric.dependency.repo.url",
-                    "https://maven-central.storage-download.googleapis.com/maven2"
-                )
-                systemProperty("robolectric.dependency.repo.id", "maven-central-mirror")
-            }
         }
     }
 
@@ -225,4 +215,15 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test.junit4)
+}
+
+// Robolectric downloads its android-all runtime at test time; use
+// the Google Maven Central mirror (repo.maven.apache.org
+// rate-limits CI with HTTP 429).
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty(
+        "robolectric.dependency.repo.url",
+        "https://maven-central.storage-download.googleapis.com/maven2"
+    )
+    systemProperty("robolectric.dependency.repo.id", "maven-central-mirror")
 }
