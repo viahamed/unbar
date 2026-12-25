@@ -337,7 +337,7 @@ internal fun SubscriptionAddForm(
                 Text(
                     text = stringResource(R.string.subscription_paste),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Visible
                 )
             }
 
@@ -368,7 +368,7 @@ internal fun SubscriptionAddForm(
                         if (editingSubscriptionId != null) R.string.save else R.string.add_action
                     ),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Visible
                 )
             }
         }
@@ -549,7 +549,7 @@ internal fun SubscriptionStatusTrailing(status: SubscriptionStatus) {
                     fontWeight = FontWeight.Medium,
                     color = onFill(UnbarOrange),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Visible,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -678,7 +678,7 @@ internal fun SubscriptionRowCard(
                     text = "\u2066${subscription.url}\u2069",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Visible
                 )
  // Only "Last updated: …" (user, : the server count
  // is not needed and made the line wrap untidily).
@@ -687,7 +687,7 @@ internal fun SubscriptionRowCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Visible
                 )
             }
 
@@ -874,7 +874,7 @@ internal fun ChipLabel(
             text = text,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Visible
         )
     }
 }
