@@ -7,6 +7,7 @@ import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import com.breakthebarriers.unbar.AppContainer
 import com.breakthebarriers.unbar.UnbarApplication
+import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.model.TunnelStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,8 +20,8 @@ object UnbarWidgetUpdater {
 private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 fun update(context: Context) {
-    // The state is captured now, on the caller's thread (as before);
-    // only the write runs in the background.
+ // The state is captured now, on the caller's thread (as before);
+ // only the write runs in the background.
     val state = capture(context) ?: return
     scope.launch { write(state) }
 }
@@ -62,18 +63,18 @@ private fun capture(context: Context): WidgetState? {
         appContext = appContext,
         container = container,
         status = status,
-        // (1.0.5, F1) The display state, from the single source — the
-        // widget pill follows the home card pill.
+ // The display state, from the single source — the
+ // widget pill follows the home card pill.
         displayStatus = container.tunnelManager.displayStatus.value.name,
         connectedServerName = snapshot.connectedServerName,
         serverIp = snapshot.connectedServerIp,
         country = snapshot.stats.serverCountry,
-        // (1.0.7) when the session started, for "Unbar · since HH:mm".
+ // when the session started, for "Unbar · since HH:mm".
         sinceMs = snapshot.connectedSinceMs?.toString().orEmpty(),
-        // (1.0.8) The app's theme (SYSTEM / LIGHT / DARK): the launcher
-        // draws the widget with the phone's night mode, so a forced app
-        // theme has to be handed over.
-        theme = com.breakthebarriers.unbar.data.datastore.SettingsRepository.storedThemeModeName(appContext)
+ // The app's theme (SYSTEM / LIGHT / DARK): the launcher
+ // draws the widget with the phone's night mode, so a forced app
+ // theme has to be handed over.
+        theme = SettingsRepository.storedThemeModeName(appContext)
     )
 }
 

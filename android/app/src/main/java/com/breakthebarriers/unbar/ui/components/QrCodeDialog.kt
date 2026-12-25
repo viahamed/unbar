@@ -1,14 +1,13 @@
 package com.breakthebarriers.unbar.ui.components
 
-import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,9 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material3.AlertDialog
-import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -48,16 +46,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
+import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
+import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) // FilterChip on older Material3
 @Composable
 fun ExportConfigDialog(
     serverName: String,
     exportUri: String,
-    // (1.0.5-beta51): the server's subscription link, when it came from
-    // one. The dialog then has two modes: the config itself, or the
-    // subscription link as a QR, so another phone can add the whole
-    // subscription by scanning instead of typing the link.
+ // the server's subscription link, when it came from
+ // one. The dialog then has two modes: the config itself, or the
+ // subscription link as a QR, so another phone can add the whole
+ // subscription by scanning instead of typing the link.
     subscriptionUrl: String? = null,
     onDismiss: () -> Unit
 ) {
@@ -71,9 +72,9 @@ fun ExportConfigDialog(
     val copySource = remember { MutableInteractionSource() }
     val closeSource = remember { MutableInteractionSource() }
 
-    // (A4, 1.0.15): scale+fade enter/exit instead of popping in/out.
+ // (A4, an older build): scale+fade enter/exit instead of popping in/out.
     AnimatedDialog(onDismiss = onDismiss) { dismiss ->
-        AlertDialog(
+        UnbarAlertDialog(
             onDismissRequest = dismiss,
             title = {
                 Text(text = "${stringResource(R.string.export_config)}: $serverName")
@@ -110,7 +111,7 @@ fun ExportConfigDialog(
                                 bitmap = qrBitmap.asImageBitmap(),
                                 contentDescription = stringResource(
                                     if (showSubscription) R.string.cd_subscription_qr else R.string.cd_config_qr
-                                ), // (1.0.5-beta48)
+                                ),
                                 modifier = Modifier.size(190.dp)
                             )
                         }
@@ -134,6 +135,7 @@ fun ExportConfigDialog(
             confirmButton = {
                 Button(
                     shape = UnbarButtonShape,
+                    colors = accentButtonColors(),
                     onClick = {
                         clipboard.setText(AnnotatedString(shownText))
                         copied = true
@@ -147,6 +149,7 @@ fun ExportConfigDialog(
             dismissButton = {
                 TextButton(
                     onClick = dismiss,
+                    colors = neutralTextButtonColors(),
                     interactionSource = closeSource,
                     modifier = Modifier.pressScale(closeSource, 0.95f)
                 ) {
@@ -174,7 +177,7 @@ fun ImportConfigForm(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = stringResource(R.string.import_paste_hint), // (1.0.5-beta48)
+            text = stringResource(R.string.import_paste_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -184,7 +187,7 @@ fun ImportConfigForm(
                 rawText = it
                 errorText = null
             },
-            label = { Text(stringResource(R.string.import_field_label), maxLines = 1, softWrap = false) }, // (1.0.5-beta48)
+            label = { Text(stringResource(R.string.import_field_label), maxLines = 1, softWrap = false) },
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
             maxLines = 5
@@ -196,6 +199,9 @@ fun ImportConfigForm(
         ) {
             OutlinedButton(
                 shape = UnbarButtonShape,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = UnbarOrange
+                ),
                 onClick = onScanQr,
                 interactionSource = scanSource,
                 modifier = Modifier.weight(1f).pressScale(scanSource, 0.95f)
@@ -210,6 +216,9 @@ fun ImportConfigForm(
             }
             OutlinedButton(
                 shape = UnbarButtonShape,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = UnbarOrange
+                ),
                 onClick = {
                     clipboard.getText()?.text?.let {
                         rawText = it
@@ -219,16 +228,12 @@ fun ImportConfigForm(
                 interactionSource = pasteSource,
                 modifier = Modifier.weight(1f).pressScale(pasteSource, 0.95f)
             ) {
-                Text(stringResource(R.string.subscription_paste), maxLines = 1, softWrap = false) // (1.0.5-beta48)
+                Text(stringResource(R.string.subscription_paste), maxLines = 1, softWrap = false)
             }
         }
         if (errorText != null) {
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = errorText!!,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.error
-            )
+            WarningBox(text = errorText!!)
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -237,6 +242,7 @@ fun ImportConfigForm(
         ) {
             TextButton(
                 onClick = onDismiss,
+                colors = neutralTextButtonColors(),
                 interactionSource = cancelSource,
                 modifier = Modifier.pressScale(cancelSource, 0.95f)
             ) {
@@ -245,6 +251,7 @@ fun ImportConfigForm(
             Spacer(modifier = Modifier.width(8.dp))
             Button(
                 shape = UnbarButtonShape,
+                colors = accentButtonColors(),
                 onClick = {
                     val err = onImport(rawText)
                     if (err == null) onDismiss() else errorText = err
@@ -253,9 +260,9 @@ fun ImportConfigForm(
                 interactionSource = importSource,
                 modifier = Modifier.pressScale(importSource, 0.95f, enabled = rawText.isNotBlank())
             ) {
-                // This button imports the pasted/scanned config — it is
-                // an action, not a settings Save (the app has no Save
-                // buttons: every setting auto-saves).
+ // This button imports the pasted/scanned config — it is
+ // an action, not a settings Save (the app has no Save
+ // buttons: every setting auto-saves).
                 Text(stringResource(R.string.import_config))
             }
         }

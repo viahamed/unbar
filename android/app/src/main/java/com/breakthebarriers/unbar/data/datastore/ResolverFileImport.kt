@@ -1,16 +1,16 @@
 package com.breakthebarriers.unbar.data.datastore
 
-// (1.0.2) Resolver list import: cleans a .txt file of resolver
+// Resolver list import: cleans a .txt file of resolver
 // addresses into the same canonical entries the Custom field uses
 // ("ip:port" or "network/prefix"), and reports what it fixed.
-//
+
 // Accepted in the file: single IPv4 addresses (with or without a
 // port), CIDR ranges, dash ranges ("a.b.c.d-a.b.c.e"), separated by
 // new lines, commas, semicolons, spaces or tabs (Persian separators
-// and digits too). Text around an address ("DNS: 1.1.1.1") is
+// and digits too). Text around an address ("DNS: an older build.1") is
 // ignored; "#" and "//" start a comment. Anything without a valid
-// IPv4 address (hostnames, IPv6, "300.1.2.3") is reported, not kept.
-//
+// IPv4 address (hostnames, IPv6, "300.an older build") is reported, not kept.
+
 // Beyond the Custom field's per-entry cleaning, a file is also
 // de-duplicated, single :53 addresses already inside an imported
 // range are dropped, ranges inside a larger range are dropped, and
@@ -79,7 +79,7 @@ fun cleanResolverFile(text: String): ResolverImportResult {
         var line = rawLine
         val hash = line.indexOf('#')
         if (hash >= 0) line = line.substring(0, hash)
-        val slashes = line.indexOf("//")
+        val slashes = line.indexOf("// ")
         if (slashes >= 0) line = line.substring(0, slashes)
         line = line.trim()
         if (line.isEmpty()) continue
@@ -89,7 +89,7 @@ fun cleanResolverFile(text: String): ResolverImportResult {
             ignored.add(line.take(40))
             continue
         }
-        // Leftover words around the addresses count as a cleaned line.
+ // Leftover words around the addresses count as a cleaned line.
         val leftover = ADDRESS_IN_TEXT.replace(line, " ")
             .filterNot { it == ',' || it == ';' || it.isWhitespace() }
         if (leftover.isNotEmpty()) cleaned++
@@ -122,14 +122,14 @@ fun cleanResolverFile(text: String): ResolverImportResult {
     val duplicates = raw.size - distinct.size
 
     val parsed = distinct.mapNotNull { parseEntry(it) }
-    // Ranges, widest first: keep a range unless a kept range covers it.
+ // Ranges, widest first: keep a range unless a kept range covers it.
     val keptRanges = ArrayList<Parsed>()
     for (r in parsed.filter { it.prefix != null }.sortedWith(compareBy({ it.prefix }, { it.start }))) {
         if (keptRanges.none { it.start <= r.start && r.end <= it.end }) keptRanges.add(r)
     }
     val scannable = keptRanges.filter { 32 - (it.prefix ?: 32) <= MAX_RANGE_HOST_BITS }
     val singles = parsed.filter { it.prefix == null }
-    // A single :53 address inside a scannable range is scanned anyway.
+ // A single :53 address inside a scannable range is scanned anyway.
     val keptSingles = singles.filter { s ->
         !(s.port == 53 && scannable.any { it.start <= s.start && s.start <= it.end })
     }

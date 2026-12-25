@@ -3,7 +3,7 @@ package com.breakthebarriers.unbar.data.db
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-// One completed VPN/SOCKS session (1.0.15, C8: connection history).
+// One completed VPN/SOCKS session .
 // A row is opened when the tunnel connects and closed when it
 // disconnects (or errors after connecting). Only the last ~30 rows
 // are kept; older ones are pruned on disconnect. The list answers
@@ -18,9 +18,9 @@ data class SessionEntity(
     val serverName: String,
     val serverZone: String,
     val startedAtMs: Long,
-    // Null while the session is still open (the app was killed or the
-    // service died before it closed). Unfinished rows are dropped on
-    // the next app start, so the list never shows a half-open session.
+ // Null while the session is still open (the app was killed or the
+ // service died before it closed). Unfinished rows are dropped on
+ // the next app start, so the list never shows a half-open session.
     val endedAtMs: Long? = null,
     val durationMs: Long = 0L,
     val bytesUp: Long = 0L,

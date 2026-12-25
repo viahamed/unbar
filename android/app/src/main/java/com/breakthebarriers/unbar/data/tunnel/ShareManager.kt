@@ -6,6 +6,9 @@ import com.breakthebarriers.unbar.data.datastore.SettingsRepository
 import com.breakthebarriers.unbar.data.datastore.ShareCredentials
 import com.breakthebarriers.unbar.data.logs.LogStore
 import com.breakthebarriers.unbar.model.TunnelStatus
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,12 +24,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.net.Inet4Address
-import java.net.NetworkInterface
-import java.net.URLEncoder
 
 /**
- * (1.0.5) Share the connection with other devices on the phone's hotspot
+ * Share the connection with other devices on the phone's hotspot
  * or Wi-Fi: one port serving SOCKS5 and HTTP proxy, out through the tunnel
  * (core/share.go). No root: each device sets the proxy itself, or scans
  * the QR code in Settings.
@@ -57,12 +57,12 @@ class ShareManager(
         val port: Int = 8090,
         val username: String = USERNAME,
         val password: String = "",
-        // (1.0.5-beta9) A real setting, default true: the password may be
-        // turned off, for a hotspot or Wi-Fi the user trusts — Android's
-        // and iOS's own Wi-Fi proxy settings have no password field, so
-        // a protected share can never work through the system proxy.
-        // The Settings screen warns while it is off, on hotspot and
-        // Wi-Fi alike.
+ // A real setting, default true: the password may be
+ // turned off, for a hotspot or Wi-Fi the user trusts — Android's
+ // and iOS's own Wi-Fi proxy settings have no password field, so
+ // a protected share can never work through the system proxy.
+ // The Settings screen warns while it is off, on hotspot and
+ // Wi-Fi alike.
         val requireAuth: Boolean = true,
         val addresses: List<Address> = emptyList(),
         val clients: Int = 0,
@@ -82,7 +82,7 @@ class ShareManager(
 
     init {
         scope.launch {
-            // A random password for this install, made once on first start.
+ // A random password for this install, made once on first start.
             runCatching { settingsRepo.ensureSharePassword() }
             val connected = tunnelManager.snapshot.map { it.status == TunnelStatus.CONNECTED }.distinctUntilChanged()
             val config = settingsRepo.settingsFlow
@@ -103,17 +103,17 @@ class ShareManager(
         }
     }
 
-    // Runs until the tunnel or the setting changes (collectLatest cancels it).
+ // Runs until the tunnel or the setting changes (collectLatest cancels it).
     private suspend fun runSharing(cfg: Config) {
-        // (1.0.5-beta9) No password: empty credentials together. The core
-        // accepts that (StartShare) and serves SOCKS5 and HTTP with no
-        // auth; the stored username/password stay saved for when the
-        // user turns the password back on.
+ // No password: empty credentials together. The core
+ // accepts that (StartShare) and serves SOCKS5 and HTTP with no
+ // auth; the stored username/password stay saved for when the
+ // user turns the password back on.
         val user = if (cfg.requireAuth) cfg.username else ""
         val pass = if (cfg.requireAuth) cfg.password else ""
         if (cfg.requireAuth && (user.isEmpty() || pass.isEmpty())) {
-            // The install's password is made on first start; never share with
-            // a half-set pair when the password is required.
+ // The install's password is made on first start; never share with
+ // a half-set pair when the password is required.
             _state.value = _state.value.copy(running = false, error = null)
             return
         }
@@ -133,14 +133,14 @@ class ShareManager(
                 val clients = bridge.shareClients().coerceAtLeast(0)
                 _state.value = _state.value.copy(running = true, addresses = addrs, clients = clients, error = null)
                 holdWakeLock(clients > 0)
-                // Back off when nobody is connected or the screen is
-                // off: 5 s polling forever (interface walk + JNI) costs
-                // battery for nothing. Stay fast while there is no LAN
-                // address yet (the user is turning the hotspot or Wi-Fi
-                // on), and cut the long wait short when the screen
-                // comes back on. The wake-lock timeout (WAKE_MS) stays
-                // longer than IDLE_REFRESH_MS, so a held lock is
-                // renewed before it lapses.
+ // Back off when nobody is connected or the screen is
+ // off: 5 s polling forever (interface walk + JNI) costs
+ // battery for nothing. Stay fast while there is no LAN
+ // address yet (the user is turning the hotspot or Wi-Fi
+ // on), and cut the long wait short when the screen
+ // comes back on. The wake-lock timeout (WAKE_MS) stays
+ // longer than IDLE_REFRESH_MS, so a held lock is
+ // renewed before it lapses.
                 val idle = !tunnelManager.isScreenOn || (clients == 0 && addrs.isNotEmpty())
                 if (idle) {
                     withTimeoutOrNull(IDLE_REFRESH_MS) {
@@ -166,8 +166,8 @@ class ShareManager(
         _state.value = _state.value.copy(running = false, clients = 0)
     }
 
-    // A timed lock, renewed every refresh while a device is connected,
-    // so a missed release can never hold the CPU for long.
+ // A timed lock, renewed every refresh while a device is connected,
+ // so a missed release can never hold the CPU for long.
     @Synchronized
     private fun holdWakeLock(hold: Boolean) {
         if (hold) {
@@ -187,8 +187,8 @@ class ShareManager(
         private const val IDLE_REFRESH_MS = 30_000L
         private const val WAKE_MS = 60_000L
 
-        // Interfaces that are never the LAN side: mobile data, VPNs,
-        // tunnels and 464XLAT.
+ // Interfaces that are never the LAN side: mobile data, VPNs,
+ // tunnels and 464XLAT.
         private val NOT_LAN = listOf(
             "rmnet", "r_rmnet", "rev_rmnet", "ccmni", "pdp", "v4-", "clat", "tun", "ppp",
             "ipsec", "dummy", "seth", "epdg", "ifb", "sit", "ip6tnl", "lo"
@@ -206,7 +206,7 @@ class ShareManager(
             else -> Kind.OTHER
         }
 
-        /** The phone's own private IPv4 addresses on LAN-side interfaces, hotspot first. */
+ /** The phone's own private IPv4 addresses on LAN-side interfaces, hotspot first. */
         fun lanAddresses(): List<Address> {
             val out = mutableListOf<Address>()
             val ifaces = runCatching { NetworkInterface.getNetworkInterfaces()?.toList() }.getOrNull().orEmpty()
@@ -225,13 +225,13 @@ class ShareManager(
 
         private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-        /** Telegram's own proxy link: one tap or scan sets Telegram up. */
+ /** Telegram's own proxy link: one tap or scan sets Telegram up. */
         fun telegramLink(s: State, ip: String): String = buildString {
             append("tg://socks?server=").append(ip).append("&port=").append(s.port)
             if (s.requireAuth) append("&user=").append(enc(s.username)).append("&pass=").append(enc(s.password))
         }
 
-        /** A standard proxy URI that v2rayNG, NekoBox, Shadowrocket and similar import. */
+ /** A standard proxy URI that v2rayNG, NekoBox, Shadowrocket and similar import. */
         fun socksUri(s: State, ip: String): String = buildString {
             append("socks5://")
             if (s.requireAuth) append(enc(s.username)).append(':').append(enc(s.password)).append('@')

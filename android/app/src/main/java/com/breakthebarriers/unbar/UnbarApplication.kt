@@ -15,6 +15,8 @@ import com.breakthebarriers.unbar.data.upgrade.UpgradeRunner
 import com.breakthebarriers.unbar.model.LogLevel
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
 import com.breakthebarriers.unbar.tunnel.HevStallCounter
+import com.breakthebarriers.unbar.ui.theme.UnbarPalette
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +37,7 @@ class AppContainer(application: UnbarApplication) {
         logStore = logStore,
         bridge = coreBridge
     )
-    // (1.0.5) Connection sharing over a hotspot / Wi-Fi.
+ // Connection sharing over a hotspot / Wi-Fi.
     val shareManager = ShareManager(
         context = application,
         settingsRepo = settingsRepository,
@@ -44,9 +46,9 @@ class AppContainer(application: UnbarApplication) {
         logStore = logStore
     )
 
-    // (next) True once this start's upgrade run (UpgradeRunner) has
-    // finished. The splash gate and the VPN connect path wait for it,
-    // so nothing acts on pre-migration settings or caches.
+ // (next) True once this start's upgrade run (UpgradeRunner) has
+ // finished. The splash gate and the VPN connect path wait for it,
+ // so nothing acts on pre-migration settings or caches.
     val upgradeDone: StateFlow<Boolean> get() = UpgradeRunner.done
 }
 
@@ -58,50 +60,50 @@ class UnbarApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // (1.0.7) Local crash report: installed first, so a crash in
-        // the rest of start-up is caught too. Nothing is ever sent.
+ // Local crash report: installed first, so a crash in
+ // the rest of start-up is caught too. Nothing is ever sent.
         CrashReporter.install(this)
-        // (next) Versioned upgrades: decide fresh install vs existing
-        // install from the files on disk BEFORE anything below reads or
-        // seeds stored data (the theme mirror right below would).
+ // (next) Versioned upgrades: decide fresh install vs existing
+ // install from the files on disk BEFORE anything below reads or
+ // seeds stored data (the theme mirror right below would).
         val startInfo = UpgradeRunner.prepare(this)
-        // The previous run was another build (the update just
-        // installed): its Go crash / crash report belongs to that
-        // build, not this one. Dropped before collectGoCrash below
-        // would stamp an old Go crash with this version.
+ // The previous run was another build (the update just
+ // installed): its Go crash / crash report belongs to that
+ // build, not this one. Dropped before collectGoCrash below
+ // would stamp an old Go crash with this version.
         if (startInfo.previousRunOtherVersion) {
             CrashReporter.dropReportsFromOtherVersions(this)
         }
-        // Register/migrate the stored Light/Dark/System choice with
-        // Android itself, so the next cold-start system splash is
-        // already in the app theme from its first frame.
+ // Register/migrate the stored Light/Dark/System choice with
+ // Android itself, so the next cold-start system splash is
+ // already in the app theme from its first frame.
         SettingsRepository.applyStoredThemeModeToSystem(this)
-        // (1.0.8) The user's custom colours, before any screen or widget draws.
-        com.breakthebarriers.unbar.ui.theme.UnbarPalette.load(this)
+ // The user's custom colours, before any screen or widget draws.
+        UnbarPalette.load(this)
         ForegroundTracker.register(this)
         container = AppContainer(this)
         CrashReporter.recentLogs = { container.logStore.formatForExport() }
-        // A Go crash from the last run becomes the pending report now
-        // (a tiny file), so the UI sees it on its first frame.
+ // A Go crash from the last run becomes the pending report now
+ // (a tiny file), so the UI sees it on its first frame.
         CrashReporter.collectGoCrash(this)
-        // (1.0.5-beta4, battery) The connected stats loop ticks every
-        // 10s while nobody watches; the app coming to the foreground
-        // wakes it so the UI gets fresh numbers at once.
+ // The connected stats loop ticks every
+ // 10s while nobody watches; the app coming to the foreground
+ // wakes it so the UI gets fresh numbers at once.
         ForegroundTracker.onForegroundChanged = { foreground ->
             if (foreground) container.tunnelManager.wakeStatsLoop()
         }
-        // (1.0.5) Geo lists live in app storage, downloaded after install.
-        container.coreBridge.setGeoDir(java.io.File(filesDir, "geo").absolutePath)
-        // Route bridge lifecycle/failure messages into the in-app
-        // diagnostic log (not just logcat), so a bridge failure is
-        // visible on the Logs screen. LogStore drops INFO/WARN when
-        // diagnostic logging is off, but ERROR is always kept.
+ // Geo lists live in app storage, downloaded after install.
+        container.coreBridge.setGeoDir(File(filesDir, "geo").absolutePath)
+ // Route bridge lifecycle/failure messages into the in-app
+ // diagnostic log (not just logcat), so a bridge failure is
+ // visible on the Logs screen. LogStore drops INFO/WARN when
+ // diagnostic logging is off, but ERROR is always kept.
         HevSocks5Tunnel.logSink = { level, message ->
             when (level) {
                 LogLevel.INFO -> container.logStore.info("HevSocks5Tunnel", message)
-                // (1.0.5-beta48) splice_f EAGAIN fires up to once a second
-                // during any upload stall and filled the 500-line buffer.
-                // Count it here; the 20s Stats tick writes one summary.
+ // splice_f EAGAIN fires up to once a second
+ // during any upload stall and filled the 500-line buffer.
+ // Count it here; the 20s Stats tick writes one summary.
                 LogLevel.WARN -> if (message.contains("splice_f EAGAIN")) {
                     HevStallCounter.record(message)
                 } else {
@@ -110,47 +112,47 @@ class UnbarApplication : Application() {
                 LogLevel.ERROR -> container.logStore.error("HevSocks5Tunnel", message)
             }
         }
-        // Apply the saved diagnostic-logging switch before anything logs.
+ // Apply the saved diagnostic-logging switch before anything logs.
         CoroutineScope(Dispatchers.IO).launch {
-            // (next) The upgrade steps run first, before anything acts
-            // on settings (the old per-start migrations of Iran geo
-            // bypass, answer size and per-network 512 now live there
-            // and run once). Never throws; marks upgradeDone at the end.
+ // (next) The upgrade steps run first, before anything acts
+ // on settings (the old per-start migrations of Iran geo
+ // bypass, answer size and per-network 512 now live there
+ // and run once). Never throws; marks upgradeDone at the end.
             UpgradeRunner.run(this@UnbarApplication, container)
-            // (next) Language/theme mirrors follow DataStore now that it
-            // has loaded (repairs a mirror stuck on SYSTEM by an old
-            // timeout seed; cheap no-op when they already agree).
+ // (next) Language/theme mirrors follow DataStore now that it
+ // has loaded (repairs a mirror stuck on SYSTEM by an old
+ // timeout seed; cheap no-op when they already agree).
             runCatching { container.settingsRepository.resyncAppearanceMirrors() }
-            // (1.0.7) Read the switch before the crash file below, so
-            // early start-up lines are not dropped as disabled. (Splash
-            // diagnostics no longer use LogStore at all:
-            // MainActivity.splashLog writes them, and splash errors
-            // too, to logcat only, on purpose.)
+ // Read the switch before the crash file below, so
+ // early start-up lines are not dropped as disabled. (Splash
+ // diagnostics no longer use LogStore at all:
+ // MainActivity.splashLog writes them, and splash errors
+ // too, to logcat only, on purpose.)
             runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
-                // (1.0.4, H7): the Go core follows the same switch.
+ // the Go core follows the same switch.
                 container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)
             }
-            // (1.0.7) Point the Go runtime's crash output at the file
-            // again (this truncates it; the last run's Go crash was
-            // already collected above, before this coroutine).
+ // Point the Go runtime's crash output at the file
+ // again (this truncates it; the last run's Go crash was
+ // already collected above, before this coroutine).
             runCatching {
                 core.Core.setCrashFile(CrashReporter.goCrashFile(this@UnbarApplication).absolutePath)
             }
         }
-        // (1.0.15, L4/B3/C2): no WorkManager health worker is scheduled
-        // on cold start anymore. The periodic worker reconnected
-        // without stopping the old tunnel first, so it could kill a
-        // tunnel instead of reviving it; network-change auto-reconnect
-        // (in the VPN service) replaces it. The in-service watchdog
-        // (20s bridge test) is the health check that stays. Room's
-        // getInstance above is just a builder — the database opens
-        // lazily on first query (background thread), so nothing else
-        // here does main-thread disk I/O.
+ // no WorkManager health worker is scheduled
+ // on cold start anymore. The periodic worker reconnected
+ // without stopping the old tunnel first, so it could kill a
+ // tunnel instead of reviving it; network-change auto-reconnect
+ // (in the VPN service) replaces it. The in-service watchdog
+ // (20s bridge test) is the health check that stays. Room's
+ // getInstance above is just a builder — the database opens
+ // lazily on first query (background thread), so nothing else
+ // here does main-thread disk I/O.
     }
 }
 
-// (1.0.53): minimal foreground tracking for the silent background
+// minimal foreground tracking for the silent background
 // re-scan — true while any activity is started. No new dependency:
 // plain ActivityLifecycleCallbacks on the Application. Callbacks
 // run on the main thread; the flag is volatile for cross-thread
@@ -160,7 +162,7 @@ object ForegroundTracker : Application.ActivityLifecycleCallbacks {
     var isForeground: Boolean = false
         private set
     private var startedCount = 0
-    // (1.0.5-beta4): called on the main thread when isForeground flips.
+ // called on the main thread when isForeground flips.
     @Volatile
     var onForegroundChanged: ((Boolean) -> Unit)? = null
 

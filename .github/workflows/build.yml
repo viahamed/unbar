@@ -108,12 +108,19 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon
         env:
           UNBAR_DEBUG_KEYSTORE: ${{ github.workspace }}/debug.keystore
           UNBAR_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.UNBAR_DEBUG_KEYSTORE_PASSWORD }}
           UNBAR_DEBUG_KEY_ALIAS: ${{ secrets.UNBAR_DEBUG_KEY_ALIAS }}
           UNBAR_DEBUG_KEY_PASSWORD: ${{ secrets.UNBAR_DEBUG_KEY_PASSWORD }}
+
+      - name: Show unit-test failures
+        if: failure()
+        run: |
+          grep -R -h -A3 '<failure' android/app/build/test-results/testDebugUnitTest/*.xml || true
+          grep -h 'Error:' android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | sed -E 's/.*\[([A-Za-z]+)\]/\1/' | sort | uniq -c | sort -rn || true
+          grep -h 'Error:' android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | head -140 || true
 
       - name: Upload debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -230,12 +237,19 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew testDebugUnitTest lintDebug assembleRelease --no-daemon
         env:
           UNBAR_RELEASE_KEYSTORE: ${{ github.workspace }}/release.keystore
           UNBAR_KEYSTORE_PASSWORD: ${{ secrets.UNBAR_KEYSTORE_PASSWORD }}
           UNBAR_KEY_ALIAS: ${{ secrets.UNBAR_KEY_ALIAS }}
           UNBAR_KEY_PASSWORD: ${{ secrets.UNBAR_KEY_PASSWORD }}
+
+      - name: Show unit-test failures
+        if: failure()
+        run: |
+          grep -R -h -A3 '<failure' android/app/build/test-results/testDebugUnitTest/*.xml || true
+          grep -h 'Error:' android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | sed -E 's/.*\[([A-Za-z]+)\]/\1/' | sort | uniq -c | sort -rn || true
+          grep -h 'Error:' android/app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt | head -140 || true
 
       - name: Rename release APKs and write checksums
         run: |

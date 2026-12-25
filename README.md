@@ -31,21 +31,20 @@
 
 - وب‌سایت: [unbar.cc](https://unbar.cc).
 - کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp).
-- نسخهٔ فعلی: **1.0.8** — اندروید (iOS روی 1.0.5 مانده است).
+- نسخهٔ فعلی: **1.0.9** — اندروید (iOS روی 1.0.5 مانده است).
 
-### تازه‌های 1.0.8
+### تازه‌های 1.0.9
 
-- **رنگ‌های دلخواه:** در تنظیمات › ظاهر › رنگ‌ها، «آنبار» (آبی و نارنجی همیشگی) یا «سفارشی» را انتخاب کنید و رنگ اصلی و تأکیدی خودتان را با انتخابگر فام، اشباع و روشنایی بگذارید. یک انتخاب برای تم روشن و تیره کافی است؛ متن روی دکمه‌ها خودش سفید یا تیره می‌شود، آیکن‌های صفحهٔ خانه، نوار پایین و ویجت هم همرنگ می‌شوند و اگر رنگی کم‌خوانا باشد هشدار می‌دهد. لوگوها همان می‌مانند.
-- **پشتیبان‌گیری و بازیابی:** سرورها، اشتراک‌ها، فهرست ریزالورها و تنظیمات در یک فایل ذخیره و از همان فایل برگردانده می‌شوند.
-- **تأیید پیش از افزودن:** هر سرور، کانفیگ، کد QR یا لینک اشتراک تازه اول نشان داده می‌شود (zone، اثر انگشت کلید و نام سرورها) و فقط بعد از تأیید شما اضافه می‌شود؛ سرور تازه انتخاب می‌شود ولی خودش وصل نمی‌شود.
-- **مصرف واقعی:** «این اتصال»، «امروز» و «این ماه» همهٔ بایت‌های DNS روی شبکه را می‌شمارند و امروز و این ماه بعد از نیمه‌شب درست عوض می‌شوند.
+- **رنگ خوانا در همه‌جا:** متن روی دکمه‌ها و چیپ‌های پرشده فقط سفید خالص یا مشکی خالص است و بر اساس کنتراست انتخاب می‌شود؛ روی نارنجی و آبی روشن مشکی است.
+- **یک زبان رنگی واحد:** رنگ اصلی برای VPN، ‏UDP، سیستم، خودکار، آنبار و تأییدهای عادی؛ رنگ تأکیدی برای پراکسی، ‏UDP + TCP، انتخاب‌های دستی و سفارشی، اسکن، افزودن سرور، هشدار و حذف. دایرهٔ سوییچ همیشه سفید می‌ماند.
+- **اکشن‌های سرور با رنگ تأکیدی:** تست، اشتراک‌گذاری، ویرایش، حذف و به‌روزرسانی اشتراک تک‌لایه و با رنگ تأکیدی‌اند.
+- **دیالوگ‌ها و هشدارها:** همهٔ دیالوگ‌ها قاب تأکیدی دارند؛ هشدار، خطا و حذف آیکن اخطار دولایه هم دارند.
+- **لوگوی خانه تابع تم شما:** لوگوی بالای صفحهٔ خانه دولایه و همرنگ رنگ‌های شماست؛ لوگوی درباره و صفحهٔ شروع ثابت برند می‌ماند.
 
 ### تغییرات و بهبودها
 
-- نوارهای کیفیت اتصال دقیق‌تر شدند: جریمهٔ تأخیر از ۳۰۰ میلی‌ثانیه شروع می‌شود و اگر سرور ۱۰ ثانیه جواب ندهد، یک نوار نشان داده می‌شود.
-- تنظیمات مرتب‌تر به این ترتیب: اتصال، ریزالورها، محافظت، مسیریابی، پراکسی، اشتراک اتصال، محدودیت سرعت، ظاهر، پشتیبان‌گیری، عیب‌یابی؛ کادرهای فشرده برای پورت و محدودیت سرعت و کارت اشتراک اتصال با آدرس و QR در یک کادر.
-- همهٔ هشدارها و خطاها در یک شکل: کادر با لبهٔ نارنجی و آیکن هشدار.
-- ویجت ۲×۱ صفحهٔ اصلی با وضعیت و دکمهٔ روشن/خاموش که از تم برنامه پیروی می‌کند، میان‌برهای برنامه، به‌روزرسانی روان‌تر و حجم کمتر.
+- راهنما به ترتیب تنظیمات چیده شد و برچسب «سریع‌ترین» در صفحهٔ باریک و فونت بزرگ دیگر بریده نمی‌شود.
+- کد، رشته و منابع مرده حذف و فایل‌های بزرگ تقسیم شدند؛ CI پیش از ساخت APK تست‌های اندروید و lint را اجرا می‌کند.
 
 ## اسکرین‌شات‌ها
 
@@ -125,7 +124,7 @@
 - **VPN همیشه روشن داخل برنامه:** در iOS یک کلید در تنظیمات > محافظت است (VPN درخواستی سیستم)؛ در حالت VPN ترافیک IPv6 هم داخل تونل می‌رود و بیرون نشت نمی‌کند.
 - **مسیریابی به‌ازای هر برنامه ندارد:** VPN به‌ازای هر برنامه در iOS فقط با مدیریت سازمانی ممکن است.
 - **حالت SOCKS ثانویه است:** در iOS محدودیت‌های پس‌زمینه کار با پراکسی محلی را محدود می‌کند؛ حالت اصلی VPN است.
-- **راهنما / آموزش:** iOS هنوز روی 1.0.5 است، پس صفحهٔ اصلی‌اش آکاردئون «راهنما» دارد و تنظیمات و سرورها آکاردئون «آموزش»؛ در اندروید 1.0.8 راهنما با آیکن کتاب در نوار بالا باز می‌شود. نوار پایین تازه، حالت ریزالور «شبکه» و صفحهٔ «درباره»ٔ تازه فعلاً فقط در اندروید هستند.
+- **راهنما / آموزش:** iOS هنوز روی 1.0.5 است، پس صفحهٔ اصلی‌اش آکاردئون «راهنما» دارد و تنظیمات و سرورها آکاردئون «آموزش»؛ در اندروید 1.0.9 راهنما با آیکن کتاب در نوار بالا باز می‌شود. نوار پایین تازه، حالت ریزالور «شبکه» و صفحهٔ «درباره»ٔ تازه فعلاً فقط در اندروید هستند.
 
 ## نصب
 
@@ -137,15 +136,15 @@
 2. آن را روی گوشی نصب کنید. آنبار به اندروید ۵٫۰ یا جدیدتر نیاز دارد.
 3. یک سرور اضافه کنید (بخش بعد) و وصل شوید.
 
-فایل‌های نسخهٔ 1.0.8 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.0.8)):
+فایل‌های نسخهٔ 1.0.9 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.0.9)):
 
 | فایل | مناسب برای | SHA-256 |
 |---|---|---|
-| `Unbar-1.0.8-universal.apk` (۱۱٫۵ مگابایت) | نمی‌دانید کدام؟ همین را بگیرید | `38f32f466148f5d6bb9dbf0ed785e1477de9c33b2e82c0983968fd0bdea33130` |
-| `Unbar-1.0.8-arm64-v8a.apk` (۸٫۰ مگابایت) | بیشتر گوشی‌های جدید | `e107e46d96ef69dacbc0805ba2575bbd25891c4e5e12926a36254fecddfc2e87` |
-| `Unbar-1.0.8-armeabi-v7a.apk` (۸٫۲ مگابایت) | گوشی‌های قدیمی‌تر ۳۲ بیتی | `c7cac9782c83190ea71f5f750dbdd8b66109e105dcb183847dd0c7bf6277f411` |
+| `Unbar-1.0.9-universal.apk` (۱۱٫۵ مگابایت) | نمی‌دانید کدام؟ همین را بگیرید | `685a4bb5d5d95842257f97291d811a76e1513bb5bda7c5862f8c7cd698f4546e` |
+| `Unbar-1.0.9-arm64-v8a.apk` (۸٫۰ مگابایت) | بیشتر گوشی‌های جدید | `c99e7c26d8380027f2ce9c4543916b63c1e7ee342f7811c7adab6cd6ddfd4525` |
+| `Unbar-1.0.9-armeabi-v7a.apk` (۸٫۲ مگابایت) | گوشی‌های قدیمی‌تر ۳۲ بیتی | `dbdb064d92d8b48c01a377b418335fe5d242daf18118e93bcaa59b6133dd7fa0` |
 
-از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.0.8 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
+از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.0.9 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
 
 نسخه‌های منتشرشده با کلید ریلیز پروژه امضا می‌شوند. نسخهٔ F-Droid با کلید F-Droid امضا می‌شود، پس نسخهٔ گیت‌هاب و F-Droid روی هم نصب نمی‌شوند؛ یکی را انتخاب کنید و به‌روزرسانی را از همان منبع بگیرید.
 
@@ -336,21 +335,20 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 
 - Website: [unbar.cc](https://unbar.cc).
 - Telegram channel: [@Unbarapp](https://t.me/Unbarapp).
-- Current version: **1.0.8** — Android (iOS stays on 1.0.5).
+- Current version: **1.0.9** — Android (iOS stays on 1.0.5).
 
-### What's new in 1.0.8
+### What's new in 1.0.9
 
-- **Custom colours:** in Settings › Appearance › Colors, pick Unbar (the usual blue and orange) or Custom and set your own main and accent colour with a hue, saturation and lightness picker. One pick serves light and dark themes; text on buttons turns white or dark by itself, the Home icons, the tab bar and the widget follow, and a warning shows when a colour is hard to read. Logos stay as they are.
-- **Backup and restore:** servers, subscriptions, resolver lists and settings saved to one file and brought back from it.
-- **Confirm before adding:** every new server, config, QR code or subscription link is shown first (zone, key fingerprint and server names) and added only after you confirm; a new server is selected but does not connect by itself.
-- **Real data usage:** Session, Today and This month count every DNS byte on the network, and Today and This month roll over correctly after midnight.
+- **Readable colours everywhere:** text on filled buttons and chips is pure white or pure black, chosen by contrast; on orange and light blue it is black.
+- **One colour language:** the main colour marks VPN, UDP, System, Auto, Unbar and normal confirmations; the accent colour marks Proxy, UDP + TCP, manual and custom choices, Scan, adding a server, warnings and delete actions. The switch thumb always stays white.
+- **Server actions in accent:** test, share, edit, delete and subscription refresh are single-layer accent icons.
+- **Dialogs and warnings:** every dialog has an accent frame; warning, error and delete dialogs also carry the two-layer warning icon.
+- **Home logo follows your theme:** the Home header logo is two-layer and follows your colours; the About and splash logos stay the fixed brand logo.
 
 ### Changes and improvements
 
-- Recalibrated connection quality bars: the latency penalty starts at 300 ms, and a server that stops answering for 10 s shows one bar.
-- Tidier Settings in this order: Connection, Resolvers, Protection, Routing, Proxy, Share, Speed limit, Appearance, Backup, Diagnostics; compact port and speed-limit boxes, and the Share card with the address and QR in one box.
-- One style for every warning and error: an orange outlined box with a warning icon.
-- A 2×1 home-screen widget with the status and a power button that follows the app theme, app shortcuts, smoother upgrades and a smaller app.
+- The Guide now follows the Settings order, and “Fastest” is no longer cut off on narrow screens with large fonts.
+- Dead code, strings and resources were removed and oversized files split; CI runs the Android unit tests and lint before building the APK.
 
 ## Screenshots
 
@@ -430,7 +428,7 @@ The iOS version uses the same shared Go core and Soar tunnel, and most features 
 - **Always-on VPN is in the app:** on iOS it is a toggle in Settings > Protection (the system's on-demand VPN); in VPN mode IPv6 also goes inside the tunnel, so it cannot leak around it.
 - **No per-app routing:** per-app VPN on iOS is only possible with enterprise management.
 - **SOCKS mode is secondary:** on iOS, backgrounding limits what other apps can do with a local proxy; VPN is the primary mode.
-- **Guide / Tutorials:** iOS is still on 1.0.5, so its Home page has a Guide accordion and Settings and Servers have Tutorial accordions; on Android 1.0.8 the Guide opens from the book icon in the top bar. The tab bar, the Network resolver mode and the new About screen are Android only for now.
+- **Guide / Tutorials:** iOS is still on 1.0.5, so its Home page has a Guide accordion and Settings and Servers have Tutorial accordions; on Android 1.0.9 the Guide opens from the book icon in the top bar. The tab bar, the Network resolver mode and the new About screen are Android only for now.
 
 ## Installation
 
@@ -442,15 +440,15 @@ Unbar is available on [F-Droid](https://f-droid.org/packages/com.breakthebarrier
 2. Install it on your phone. Unbar requires Android 5.0 or newer.
 3. Add a server (next section) and connect.
 
-Release 1.0.8 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.0.8)):
+Release 1.0.9 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.0.9)):
 
 | File | For | SHA-256 |
 |---|---|---|
-| `Unbar-1.0.8-universal.apk` (11.5 MB) | not sure? take this one | `38f32f466148f5d6bb9dbf0ed785e1477de9c33b2e82c0983968fd0bdea33130` |
-| `Unbar-1.0.8-arm64-v8a.apk` (8.0 MB) | most newer phones | `e107e46d96ef69dacbc0805ba2575bbd25891c4e5e12926a36254fecddfc2e87` |
-| `Unbar-1.0.8-armeabi-v7a.apk` (8.2 MB) | older 32-bit phones | `c7cac9782c83190ea71f5f750dbdd8b66109e105dcb183847dd0c7bf6277f411` |
+| `Unbar-1.0.9-universal.apk` (11.5 MB) | not sure? take this one | `685a4bb5d5d95842257f97291d811a76e1513bb5bda7c5862f8c7cd698f4546e` |
+| `Unbar-1.0.9-arm64-v8a.apk` (8.0 MB) | most newer phones | `c99e7c26d8380027f2ce9c4543916b63c1e7ee342f7811c7adab6cd6ddfd4525` |
+| `Unbar-1.0.9-armeabi-v7a.apk` (8.2 MB) | older 32-bit phones | `dbdb064d92d8b48c01a377b418335fe5d242daf18118e93bcaa59b6133dd7fa0` |
 
-From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.0.8 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
+From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.0.9 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
 
 Published releases are signed with the project's release key. The F-Droid build is signed with F-Droid's key, so GitHub and F-Droid installs can't update each other; pick one and keep updating from the same source.
 

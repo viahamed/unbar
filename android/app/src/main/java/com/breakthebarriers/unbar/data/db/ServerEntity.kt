@@ -11,11 +11,11 @@ data class ServerEntity(
     val zone: String,
     val publicKeyB64: String,
     val lastLatencyMs: Long? = null,
-    // (1.0.15, C6): which probe produced lastLatencyMs — "204" for
-    // the generate_204 probe (real RTT through the tunnel) or "dial"
-    // for the dial-based fallback. The server badge and the Home
-    // latency are only comparable when both are the same probe, so
-    // the badge labels a dial-based value as such.
+ // which probe produced lastLatencyMs — "204" for
+ // the generate_204 probe (real RTT through the tunnel) or "dial"
+ // for the dial-based fallback. The server badge and the Home
+ // latency are only comparable when both are the same probe, so
+ // the badge labels a dial-based value as such.
     val lastLatencyProbe: String? = null,
     val lastHealthy: Boolean? = null,
     val lastServerIp: String? = null,

@@ -15,19 +15,19 @@ package com.breakthebarriers.unbar.service
  */
 internal object PipelineTeardown {
 
-    /** Exclusive stale bound for one teardown. */
+ /** Exclusive stale bound for one teardown. */
     fun bound(owner: Long, engageGeneration: Long?, explicitBound: Long?): Long =
         explicitBound ?: maxOf(owner + 1, engageGeneration ?: 0L)
 
-    /** True when [resourceOwner] is a stale generation to stop. */
+ /** True when [resourceOwner] is a stale generation to stop. */
     fun isStale(resourceOwner: Long, bound: Long): Boolean =
         resourceOwner in 1 until bound
 
-    /** True when no stale resource remains: unowned, or fresh. */
+ /** True when no stale resource remains: unowned, or fresh. */
     fun isCleared(resourceOwner: Long, bound: Long): Boolean =
         resourceOwner == 0L || resourceOwner >= bound
 
-    /** Teardown is complete only once every stale resource stopped. */
+ /** Teardown is complete only once every stale resource stopped. */
     fun isComplete(
         hevStopped: Boolean,
         goStopped: Boolean,

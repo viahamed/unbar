@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
 /**
- * (1.0.5) Per-network memory of working settings: the TCP mode and DNS
+ * Per-network memory of working settings: the TCP mode and DNS
  * answer size that a network test found working on one network, saved
  * only when the user taps "Use for this network". On a later connect on
  * that network they override the global Settings for that connect; on
@@ -33,12 +33,12 @@ class NetworkSettingsStore(context: Context) {
     private val _entries = MutableStateFlow(load())
     val entries: StateFlow<Map<String, Entry>> = _entries.asStateFlow()
 
-    // The stored answer size always goes through the same
-    // normalization as the global setting (normalizeMaxAnswer):
-    // Auto/512/1232 and exact class sizes (512+48k) are kept,
-    // legacy 768/1024 become 752/992, anything else becomes Auto.
-    // A raw legacy/invalid per-network value must never reach the
-    // core just because it bypassed SettingsRepository.
+ // The stored answer size always goes through the same
+ // normalization as the global setting (normalizeMaxAnswer):
+ // Auto/512/1232 and exact class sizes (512+48k) are kept,
+ // legacy 768/1024 become 752/992, anything else becomes Auto.
+ // A raw legacy/invalid per-network value must never reach the
+ // core just because it bypassed SettingsRepository.
     fun get(networkKey: String?): Entry? = networkKey?.let { key ->
         _entries.value[key]?.let { it.copy(maxAnswer = normalizeMaxAnswer(it.maxAnswer)) }
     }
@@ -60,28 +60,28 @@ class NetworkSettingsStore(context: Context) {
         if (map.remove(networkKey) != null) save(map)
     }
 
-    // (1.0.5-beta5, 11c) One-off migration: saved 512 answers go back
-    // to Auto (0). The network test used to suggest 512 even when the
-    // network could carry 1232 (its vetting never moved enough data to
-    // prove a bigger size), so a saved 512 is "unproven", not a
-    // measured ceiling — Auto probes up to 1232 in normal use. SAFE
-    // by construction: entries in THIS store come only from the test
-    // button (the only put() caller is rememberForThisNetwork), so
-    // this cannot undo a manual global 512 — that lives in
-    // SettingsRepository's own store and is untouched.
-    //
-    // (next) Runs ONCE (flag MIGRATED_512_KEY). It used to run on every
-    // cold start, but the network test can now legitimately suggest
-    // 512 (a bigger size failed, or the global setting is manual 512),
-    // so a 512 the user saved with "Use for this network" was turned
-    // back into Auto at the next app start.
+ // One-off migration: saved 512 answers go back
+ // to Auto (0). The network test used to suggest 512 even when the
+ // network could carry 1232 (its vetting never moved enough data to
+ // prove a bigger size), so a saved 512 is "unproven", not a
+ // measured ceiling — Auto probes up to 1232 in normal use. SAFE
+ // by construction: entries in THIS store come only from the test
+ // button (the only put() caller is rememberForThisNetwork), so
+ // this cannot undo a manual global 512 — that lives in
+ // SettingsRepository's own store and is untouched.
+
+ // (next) Runs ONCE (flag MIGRATED_512_KEY). It used to run on every
+ // cold start, but the network test can now legitimately suggest
+ // 512 (a bigger size failed, or the global setting is manual 512),
+ // so a 512 the user saved with "Use for this network" was turned
+ // back into Auto at the next app start.
     @Synchronized
     fun migrate512ToAuto() {
         val firstRun = !prefs.getBoolean(MIGRATED_512_KEY, false)
-        // save() also persists the normalized form of every stored
-        // size (legacy 768/1024, invalid values), so the on-disk value
-        // catches up with what load()/get() show; that part is safe
-        // to repeat. Only the 512 -> Auto step is one-off.
+ // save() also persists the normalized form of every stored
+ // size (legacy 768/1024, invalid values), so the on-disk value
+ // catches up with what load()/get() show; that part is safe
+ // to repeat. Only the 512 -> Auto step is one-off.
         val migrated = _entries.value.mapValues { (_, e) ->
             val normalized = normalizeMaxAnswer(e.maxAnswer)
             e.copy(maxAnswer = if (firstRun && normalized == 512) 0 else normalized)
@@ -91,8 +91,8 @@ class NetworkSettingsStore(context: Context) {
     }
 
     private fun save(map: Map<String, Entry>) {
-        // Last line of defence: nothing unnormalized is persisted or
-        // emitted, whichever path built the map.
+ // Last line of defence: nothing unnormalized is persisted or
+ // emitted, whichever path built the map.
         val normalized = map.mapValues { (_, e) ->
             e.copy(maxAnswer = normalizeMaxAnswer(e.maxAnswer))
         }
@@ -104,21 +104,17 @@ class NetworkSettingsStore(context: Context) {
         _entries.value = normalized.toMap()
     }
 
-    // ---- (2026-12-04) Network DNS servers that carried the tunnel ----
-    //
-    // After a network test, the network's own DNS servers whose tunnel
-    // stage passed are remembered per network (same keyed hash, same
-    // MAX_NETWORKS cap), so the next connect on that network starts
-    // with them in the seed. Recorded automatically, since it changes
-    // no setting — only the order resolvers are tried in — and replaced
-    // by every later test on the same network (a failing row drops out).
-    // Only the network's own servers are kept here, never pool entries.
+ // ---- Network DNS servers that carried the tunnel ----
+
+ // After a network test, the network's own DNS servers whose tunnel
+ // stage passed are remembered per network (same keyed hash, same
+ // MAX_NETWORKS cap), so the next connect on that network starts
+ // with them in the seed. Recorded automatically, since it changes
+ // no setting — only the order resolvers are tried in — and replaced
+ // by every later test on the same network (a failing row drops out).
+ // Only the network's own servers are kept here, never pool entries.
 
     private val dnsOk = MutableStateFlow(loadDnsOk())
-
-    /** Network DNS servers ("ip:53" / "[v6]:53") the last test on [networkKey] verified. */
-    fun networkDnsOk(networkKey: String?): Set<String> =
-        networkKey?.let { dnsOk.value[it]?.addrs } ?: emptySet()
 
     @Synchronized
     fun putNetworkDnsOk(networkKey: String, addrs: Set<String>) {

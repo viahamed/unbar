@@ -94,10 +94,22 @@ class ServerAutoToggleChipsTest {
                 layoutResults.isNotEmpty() &&
                     layoutResults.all { it.lineCount == 1 }
             )
+            // didOverflowWidth is not usable here: with
+            // TextOverflow.Visible it reports true even when the
+            // measured text (50-53px) sits well inside its 92px
+            // max-width constraint. Prove no truncation directly:
+            // the single line must contain every character and
+            // fit inside its constraint.
             assertTrue(
-                "$label label ellipsized/overflowed",
+                "$label label ellipsized/overflowed: " + layoutResults.map {
+                    "${it.size} constraints=${it.layoutInput.constraints} " +
+                        "lineEnd=${it.getLineEnd(0)}/${label.length} " +
+                        "bounds=${textNode.boundsInRoot}"
+                },
                 layoutResults.all {
-                    !it.didOverflowWidth && !it.didOverflowHeight
+                    it.getLineEnd(0) == label.length &&
+                        it.size.width <= it.layoutInput.constraints.maxWidth &&
+                        !it.didOverflowHeight
                 }
             )
             composeRule.onNodeWithText(label)

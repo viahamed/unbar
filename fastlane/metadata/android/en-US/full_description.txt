@@ -30,7 +30,7 @@ Features:
 * English and Persian, light and dark themes; Unbar's blue and orange or your own main and accent colours (icons, tab bar and widget follow)
 * About with Support Unbar (donation addresses)
 
-New in 1.0.8: custom colours, backup and restore, a confirm step for every new server, real data usage, recalibrated quality bars, tidier Settings, one warning style and a 2x1 widget. ARM only.
+New in 1.0.9: readable white or black text on filled buttons, one main and accent colour language, an always-white switch thumb, accent server and subscription icons, accent-framed dialogs, a Home logo that follows your theme, and the Guide in Settings order. ARM only.
 
 Privacy: no account, no analytics, no ads. Diagnostic logs are off by default and stay on your phone; crash reports leave it only if you share them. While connected, the app's own update check, subscription refresh and geo list downloads go through the tunnel. Networks are stored only as keyed hashes; nothing goes into Android backups, and Unbar's own backup file is saved only where you choose.
 

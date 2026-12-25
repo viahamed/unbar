@@ -1,0 +1,1 @@
+New in 1.0.9: readable white or black text on filled buttons, one main and accent colour language, an always-white switch thumb, accent server and subscription icons, accent-framed dialogs, a Home logo that follows your theme, and the Guide in Settings order.

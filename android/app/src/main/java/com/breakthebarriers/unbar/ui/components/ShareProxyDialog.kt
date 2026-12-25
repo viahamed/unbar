@@ -1,20 +1,18 @@
 package com.breakthebarriers.unbar.ui.components
 
-import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,9 +38,10 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.data.tunnel.ShareManager
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 
 /**
- * (1.0.5) Connect another device to the shared proxy: a QR code for
+ * Connect another device to the shared proxy: a QR code for
  * Telegram (its own proxy link), one for SOCKS5 apps (socks5:// URI,
  * which v2rayNG, NekoBox and Shadowrocket import), and the plain
  * settings to type by hand (system Wi-Fi proxy, browsers).
@@ -70,7 +69,7 @@ fun ShareProxyDialog(
     val closeSource = remember { MutableInteractionSource() }
 
     AnimatedDialog(onDismiss = onDismiss) { dismiss ->
-        AlertDialog(
+        UnbarAlertDialog(
             onDismissRequest = dismiss,
             title = { Text(stringResource(R.string.share_qr_title)) },
             text = {
@@ -142,6 +141,7 @@ fun ShareProxyDialog(
                 if (content != null) {
                     Button(
                         shape = UnbarButtonShape,
+                        colors = accentButtonColors(),
                         onClick = {
                             clipboard.setText(AnnotatedString(content))
                             copied = true
@@ -156,6 +156,7 @@ fun ShareProxyDialog(
             dismissButton = {
                 TextButton(
                     onClick = dismiss,
+                    colors = neutralTextButtonColors(),
                     interactionSource = closeSource,
                     modifier = Modifier.pressScale(closeSource, 0.95f)
                 ) { Text(stringResource(R.string.close)) }

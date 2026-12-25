@@ -16,7 +16,7 @@ data class UsageTotals(
 
 @Dao
 interface UnbarDao {
-    // --- Servers ---
+ // --- Servers ---
     @Query("SELECT * FROM servers ORDER BY createdAtMs ASC")
     fun observeServers(): Flow<List<ServerEntity>>
 
@@ -25,9 +25,6 @@ interface UnbarDao {
 
     @Query("SELECT * FROM servers WHERE id = :id LIMIT 1")
     suspend fun getServerById(id: Long): ServerEntity?
-
-    @Query("SELECT * FROM servers WHERE subscriptionId = :subscriptionId ORDER BY createdAtMs ASC")
-    suspend fun getServersBySubscriptionId(subscriptionId: Long): List<ServerEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertServer(server: ServerEntity): Long
@@ -63,7 +60,7 @@ interface UnbarDao {
         testedAtMs: Long
     )
 
-    // --- Subscriptions ---
+ // --- Subscriptions ---
     @Query("SELECT * FROM subscriptions ORDER BY createdAtMs ASC")
     fun observeSubscriptions(): Flow<List<SubscriptionEntity>>
 
@@ -91,7 +88,7 @@ interface UnbarDao {
         deleteSubscription(subscription)
     }
 
-    // --- Usage ---
+ // --- Usage ---
     @Query("SELECT * FROM usage_daily WHERE dateKey = :dateKey LIMIT 1")
     fun observeDailyUsage(dateKey: String): Flow<UsageEntity?>
 
@@ -104,7 +101,7 @@ interface UnbarDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertUsage(usage: UsageEntity)
 
-    // --- Connection history (1.0.15, C8) ---
+ // --- Connection history ---
     @Insert
     suspend fun insertSession(session: SessionEntity): Long
 
@@ -120,12 +117,12 @@ interface UnbarDao {
     @Query("SELECT * FROM sessions ORDER BY startedAtMs DESC LIMIT 30")
     fun observeRecentSessions(): Flow<List<SessionEntity>>
 
-    // Sessions left open by a killed process (never finished) are
-    // dropped on the next start so the list never shows half-open rows.
+ // Sessions left open by a killed process (never finished) are
+ // dropped on the next start so the list never shows half-open rows.
     @Query("DELETE FROM sessions WHERE endedAtMs IS NULL")
     suspend fun deleteUnfinishedSessions()
 
-    // Keep only the last 30 finished sessions.
+ // Keep only the last 30 finished sessions.
     @Query("DELETE FROM sessions WHERE id NOT IN (SELECT id FROM sessions ORDER BY startedAtMs DESC LIMIT 30)")
     suspend fun pruneOldSessions()
 }
