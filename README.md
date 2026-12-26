@@ -31,7 +31,7 @@
 
 - وب‌سایت: [unbar.cc](https://unbar.cc).
 - کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp).
-- نسخهٔ فعلی: **1.0.9** — اندروید (iOS روی 1.0.5 مانده است).
+- نسخهٔ فعلی: **1.0.9** — اندروید. نسخهٔ iOS در ریپوی جدا است: [viahamed/unbar-ios](https://github.com/viahamed/unbar-ios).
 
 ### تازه‌های 1.0.9
 
@@ -281,18 +281,7 @@ cd ../android
 
 ### iOS
 
-نیازمندی‌ها: macOS با Xcode نصب‌شده، Go 1.26 یا جدیدتر، gomobile. هستهٔ مشترک همان `core` است و با gomobile به‌صورت `.xcframework` ساخته می‌شود:
-
-```sh
-# از ریشهٔ ریپو، روی macOS با Xcode نصب‌شده:
-gomobile bind -target ios -o ios/UnbarCore.xcframework ./core
-cd ios
-xcodebuild -project Unbar.xcodeproj -scheme Unbar \
-  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  CODE_SIGNING_ALLOWED=NO build
-```
-
-پروژهٔ Xcode با `tools/generate_project.py` ساخته می‌شود؛ بعد از اضافه یا حذف فایل، آن اسکریپت را دوباره اجرا کنید. حداقل نسخهٔ iOS 14.0 است.
+نسخهٔ iOS به ریپوی جدا منتقل شده است: [viahamed/unbar-ios](https://github.com/viahamed/unbar-ios) (ساخت از سورس با Xcode، حداقل iOS 14.0).
 
 ## مشارکت
 
@@ -591,18 +580,7 @@ Minimum Android version is 5.0 (API 21); target is API 35. Release builds are si
 
 ### iOS
 
-Requirements: macOS with Xcode installed, Go 1.26 or newer, gomobile. The shared core is the same `core`, built with gomobile as an `.xcframework`:
-
-```sh
-# From the repo root, on macOS with Xcode installed:
-gomobile bind -target ios -o ios/UnbarCore.xcframework ./core
-cd ios
-xcodebuild -project Unbar.xcodeproj -scheme Unbar \
-  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  CODE_SIGNING_ALLOWED=NO build
-```
-
-The Xcode project is generated with `tools/generate_project.py`; re-run that script after adding or removing files. Minimum iOS version is 14.0.
+The iOS app moved to its own repository: [viahamed/unbar-ios](https://github.com/viahamed/unbar-ios) (build from source with Xcode, minimum iOS 14.0).
 
 ## Contributing
 

@@ -13,12 +13,12 @@ name: Build
 #                               4d101475d8b20a2381f78447822ac1eab6504dd8
 #   anchore/sbom-action v0 (latest v0.24.4):
 #                               e22c389904149dbc22b58101806040fa8d37a610
-# Runners are pinned to fixed images (ubuntu-24.04, macos-15), never -latest.
+# Runners are pinned to fixed images (ubuntu-24.04), never -latest.
 # gomobile is pinned to the exact pseudo-version in core/go.mod, never @latest.
 
 on:
   push:
-    branches: [main, ios-1.0.5-beta53]
+    branches: [main]
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -128,60 +128,6 @@ jobs:
           name: unbar-debug-apk
           path: android/app/build/outputs/apk/debug/app-universal-debug.apk
           if-no-files-found: error
-
-  ios:
-    name: iOS (simulator build)
-    # Re-enabled 2026-11-22 for the 1.0.0 clean-slate release: one macOS
-    # run per push to main. macOS runners cost 10x Linux, so this job runs
-    # on main pushes only — never on tag pushes (the release job handles
-    # those) and never on pull requests.
-    # Paused 2026-12-03 at Hamed's request; re-enabled 2026-12-09 for the
-    # iOS 1.0.5 beta branch only (compile check, unsigned simulator build).
-    # Extended 2026-12-10 for the final 1.0.5 release: also runs on the
-    # v1.0.5 tag push so the release build is verified on iOS too.
-    if: github.ref == 'refs/heads/ios-1.0.5-beta53' || github.ref == 'refs/tags/v1.0.5'
-    # macos-15 (arm64) jobs were not acquired by a hosted runner (capacity);
-    # the Intel image builds the same unsigned simulator target.
-    runs-on: macos-15-intel
-    steps:
-      - name: Check out
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version: "1.27"
-          cache-dependency-path: core/go.sum
-
-      - name: Install gomobile
-        # Pinned to the exact pseudo-version in core/go.mod (never @latest).
-        run: go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
-
-      - name: Build the shared core (.xcframework)
-        run: |
-          export PATH="$PATH:$(go env GOPATH)/bin"
-          gomobile init
-          # NOTE: bind must run from inside core/ — like the Android job.
-          # The current gomobile checks that golang.org/x/mobile is in the
-          # *current* module, and the repo root has no go.mod (Go 1.27
-          # reports GOMOD=/dev/null there), so binding from the root fails
-          # with "missing golang.org/x/mobile dependency".
-          cd core
-          gomobile bind -target ios -o ../ios/UnbarCore.xcframework .
-
-      # Unsigned simulator build only — verifies the core + Swift compile.
-      # It produces no installable IPA: a signed build / TestFlight upload
-      # needs the App Store Connect API key, a distribution certificate
-      # (.p12) and a provisioning profile. Note: App Store publication is
-      # BLOCKED by Guideline 5.4 (Individual account; Organization
-      # enrolment required) — internal TestFlight only, if it works at all.
-      # Unbar.xcodeproj is committed in the repo (no generation step needed).
-      - name: Build iOS app (simulator, unsigned)
-        run: |
-          cd ios
-          xcodebuild -project Unbar.xcodeproj -scheme Unbar \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO build
 
   release:
     name: Release (signed APK)
