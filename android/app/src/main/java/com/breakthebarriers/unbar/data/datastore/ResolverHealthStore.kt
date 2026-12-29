@@ -298,6 +298,17 @@ class ResolverHealthStore(
  * 16 -> 24, matching Discovery.Want 24. */
         const val SEED_COUNT = 24
 
+ /** Cap on a saved pool, best quality first. A full scan can
+ * verify ~1900 of the bundled list (beta14 phone log pool=1902);
+ * keeping all of them queued ~1878 discovery candidates at every
+ * connect and made the 16-per-30s probe rotation take ~1h, so
+ * dead entries were never evicted. 96 keeps 4x the seed. */
+        const val MAX_POOL_ENTRIES = 96
+
+        fun trimPool(entries: List<RememberedResolver>): List<RememberedResolver> =
+            entries.sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
+                .take(MAX_POOL_ENTRIES)
+
  /**
  * Quality score a resolver is ranked by:
  * the measured RTT divided by the share of queries that
@@ -454,9 +465,14 @@ class ResolverHealthStore(
         }
 
  /** The effective remembered list, fresh entries only, lowest quality score first. */
-    suspend fun load(): List<RememberedResolver> {
+ // [networkKey] is the network whose pool to read,
+ // captured by the caller when the work started: reading
+ // "now" here filed one network's pool under another when
+ // the network changed during the load. The default keeps
+ // the old read-current behaviour for one-shot callers.
+    suspend fun load(networkKey: String? = networkKeyNow()): List<RememberedResolver> {
         val prefs = context.resolverHealthDataStore.data.first()
-        return effective(prefs, networkKeyNow())
+        return effective(prefs, networkKey)
     }
 
     private fun effective(prefs: Preferences, key: String?): List<RememberedResolver> {
@@ -469,7 +485,9 @@ class ResolverHealthStore(
 
     private fun fresh(list: List<RememberedResolver>): List<RememberedResolver> {
         val nowMs = System.currentTimeMillis()
-        return list.filter { isFresh(it, nowMs) }.sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
+        // Trim on load too: a pool saved before the cap shrinks
+        // at once instead of serving 1902 entries until re-saved.
+        return trimPool(list.filter { isFresh(it, nowMs) })
     }
 
  /** When the remembered list was last refreshed (0 = never). */
@@ -496,8 +514,7 @@ class ResolverHealthStore(
  */
     suspend fun save(entries: List<RememberedResolver>) {
         val nowMs = System.currentTimeMillis()
-        val trimmed = entries
-            .sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
+        val trimmed = trimPool(entries)
             .map { if (it.checkedAtMs > 0L) it else it.copy(checkedAtMs = nowMs) }
         context.resolverHealthDataStore.edit {
             it[Keys.HEALTH_JSON] = toJson(trimmed)
@@ -538,7 +555,7 @@ class ResolverHealthStore(
                 val loss = v.loss ?: byAddr[v.addr]?.loss
                 byAddr[v.addr] = RememberedResolver(v.addr, v.rttMs, nowMs, transport, loss = loss)
             }
-            return byAddr.values.filter { it.rttMs > 0 && isFresh(it, nowMs) }.sortedBy { qualityScoreMs(it.rttMs, it.loss ?: 0.0) }
+            return trimPool(byAddr.values.filter { it.rttMs > 0 && isFresh(it, nowMs) })
         }
         var effective: List<RememberedResolver> = emptyList()
         context.resolverHealthDataStore.edit { prefs ->

@@ -38,6 +38,7 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.data.tunnel.ShareManager
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.legibleOn
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 
 /**
@@ -131,7 +132,7 @@ fun ShareProxyDialog(
                             Text(
                                 text = stringResource(R.string.share_manual_note),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
+                                color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface)
                             )
                         }
                     }
@@ -141,7 +142,7 @@ fun ShareProxyDialog(
                 if (content != null) {
                     Button(
                         shape = UnbarButtonShape,
-                        colors = accentButtonColors(),
+                        colors = primaryButtonColors(),
                         onClick = {
                             clipboard.setText(AnnotatedString(content))
                             copied = true

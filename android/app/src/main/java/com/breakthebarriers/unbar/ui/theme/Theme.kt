@@ -55,6 +55,15 @@ val UnbarOnOrange: Color get() = UnbarPalette.onAccentLight
  * luminance split (see UnbarPalette.readableOn). Never navy/brown. */
 fun onFill(bg: Color): Color = UnbarPalette.readableOn(bg)
 
+/** A role colour ([fg]: main, accent, error) used as TEXT or a thin
+ * icon on [bg]: kept as it is when it already reaches [minContrast]
+ * (WCAG AA 4.5:1 by default), otherwise moved step by step toward
+ * black or white (whichever reads on [bg]) until it does. The hue
+ * stays recognisable; a very light custom pick on white, or a very
+ * dark one on the dark surface, no longer turns into unreadable text. */
+fun legibleOn(fg: Color, bg: Color, minContrast: Float = 4.5f): Color =
+    UnbarPalette.legibleOn(fg, bg, minContrast)
+
 object UnbarPalette {
     val DefaultMainLight = Color(0xFF1A5BAA)
     val DefaultMainDark = Color(0xFF6E9FDB)
@@ -123,6 +132,18 @@ object UnbarPalette {
  * brown, no brand exception — defaults and custom picks alike. */
     fun readableOn(bg: Color): Color =
         if (bg.luminance() > 0.179f) Color.Black else Color.White
+
+    fun legibleOn(fg: Color, bg: Color, minContrast: Float = 4.5f): Color {
+        if (contrast(fg, bg) >= minContrast) return fg
+        val target = readableOn(bg)
+        var t = 0.1f
+        while (t < 1f) {
+            val c = lerp(fg, target, t)
+            if (contrast(c, bg) >= minContrast) return c
+            t += 0.1f
+        }
+        return target
+    }
 
  /** Contrast of [fg] on [bg] (WCAG ratio, 1 to 21). */
     fun contrast(fg: Color, bg: Color): Float {
@@ -206,8 +227,22 @@ private fun lightColors() = lightColorScheme(
     surfaceDim = Color(0xFFDCE5F0),
     surfaceBright = Color(0xFFFFFFFF),
     outline = Color(0xFFDCE5F0),
-    error = UnbarOrange,
-    onError = UnbarPalette.onAccentLight
+    outlineVariant = Color(0xFFC9D6E6),
+    tertiary = UnbarOrange,
+    onTertiary = UnbarPalette.onAccentLight,
+    tertiaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrange, 0.12f) else Color(0xFFFFEEDF),
+    onTertiaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarOrange, 0.45f) else Color(0xFF6E330A),
+    inverseSurface = UnbarDarkSurface,
+    inverseOnSurface = UnbarDarkOnSurface,
+    inversePrimary = UnbarPalette.mainDark,
+    scrim = Color.Black,
+    surfaceTint = UnbarBlue,
+ // Error follows the ACCENT (default or custom), made legible as
+ // text on the light surface; errors always pair it with an icon.
+    error = legibleOn(UnbarOrange, UnbarLightSurface),
+    onError = UnbarPalette.readableOn(legibleOn(UnbarOrange, UnbarLightSurface)),
+    errorContainer = lerp(UnbarLightSurface, UnbarOrange, 0.16f),
+    onErrorContainer = legibleOn(UnbarOrange, lerp(UnbarLightSurface, UnbarOrange, 0.16f))
 )
 
 private fun darkColors() = darkColorScheme(
@@ -216,7 +251,7 @@ private fun darkColors() = darkColorScheme(
  // on filled buttons (luminance ~0.33, past the 0.179 split).
     onPrimary = UnbarPalette.onMainDark,
     primaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarBlueLight, 0.25f) else Color(0xFF1E3352),
-    onPrimaryContainer = Color.White,
+    onPrimaryContainer = if (UnbarPalette.custom) legibleOn(Color.White, lerp(UnbarDarkSurface, UnbarBlueLight, 0.25f)) else Color.White,
     secondary = UnbarOrangeDark,
     onSecondary = UnbarPalette.onAccentDark,
     secondaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarOrangeDark, 0.25f) else Color(0xFF3B2716),
@@ -235,8 +270,21 @@ private fun darkColors() = darkColorScheme(
     surfaceDim = Color(0xFF0C121B),
     surfaceBright = Color(0xFF263142),
     outline = Color(0xFF273345),
-    error = UnbarOrangeDark,
-    onError = UnbarPalette.onAccentDark
+    outlineVariant = Color(0xFF35455C),
+    tertiary = UnbarOrangeDark,
+    onTertiary = UnbarPalette.onAccentDark,
+    tertiaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarOrangeDark, 0.25f) else Color(0xFF3B2716),
+    onTertiaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrangeDark, 0.35f) else Color(0xFFFFD3B2),
+    inverseSurface = UnbarLightSurface,
+    inverseOnSurface = UnbarLightOnSurface,
+    inversePrimary = UnbarPalette.mainLight,
+    scrim = Color.Black,
+    surfaceTint = UnbarBlueLight,
+ // Error follows the ACCENT (see the light scheme).
+    error = legibleOn(UnbarOrangeDark, UnbarDarkSurface),
+    onError = UnbarPalette.readableOn(legibleOn(UnbarOrangeDark, UnbarDarkSurface)),
+    errorContainer = lerp(UnbarDarkSurface, UnbarOrangeDark, 0.22f),
+    onErrorContainer = legibleOn(UnbarOrangeDark, lerp(UnbarDarkSurface, UnbarOrangeDark, 0.22f))
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.legibleOn
 import android.content.Intent
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -52,7 +53,6 @@ import com.breakthebarriers.unbar.ui.components.BackIconButton
 import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -106,7 +106,7 @@ fun LogsScreen(
                         interactionSource = shareSource,
                         modifier = Modifier.pressScale(shareSource, 0.85f)
                     ) {
-                        Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.share_logs), tint = UnbarOrange)
+                        Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.share_logs), tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(
                         onClick = { clipboard.setText(AnnotatedString(onExportText())) },
@@ -120,7 +120,7 @@ fun LogsScreen(
                         interactionSource = clearSource,
                         modifier = Modifier.pressScale(clearSource, 0.85f)
                     ) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = stringResource(R.string.clear), tint = UnbarOrange)
+                        Icon(Icons.Rounded.DeleteSweep, contentDescription = stringResource(R.string.clear), tint = MaterialTheme.colorScheme.error)
                     }
                 }
             )
@@ -187,9 +187,9 @@ fun LogsScreen(
                 ) {
                     items(displayedLogs.asReversed(), key = { it.id }) { entry ->
                         val levelColor = when (entry.level) {
-                        LogLevel.ERROR -> UnbarOrange
-                        LogLevel.WARN -> UnbarOrange
-                        LogLevel.INFO -> MaterialTheme.colorScheme.primary
+                        LogLevel.ERROR -> MaterialTheme.colorScheme.error
+                        LogLevel.WARN -> legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface)
+                        LogLevel.INFO -> legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
                     }
                     Card(
                         modifier = Modifier

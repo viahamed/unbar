@@ -92,6 +92,35 @@ data class TunnelStats(
  // an older build: country code of the connected server (e.g. "DE"),
  // from the Go core's geoip lookup. "" when unknown.
     val serverCountry: String = "",
+ // Psiphon state from the Go core Stats(): enabled/connected, the
+ // chosen region, the available egress regions, and the Psiphon
+ // exit IP/country shown on Home while Psiphon is on.
+    val psiphonEnabled: Boolean = false,
+    val psiphonConnected: Boolean = false,
+    val psiphonRunning: Boolean = false,
+    val psiphonAttempts: Int = 0,
+    val psiphonLastErr: String = "",
+    val psiphonRegion: String = "",
+    val psiphonRegions: List<String> = emptyList(),
+ // True once the core has reported a regions list on
+ // this tunnel (empty then means no usable region, and the
+ // stored known-regions list is cleared); false = not
+ // reported yet, keep the stored list.
+    val psiphonRegionsReported: Boolean = false,
+    val psiphonExitIp: String = "",
+    val psiphonExitCountry: String = "",
+ // Core progress line while Psiphon connects (server list
+ // download, still establishing); "" when idle or on an older
+ // core. Logged on change, never carries addresses.
+    val psiphonProgress: String = "",
+ // Android-computed (TunnelManager, not the Go core): how long
+ // Psiphon has been enabled-but-not-connected in this pending
+ // stretch, and how many controller attempts it has made in it.
+ // The core's psiphonAttempts is cumulative for the tunnel's
+ // life, so it alone cannot say "retrying for a while now".
+ // Both 0 while Psiphon is off or connected.
+    val psiphonPendingMs: Long = 0L,
+    val psiphonPendingAttempts: Int = 0,
  // DIAGNOSTIC failed SOCKS dials from the Go core
  // (sequence + "addr: error"), exposed via Stats(). The app logs
  // each one exactly once in View logs, by sequence number.
@@ -310,7 +339,6 @@ data class AppSettings(
     val diagnosticLogsEnabled: Boolean = false,
     val socksPort: Int = 1080,
     val socksUsername: String = "",
-    val hasSocksPassword: Boolean = false,
     val uploadLimitBps: Long = 0L,
     val downloadLimitBps: Long = 0L,
  // On by default (read-time only, never written for the user); a
@@ -320,6 +348,19 @@ data class AppSettings(
     val customBypassList: List<String> = emptyList(),
     val perAppMode: PerAppRoutingMode = PerAppRoutingMode.ALLOW_ALL_EXCEPT,
     val perAppPackages: Set<String> = emptySet(),
+ // Psiphon inside Unbar (1.1.0): off by default; when on, app
+ // traffic exits through Psiphon from psiphonRegion (ISO code,
+ // "" = Auto/fastest, the default) and Psiphon itself rides the Unbar
+ // tunnel. psiphonKnownRegions is the last egress-region list
+ // Psiphon reported, kept so Settings can list countries before
+ // the next connect.
+    val psiphonEnabled: Boolean = false,
+    val psiphonRegion: String = "", // "" = Auto (fastest)
+    val psiphonKnownRegions: List<String> = emptyList(),
+ // Show the Psiphon switch + country selector on Home
+ // (inside the connection card). On by default; off hides
+ // the row completely, Settings keeps full control.
+    val psiphonShowOnHome: Boolean = true,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM
 )

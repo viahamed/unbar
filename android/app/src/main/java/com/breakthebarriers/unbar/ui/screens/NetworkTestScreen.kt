@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.legibleOn
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,14 +48,14 @@ import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.components.CompactTextButton
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
 /**
  * Network test: what gets through on the network the phone is on
  * (plain DNS, DNS reaching the server, a real tunnel handshake), with a
  * suggestion the user can save for this network only. Read-only until
- * the user taps "Use for this network". Colours: brand blue (primary) for
- * good news and actions, brand orange (error slot) for problems.
+ * the user taps "Use for this network". Colours (theme tokens, custom
+ * colours included): main for good news and actions, the theme's error
+ * (derived from the accent) for problems.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,8 +72,8 @@ fun NetworkTestScreen(
     var notStarted by remember { mutableStateOf(false) }
     var noNetwork by remember { mutableStateOf(false) }
     val running = result?.running == true
-    val blue = MaterialTheme.colorScheme.primary
-    val orange = UnbarOrange
+    val blue = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
+    val orange = MaterialTheme.colorScheme.error
 
     Scaffold(
         topBar = {
@@ -88,7 +90,8 @@ fun NetworkTestScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp)
         ) {
             item(key = "intro") {
                 NtCard {
@@ -100,14 +103,12 @@ fun NetworkTestScreen(
                         if (running) {
                             CompactOutlinedButton(
                                 text = stringResource(R.string.network_test_stop),
-                                onClick = onStop,
-                                contentColor = orange
+                                onClick = onStop
                             )
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = orange)
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
                         } else {
                             CompactFilledButton(
                                 text = stringResource(R.string.network_test_start),
-                                containerColor = orange,
                                 onClick = { notStarted = !onStart() }
                             )
                         }
@@ -118,7 +119,7 @@ fun NetworkTestScreen(
                             2 -> R.string.network_test_stage_2
                             else -> R.string.network_test_stage_3
                         }
-                        Text(stringResource(stage), style = MaterialTheme.typography.bodySmall, color = orange)
+                        Text(stringResource(stage), style = MaterialTheme.typography.bodySmall, color = blue)
                     }
                     if (notStarted && !running) {
                         Text(stringResource(R.string.network_test_not_started), style = MaterialTheme.typography.bodySmall, color = orange)
@@ -147,6 +148,29 @@ fun NetworkTestScreen(
                             text = stringResource(R.string.network_test_counts, s.tested, s.plainWorks, s.zoneReach, s.verified),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (s.poisoned > 0) {
+                            Text(
+                                text = stringResource(R.string.network_test_poisoned, s.poisoned, s.tested),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = orange
+                            )
+                        }
+                        Text(
+                            text = stringResource(
+                                when (s.directTcpState) {
+                                    "works" -> R.string.network_test_direct_ok
+                                    "unknown" -> R.string.network_test_direct_unknown
+                                    // "blocked", and results from before directTcpState existed.
+                                    else -> if (s.directTcp) R.string.network_test_direct_ok else R.string.network_test_direct_blocked
+                                }
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = when (s.directTcpState) {
+                                "works" -> blue
+                                "unknown" -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> if (s.directTcp) blue else orange
+                            }
                         )
                         if (s.onlyAaaa) {
                             Text(stringResource(R.string.network_test_only_aaaa), style = MaterialTheme.typography.bodySmall)
@@ -181,7 +205,6 @@ fun NetworkTestScreen(
                         }
                         CompactOutlinedButton(
                             text = stringResource(R.string.network_test_share),
-                            contentColor = orange,
                             onClick = {
                                 val send = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
@@ -209,7 +232,7 @@ fun NetworkTestScreen(
                         CompactTextButton(
                             text = stringResource(R.string.network_test_forget),
                             onClick = onForget,
-                            contentColor = orange
+                            contentColor = MaterialTheme.colorScheme.error
                         )
                     }
                 }
@@ -243,8 +266,8 @@ private fun NtCard(content: @Composable () -> Unit) {
 // app's direction, so in Persian it reads right to left like the rest.
 @Composable
 private fun NtRow(row: NetTestRow, noServer: Boolean) {
-    val blue = MaterialTheme.colorScheme.primary
-    val orange = UnbarOrange
+    val blue = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
+    val orange = MaterialTheme.colorScheme.error
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(InnerPanelRadius),

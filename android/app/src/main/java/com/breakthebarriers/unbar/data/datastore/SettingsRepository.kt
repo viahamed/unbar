@@ -323,6 +323,10 @@ class SettingsRepository(
         val IMPORTED_RESOLVERS = stringPreferencesKey("imported_resolvers")
         val IMPORT_FILE_NAME = stringPreferencesKey("import_file_name")
         val IMPORTED_AT_MS = longPreferencesKey("imported_at_ms")
+        val PSIPHON_ENABLED = booleanPreferencesKey("psiphon_enabled")
+        val PSIPHON_REGION = stringPreferencesKey("psiphon_region")
+        val PSIPHON_KNOWN_REGIONS = stringPreferencesKey("psiphon_known_regions")
+        val PSIPHON_SHOW_ON_HOME = booleanPreferencesKey("psiphon_show_on_home")
     }
 
  // Migration from the pre-round-3 resolver settings (DISCOVERY /
@@ -424,7 +428,6 @@ class SettingsRepository(
             diagnosticLogsEnabled = prefs[Keys.DIAGNOSTIC_LOGS_ENABLED] ?: false,
             socksPort = effectiveSocksPort(prefs),
             socksUsername = effectiveSocksUsername(prefs),
-            hasSocksPassword = passwordStore.hasPassword(),
             uploadLimitBps = effectiveUploadLimit(prefs),
             downloadLimitBps = effectiveDownloadLimit(prefs),
             iranGeoBypass = resolveIranGeoBypass(
@@ -434,6 +437,11 @@ class SettingsRepository(
             customBypassList = parseLineList(prefs[Keys.CUSTOM_BYPASS_LIST]),
             perAppMode = effectivePerAppMode(prefs),
             perAppPackages = effectivePerAppPackages(prefs),
+            psiphonEnabled = prefs[Keys.PSIPHON_ENABLED] ?: false,
+            psiphonRegion = validPsiphonRegion(prefs[Keys.PSIPHON_REGION]),
+            psiphonKnownRegions = parseLineList(prefs[Keys.PSIPHON_KNOWN_REGIONS])
+                .map { it.uppercase() }.filter { it.length == 2 }.distinct(),
+            psiphonShowOnHome = prefs[Keys.PSIPHON_SHOW_ON_HOME] ?: true,
             language = parseEnum(prefs[Keys.LANGUAGE], AppLanguage.SYSTEM),
             themeMode = parseEnum(prefs[Keys.THEME_MODE], AppThemeMode.SYSTEM)
         )
@@ -641,6 +649,57 @@ class SettingsRepository(
         context.unbarDataStore.edit { it[Keys.AUTO_SELECT_ON_CONNECT] = enabled }
     }
 
+    suspend fun setPsiphonEnabled(enabled: Boolean) {
+        context.unbarDataStore.edit { it[Keys.PSIPHON_ENABLED] = enabled }
+    }
+
+    suspend fun setPsiphonRegion(region: String) {
+        context.unbarDataStore.edit { it[Keys.PSIPHON_REGION] = validPsiphonRegion(region) }
+    }
+
+ // Dead-region fallback, atomic: clear the stored region
+ // to Auto only if it is STILL [deadRegion] and Psiphon is
+ // still enabled, in the same DataStore edit. A newer tap
+ // (another country, or switching Psiphon off) that landed
+ // after the stats tick read the old choice can never be
+ // overwritten by the fallback. True when it cleared.
+    suspend fun clearPsiphonRegionIfDead(deadRegion: String): Boolean {
+        var cleared = false
+        context.unbarDataStore.edit { prefs ->
+            if (prefs[Keys.PSIPHON_ENABLED] == true &&
+                validPsiphonRegion(prefs[Keys.PSIPHON_REGION]) == deadRegion &&
+                deadRegion.isNotEmpty()
+            ) {
+                prefs[Keys.PSIPHON_REGION] = ""
+                cleared = true
+            }
+        }
+        return cleared
+    }
+
+    suspend fun setPsiphonShowOnHome(show: Boolean) {
+        context.unbarDataStore.edit { it[Keys.PSIPHON_SHOW_ON_HOME] = show }
+    }
+
+ // Last egress regions Psiphon reported; not a user choice, so it
+ // stays out of backups. An empty list clears the stored one: a
+ // stale country list must not outlive the report that emptied it.
+    suspend fun setPsiphonKnownRegions(regions: List<String>) {
+        val clean = regions.map { it.trim().uppercase() }
+            .filter { it.length == 2 && it.all { c -> c in 'A'..'Z' } }
+            .distinct().sorted()
+        context.unbarDataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(Keys.PSIPHON_KNOWN_REGIONS)
+            } else {
+                val joined = clean.joinToString(",")
+                if (prefs[Keys.PSIPHON_KNOWN_REGIONS] != joined) {
+                    prefs[Keys.PSIPHON_KNOWN_REGIONS] = joined
+                }
+            }
+        }
+    }
+
     suspend fun setKillSwitch(enabled: Boolean) {
         context.unbarDataStore.edit { it[Keys.KILL_SWITCH] = enabled }
     }
@@ -669,6 +728,14 @@ class SettingsRepository(
         context.unbarDataStore.edit { it[Keys.MTU] = validMtu(mtu) }
     }
 
+ // ISO country code for the Psiphon exit; anything else is
+ // "" = Auto/fastest, the default.
+    private fun validPsiphonRegion(raw: String?): String {
+        val code = raw?.trim()?.uppercase().orEmpty()
+        // "" (or "AUTO" in a backup) = Auto/fastest, the default.
+        return if (code.length == 2 && code.all { it in 'A'..'Z' }) code else ""
+    }
+
     private fun validMtu(value: Int): Int {
         return if (value == 0 || value == 1280 || value == 1400 || value == 1500) value else 0
     }
@@ -682,13 +749,47 @@ class SettingsRepository(
     }
 
     suspend fun setSocksConfig(port: Int, username: String, password: String?) {
-        if (password != null) {
+ // Backstop: a half pair (username without password
+ // or the reverse) is never persisted — the core rejects it
+ // and either half alone looks protected while it is not.
+ // The port still saves; the stored pair is left untouched.
+        if (password != null && (username.isBlank() == password.isBlank())) {
             passwordStore.savePassword(password)
         }
+ // password == null keeps the stored password: the username then
+ // pairs with THAT one, so it is checked against it too (saving a
+ // username next to a blank stored password made a half pair).
+        val pairedPassword = password ?: passwordStore.getPassword()
         context.unbarDataStore.edit {
             it.putIfChanged(Keys.SOCKS_PORT, port.coerceIn(1024, 65535), effectiveSocksPort(it))
-            it.putIfChanged(Keys.SOCKS_USERNAME, username.trim(), effectiveSocksUsername(it))
+            if (username.isBlank() == pairedPassword.isBlank()) {
+                it.putIfChanged(Keys.SOCKS_USERNAME, username.trim(), effectiveSocksUsername(it))
+            }
         }
+    }
+
+ // Repairs a stored SOCKS half pair (a username without a password,
+ // or the reverse), which the core refuses: an install upgraded from
+ // 1.0.9 with only a username saved, or a password lost from the
+ // encrypted store, used to fail every proxy-mode connect. The lone
+ // half is cleared, so the proxy runs as it is shown (no login) and
+ // Settings no longer claims a login that never worked. Returns true
+ // when it changed anything.
+    suspend fun repairSocksHalfPair(): Boolean {
+        val password = runCatching { passwordStore.getPassword() }.getOrDefault("")
+        var changed = false
+        context.unbarDataStore.edit {
+            val username = effectiveSocksUsername(it)
+            if (username.isNotBlank() && password.isBlank()) {
+                it[Keys.SOCKS_USERNAME] = ""
+                changed = true
+            }
+        }
+        if (password.isNotBlank() && current().socksUsername.isBlank()) {
+            runCatching { passwordStore.savePassword("") }
+            changed = true
+        }
+        return changed
     }
 
     fun getSocksPassword(): String = passwordStore.getPassword()
@@ -776,14 +877,16 @@ class SettingsRepository(
         Keys.DISCOVERY_ENABLED, Keys.TCP_MODE, Keys.SCAN_UDP_TCP,
         Keys.SHOW_SPEEDS_IN_NOTIFICATION, Keys.AUTO_FAILOVER, Keys.AUTO_SELECT_ON_CONNECT,
         Keys.KILL_SWITCH, Keys.SHARE_ENABLED, Keys.SHARE_REQUIRE_AUTH,
-        Keys.DIAGNOSTIC_LOGS_ENABLED, Keys.IRAN_GEO_BYPASS, Keys.AUTO_UPDATE_SUBSCRIPTIONS
+        Keys.DIAGNOSTIC_LOGS_ENABLED, Keys.IRAN_GEO_BYPASS, Keys.AUTO_UPDATE_SUBSCRIPTIONS,
+        Keys.PSIPHON_ENABLED, Keys.PSIPHON_SHOW_ON_HOME
     )
     private val backupIntKeys = listOf(Keys.MTU, Keys.MAX_ANSWER, Keys.SHARE_PORT, Keys.SOCKS_PORT)
     private val backupLongKeys = listOf(Keys.UPLOAD_LIMIT_BPS, Keys.DOWNLOAD_LIMIT_BPS, Keys.IMPORTED_AT_MS)
     private val backupStringKeys = listOf(
         Keys.CONNECTION_MODE, Keys.DISCOVERY_MODE, Keys.CUSTOM_RESOLVERS, Keys.DISCOVERY_COUNTRY,
         Keys.SHARE_USERNAME, Keys.SOCKS_USERNAME, Keys.CUSTOM_BYPASS_LIST, Keys.PER_APP_MODE,
-        Keys.LANGUAGE, Keys.THEME_MODE, Keys.IMPORTED_RESOLVERS, Keys.IMPORT_FILE_NAME
+        Keys.LANGUAGE, Keys.THEME_MODE, Keys.IMPORTED_RESOLVERS, Keys.IMPORT_FILE_NAME,
+        Keys.PSIPHON_REGION
     )
  // Pre-round-3 resolver fields: exported as their effective Custom
  // list / mode instead, and cleared by a restore.
@@ -825,6 +928,10 @@ class SettingsRepository(
  * the restored ones.
  */
     suspend fun restoreBackupSettings(values: JsonObject) {
+ // This device's SOCKS username before the restore: its password
+ // (never in the file) is kept only when the restored username is
+ // the same one (see the SOCKS step at the end).
+        val previousSocksUsername = current().socksUsername.trim()
         fun prim(name: String): JsonPrimitive? = values[name] as? JsonPrimitive
         fun bool(name: String): Boolean? = prim(name)?.takeIf { !it.isString }?.booleanOrNull
         fun int(name: String): Int? = prim(name)?.takeIf { !it.isString }?.intOrNull
@@ -837,6 +944,19 @@ class SettingsRepository(
             backupStringKeys.forEach { prefs.remove(it) }
             legacyResolverKeys.forEach { prefs.remove(it) }
             prefs.remove(Keys.PER_APP_PACKAGES)
+ // Not backup keys, but restore must not leave them
+ // describing the pre-restore install:
+ // - the active server (BackupManager re-sets it from
+ //   the file's zone+key when it matches; an unmatched or
+ //   absent one must not keep the old selection);
+ // - the known Psiphon regions (a report from before
+ //   the restore, for a choice the file may not hold);
+ // - the legacy geo-bypass marker (the file carries the
+ //   explicit choice, or its absence means the fresh
+ //   default — a leftover marker would flip it off).
+            prefs.remove(Keys.ACTIVE_SERVER_ID)
+            prefs.remove(Keys.PSIPHON_KNOWN_REGIONS)
+            prefs.remove(Keys.IRAN_GEO_BYPASS_LEGACY_OFF)
 
             for (k in backupBooleanKeys) bool(k.name)?.let { prefs[k] = it }
 
@@ -870,6 +990,7 @@ class SettingsRepository(
             str(Keys.SHARE_USERNAME.name)?.takeIf { ShareCredentials.validUsername(it) }
                 ?.let { prefs[Keys.SHARE_USERNAME] = it }
             str(Keys.SOCKS_USERNAME.name)?.let { prefs[Keys.SOCKS_USERNAME] = it.trim().take(255) }
+            str(Keys.PSIPHON_REGION.name)?.let { prefs[Keys.PSIPHON_REGION] = validPsiphonRegion(it) }
             str(Keys.CUSTOM_BYPASS_LIST.name)?.let { raw ->
                 prefs[Keys.CUSTOM_BYPASS_LIST] = raw.split('\n').map { it.trim() }
                     .filter { it.isNotEmpty() && it.length <= 253 }.take(5000).joinToString("\n")
@@ -881,6 +1002,23 @@ class SettingsRepository(
                     .filter { it.length <= 255 && packageName.matches(it) }
                     .take(5000)
                     .toSet()
+            }
+        }
+ // The SOCKS password is never in the file. A restored username
+ // that matches this device's keeps this device's password (the
+ // same login). A different (or blank) username must not pair with
+ // the old password (a pair neither install ever had), and must not
+ // stay alone either: the core refuses a half pair, so every
+ // proxy-mode connect failed until the user noticed. Clear both;
+ // the proxy runs without a login and Settings shows it so.
+        val restoredSocksUsername = current().socksUsername.trim()
+        val keepPassword = restoredSocksUsername.isNotEmpty() &&
+            restoredSocksUsername == previousSocksUsername &&
+            runCatching { passwordStore.getPassword() }.getOrDefault("").isNotBlank()
+        if (!keepPassword) {
+            runCatching { passwordStore.savePassword("") }
+            if (restoredSocksUsername.isNotEmpty()) {
+                context.unbarDataStore.edit { it[Keys.SOCKS_USERNAME] = "" }
             }
         }
         val restored = current()
@@ -967,19 +1105,19 @@ data class BackupListCounts(
 
 /**
  * Normalizes resolver input to the standard comma-separated form
- * ("an older build.1:53,8.8.8.8:53"), whatever format it was typed in: lines,
+ * ("1.1.1.1:53,8.8.8.8:53"), whatever format it was typed in: lines,
  * commas, spaces or semicolons as separators; a missing port becomes
  * :53; extra spaces, symbols and letters are stripped. Entries that are
  * not a valid IPv4 address with an optional port are dropped.
  *
  * Dot-as-separator a dot between two complete IPv4
- * addresses separates them — "an older build.an older build.8.8" becomes two
- * resolvers, "an older build.1:53.8.8.8.8" too, and a chain splits at every
+ * addresses separates them — "1.1.1.1.8.8.8.8" becomes two
+ * resolvers, "1.1.1.1:53.8.8.8.8" too, and a chain splits at every
  * such dot. A trailing dot after the last IP is dropped, so
- * "an older build.1. 8.8.8.8" becomes "an older build.1:53, 8.8.8.8:53". The rule
+ * "1.1.1.1. 8.8.8.8" becomes "1.1.1.1:53, 8.8.8.8:53". The rule
  * applies ONLY when both sides of the dot are a complete IPv4;
  * dots inside an address are untouched, and an incomplete
- * right-hand side ("an older build.an older build.8") is not split — the whole token
+ * right-hand side ("1.1.1.1.8.8.8") is not split — the whole token
  * is dropped as invalid instead.
  */
 fun normalizeResolvers(raw: String): List<String> {
@@ -1035,8 +1173,8 @@ fun oversizeResolverRanges(raw: String): List<String> {
 }
 
 // A dot joining two complete IPv4 addresses (the first may carry a
-// port: "an older build.1:53.8.8.8.8"). Replaced with a comma, repeatedly, so
-// chains ("an older build.an older build.8.8.9.9.9.9") split at every dot.
+// port: "1.1.1.1:53.8.8.8.8"). Replaced with a comma, repeatedly, so
+// chains ("1.1.1.1.8.8.8.8.9.9.9.9") split at every dot.
 private val IPV4_DOT_IPV4 = Regex("""((?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?)\.((?:\d{1,3}\.){3}\d{1,3})""")
 
 private fun splitDotSeparatedIps(raw: String): String {
@@ -1096,7 +1234,7 @@ internal fun expandDashRanges(raw: String): String {
 }
 
 // an IPv4 address in canonical form, or null. Leading
-// zeros are dropped ("010.001.2.3" -> "10.an older build") instead of the
+// zeros are dropped ("010.001.2.3" -> "10.1.2.3") instead of the
 // whole entry being rejected.
 internal fun canonicalIpv4(ip: String): String? {
     val octets = ip.split('.')
@@ -1136,8 +1274,8 @@ internal fun rangeToCidrs(start: Long, end: Long): List<String> {
 // through unchanged, or null when it is neither a valid IPv4 with
 // an optional port nor a valid CIDR range. Plain IPs keep only
 // digits, dots and colons — strips spaces, symbols and stray
-// letters — and drop a stray dot at either end ("an older build.1." ->
-// "an older build.1"). A CIDR range ("2.188.21.0/24", an older build) is validated
+// letters — and drop a stray dot at either end ("1.1.1.1." ->
+// "1.1.1.1"). A CIDR range ("2.188.21.0/24", an older build) is validated
 // (IPv4 + prefix 0-32, no leading zeros, no port) and returned
 // as-is — the Go core expands it to every address in the range
 // (each with :53) when scanning/connecting.
@@ -1210,7 +1348,7 @@ private fun cleanIpv6ResolverToken(t: String): String? {
 
 // An IPv6 address in canonical RFC 5952 form
 // ("2001:db8::1"), or null. Accepts "::" compression and an IPv4 tail
-// ("::ffff:an older build.4"); no brackets, no zone. Parsed by hand on purpose:
+// ("::ffff:1.2.3.4"); no brackets, no zone. Parsed by hand on purpose:
 // InetAddress.getByName would fall back to a DNS lookup for text that
 // is not a literal.
 internal fun canonicalIpv6(ip: String): String? {
@@ -1225,7 +1363,7 @@ internal fun parseIpv6Groups(raw: String): IntArray? {
     for (ch in text) {
         if (!(ch in '0'..'9' || ch in 'a'..'f' || ch == ':' || ch == '.')) return null
     }
- // An IPv4 tail ("::ffff:an older build.4") becomes two hex groups.
+ // An IPv4 tail ("::ffff:1.2.3.4") becomes two hex groups.
     val lastColon = text.lastIndexOf(':')
     val after = text.substring(lastColon + 1)
     if (after.contains('.')) {

@@ -71,6 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.roundToInt
+import java.io.File
 
 // a silent background re-scan runs when the pool has
 // fewer fresh entries than the ladder threshold (32-64, see
@@ -89,6 +90,24 @@ private const val BACKGROUND_RESCAN_LOW_FRESH = 48
 // the stats loop writes the resolver pool to
 // DataStore at most this often (see syncVerifiedResolvers).
 private const val POOL_WRITE_MIN_INTERVAL_MS = 30_000L
+
+// The in-memory pool cache is re-read from disk at most this
+// long after it was loaded/merged, even on the same network:
+// without an expiry a long-lived process kept serving entries
+// past their 7-day freshness (load() filters stale entries,
+// the cache never did). The entry-age expiry below can cut
+// this shorter.
+private const val POOL_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
+// How long the selected Psiphon region must stay missing from the
+// core's completed reports before the dead-region fallback resets
+// it to Auto (see the stats loop): one early or partial report must
+// not clear a valid choice.
+private const val PSIPHON_DEAD_REGION_CONFIRM_MS = 20_000L
+
+// Port class tag the core appends to a Psiphon exit refusal in the
+// dial-error ring, e.g. "psiphon socks: connect refused (5) [port=https]".
+private val PSIPHON_PORT_CLASS_RE = Regex("\\[port=([a-z]+)]")
 
 data class ResolverScanStatus(
     val scanRunning: Boolean = false,
@@ -142,6 +161,56 @@ val snapshot: StateFlow<TunnelUiSnapshot> = _snapshot.asStateFlow()
 private val displayStatusTracker = DisplayStatusTracker()
 private val _displayStatus = MutableStateFlow(DisplayStatus.DISCONNECTED)
 val displayStatus: StateFlow<DisplayStatus> = _displayStatus.asStateFlow()
+
+// Psiphon pending stretch (enabled but not connected): when it
+// began (elapsedRealtime), for which region, and the core's
+// cumulative attempt count just before it. The stats loop stamps
+// psiphonPendingMs/psiphonPendingAttempts from these so the pill
+// (DisplayStatus rule 7) and the Settings status can tell a
+// normal connect from a long retry. Process-wide, so a watchdog
+// reconnect does not restart the clock; cleared when Psiphon
+// connects, is switched off, or the session ends for good.
+@Volatile
+private var psiphonPendingSinceMs = 0L
+@Volatile
+private var psiphonPendingRegion: String? = null
+@Volatile
+private var psiphonPendingBaseAttempts = 0
+
+private fun clearPsiphonPending() {
+    psiphonPendingSinceMs = 0L
+    psiphonPendingRegion = null
+    psiphonPendingBaseAttempts = 0
+}
+
+// Stamps the pending fields onto one stats tick. A region change
+// starts a fresh stretch (the user picked a new exit; its clock
+// is not the old country's). The attempt baseline counts the
+// attempt already running (or just failed into backoff) as the
+// stretch's first; a core restart resets the cumulative count,
+// which shows up as attempts below the baseline and re-bases.
+private fun withPsiphonPending(stats: TunnelStats): TunnelStats {
+    if (!stats.psiphonEnabled || stats.psiphonConnected) {
+        clearPsiphonPending()
+        return stats
+    }
+    val nowMs = SystemClock.elapsedRealtime()
+    if (psiphonPendingSinceMs == 0L || psiphonPendingRegion != stats.psiphonRegion) {
+        psiphonPendingSinceMs = nowMs
+        psiphonPendingRegion = stats.psiphonRegion
+        psiphonPendingBaseAttempts = stats.psiphonAttempts -
+            if (stats.psiphonRunning || stats.psiphonLastErr.isNotEmpty()) 1 else 0
+    }
+    if (stats.psiphonAttempts < psiphonPendingBaseAttempts) {
+        psiphonPendingBaseAttempts = stats.psiphonAttempts -
+            if (stats.psiphonRunning || stats.psiphonLastErr.isNotEmpty()) 1 else 0
+    }
+    return stats.copy(
+        psiphonPendingMs = (nowMs - psiphonPendingSinceMs).coerceAtLeast(0L),
+        psiphonPendingAttempts =
+            (stats.psiphonAttempts - psiphonPendingBaseAttempts).coerceAtLeast(0)
+    )
+}
 
 // Recomputes the display state from the current snapshot + hold flag
 // and publishes it when it changed. mark* callers pass
@@ -372,6 +441,14 @@ private var liveSettingsGeneration = 0L
 // a newer submission simply replaces it), and its generation.
 private var pendingLiveSettings: AppSettings? = null
 private var pendingLiveSettingsGeneration = 0L
+// The bridge's Psiphon apply generation captured when the pending
+// snapshot was submitted. The snapshot's Psiphon fields are applied
+// only through setPsiphonIfUnchanged with it: a snapshot accepted
+// before a reconnect and drained after it must not revert a Psiphon
+// toggle/country tap that reached the bridge directly meanwhile
+// (its own submit is rejected while CONNECTING, so the older
+// snapshot would otherwise win).
+private var pendingLiveSettingsPsiphonGeneration = 0L
 // True only between markConnected and the next markConnecting /
 // terminal transition. Submissions are accepted only while this is
 // true AND the status is CONNECTED, checked atomically under
@@ -425,6 +502,18 @@ private var rememberedAddrs: List<String> = emptyList()
 // being connected, so a pool never leaks across modes or lists.
 @Volatile
 private var rememberedStoreId: String = ""
+// When the in-memory cache stops being trusted (wall clock):
+// the earlier of POOL_CACHE_MAX_AGE_MS after it was loaded/
+// merged and the oldest entry reaching the 7-day staleness
+// line. Past it, onUnderlyingNetworkChanged reloads from disk
+// (where load() drops the stale entries) instead of reusing
+// the cache. 0 = no cache.
+@Volatile
+private var rememberedCacheExpiresAtMs: Long = 0L
+// Bumped on every onUnderlyingNetworkChanged: an async
+// pool load that started for an older network must never
+// publish its cache over the newer network's.
+private val poolNetworkGeneration = AtomicLong(0L)
 
 // The pool store for the current mode and list:
 // Custom and Import keep their own Soar-verified pool, like Built-in.
@@ -509,7 +598,11 @@ private var lastBackgroundRescanCheckMs = 0L
 private class PendingPoolWrite(
     val verifiedLive: List<VerifiedResolver>,
     val probeAddrs: Set<String>,
-    val store: ResolverHealthStore?
+    val store: ResolverHealthStore?,
+ // The network the resolvers were verified on, captured
+ // at sync time: the write may land after a network change
+ // and must still file them under that network's pool.
+    val networkKey: String?
 )
 private val pendingPoolWrite = AtomicReference<PendingPoolWrite?>(null)
 @Volatile
@@ -658,9 +751,17 @@ init {
  // rename/drop pre-an older build network pool keys
  // before anything reads them (runs once).
         runCatching { healthStore.migrateLegacyNetworkKeys() }
+        val loadGeneration = poolNetworkGeneration.get()
+        val loadNetworkKey = currentNetworkKeyForTest()
         val startStore = runCatching { poolStore(settingsRepo.current()) }.getOrDefault(healthStore)
-        rememberedAddrs = runCatching { startStore.load() }.getOrDefault(emptyList()).map { it.addr }
-        rememberedStoreId = startStore.id
+        val startPool = runCatching { startStore.load(loadNetworkKey) }.getOrDefault(emptyList())
+ // A connect/network change already loaded its own
+ // pool meanwhile: do not overwrite it with this one.
+        if (poolNetworkGeneration.get() == loadGeneration) {
+            rememberedAddrs = startPool.map { it.addr }
+            rememberedStoreId = startStore.id
+            rememberedCacheExpiresAtMs = poolCacheExpiryMs(startPool)
+        }
  // app start is a re-scan trigger (likely
  // disconnected): a thin/stale pool refreshes silently.
         maybeBackgroundRescan()
@@ -673,6 +774,7 @@ init {
 // (this network's own pool, else the global pool), so the next
 // connect starts from resolvers known healthy on THIS network.
 suspend fun onUnderlyingNetworkChanged(networkKey: String?, network: Network? = null) {
+    val generation = poolNetworkGeneration.incrementAndGet()
     val previous = ResolverHealthStore.currentNetworkKey.value
     sessionNetwork = network
  // a pool change parked by the debounce belongs to
@@ -680,15 +782,38 @@ suspend fun onUnderlyingNetworkChanged(networkKey: String?, network: Network? = 
     if (previous != networkKey) {
         pendingPoolWrite.getAndSet(null)?.let {
             lastPoolWriteMs = SystemClock.elapsedRealtime()
-            writeVerifiedPoolNow(it.verifiedLive, it.probeAddrs, it.store)
+            writeVerifiedPoolNow(it.verifiedLive, it.probeAddrs, it.store, it.networkKey)
         }
     }
     ResolverHealthStore.setCurrentNetworkKey(networkKey)
  // the pool of the mode/list about to connect.
     val store = runCatching { poolStore(settingsRepo.current()) }.getOrDefault(healthStore)
-    val pool = runCatching { store.load() }.getOrDefault(emptyList())
+ // (1.1.0, faster connect) Same network and same pool already
+ // in memory: do not re-read it from disk on every connect.
+ // Scans and sessions keep rememberedAddrs current in memory,
+ // so the disk copy cannot be newer. An empty memory still
+ // reloads, in case a scan landed while the app was away, and
+ // so does an expired cache (rememberedCacheExpiresAtMs):
+ // entries that crossed the 7-day line in memory must be
+ // dropped by a fresh load(), not served forever.
+    if (previous == networkKey && rememberedStoreId == store.id &&
+        rememberedAddrs.isNotEmpty() &&
+        System.currentTimeMillis() < rememberedCacheExpiresAtMs
+    ) {
+        return
+    }
+    val loadKey = networkKey ?: currentNetworkKeyForTest()
+    val pool = runCatching { store.load(loadKey) }.getOrDefault(emptyList())
+ // A newer network change landed while this load was
+ // in flight: its own load owns the cache now.
+    if (poolNetworkGeneration.get() != generation ||
+        ResolverHealthStore.currentNetworkKey.value != networkKey
+    ) {
+        return
+    }
     rememberedAddrs = pool.map { it.addr }
     rememberedStoreId = store.id
+    rememberedCacheExpiresAtMs = poolCacheExpiryMs(pool)
  // A different network: the probe list handed to the core and
  // the last-synced verified snapshot belong to the old network.
     if (previous != networkKey) {
@@ -884,6 +1009,7 @@ fun markDisconnected() {
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
     _systemVpnProtection.value = null
+    clearPsiphonPending()
     cancelStatsJob()
     flushPendingUsage()
     flushPendingPoolWrite()
@@ -915,6 +1041,7 @@ fun markError(message: String) {
     _killSwitchHolding.value = false
     _killSwitchReason.value = null
     _systemVpnProtection.value = null
+    clearPsiphonPending()
     cancelStatsJob()
     flushPendingUsage()
     flushPendingPoolWrite()
@@ -1037,6 +1164,10 @@ fun applyLiveSettings(settings: AppSettings) {
  // exactly like the old early return while not connected. The
  // stored value is unaffected either way; the next connect
  // reads it fresh.
+    // Captured before the lock (never call the bridge under it).
+    // Callers apply a Psiphon change to the bridge before submitting,
+    // so this generation already includes it.
+    val psiphonGeneration = bridge.psiphonGeneration()
     synchronized(liveSettingsLock) {
         if (!liveSettingsAccepting ||
             _snapshot.value.status != TunnelStatus.CONNECTED
@@ -1044,6 +1175,7 @@ fun applyLiveSettings(settings: AppSettings) {
         liveSettingsGeneration++
         pendingLiveSettings = settings
         pendingLiveSettingsGeneration = liveSettingsGeneration
+        pendingLiveSettingsPsiphonGeneration = psiphonGeneration
     }
     kickLiveSettingsDrainer()
 }
@@ -1130,10 +1262,10 @@ private fun drainLiveSettings(token: Long) {
                     null
                 } else {
                     pendingLiveSettings = null
-                    pendingLiveSettingsGeneration to pending
+                    Triple(pendingLiveSettingsGeneration, pending, pendingLiveSettingsPsiphonGeneration)
                 }
             } ?: return
-            applyLiveSettingsSnapshot(next.first, next.second)
+            applyLiveSettingsSnapshot(next.first, next.second, next.third)
         }
     } finally {
         synchronized(liveSettingsLock) {
@@ -1166,7 +1298,8 @@ private fun drainLiveSettings(token: Long) {
 // transient single field, never the final state.
 private fun shouldApplyLiveSettingsField(
     generation: Long,
-    settings: AppSettings
+    settings: AppSettings,
+    psiphonGeneration: Long
 ): Boolean {
     synchronized(liveSettingsLock) {
         if (generation != liveSettingsGeneration) return false
@@ -1180,13 +1313,18 @@ private fun shouldApplyLiveSettingsField(
             if (pendingLiveSettings == null) {
                 pendingLiveSettings = settings
                 pendingLiveSettingsGeneration = generation
+                pendingLiveSettingsPsiphonGeneration = psiphonGeneration
             }
         }
         return false
     }
 }
 
-private fun applyLiveSettingsSnapshot(generation: Long, settings: AppSettings) {
+private fun applyLiveSettingsSnapshot(
+    generation: Long,
+    settings: AppSettings,
+    psiphonGeneration: Long
+) {
  // Same fields, same order as before. Each write is attempted
  // even if an earlier one threw (the old runCatching skipped
  // the rest), so one failing setter cannot keep the remaining
@@ -1206,11 +1344,29 @@ private fun applyLiveSettingsSnapshot(generation: Long, settings: AppSettings) {
  // scan transport — the next scan and the
  // background pool probe pick it up at once.
         { bridge.setScanTransport(settings.scanUdpTcp) },
-        { bridge.setBypassDomains(settings.customBypassList) }
+        { bridge.setBypassDomains(settings.customBypassList) },
+ // Psiphon rides the same latest-wins snapshot, so a
+ // backup restore while connected applies it live exactly
+ // like a Settings tap, and a snapshot deferred across a
+ // reconnect lands after the connect-time writes. The Go
+ // core no-ops an unchanged choice, so this never restarts
+ // a running Psiphon controller by itself. Generation-guarded
+ // (see pendingLiveSettingsPsiphonGeneration): skipped when any
+ // explicit Psiphon apply happened after this snapshot was
+ // submitted, since that newer apply carries the current choice.
+        {
+            bridge.setPsiphonIfUnchanged(
+                psiphonGeneration,
+                settings.psiphonEnabled,
+                settings.psiphonRegion,
+                File(context.filesDir, "psiphon").absolutePath
+            )
+            Unit
+        }
     )
     var failure: Throwable? = null
     for (write in writes) {
-        if (!shouldApplyLiveSettingsField(generation, settings)) return
+        if (!shouldApplyLiveSettingsField(generation, settings, psiphonGeneration)) return
         try {
             write()
         } catch (e: CancellationException) {
@@ -1224,6 +1380,7 @@ private fun applyLiveSettingsSnapshot(generation: Long, settings: AppSettings) {
                 ) {
                     pendingLiveSettings = settings
                     pendingLiveSettingsGeneration = generation
+                    pendingLiveSettingsPsiphonGeneration = psiphonGeneration
                 }
             }
             throw e
@@ -1235,7 +1392,7 @@ private fun applyLiveSettingsSnapshot(generation: Long, settings: AppSettings) {
  // supersedes (newer snapshot) the whole snapshot, so it is
  // re-applied after the connect-time writes / by the newer
  // snapshot instead of being logged as the final state.
-    if (!shouldApplyLiveSettingsField(generation, settings)) return
+    if (!shouldApplyLiveSettingsField(generation, settings, psiphonGeneration)) return
     val error = failure
     if (error != null) {
         runCatching {
@@ -1460,7 +1617,10 @@ suspend fun clearListModePools(mode: DiscoveryMode) {
     runCatching { store.clearModePools() }
         .onFailure { logStore.warn("TunnelManager", "Failed to clear saved resolvers: ${it.message}") }
     val prefix = if (mode == DiscoveryMode.CUSTOM) "custom#" else "import#"
-    if (rememberedStoreId.startsWith(prefix)) rememberedAddrs = emptyList()
+    if (rememberedStoreId.startsWith(prefix)) {
+        rememberedAddrs = emptyList()
+        rememberedCacheExpiresAtMs = 0L
+    }
     if (sessionPoolStore?.id?.startsWith(prefix) == true) sessionPoolStore = null
     forgetCompletedScan(prefix)
     clearScanResults()
@@ -1520,12 +1680,17 @@ private fun launchFullScan(manual: Boolean) {
         val startedAtMs = System.currentTimeMillis()
         var handedToCore = false
         var scanStore: ResolverHealthStore? = null
+ // The network this scan runs on, captured with the
+ // store pin: its results are filed under this network even
+ // if the user switches Wi-Fi while the scan runs.
+        var scanNetworkKey: String? = null
         try {
             runCatching {
                 val settings = settingsRepo.current()
  // (next) The scan's results land in the pool of the list
  // it scans, pinned here: a list edited while the scan runs
  // never receives them, and the old list never does either.
+                scanNetworkKey = currentNetworkKeyForTest()
                 scanStore = poolStore(settings)
                 if (manual) _scanOwnerId.value = scanStore?.id
  // (next) Custom / Import, like Built-in: a manual scan of
@@ -1649,7 +1814,7 @@ private fun launchFullScan(manual: Boolean) {
             }
             if (!sawRunning) {
                 if (handedToCore) {
-                    refreshStatsAfterScan(scanStore)
+                    refreshStatsAfterScan(scanStore, scanNetworkKey)
                     if (manual) recordCompletedScan(scanStore)
                 } else if (manual) {
  // Stopped during preparation: the core never
@@ -1665,7 +1830,7 @@ private fun launchFullScan(manual: Boolean) {
  // its vetting but never reported scanRunning=false
  // lost its pool save and its live feed. Land whatever
  // the core has.
-                refreshStatsAfterScan(scanStore)
+                refreshStatsAfterScan(scanStore, scanNetworkKey)
                 if (manual) recordCompletedScan(scanStore)
             }
         } finally {
@@ -1690,7 +1855,8 @@ private fun maybeBackgroundRescan() {
         runCatching {
             val settings = settingsRepo.current()
             if (settings.discoveryMode != DiscoveryMode.BUILTIN) return@runCatching
-            val fresh = healthStore.load()
+            val checkNetworkKey = currentNetworkKeyForTest()
+            val fresh = healthStore.load(checkNetworkKey)
             val lastTest = healthStore.lastTestMs()
             val nowMs = System.currentTimeMillis()
  // adapt the thin-pool threshold (32-64)
@@ -1739,6 +1905,10 @@ private fun maybeBackgroundRescan() {
             val activeId = settings.activeServerId
             val active = if (activeId != null) dao.getServerById(activeId) else null
             if (active == null) return@runCatching
+ // The pool judged above belongs to checkNetworkKey;
+ // if the network changed during the check, that verdict
+ // says nothing about the new network's pool.
+            if (currentNetworkKeyForTest() != checkNetworkKey) return@runCatching
             healthStore.markBackgroundScan(nowMs)
             logStore.info("TunnelManager", "Background re-scan: pool thin=$thin stale=$stale (${fresh.size} fresh, threshold=$rescanMinFresh, interval=${rescanIntervalMs / 3600000L}h, yield=${"%.2f".format(lastYield)})")
             launchFullScan(manual = false)
@@ -1839,10 +2009,10 @@ fun clearScanResults() {
 // one that is empty while disconnected, by design).
 // syncVerifiedResolvers below is given the scan's list when
 // it is non-empty.
-private fun refreshStatsAfterScan(store: ResolverHealthStore? = null) {
+private fun refreshStatsAfterScan(store: ResolverHealthStore? = null, networkKey: String? = currentNetworkKeyForTest()) {
     val stats = runCatching { bridge.stats() }.getOrNull() ?: return
     if (stats.scanVerifiedResolvers.isNotEmpty()) {
-        syncVerifiedResolvers(stats.copy(verifiedResolvers = stats.scanVerifiedResolvers, verifiedCount = stats.scanVerifiedCount), immediate = true, store = store)
+        syncVerifiedResolvers(stats.copy(verifiedResolvers = stats.scanVerifiedResolvers, verifiedCount = stats.scanVerifiedCount), immediate = true, store = store, networkKey = networkKey)
  // Live candidate feed: the scan just
  // Soar-verified resolvers the running session has never
  // tried — hand them to the client, so Discovery vets them
@@ -1901,7 +2071,14 @@ private fun refreshStatsAfterScan(store: ResolverHealthStore? = null) {
 // writes at once.
 // (next) [store]: the pool to write (a scan passes the pool of the list
 // it scanned); null = the session's pinned pool, else the current one.
-private fun syncVerifiedResolvers(stats: TunnelStats, immediate: Boolean = false, store: ResolverHealthStore? = null) {
+private fun syncVerifiedResolvers(
+    stats: TunnelStats,
+    immediate: Boolean = false,
+    store: ResolverHealthStore? = null,
+ // Captured by the caller at verification time (scan
+ // start / stats tick): never re-read at write time.
+    networkKey: String? = currentNetworkKeyForTest()
+) {
     val target = store ?: sessionTargetStore() ?: return
  // the network's own DNS servers are session-only
  // resolvers (Tunnel.SetNetworkResolvers) — they must never enter the
@@ -1918,12 +2095,12 @@ private fun syncVerifiedResolvers(stats: TunnelStats, immediate: Boolean = false
     lastSeenProbeAddrs = probeAddrs
     val nowMs = SystemClock.elapsedRealtime()
     if (!immediate && lastPoolWriteMs != 0L && nowMs - lastPoolWriteMs < POOL_WRITE_MIN_INTERVAL_MS) {
-        pendingPoolWrite.set(PendingPoolWrite(verifiedLive, probeAddrs, target))
+        pendingPoolWrite.set(PendingPoolWrite(verifiedLive, probeAddrs, target, networkKey))
         return
     }
     pendingPoolWrite.set(null)
     lastPoolWriteMs = nowMs
-    writeVerifiedPool(verifiedLive, probeAddrs, target)
+    writeVerifiedPool(verifiedLive, probeAddrs, target, networkKey)
 }
 
 // Writes a parked pool change once its window has passed.
@@ -1933,24 +2110,30 @@ private fun flushPendingPoolWriteIfDue() {
     if (nowMs - lastPoolWriteMs < POOL_WRITE_MIN_INTERVAL_MS) return
     val pending = pendingPoolWrite.getAndSet(null) ?: return
     lastPoolWriteMs = nowMs
-    writeVerifiedPool(pending.verifiedLive, pending.probeAddrs, pending.store)
+    writeVerifiedPool(pending.verifiedLive, pending.probeAddrs, pending.store, pending.networkKey)
 }
 
 // Writes a parked pool change now (disconnect / error).
 private fun flushPendingPoolWrite() {
     val pending = pendingPoolWrite.getAndSet(null) ?: return
     lastPoolWriteMs = SystemClock.elapsedRealtime()
-    writeVerifiedPool(pending.verifiedLive, pending.probeAddrs, pending.store)
+    writeVerifiedPool(pending.verifiedLive, pending.probeAddrs, pending.store, pending.networkKey)
 }
 
-private fun writeVerifiedPool(verifiedLive: List<VerifiedResolver>, probeAddrs: Set<String>, store: ResolverHealthStore?) {
-    scope.launch { writeVerifiedPoolNow(verifiedLive, probeAddrs, store) }
+private fun writeVerifiedPool(
+    verifiedLive: List<VerifiedResolver>,
+    probeAddrs: Set<String>,
+    store: ResolverHealthStore?,
+    networkKey: String?
+) {
+    scope.launch { writeVerifiedPoolNow(verifiedLive, probeAddrs, store, networkKey) }
 }
 
 private suspend fun writeVerifiedPoolNow(
     verifiedLive: List<VerifiedResolver>,
     probeAddrs: Set<String>,
-    pinned: ResolverHealthStore? = null
+    pinned: ResolverHealthStore? = null,
+    networkKey: String? = currentNetworkKeyForTest()
 ) {
     runCatching {
  // every mode keeps a pool now — Custom and
@@ -1997,12 +2180,18 @@ private suspend fun writeVerifiedPoolNow(
  // session's), never into the pool of the tab shown now.
         val merged = pinned.mergeVerified(
             verified = verifiedLive.map { v -> RememberedResolver(v.addr, v.rttMs, nowMs, v.transport, loss = v.loss) },
-            evicted = evicted
+            evicted = evicted,
+            networkKey = networkKey
         )
         val mergedAddrs = merged.map { it.addr }
-        if (pinned.id == store.id) {
+ // The in-memory cache and the core's probe list are
+ // the CURRENT network's: a write for a network the user
+ // already left updates that network's stored pool only.
+        val sameNetwork = networkKey == currentNetworkKeyForTest()
+        if (sameNetwork && pinned.id == store.id) {
             rememberedAddrs = mergedAddrs
             rememberedStoreId = store.id
+            rememberedCacheExpiresAtMs = poolCacheExpiryMs(merged, nowMs)
         }
  // Hand the pool to the Go core when it changed, so its
  // 30s loop rotates over the fresh pool. (The old code
@@ -2010,7 +2199,7 @@ private suspend fun writeVerifiedPoolNow(
  // miss counters and rotation cursor each time.) (next) Only
  // the running session's own pool goes to the core.
         val sessionId = sessionTargetStore()?.id
-        if ((sessionId == null || pinned.id == sessionId) && mergedAddrs.toSet() != lastHandedProbeAddrs) {
+        if (sameNetwork && (sessionId == null || pinned.id == sessionId) && mergedAddrs.toSet() != lastHandedProbeAddrs) {
             handProbeList(mergedAddrs)
         }
     }.onFailure {
@@ -2100,6 +2289,39 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
  // the IPv6 state last logged ("ok" | "no" |
  // "unknown"), so each change is logged once.
         var lastIpv6State = ""
+        var lastPsiphonRegions: List<String>? = null
+        var lastPsiphonState = ""
+ // Dead-region candidate: the selected region first seen missing
+ // from a completed report, and when. The fallback waits for it to
+ // stay missing across ticks for PSIPHON_DEAD_REGION_CONFIRM_MS, so
+ // one early or partial report (bootstrap, before the remote server
+ // list landed) cannot reset a valid country to Auto.
+        var psiphonDeadCandidate = ""
+        var psiphonDeadSinceMs = 0L
+ // Ticks the core's Psiphon switch has disagreed with the value
+ // the bridge applied (an old core, or a failed setPsiphon); the
+ // warning is logged once per episode.
+        var psiphonMismatchTicks = 0
+ // Dead-region fallback already applied for this core region
+ // value, so the tick does not re-apply it until the core
+ // reports the Auto fallback (region "") or another region.
+        var psiphonFallbackForRegion = ""
+        var psiphonDialErrorCount = 0
+        var psiphonDialErrorLoggedMs = 0L
+        var psiphonExitRefusedCount = 0
+        var psiphonExitRefusedLoggedMs = 0L
+ // Port classes of the refused dials in the current window
+ // (https/http/dns/low/high; never addresses).
+        val psiphonExitRefusedClasses = sortedMapOf<String, Int>()
+ // In-flight dials cut by a Psiphon country switch / toggle:
+ // expected, so counted and logged as INFO, not ERROR.
+        var psiphonSwitchCutCount = 0
+        var psiphonSwitchCutLoggedMs = 0L
+ // Dials to private/special addresses the core refused locally
+ // while Psiphon is on (the exit could never reach them).
+        var psiphonLocalRefusedCount = 0
+        var psiphonLocalRefusedLoggedMs = 0L
+        var lastPsiphonProgress = ""
         while (isActive) {
  // One Room error used to kill the whole
  // loop — live speeds and usage recording died silently
@@ -2125,6 +2347,133 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
  // resolvers (Model A). Runs only while connected —
  // the stats loop does not run when disconnected.
             syncVerifiedResolvers(stats)
+ // Psiphon egress regions: keep the last reported list in
+ // Settings so the country list exists before the next connect.
+ // Psiphon state transitions go to the app log: Go core
+ // log lines never reach LogStore (stderr/logcat only), so
+ // without this a stuck Psiphon is invisible in View logs
+ // (beta1 phone test 2026-12-27).
+            val psiphonState = when {
+                !stats.psiphonEnabled -> "off"
+                stats.psiphonConnected -> "connected"
+                stats.psiphonRunning -> "connecting"
+                else -> "stopped"
+            }
+            if (stats.psiphonProgress != lastPsiphonProgress) {
+                lastPsiphonProgress = stats.psiphonProgress
+                if (stats.psiphonProgress.isNotEmpty() && stats.psiphonEnabled) {
+                    logStore.info("Psiphon", stats.psiphonProgress)
+                }
+            }
+            val psiphonStateKey = psiphonState + "|" + stats.psiphonRegion
+            if (psiphonStateKey != lastPsiphonState) {
+                lastPsiphonState = psiphonStateKey
+                logStore.info(
+                    "Psiphon",
+                    "state=$psiphonState region=" +
+                        (stats.psiphonRegion.ifEmpty { "auto" }) + " " +
+                        (if (stats.psiphonExitCountry.isNotEmpty())
+                            "exit=${stats.psiphonExitCountry} " else "") +
+                        "attempts=${stats.psiphonAttempts}" +
+                        if (stats.psiphonLastErr.isNotEmpty())
+                            " last_err=${stats.psiphonLastErr}" else ""
+                )
+            }
+ // Only a completed report moves the stored list:
+ // reported-empty clears it (every known region is dead),
+ // not-yet-reported (empty list, flag false) keeps it. The
+ // nullable last value makes the first report land even
+ // when it is empty and a stale list is stored.
+            if (stats.psiphonRegionsReported &&
+                stats.psiphonRegions != lastPsiphonRegions
+            ) {
+                lastPsiphonRegions = stats.psiphonRegions
+                runCatching { settingsRepo.setPsiphonKnownRegions(stats.psiphonRegions) }
+            }
+ // Dead selected region: a fresh egress report that no
+ // longer contains the chosen country means it has no usable
+ // server (the core filters the list to usable entries) —
+ // Psiphon would retry a region that can never connect. Fall
+ // back to Auto, saved and applied live, instead of leaving
+ // the dead choice in place. Only while Psiphon is enabled
+ // (a stale report must not clear the choice of a user who
+ // turned it off), and only through the atomic
+ // clear-if-still-dead edit: a newer tap (another country,
+ // or off) that landed after this tick can never be
+ // overwritten. A reported-empty list counts; an
+ // unreported one never does. The bridge apply is
+ // generation-guarded the same way, so a tap applied to the
+ // bridge after the clear is not overwritten either.
+            if (stats.psiphonRegion.isEmpty() || !stats.psiphonEnabled) {
+ // Re-arm: turning Psiphon back on with the same
+ // dead region must fall back again, not stay suppressed
+ // by the earlier attempt.
+                psiphonFallbackForRegion = ""
+            }
+            val regionMissing = stats.psiphonRegion.isNotEmpty() && stats.psiphonEnabled &&
+                !stats.psiphonConnected &&
+                stats.psiphonRegionsReported &&
+                stats.psiphonRegion !in stats.psiphonRegions
+            val nowElapsedMs = SystemClock.elapsedRealtime()
+            if (!regionMissing) {
+                psiphonDeadCandidate = ""
+            } else if (psiphonDeadCandidate != stats.psiphonRegion) {
+                psiphonDeadCandidate = stats.psiphonRegion
+                psiphonDeadSinceMs = nowElapsedMs
+            }
+            if (regionMissing &&
+                nowElapsedMs - psiphonDeadSinceMs >= PSIPHON_DEAD_REGION_CONFIRM_MS &&
+                psiphonFallbackForRegion != stats.psiphonRegion
+            ) {
+                runCatching {
+                    val bridgeGeneration = bridge.psiphonGeneration()
+                    if (settingsRepo.clearPsiphonRegionIfDead(stats.psiphonRegion)) {
+                        // Suppress only after success: a failed
+                        // clear (toggle race, DataStore error)
+                        // must retry on a later tick.
+                        psiphonFallbackForRegion = stats.psiphonRegion
+                        val updated = settingsRepo.current()
+ // The generation-guarded bridge apply is the whole live apply:
+ // no applyLiveSettings(updated) here. That snapshot was read
+ // outside the ViewModel's settingsMutex, so a user tap landing
+ // between the read and the submit was overwritten when the
+ // drainer applied this older Auto snapshot.
+                        bridge.setPsiphonIfUnchanged(
+                            bridgeGeneration,
+                            updated.psiphonEnabled,
+                            updated.psiphonRegion,
+                            File(context.filesDir, "psiphon").absolutePath
+                        )
+                        logStore.info(
+                            "Psiphon",
+                            "region ${stats.psiphonRegion} has no usable server; back to Auto"
+                        )
+                    }
+                }
+            }
+ // The core's Psiphon switch must follow what the bridge applied.
+ // A sustained disagreement means the setting never reached the
+ // core (an old core, or setPsiphon failed): the Home card would
+ // claim Psiphon while traffic leaves through the Unbar server.
+ // Warn once per episode, after 3 ticks (a tick can straddle a
+ // toggle).
+            if (bridge.psiphonDesiredEnabled() != stats.psiphonEnabled) {
+                psiphonMismatchTicks++
+                if (psiphonMismatchTicks == 3 || psiphonMismatchTicks % 20 == 0) {
+                    bridge.reapplyPsiphon()
+                }
+                if (psiphonMismatchTicks == 3) {
+                    runCatching {
+                        logStore.warn(
+                            "Psiphon",
+                            "core Psiphon is ${if (stats.psiphonEnabled) "on" else "off"} but the app setting is " +
+                                "${if (bridge.psiphonDesiredEnabled()) "on" else "off"}; the switch did not reach the core"
+                        )
+                    }
+                }
+            } else {
+                psiphonMismatchTicks = 0
+            }
             flushPendingPoolWriteIfDue()
  // while connected, a thin/stale pool refreshes
  // only when the app is backgrounded and charging —
@@ -2158,7 +2507,70 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
                 var maxSeq = lastDialErrorSeqSeen
                 for (e in stats.dialErrors) {
                     if (e.seq > lastDialErrorSeqSeen) {
-                        logStore.error("Dial", e.msg)
+                        if (e.msg.contains("psiphon switch: in-flight dial cut")) {
+ // A dial mid-handshake when the country changed:
+ // the app redials on the new exit. Expected.
+                            psiphonSwitchCutCount++
+                            val nowMs = SystemClock.elapsedRealtime()
+                            if (nowMs - psiphonSwitchCutLoggedMs > 30_000L) {
+                                psiphonSwitchCutLoggedMs = nowMs
+                                logStore.info(
+                                    "Psiphon",
+                                    "country switch cut $psiphonSwitchCutCount in-flight app dials (apps reconnect)"
+                                )
+                                psiphonSwitchCutCount = 0
+                            }
+                        } else if (e.msg.contains("private destination refused locally")) {
+                            psiphonLocalRefusedCount++
+                            val nowMs = SystemClock.elapsedRealtime()
+                            if (nowMs - psiphonLocalRefusedLoggedMs > 300_000L) {
+                                psiphonLocalRefusedLoggedMs = nowMs
+                                logStore.info(
+                                    "Tunnel",
+                                    "refused $psiphonLocalRefusedCount app dials to private/local addresses " +
+                                        "(LAN discovery etc.; add a bypass rule to reach a LAN device)"
+                                )
+                                psiphonLocalRefusedCount = 0
+                            }
+                        } else if (e.msg.contains("psiphon not connected")) {
+ // Fail-closed while Psiphon connects: every app
+ // dial errors the same way. Coalesce into one
+ // summary line per 30s instead of an ERROR flood.
+                            psiphonDialErrorCount++
+                            val nowMs = SystemClock.elapsedRealtime()
+                            if (nowMs - psiphonDialErrorLoggedMs > 30_000L) {
+                                psiphonDialErrorLoggedMs = nowMs
+                                logStore.warn(
+                                    "Psiphon",
+                                    "not connected yet: $psiphonDialErrorCount app dials held (fail-closed)"
+                                )
+                                psiphonDialErrorCount = 0
+                            }
+                        } else if (e.msg.contains("psiphon socks: connect refused") ||
+                            e.msg.contains("psiphon socks: connect failed")) {
+ // The exit refused/failed these dials while
+ // Psiphon itself is up (e.g. IPv6 destinations
+ // on an exit without IPv6). Never call them
+ // "not connected yet" (beta6 phone log
+ // 2026-12-28: connected PL, traffic flowing).
+                            psiphonExitRefusedCount++
+                            val portClass = PSIPHON_PORT_CLASS_RE.find(e.msg)?.groupValues?.getOrNull(1) ?: "unknown"
+                            psiphonExitRefusedClasses[portClass] = (psiphonExitRefusedClasses[portClass] ?: 0) + 1
+                            val nowMs = SystemClock.elapsedRealtime()
+                            if (nowMs - psiphonExitRefusedLoggedMs > 30_000L) {
+                                psiphonExitRefusedLoggedMs = nowMs
+                                val classes = psiphonExitRefusedClasses.entries
+                                    .joinToString(", ") { "${it.key} ${it.value}" }
+                                logStore.warn(
+                                    "Psiphon",
+                                    "exit refused $psiphonExitRefusedCount app dials ($classes)"
+                                )
+                                psiphonExitRefusedCount = 0
+                                psiphonExitRefusedClasses.clear()
+                            }
+                        } else {
+                            logStore.error("Dial", e.msg)
+                        }
                         if (e.seq > maxSeq) maxSeq = e.seq
                     }
                 }
@@ -2245,7 +2657,7 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
             val speedUpBps = deltaUp * 1000L / tickElapsedMs
             val speedDownBps = deltaDown * 1000L / tickElapsedMs
 
-            val newStats = stats.copy(
+            val newStats = withPsiphonPending(stats).copy(
                 serverIp = resolvedIp,
                 latencyMs = latencyMs,
                 speedUpBps = speedUpBps,
@@ -2352,12 +2764,17 @@ private fun startStatsLoop(serverId: Long, initialIp: String, zone: String) {
  // either the app is in the foreground or traffic moved this
  // tick (the notification shows live speeds). Otherwise 10s,
  // woken early by wakeStatsLoop() when someone looks again.
+ // (1.1.0, battery) Screen off and no traffic this tick: 30s.
+ // Nobody sees the numbers, the watchdog keeps its own 20s
+ // health check, and usage still flushes on disconnect; the
+ // screen-on wake brings fresh numbers back at once.
             val watched = isScreenOn && (ForegroundTracker.isForeground || deltaUp > 0L || deltaDown > 0L)
             if (watched) {
                 statsLoopWake.tryReceive() // a stale wake must not cut the next slow wait short
                 delay(1500L)
             } else {
-                withTimeoutOrNull(10_000L) { statsLoopWake.receive() }
+                val idleWaitMs = if (!isScreenOn && deltaUp == 0L && deltaDown == 0L) 30_000L else 10_000L
+                withTimeoutOrNull(idleWaitMs) { statsLoopWake.receive() }
             }
             }.onFailure { e ->
                 if (e is CancellationException) throw e
@@ -2420,22 +2837,6 @@ internal fun computeQualityScore(
     return score.coerceIn(0.0, 100.0).roundToInt()
 }
 
-private fun statsChangedMaterially(old: TunnelStats, new: TunnelStats): Boolean {
-    if (old.serverIp != new.serverIp) return true
-    if (old.latencyMs != new.latencyMs) return true
-    if (old.bytesUpSession != new.bytesUpSession || old.bytesDownSession != new.bytesDownSession) return true
-    if (abs(old.speedUpBps - new.speedUpBps) > 1024L) return true
-    if (abs(old.speedDownBps - new.speedDownBps) > 1024L) return true
-    if (old.healthyResolvers != new.healthyResolvers || old.totalResolvers != new.totalResolvers) return true
-    if (old.verifiedCount != new.verifiedCount || old.scanVerifiedCount != new.scanVerifiedCount) return true
-    if (old.scanRunning != new.scanRunning || old.scanPaused != new.scanPaused) return true
-    if (old.testedResolvers != new.testedResolvers || old.respondingResolvers != new.respondingResolvers) return true
-    if (old.activeStreams != new.activeStreams || old.maxStreams != new.maxStreams) return true
-    if (old.pipeStallUp != new.pipeStallUp || old.pipeStallDown != new.pipeStallDown) return true
-    if (old.geoError != new.geoError) return true
-    if (old.qualityScore != new.qualityScore) return true
-    return false
-}
 
 // flush the accumulated usage deltas to Room
 // (suspend — called from the stats loop). The accumulators are
@@ -2647,4 +3048,60 @@ fun forgetForThisNetwork() {
     currentNetworkKeyForTest()?.let { networkSettings.remove(it) }
 }
 
+}
+
+// When an in-memory pool cache loaded/merged at [nowMs] stops
+// being trusted: POOL_CACHE_MAX_AGE_MS later, or when its
+// oldest entry reaches the store's 7-day staleness line,
+// whichever comes first. Empty pool: 0 (no cache to trust).
+internal fun poolCacheExpiryMs(
+    entries: List<RememberedResolver>,
+    nowMs: Long = System.currentTimeMillis()
+): Long {
+    if (entries.isEmpty()) return 0L
+    val oldestCheckedMs = entries.minOf { it.checkedAtMs }
+    val entryExpiryMs = if (oldestCheckedMs > 0L) {
+        oldestCheckedMs + ResolverHealthStore.STALE_AFTER_MS
+    } else {
+        nowMs
+    }
+    return minOf(nowMs + POOL_CACHE_MAX_AGE_MS, entryExpiryMs)
+}
+
+internal fun statsChangedMaterially(old: TunnelStats, new: TunnelStats): Boolean {
+    if (old.serverIp != new.serverIp) return true
+    if (old.latencyMs != new.latencyMs) return true
+    if (old.bytesUpSession != new.bytesUpSession || old.bytesDownSession != new.bytesDownSession) return true
+    if (abs(old.speedUpBps - new.speedUpBps) > 1024L) return true
+    if (abs(old.speedDownBps - new.speedDownBps) > 1024L) return true
+    if (old.healthyResolvers != new.healthyResolvers || old.totalResolvers != new.totalResolvers) return true
+    if (old.verifiedCount != new.verifiedCount || old.scanVerifiedCount != new.scanVerifiedCount) return true
+    if (old.scanRunning != new.scanRunning || old.scanPaused != new.scanPaused) return true
+    if (old.testedResolvers != new.testedResolvers || old.respondingResolvers != new.respondingResolvers) return true
+    if (old.activeStreams != new.activeStreams || old.maxStreams != new.maxStreams) return true
+    if (old.pipeStallUp != new.pipeStallUp || old.pipeStallDown != new.pipeStallDown) return true
+    if (old.geoError != new.geoError) return true
+    if (old.qualityScore != new.qualityScore) return true
+ // Psiphon state: without these the snapshot could keep a
+ // stale exit IP/country (or "connected") after Psiphon dropped
+ // or changed country, because nothing else in the tick moved.
+    if (old.psiphonEnabled != new.psiphonEnabled ||
+        old.psiphonConnected != new.psiphonConnected ||
+        old.psiphonRunning != new.psiphonRunning ||
+        old.psiphonAttempts != new.psiphonAttempts ||
+        old.psiphonLastErr != new.psiphonLastErr ||
+        old.psiphonRegion != new.psiphonRegion ||
+        old.psiphonRegions != new.psiphonRegions ||
+        old.psiphonRegionsReported != new.psiphonRegionsReported ||
+        old.psiphonExitIp != new.psiphonExitIp ||
+        old.psiphonExitCountry != new.psiphonExitCountry ||
+        old.psiphonPendingAttempts != new.psiphonPendingAttempts
+    ) return true
+ // Pending duration only by bucket (the Settings retrying/
+ // failed lines at 30s/180s): the exact value changes every
+ // tick and must not re-render the UI each time, but crossing
+ // a bucket must emit even when nothing else moved.
+    if ((old.psiphonPendingMs >= 30_000L) != (new.psiphonPendingMs >= 30_000L)) return true
+    if ((old.psiphonPendingMs >= 180_000L) != (new.psiphonPendingMs >= 180_000L)) return true
+    return false
 }

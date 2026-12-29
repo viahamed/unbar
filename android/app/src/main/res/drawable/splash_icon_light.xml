@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12+ system splash icon (light): the approved Unbar
      logo lockup itself, as ONE 288x288dp vector on the system
-     splash-icon canvas. Do not wrap it in a layer-list: on Hamed's
+     splash-icon canvas. Do not wrap it in a layer-list: on viahamed's
      OEM splash renderer the beta3 layer-list item sizing was not
      honoured, so the wide lockup was enlarged/masked and showed
      fragmented ("Jnba" / partial tagline) on repeat starts.

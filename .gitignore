@@ -54,3 +54,7 @@ ios/*.xcworkspace
 # Local SDK / toolchain caches (these live outside the repo)
 .cache/
 android/app/libs/unbar-core.aar
+
+# Logs and temporary files
+*.log
+*.tmp

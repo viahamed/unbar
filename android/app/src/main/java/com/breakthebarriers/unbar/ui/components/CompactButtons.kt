@@ -43,9 +43,11 @@ fun CompactOutlinedButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    contentColor: Color? = null
+    contentColor: Color? = null,
+    borderColor: Color? = null
 ) {
     val color = contentColor ?: MaterialTheme.colorScheme.primary
+    val border = borderColor ?: MaterialTheme.colorScheme.outline
     CompactButtonShell(
         text = text,
         onClick = onClick,
@@ -55,8 +57,8 @@ fun CompactOutlinedButton(
         contentColor = if (enabled) color
         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
         containerColor = Color.Transparent,
-        borderColor = if (enabled) MaterialTheme.colorScheme.outline
-        else MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
+        borderColor = if (enabled) border
+        else border.copy(alpha = 0.12f)
     )
 }
 

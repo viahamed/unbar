@@ -9,6 +9,7 @@ import com.breakthebarriers.unbar.model.TunnelStatus
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -80,6 +81,22 @@ class ShareManager(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var wakeLock: PowerManager.WakeLock? = null
 
+ // Run ownership. Every collectLatest emission takes a
+ // fresh generation; collectLatest cancels the previous run but
+ // its finally can land AFTER the new run already started
+ // sharing on the new tunnel, and the old unconditional
+ // stopSharing() then killed the new share. So start/stop/
+ // poll all carry the generation (the bridge owner-tags it
+ // too), and a stale run can only ever stop its own share or
+ // publish its own state. shareLock serializes the tiny
+ // generation/active transitions with the bridge calls.
+    private val shareGeneration = AtomicLong(0L)
+    private val shareLock = Any()
+    private var activeShareGeneration = 0L // guarded by shareLock
+
+    private fun isCurrentShare(generation: Long): Boolean =
+        generation == shareGeneration.get()
+
     init {
         scope.launch {
  // A random password for this install, made once on first start.
@@ -89,22 +106,27 @@ class ShareManager(
                 .map { Config(it.shareEnabled, it.sharePort, it.shareUsername, it.sharePassword, it.shareRequireAuth) }
                 .distinctUntilChanged()
             combine(connected, config) { up, cfg -> up to cfg }.collectLatest { (up, cfg) ->
-                _state.value = State(
-                    enabled = cfg.enabled, port = cfg.port, username = cfg.username, password = cfg.password,
-                    requireAuth = cfg.requireAuth,
-                    addresses = lanAddresses()
-                )
+                val generation = shareGeneration.incrementAndGet()
+                synchronized(shareLock) {
+                    if (isCurrentShare(generation)) {
+                        _state.value = State(
+                            enabled = cfg.enabled, port = cfg.port, username = cfg.username,
+                            password = cfg.password, requireAuth = cfg.requireAuth,
+                            addresses = lanAddresses()
+                        )
+                    }
+                }
                 if (!up || !cfg.enabled) {
-                    stopSharing()
+                    stopStaleSharing(generation)
                     return@collectLatest
                 }
-                runSharing(cfg)
+                runSharing(generation, cfg)
             }
         }
     }
 
  // Runs until the tunnel or the setting changes (collectLatest cancels it).
-    private suspend fun runSharing(cfg: Config) {
+    private suspend fun runSharing(generation: Long, cfg: Config) {
  // No password: empty credentials together. The core
  // accepts that (StartShare) and serves SOCKS5 and HTTP with no
  // auth; the stored username/password stay saved for when the
@@ -114,25 +136,79 @@ class ShareManager(
         if (cfg.requireAuth && (user.isEmpty() || pass.isEmpty())) {
  // The install's password is made on first start; never share with
  // a half-set pair when the password is required.
-            _state.value = _state.value.copy(running = false, error = null)
+            synchronized(shareLock) {
+                if (isCurrentShare(generation)) {
+                    _state.value = _state.value.copy(running = false, error = null)
+                }
+            }
             return
         }
         var addrs = lanAddresses()
+        var retryStep = 0
         try {
-            bridge.stopShare() // a stale share on this tunnel, if any
-            bridge.startShare(cfg.port, user, pass, csv(addrs))
-            logStore.info(TAG, "Sharing on port ${cfg.port} (${addrs.size} LAN address(es))")
-        } catch (e: Exception) {
-            val msg = e.message ?: e.javaClass.simpleName
-            logStore.warn(TAG, "Sharing could not start: $msg")
-            _state.value = _state.value.copy(running = false, error = msg)
-            return
-        }
-        try {
-            while (true) {
-                val clients = bridge.shareClients().coerceAtLeast(0)
-                _state.value = _state.value.copy(running = true, addresses = addrs, clients = clients, error = null)
-                holdWakeLock(clients > 0)
+            while (isCurrentShare(generation)) {
+ // Start (or restart) this run's share. A start
+ // failure (port busy for a moment while the old listener
+ // closes, tunnel object mid-swap) retries with backoff
+ // instead of leaving sharing dead until the next reconnect
+ // or setting change; the error stays visible meanwhile.
+                try {
+ // The bind runs OUTSIDE shareLock: startShare is a blocking Go
+ // call under the bridge monitor, and holding shareLock across it
+ // stalled every state update (and stopStaleSharing) behind a slow
+ // bind. The generation is re-checked after it; a start that went
+ // stale meanwhile is stopped by owner here, which never touches a
+ // newer run's share.
+                    if (!isCurrentShare(generation)) return
+                    bridge.startShare(generation, cfg.port, user, pass, csv(addrs))
+                    val stale = synchronized(shareLock) {
+                        if (isCurrentShare(generation)) {
+                            activeShareGeneration = generation
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                    if (stale) {
+                        bridge.stopShare(generation)
+                        return
+                    }
+                } catch (e: Exception) {
+                    if (!isCurrentShare(generation)) return
+                    val msg = e.message ?: e.javaClass.simpleName
+                    logStore.warn(TAG, "Sharing could not start: $msg")
+                    synchronized(shareLock) {
+                        if (isCurrentShare(generation)) {
+                            _state.value = _state.value.copy(running = false, error = msg)
+                        }
+                    }
+                    delay(RETRY_BACKOFF_MS[retryStep.coerceAtMost(RETRY_BACKOFF_MS.size - 1)])
+                    retryStep++
+                    addrs = lanAddresses()
+                    continue
+                }
+                retryStep = 0
+                logStore.info(TAG, "Sharing on port ${cfg.port} (${addrs.size} LAN address(es))")
+ // Poll until cancelled/superseded, or the share
+ // is found dead (shareClients < 0: stopped under us, e.g.
+ // the tunnel object was replaced) — then restart it
+ // instead of reporting 0 clients forever.
+                var shareDied = false
+                while (isCurrentShare(generation)) {
+                    val clients = bridge.shareClients(generation)
+                    if (clients < 0) {
+                        shareDied = true
+                        break
+                    }
+                    synchronized(shareLock) {
+                        if (isCurrentShare(generation)) {
+                            _state.value = _state.value.copy(
+                                running = true, addresses = addrs, clients = clients, error = null
+                            )
+                            holdWakeLock(clients > 0)
+                        }
+                    }
+                    if (!isCurrentShare(generation)) break
  // Back off when nobody is connected or the screen is
  // off: 5 s polling forever (interface walk + JNI) costs
  // battery for nothing. Stay fast while there is no LAN
@@ -141,29 +217,66 @@ class ShareManager(
  // comes back on. The wake-lock timeout (WAKE_MS) stays
  // longer than IDLE_REFRESH_MS, so a held lock is
  // renewed before it lapses.
-                val idle = !tunnelManager.isScreenOn || (clients == 0 && addrs.isNotEmpty())
-                if (idle) {
-                    withTimeoutOrNull(IDLE_REFRESH_MS) {
-                        tunnelManager.screenOn.drop(1).first { it }
+                    val idle = !tunnelManager.isScreenOn || (clients == 0 && addrs.isNotEmpty())
+                    if (idle) {
+                        withTimeoutOrNull(IDLE_REFRESH_MS) {
+                            tunnelManager.screenOn.drop(1).first { it }
+                        }
+                    } else {
+                        delay(REFRESH_MS)
                     }
-                } else {
-                    delay(REFRESH_MS)
+                    if (!isCurrentShare(generation)) break
+                    val fresh = lanAddresses()
+                    if (fresh != addrs) {
+                        addrs = fresh
+                        bridge.setShareAllowedLocal(generation, csv(addrs))
+                    }
                 }
-                val fresh = lanAddresses()
-                if (fresh != addrs) {
-                    addrs = fresh
-                    bridge.setShareAllowedLocal(csv(addrs))
+                if (!shareDied) return
+                if (!isCurrentShare(generation)) return
+                logStore.warn(TAG, "Sharing stopped underneath; restarting it")
+                synchronized(shareLock) {
+                    if (activeShareGeneration == generation) activeShareGeneration = 0L
                 }
+                delay(RESTART_DELAY_MS)
+                addrs = lanAddresses()
             }
         } finally {
-            stopSharing()
+            stopSharing(generation)
         }
     }
 
-    private fun stopSharing() {
-        bridge.stopShare()
-        holdWakeLock(false)
-        _state.value = _state.value.copy(running = false, clients = 0)
+ // Stop this run's share only. A superseded run whose
+ // share a newer run already replaced touches nothing — not
+ // the bridge, not the wake lock, not the published state.
+    private fun stopSharing(generation: Long) {
+        synchronized(shareLock) {
+            if (activeShareGeneration != generation) return
+            activeShareGeneration = 0L
+            bridge.stopShare(generation)
+            holdWakeLock(false)
+            if (isCurrentShare(generation)) {
+                _state.value = _state.value.copy(running = false, clients = 0)
+            }
+        }
+    }
+
+ // Sharing desired off (tunnel down or setting off) as of
+ // [generation]: stop the share of any older run. A share a
+ // newer run started (active > generation, this emission was
+ // delayed) is never touched.
+    private fun stopStaleSharing(generation: Long) {
+        synchronized(shareLock) {
+            val active = activeShareGeneration
+            if (active != 0L && active < generation) {
+                activeShareGeneration = 0L
+                bridge.stopShare(active)
+                holdWakeLock(false)
+            }
+            if (isCurrentShare(generation)) {
+                _state.value = _state.value.copy(running = false, clients = 0)
+            }
+        }
     }
 
  // A timed lock, renewed every refresh while a device is connected,
@@ -186,6 +299,8 @@ class ShareManager(
         private const val REFRESH_MS = 5_000L
         private const val IDLE_REFRESH_MS = 30_000L
         private const val WAKE_MS = 60_000L
+        private const val RESTART_DELAY_MS = 1_000L
+        private val RETRY_BACKOFF_MS = longArrayOf(2_000L, 5_000L, 10_000L, 30_000L)
 
  // Interfaces that are never the LAN side: mobile data, VPNs,
  // tunnels and 464XLAT.

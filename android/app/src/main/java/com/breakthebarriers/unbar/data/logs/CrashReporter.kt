@@ -48,7 +48,12 @@ object CrashReporter {
                         append(logs.lineSequence().toList().takeLast(MAX_LOG_LINES).joinToString("\n"))
                     }
                 }
-                File(dir(app), PENDING).writeText(body.take(MAX_CHARS))
+ // Scrubbed like a log export: exception messages
+ // and stack traces can carry links/credentials, and this
+ // report is made to be shared.
+                File(dir(app), PENDING).writeText(
+                    LogScrub.scrubForExport(body).take(MAX_CHARS)
+                )
             }
             previous?.uncaughtException(thread, error)
         }
@@ -68,14 +73,20 @@ object CrashReporter {
  // A Kotlin report from the same run wins its slot; keep both.
             val previous = if (pending.exists()) pending.readText() + "\n\n" else ""
             pending.writeText(
-                (previous + header(context, "Go core crash", null) + text).take(MAX_CHARS)
+                LogScrub.scrubForExport(
+                    previous + header(context, "Go core crash", null) + text
+                ).take(MAX_CHARS)
             )
         }
     }
 
  /** The saved report, or null when there is none. */
+ // Scrubbed on read too, so a report written before
+ // scrubbing existed (same version, earlier build) is still
+ // safe to share.
     fun pending(context: Context): String? = runCatching {
-        File(dir(context), PENDING).takeIf { it.exists() && it.length() > 0 }?.readText()
+        File(dir(context), PENDING).takeIf { it.exists() && it.length() > 0 }
+            ?.readText()?.let { LogScrub.scrubForExport(it) }
     }.getOrNull()
 
     fun clear(context: Context) {

@@ -29,7 +29,9 @@ class AppContainer(application: UnbarApplication) {
     val settingsRepository = SettingsRepository(application, passwordStore)
     val database = UnbarDatabase.getInstance(application)
     val dao = database.unbarDao()
-    val coreBridge = CoreTunnelBridge()
+    val coreBridge = CoreTunnelBridge().apply {
+        failureLog = { message -> logStore.error("CoreTunnelBridge", message) }
+    }
     val tunnelManager = TunnelManager(
         context = application,
         settingsRepo = settingsRepository,
@@ -119,6 +121,14 @@ class UnbarApplication : Application() {
  // bypass, answer size and per-network 512 now live there
  // and run once). Never throws; marks upgradeDone at the end.
             UpgradeRunner.run(this@UnbarApplication, container)
+ // A SOCKS username saved without a password (1.0.9 upgrade, or a
+ // lost encrypted password) is refused by the core: clear the
+ // lone half once here instead of failing proxy-mode connects.
+            runCatching {
+                if (container.settingsRepository.repairSocksHalfPair()) {
+                    container.logStore.info("Settings", "Cleared an incomplete SOCKS login (username or password missing)")
+                }
+            }
  // (next) Language/theme mirrors follow DataStore now that it
  // has loaded (repairs a mirror stuck on SYSTEM by an old
  // timeout seed; cheap no-op when they already agree).
@@ -128,10 +138,21 @@ class UnbarApplication : Application() {
  // diagnostics no longer use LogStore at all:
  // MainActivity.splashLog writes them, and splash errors
  // too, to logcat only, on purpose.)
+ // Captured before the settings read: if the user
+ // toggles Psiphon while this startup read is in flight,
+ // the toggle's apply wins and this older snapshot is
+ // skipped instead of overwriting it.
+            val psiphonGeneration = container.coreBridge.psiphonGeneration()
             runCatching { container.settingsRepository.settingsFlow.first() }.getOrNull()?.let {
                 container.logStore.enabled = it.diagnosticLogsEnabled
  // the Go core follows the same switch.
                 container.coreBridge.setDiagnosticLogging(it.diagnosticLogsEnabled)
+                container.coreBridge.setPsiphonIfUnchanged(
+                    psiphonGeneration,
+                    it.psiphonEnabled,
+                    it.psiphonRegion,
+                    File(filesDir, "psiphon").absolutePath
+                )
             }
  // Point the Go runtime's crash output at the file
  // again (this truncates it; the last run's Go crash was

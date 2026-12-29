@@ -1,1 +1,1 @@
-DNS-tunnel VPN for internet blackouts, when DNS is the only way out
+DNS-tunnel VPN for blackouts, with optional Psiphon inside the tunnel

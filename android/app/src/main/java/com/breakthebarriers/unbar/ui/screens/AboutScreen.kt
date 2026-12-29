@@ -16,8 +16,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -98,7 +96,6 @@ import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -176,12 +173,12 @@ private fun appVersionName(context: Context): String {
 // - Full-width divider.
 // - Tagline block with a 3dp orange accent bar at the start: the two
 // hero lines in onSurface, the "refuse to be cut off" line muted.
-// - Pill chips: "App <versionName>", "Soar v0.2.6", "GPL-3.0".
+// - Two chips: "App <versionName> · Psiphon · GPL-3.0" (the app
+// and Psiphon share the licence, written once) and
+// "Soar v0.2.6 · Apache-2.0".
 // Replaces the blue tagline band and the three-column facts strip.
 private const val SOAR_CORE_VERSION = "v0.2.6"
-private const val APP_LICENSE = "GPL-3.0"
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AboutHeroCard(context: Context, isDark: Boolean) {
     val versionName = remember(context) { appVersionName(context) }
@@ -246,7 +243,7 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
                     .width(3.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(2.dp))
-                    .background(UnbarOrange)
+                    .background(MaterialTheme.colorScheme.secondary)
             )
             Column(modifier = Modifier.padding(start = 14.dp)) {
                 Text(
@@ -266,20 +263,17 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
                 )
             }
         }
- // FlowRow: on a 320-360 dp screen the third chip wraps to a
- // new line instead of being clipped. Only the Latin version
- // argument is isolated LTR (U+2066..U+2069), so in Persian the
- // label word still reads first, on the right.
-        FlowRow(
+ // Two chips, one per line. Only the Latin version argument is
+ // isolated LTR (U+2066..U+2069), so in Persian the label word
+ // still reads first, on the right.
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            HeroChip(stringResource(R.string.about_chip_app, "\u2066$versionName\u2069"))
-            HeroChip(stringResource(R.string.about_chip_core, "\u2066$SOAR_CORE_VERSION\u2069"))
-            HeroChip(APP_LICENSE)
+            HeroChip(stringResource(R.string.about_chip_app_psiphon, "\u2066$versionName\u2069"))
+            HeroChip(stringResource(R.string.about_chip_soar, "\u2066$SOAR_CORE_VERSION\u2069"))
         }
     }
 }

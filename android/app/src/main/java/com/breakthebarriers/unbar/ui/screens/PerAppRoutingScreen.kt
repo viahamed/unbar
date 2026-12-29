@@ -42,6 +42,8 @@ import com.breakthebarriers.unbar.model.InstalledAppInfo
 import com.breakthebarriers.unbar.model.PerAppRoutingMode
 import com.breakthebarriers.unbar.ui.components.BackIconButton
 import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
+import com.breakthebarriers.unbar.ui.components.pressObserver
+import com.breakthebarriers.unbar.ui.components.pressScale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -154,8 +156,10 @@ fun PerAppRoutingScreen(
 
 @Composable
 private fun AppRow(app: InstalledAppInfo, checked: Boolean, modifier: Modifier, onToggle: (Boolean) -> Unit) {
+    val rowPress = remember { mutableStateOf(false) }
     Row(
         modifier = modifier
+            .pressObserver(rowPress)
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .semantics(mergeDescendants = true) {}
@@ -171,7 +175,8 @@ private fun AppRow(app: InstalledAppInfo, checked: Boolean, modifier: Modifier, 
     ) {
         Checkbox(
             checked = checked,
-            onCheckedChange = null
+            onCheckedChange = null,
+            modifier = Modifier.pressScale(rowPress, 0.85f)
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(text = app.label, style = MaterialTheme.typography.bodyMedium)

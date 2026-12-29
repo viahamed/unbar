@@ -545,8 +545,7 @@ fun saveServer(existing: ServerEntity?, name: String, zone: String, publicKeyB64
                 keyFingerprint = keyFingerprintHex(cleanKey),
                 resolvers = emptyList(),
                 country = "",
-                willChangeResolvers = false,
-                fromManualForm = true
+                willChangeResolvers = false
             )
         } else {
  // Edit the row as it is now, not the snapshot the dialog
@@ -706,10 +705,7 @@ data class PendingConfigImport(
     val resolvers: List<String>,
     val country: String,
  /** True when confirming will replace the resolver list. */
-    val willChangeResolvers: Boolean,
- /** Typed in the Add server form: becomes the active
- * server when none is chosen yet, as before the confirmation. */
-    val fromManualForm: Boolean = false
+    val willChangeResolvers: Boolean
 )
 
 private val _pendingImport = MutableStateFlow<PendingConfigImport?>(null)
@@ -1428,6 +1424,61 @@ fun setKillSwitch(enabled: Boolean) {
     viewModelScope.launch { settingsRepo.setKillSwitch(enabled) }
 }
 
+// Psiphon inside Unbar (Settings/Home): saved and applied live
+// under settingsMutex like every live-applied setting, so rapid
+// taps (and a restore) apply in tap order and an older snapshot
+// can never land after a newer one. While connected the Go core
+// restarts its Psiphon controller; while disconnected the bridge
+// cache carries it to the next connect, which also re-reads it.
+// Toggles, not setters: the flip is read from the stored value
+// inside the mutex, so a rapid double-tap (the second tap lands
+// before the stored value reaches the switch) toggles twice
+// instead of sending the same value twice and sticking on.
+fun togglePsiphonEnabled() {
+    viewModelScope.launch {
+        settingsMutex.withLock {
+            settingsRepo.setPsiphonEnabled(!settingsRepo.current().psiphonEnabled)
+            applyPsiphonLive()
+        }
+    }
+}
+
+fun togglePsiphonShowOnHome() {
+    viewModelScope.launch {
+        settingsMutex.withLock {
+            settingsRepo.setPsiphonShowOnHome(!settingsRepo.current().psiphonShowOnHome)
+        }
+    }
+}
+
+fun setPsiphonRegion(region: String) {
+    viewModelScope.launch {
+        settingsMutex.withLock {
+            settingsRepo.setPsiphonRegion(region)
+            applyPsiphonLive()
+        }
+    }
+}
+
+// Caller holds settingsMutex. Applies the just-saved choice to the
+// bridge at once (cache + running tunnel) and submits the same
+// snapshot to the live-settings drainer, whose latest-wins queue
+// re-applies it after a reconnect that raced the tap.
+private suspend fun applyPsiphonLive() {
+    val current = settingsRepo.current()
+    container.coreBridge.setPsiphon(
+        current.psiphonEnabled,
+        current.psiphonRegion,
+        java.io.File(getApplication<Application>().filesDir, "psiphon").absolutePath
+    )
+    tunnelManager.applyLiveSettings(current)
+ // Fresh stats now: the core already cleared the old exit IP and
+ // moved to pending, so Home must not show the previous country's
+ // exit or keep the PROTECTED pill until the next (up to 30 s)
+ // idle tick.
+    tunnelManager.wakeStatsLoop()
+}
+
 // Turning it on also picks the fastest server right away,
 // unless a tunnel is up or starting (it must not swap mid-session).
 fun setAutoSelectOnConnect(enabled: Boolean) {
@@ -1502,20 +1553,30 @@ fun setMaxAnswer(value: Int) {
 }
 
 fun setSocksConfig(port: Int, username: String, password: String?) {
- // a password with an empty username must never be
- // persisted — the Go core rejects it (StartSocks) and the
- // Settings screen blocks saving it, so this is the backstop for
- // any other caller: the stored password is left untouched and
- // the in-memory copy is not updated to the unsaved value.
+ // a half pair must never be persisted — a password
+ // with an empty username, or a username with an empty
+ // password: the Go core rejects both (StartSocks) and the
+ // Settings screen blocks saving either, so this is the
+ // backstop for any other caller: the stored pair is left
+ // untouched and the in-memory copy is not updated to the
+ // unsaved value.
     val passwordToSave =
-        if (password != null && password.isNotBlank() && username.isBlank()) null else password
+        if (password != null && username.isBlank() != password.isBlank()) null else password
     viewModelScope.launch {
  // Serialized in tap order (the old IO launches could land
  // out of order), and the in-memory copy only moves once the
  // save actually succeeded.
         settingsMutex.withLock {
             withContext(Dispatchers.IO) {
-                settingsRepo.setSocksConfig(port, username, passwordToSave)
+                if (passwordToSave == null && password != null) {
+ // Blocked half pair: save the port only, with
+ // the stored username, so neither half lands.
+                    settingsRepo.setSocksConfig(
+                        port, settingsRepo.current().socksUsername, null
+                    )
+                } else {
+                    settingsRepo.setSocksConfig(port, username, passwordToSave)
+                }
             }
             if (passwordToSave != null) {
                 _socksPassword.value = passwordToSave
@@ -1669,7 +1730,23 @@ fun confirmRestore() {
                 val restored = settingsRepo.current()
                 logStore.enabled = restored.diagnosticLogsEnabled
                 tunnelManager.bridge.setDiagnosticLogging(restored.diagnosticLogsEnabled)
+ // Psiphon like a Settings tap: the restored switch,
+ // country and Show on Home apply at once — while
+ // connected the core restarts its controller to match,
+ // while disconnected the bridge cache carries it to the
+ // next connect. (Show on Home itself is read from the
+ // settings flow, so the Home row follows on its own.)
+                container.coreBridge.setPsiphon(
+                    restored.psiphonEnabled,
+                    restored.psiphonRegion,
+                    java.io.File(getApplication<Application>().filesDir, "psiphon").absolutePath
+                )
                 tunnelManager.applyLiveSettings(restored)
+ // Restore cleared the SOCKS password (never in
+ // the file): the Settings field must not keep showing
+ // the pre-restore one.
+                _socksPassword.value =
+                    runCatching { settingsRepo.getSocksPassword() }.getOrDefault("")
                 r
             }
             UnbarWidgetUpdater.update(getApplication())

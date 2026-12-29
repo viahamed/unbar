@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.legibleOn
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -8,14 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +34,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +50,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,13 +61,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -83,7 +85,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -118,7 +124,10 @@ import com.breakthebarriers.unbar.model.AppSettings
 import com.breakthebarriers.unbar.model.AppThemeMode
 import com.breakthebarriers.unbar.model.ConnectionMode
 import com.breakthebarriers.unbar.model.DiscoveryMode
+import com.breakthebarriers.unbar.model.PsiphonStatusKind
+import com.breakthebarriers.unbar.model.psiphonStatusKind
 import com.breakthebarriers.unbar.model.SystemVpnProtection
+import com.breakthebarriers.unbar.model.TunnelUiSnapshot
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
@@ -130,7 +139,6 @@ import com.breakthebarriers.unbar.ui.components.scaleOnPress
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.onFill
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -170,6 +178,10 @@ fun SettingsScreen(
     onSetSocksConfig: (Int, String, String?) -> Unit,
     onSetBandwidthLimit: (Long, Long) -> Unit,
     onSetIranGeoBypass: (Boolean) -> Unit,
+    onTogglePsiphonEnabled: () -> Unit = {},
+    onSetPsiphonRegion: (String) -> Unit = {},
+    onTogglePsiphonShowOnHome: () -> Unit = {},
+    tunnelSnapshotFlow: StateFlow<TunnelUiSnapshot> = MutableStateFlow(TunnelUiSnapshot()),
  // Downloaded geo lists: state and the Update button.
     geoFilesInfo: () -> CoreTunnelBridge.GeoFilesInfo? = { null },
     onUpdateGeoFiles: () -> Boolean = { false },
@@ -224,6 +236,7 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val connected by connectedFlow.collectAsStateWithLifecycle()
+    val tunnelSnapshot by tunnelSnapshotFlow.collectAsStateWithLifecycle()
     val initialSocksPassword by socksPasswordFlow.collectAsStateWithLifecycle()
 
  // (next) Backup: result toast + restore confirm dialog, outside the
@@ -245,9 +258,10 @@ fun SettingsScreen(
     ) {
  // the Guide opens from the book icon in the top bar
  // (GuidePopover); its topics are settingsGuideGroups.
- // Order: Connection, Resolvers,
- // Protection, Routing, Proxy, Share, Bandwidth, Appearance,
- // Backup, Diagnostics — everyday settings first, the Guide
+ // Order: Connection, Resolvers, Psiphon, Routing,
+ // Protection, Proxy, Share, Bandwidth, Appearance,
+ // Backup, Diagnostics — connection and resolvers first, then
+ // Psiphon/routing/protection, everyday settings first, the Guide
  // (settingsGuideGroups) follows the same order.
  // 1. Connection Mode
         item(key = "connection") {
@@ -294,13 +308,25 @@ fun SettingsScreen(
             )
         }
 
- // 1b. Protection: Android's Always-on VPN (a system
- // setting — apps cannot turn it on) and Unbar's Kill switch.
-        item(key = "protection") {
-            ProtectionSection(
-                killSwitch = settings.killSwitch,
-                systemVpnProtectionFlow = systemVpnProtectionFlow,
-                onSetKillSwitch = onSetKillSwitch
+ // Psiphon inside Unbar: switch + exit country, its own
+ // plain card after Resolvers and above Routing, like the other
+ // Settings cards.
+        item(key = "psiphon") {
+            PsiphonSection(
+                connected = tunnelSnapshot.stats.psiphonConnected,
+                running = tunnelSnapshot.stats.psiphonRunning,
+                lastErr = tunnelSnapshot.stats.psiphonLastErr,
+                pendingMs = tunnelSnapshot.stats.psiphonPendingMs,
+                pendingAttempts = tunnelSnapshot.stats.psiphonPendingAttempts,
+                tunnelConnected = connected,
+                enabled = settings.psiphonEnabled,
+                region = settings.psiphonRegion,
+                exitCountry = tunnelSnapshot.stats.psiphonExitCountry,
+                knownRegions = settings.psiphonKnownRegions,
+                showOnHome = settings.psiphonShowOnHome,
+                onToggleEnabled = onTogglePsiphonEnabled,
+                onSetRegion = onSetPsiphonRegion,
+                onToggleShowOnHome = onTogglePsiphonShowOnHome
             )
         }
 
@@ -316,6 +342,16 @@ fun SettingsScreen(
                 onUpdateGeoFiles = onUpdateGeoFiles,
                 onSetCustomBypassList = onSetCustomBypassList,
                 onOpenPerAppRouting = onOpenPerAppRouting
+            )
+        }
+
+ // 1b. Protection: Android's Always-on VPN (a system
+ // setting — apps cannot turn it on) and Unbar's Kill switch.
+        item(key = "protection") {
+            ProtectionSection(
+                killSwitch = settings.killSwitch,
+                systemVpnProtectionFlow = systemVpnProtectionFlow,
+                onSetKillSwitch = onSetKillSwitch
             )
         }
 
@@ -435,10 +471,10 @@ private fun ConnectionSection(
                 selected = connectionMode == ConnectionMode.SOCKS,
                 onClick = { onSetConnectionMode(ConnectionMode.SOCKS) },
                 label = { Text(stringResource(R.string.mode_socks), maxLines = 1, softWrap = false) },
- // Proxy (SOCKS) mode stays orange when chosen, like Proxy on Home;
+  // Proxy (SOCKS) mode is the ACCENT when chosen, like Proxy on Home;
  // only VPN mode is blue (user, ).
-                selectedColor = UnbarOrange,
-                selectedLabelColor = onFill(UnbarOrange),
+                selectedColor = MaterialTheme.colorScheme.secondary,
+                selectedLabelColor = onFill(MaterialTheme.colorScheme.secondary),
                 interactionSource = socksSource,
                 modifier = Modifier.pressScale(socksSource, 0.95f)
             )
@@ -447,8 +483,7 @@ private fun ConnectionSection(
             label = stringResource(R.string.tcp_mode_label),
             subtitle = stringResource(R.string.tcp_mode_explanation),
             checked = tcpMode,
-            onCheckedChange = onSetTcpMode,
-            accent = true
+            onCheckedChange = onSetTcpMode
         )
  // MTU (VPN mode only): the inner TUN packet size (not the
  // outer DNS answer size). Auto (default) mirrors the
@@ -664,7 +699,8 @@ private fun ResolversSection(
                         "IR"
                     )
                 },
- // Built-in (Unbar's own list) = main; Custom/Import = accent.
+ // Resolver modes (Hamed, 2026-12-28): Built-in only = main;
+ // Custom, Import and Network = accent.
                 selectedColor = MaterialTheme.colorScheme.primary,
                 selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
                 label = { Text(stringResource(R.string.discovery_builtin), maxLines = 1, softWrap = false) }
@@ -679,6 +715,8 @@ private fun ResolversSection(
                         "IR"
                     )
                 },
+                selectedColor = MaterialTheme.colorScheme.secondary,
+                selectedLabelColor = onFill(MaterialTheme.colorScheme.secondary),
                 label = { Text(stringResource(R.string.discovery_custom), maxLines = 1, softWrap = false) }
             )
  // Import — a resolver list loaded from a .txt
@@ -693,6 +731,8 @@ private fun ResolversSection(
                         "IR"
                     )
                 },
+                selectedColor = MaterialTheme.colorScheme.secondary,
+                selectedLabelColor = onFill(MaterialTheme.colorScheme.secondary),
                 label = { Text(stringResource(R.string.discovery_import), maxLines = 1, softWrap = false) }
             )
  // Network: only the current network's own DNS servers
@@ -707,9 +747,8 @@ private fun ResolversSection(
                         "IR"
                     )
                 },
- // Network (the system's own DNS) = main, like System.
-                selectedColor = MaterialTheme.colorScheme.primary,
-                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                selectedColor = MaterialTheme.colorScheme.secondary,
+                selectedLabelColor = onFill(MaterialTheme.colorScheme.secondary),
                 label = { Text(stringResource(R.string.discovery_network), maxLines = 1, softWrap = false) }
             )
         }
@@ -758,7 +797,7 @@ private fun ResolversSection(
                             showCustomList = false
                             onClearCustomResolvers()
                         },
-                        contentColor = UnbarOrange
+                        contentColor = MaterialTheme.colorScheme.error
                     )
                 }
             }
@@ -891,7 +930,7 @@ private fun ResolversSection(
     }
 }
 
-private const val SOCKS_AUTH_ANIM_MS = 250
+private const val SOCKS_AUTH_CLEAR_DELAY_MS = 300
 
 // Network mode: whether a non-VPN network with internet lists any DNS
 // server (the same networks TunnelManager.networkDnsServers reads).
@@ -920,6 +959,12 @@ private fun ProxySection(
     var socksAuthOn by remember(socksUsername, initialSocksPassword) {
         mutableStateOf(socksUsername.isNotBlank() || initialSocksPassword.isNotBlank())
     }
+ // Auth switched off, credentials not yet cleared/saved (the
+ // clear waits SOCKS_AUTH_CLEAR_DELAY_MS, below). Leaving
+ // Settings inside that window must not lose the clear: the
+ // dispose effect under the switch saves it at once through
+ // the ViewModel, whose scope outlives this screen.
+    var socksClearPending by remember { mutableStateOf(false) }
 
  // Local SOCKS5 proxy: NO Save button — each field saves
  // automatically 5s after the user stops typing, exactly like the
@@ -930,12 +975,12 @@ private fun ProxySection(
     LaunchedEffect(socksPortText, socksUserText, socksPassText) {
         delay(5000)
         val port = socksPortText.toIntOrNull()?.coerceIn(1024, 65535) ?: 1080
- // a password with an empty username is never
- // saved — the Go core rejects it and the proxy would
- // otherwise run with no authentication while looking
- // protected. The warning below tells the user how to fix
- // it (add a username, or clear the password).
-        if (socksPassText.isNotBlank() && socksUserText.isBlank()) return@LaunchedEffect
+ // a half pair is never saved — a password with an
+ // empty username, or a username with an empty password:
+ // the Go core rejects both and either half alone would
+ // look protected while it is not. The warning below
+ // tells the user how to fix it.
+        if (socksUserText.isBlank() != socksPassText.isBlank()) return@LaunchedEffect
  // Switched off: the switch's own effect saves.
         if (!socksAuthOn && (socksUserText.isNotEmpty() || socksPassText.isNotEmpty())) return@LaunchedEffect
         if (port != socksPort ||
@@ -977,37 +1022,53 @@ private fun ProxySection(
         }
  // Authentication is opt-in behind a switch. Off =
  // no username/password (fields hidden, credentials cleared and
- // saved at once). On = the two fields slide in below.
+ // saved). On = the two fields appear below at once, exactly
+ // like Share connection: an expand animation over two text
+ // fields dropped frames and felt laggy on the phone.
         SwitchRow(
             label = stringResource(R.string.socks_auth_label),
             subtitle = stringResource(R.string.socks_auth_subtitle),
             checked = socksAuthOn,
-            onCheckedChange = { on -> socksAuthOn = on },
-            accent = true
+            onCheckedChange = { on ->
+                socksAuthOn = on
+                socksClearPending = !on &&
+                    (socksUsername.isNotEmpty() || initialSocksPassword.isNotEmpty() ||
+                        socksUserText.isNotEmpty() || socksPassText.isNotEmpty())
+            }
         )
- // clearing and saving the credentials waits
- // until the fields have finished folding away. Doing it in the
- // same frame emptied the fields mid-animation and recomposed
- // the whole Settings screen through the saved-settings flow,
- // which made the page jerk instead of sliding up.
+ // clearing and saving the credentials waits a
+ // moment after the fields hide. Doing it in the
+ // same frame recomposed the whole Settings screen through
+ // the saved-settings flow and made the page jerk.
         LaunchedEffect(socksAuthOn) {
-            if (!socksAuthOn && (socksUserText.isNotEmpty() || socksPassText.isNotEmpty())) {
-                delay(SOCKS_AUTH_ANIM_MS.toLong() + 50)
+            if (!socksAuthOn && socksClearPending) {
+                delay(SOCKS_AUTH_CLEAR_DELAY_MS.toLong())
                 socksUserText = ""
                 socksPassText = ""
                 if (socksUsername.isNotEmpty() || initialSocksPassword.isNotEmpty()) {
                     val port = socksPortText.toIntOrNull()?.coerceIn(1024, 65535) ?: 1080
                     onSetSocksConfig(port, "", "")
                 }
+                socksClearPending = false
             }
         }
-        AnimatedVisibility(
-            visible = socksAuthOn,
-            enter = expandVertically(tween(SOCKS_AUTH_ANIM_MS, easing = FastOutSlowInEasing)) +
-                fadeIn(tween(SOCKS_AUTH_ANIM_MS)),
-            exit = shrinkVertically(tween(SOCKS_AUTH_ANIM_MS, easing = FastOutSlowInEasing)) +
-                fadeOut(tween(SOCKS_AUTH_ANIM_MS / 2))
-        ) {
+ // Leaving Settings before the delay above fires cancels it;
+ // save the pending clear here instead of losing it (the
+ // credentials would otherwise still be saved, and auth would
+ // be back on at the next visit). Toggling back on clears the
+ // pending flag, so this never fires after a change of mind.
+        val clearPendingNow by rememberUpdatedState(socksClearPending)
+        val portTextNow by rememberUpdatedState(socksPortText)
+        val setSocksConfigNow by rememberUpdatedState(onSetSocksConfig)
+        DisposableEffect(Unit) {
+            onDispose {
+                if (clearPendingNow) {
+                    val port = portTextNow.toIntOrNull()?.coerceIn(1024, 65535) ?: 1080
+                    setSocksConfigNow(port, "", "")
+                }
+            }
+        }
+        if (socksAuthOn) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = socksUserText,
@@ -1028,11 +1089,16 @@ private fun ProxySection(
                         .fillMaxWidth()
                         .onFocusChanged { socksFocused = it.isFocused }
                 )
- // a password without a username is ignored —
- // the proxy would run unauthenticated.
+ // a half pair is never saved — either half alone
+ // would look protected while it is not.
                 if (socksPassText.isNotBlank() && socksUserText.isBlank()) {
                     WarningBox(
                         text = stringResource(R.string.socks_password_needs_username)
+                    )
+                }
+                if (socksUserText.isNotBlank() && socksPassText.isBlank()) {
+                    WarningBox(
+                        text = stringResource(R.string.socks_username_needs_password)
                     )
                 }
             }
@@ -1131,6 +1197,415 @@ internal fun CompactNumberBox(
             ) { inner() }
         }
     )
+}
+
+// Psiphon country name in the app language (FA names in
+// Persian, EN names in English), shared by Settings and Home.
+@Composable
+internal fun psiphonCountryName(code: String): String {
+    val appLocale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        LocalConfiguration.current.locales[0]
+    } else {
+        @Suppress("DEPRECATION") LocalConfiguration.current.locale
+    }
+    return Locale("", code.uppercase()).getDisplayCountry(appLocale)
+        .takeIf { it.isNotBlank() && !it.equals(code, ignoreCase = true) }
+        ?: code.uppercase()
+}
+
+// The Psiphon country selector, one component for Settings and
+// Home (Hamed 2026-12-28): a soft filled chip with the country
+// name and a chevron beside it, like the Settings screenshot.
+// No coloured/orange frame. On and off: neutral surfaceVariant
+// chip (never tinted by the custom main colour, Hamed
+// 2026-12-28) with onSurface text. Off: paler chip and muted
+// text/chevron, disabled.
+// While connecting, a small spinner takes the chevron's place.
+@Composable
+internal fun PsiphonCountrySelector(
+    label: String,
+    enabled: Boolean,
+    expanded: Boolean = false,
+    connecting: Boolean = false,
+    pressState: MutableState<Boolean>,
+    modifier: Modifier = Modifier
+) {
+    val chipColor = if (enabled) MaterialTheme.colorScheme.surfaceVariant
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+    val textColor = if (enabled) MaterialTheme.colorScheme.onSurface
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    val chevronColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Surface(
+            shape = UnbarChipShape,
+            color = chipColor,
+            modifier = Modifier.pressScale(pressState, 0.95f, enabled = enabled)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .widthIn(max = 170.dp)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        }
+        if (connecting) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f)
+            )
+        } else {
+            Icon(
+                if (expanded) Icons.Rounded.KeyboardArrowUp
+                else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = chevronColor,
+                modifier = Modifier.size(20.dp)
+                    .pressScale(pressState, 0.85f, enabled = enabled)
+            )
+        }
+    }
+}
+
+// The Psiphon exit-country list, shared by Settings (expanded
+// under the switch) and Home (dropdown): Auto (fastest) first,
+// then every egress country, name + ISO tag in one aligned
+// end column. Selected Auto sits in a neutral chip
+// (surfaceVariant, onSurface text — beta20 appearance, Hamed
+// 2026-12-29), a manual country in a filled accent chip,
+// UnbarChipShape 8dp like every app chip, name centred, chip
+// sized to the name. No tick.
+@Composable
+internal fun PsiphonRegionList(
+    region: String, // "" = Auto (fastest)
+    knownRegions: List<String>,
+    onSetRegion: (String) -> Unit,
+ // Reports the selected row's measured top (px, in the list's
+ // parent) so a scrolling host can open on it without assuming a
+ // row height (rows grow with the font scale).
+    onSelectedRowTop: ((Int) -> Unit)? = null
+) {
+    val selectedTopModifier = if (onSelectedRowTop != null) {
+        Modifier.onGloballyPositioned { onSelectedRowTop(it.positionInParent().y.toInt()) }
+    } else {
+        Modifier
+    }
+    val autoLabel = stringResource(R.string.psiphon_auto)
+    val regions = (knownRegions + region)
+        .filter { it.isNotEmpty() }.distinct().sorted()
+    val autoPress = remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .then(if (region.isEmpty()) selectedTopModifier else Modifier)
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .semantics {
+                selected = region.isEmpty()
+                contentDescription = autoLabel
+            }
+            .plainClickable(role = Role.RadioButton, pressState = autoPress) { onSetRegion("") }
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (region.isEmpty()) {
+            Surface(
+                shape = UnbarChipShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.pressScale(autoPress, 0.95f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 30.dp)
+                        .padding(horizontal = 18.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = autoLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.widthIn(max = 190.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+        } else {
+            Text(
+                text = autoLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+ // Only when there are no country rows at all: a selected
+ // country is a row even before the full list arrives.
+    if (regions.isEmpty()) {
+        Text(
+            text = stringResource(R.string.psiphon_regions_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp)
+        )
+    }
+    regions.forEach { code ->
+        key(code) {
+        val isSelected = code == region
+        val countryName = psiphonCountryName(code)
+        val rowPress = remember { mutableStateOf(false) }
+        Row(
+            modifier = Modifier
+                .then(if (isSelected) selectedTopModifier else Modifier)
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .semantics {
+                    selected = code == region
+                    contentDescription = countryName
+                }
+                .plainClickable(role = Role.RadioButton, pressState = rowPress) { onSetRegion(code) }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (isSelected) {
+                Surface(
+                    shape = UnbarChipShape,
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.pressScale(rowPress, 0.95f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 30.dp)
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = countryName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 190.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+            } else {
+                Text(
+                    text = countryName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+ // Fixed-width end column: every ISO tag sits
+ // at the same x, FA and EN (Hamed 2026-12-27).
+            Text(
+                text = code,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                modifier = Modifier.width(40.dp)
+            )
+        }
+        if (code != regions.last()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+        }
+    }
+}
+
+// Psiphon inside Unbar (1.1.0, Hamed 2026-12-27): plain card
+// like the other Settings cards (no frame), switch default off. On: a collapsible exit-country row
+// under the switch; collapsed it shows the selected country in a
+// soft chip, expanded it lists Psiphon's egress countries (name +
+// ISO code; first row Auto/fastest, the default). Off: no list,
+// Psiphon does not run at all. The Show on Home switch (default
+// on) hides the Home row without touching Psiphon itself.
+@Composable
+private fun PsiphonSection(
+    connected: Boolean = false,
+    running: Boolean = false,
+    lastErr: String = "",
+    pendingMs: Long = 0L,
+    pendingAttempts: Int = 0,
+    tunnelConnected: Boolean = false,
+    enabled: Boolean,
+    region: String, // "" = Auto (fastest)
+    exitCountry: String = "",
+    knownRegions: List<String>,
+    showOnHome: Boolean = true,
+    onToggleEnabled: () -> Unit,
+    onSetRegion: (String) -> Unit,
+    onToggleShowOnHome: () -> Unit = {}
+) {
+    var expanded by remember { mutableStateOf(false) }
+ // Optimistic switches (flip on the tap; the ViewModel toggles
+ // inside its mutex), so a rapid double-tap cannot stick on.
+    var optimisticEnabled by remember { mutableStateOf<Boolean?>(null) }
+    var optimisticShowOnHome by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(enabled) {
+        if (optimisticEnabled == enabled) optimisticEnabled = null
+    }
+    LaunchedEffect(showOnHome) {
+        if (optimisticShowOnHome == showOnHome) optimisticShowOnHome = null
+    }
+    val shownEnabled = optimisticEnabled ?: enabled
+    val shownShowOnHome = optimisticShowOnHome ?: showOnHome
+ // Turning Psiphon off collapses the country list: turning it
+ // back on starts collapsed, not however it was left.
+    LaunchedEffect(shownEnabled) {
+        if (!shownEnabled) expanded = false
+    }
+    val autoLabel = stringResource(R.string.psiphon_auto)
+    @Composable fun regionLabel(code: String): String =
+        if (code.isEmpty()) autoLabel else psiphonCountryName(code)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(OuterCardRadius),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SwitchRow(
+                label = stringResource(R.string.psiphon_title),
+                subtitle = stringResource(R.string.psiphon_subtitle),
+                checked = shownEnabled,
+                onCheckedChange = {
+                    optimisticEnabled = it
+                    onToggleEnabled()
+                }
+            )
+            if (shownEnabled) {
+ // Shown whenever Psiphon is on, also while the
+ // tunnel itself is disconnected or connecting: the
+ // switch must never look like it does nothing. The
+ // stopped string has no placeholder, so it gets no
+ // argument.
+                Text(
+                    text = when (
+                        psiphonStatusKind(
+                            tunnelConnected, connected, running,
+                            lastErr, pendingMs, pendingAttempts
+                        )
+                    ) {
+                        PsiphonStatusKind.CONNECTED -> stringResource(
+                            R.string.psiphon_status_connected,
+                            // The exit country only when it matches
+                            // the chosen region (or Auto): a leftover
+                            // country from the previous selection
+                            // must not read as the current exit.
+                            if (exitCountry.isNotEmpty() &&
+                                (region.isEmpty() ||
+                                    exitCountry.equals(region, ignoreCase = true))
+                            ) {
+                                psiphonCountryName(exitCountry)
+                            } else {
+                                regionLabel(region)
+                            }
+                        )
+                        PsiphonStatusKind.CONNECTING -> stringResource(
+                            R.string.psiphon_status_connecting,
+                            regionLabel(region)
+                        )
+                        PsiphonStatusKind.RETRYING -> stringResource(
+                            R.string.psiphon_status_retrying
+                        )
+                        PsiphonStatusKind.UNAVAILABLE -> stringResource(
+                            R.string.psiphon_status_unavailable,
+                            regionLabel(region)
+                        )
+                        PsiphonStatusKind.FAILED -> stringResource(
+                            R.string.psiphon_status_failed
+                        )
+                        PsiphonStatusKind.STOPPED -> stringResource(
+                            R.string.psiphon_status_stopped
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (shownEnabled) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                val headerSource = remember { MutableInteractionSource() }
+                val headerPress = remember { mutableStateOf(false) }
+                val headerState = stringResource(
+                    if (expanded) R.string.state_expanded else R.string.state_collapsed
+                )
+                val headerDescription =
+                    stringResource(R.string.psiphon_exit_country) + ": " + regionLabel(region)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .semantics {
+                            contentDescription = headerDescription
+                            stateDescription = headerState
+                        }
+                        .plainClickable(
+                            interactionSource = headerSource,
+                            pressState = headerPress
+                        ) { expanded = !expanded },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.psiphon_exit_country),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    PsiphonCountrySelector(
+                        label = regionLabel(region),
+                        enabled = true,
+                        expanded = expanded,
+                        pressState = headerPress
+                    )
+                }
+ // Opens at once, no expand animation.
+                if (expanded) {
+                    PsiphonRegionList(
+                        region = region,
+                        knownRegions = knownRegions,
+                        onSetRegion = onSetRegion
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            SwitchRow(
+                label = stringResource(R.string.psiphon_show_on_home),
+                checked = shownShowOnHome,
+                onCheckedChange = {
+                    optimisticShowOnHome = it
+                    onToggleShowOnHome()
+                }
+            )
+        }
+    }
 }
 
 @Composable
@@ -1418,25 +1893,25 @@ internal fun ResolverScanActions(
             text = stringResource(R.string.test_resolvers),
             onClick = onTestResolvers,
             enabled = !testing,
-            contentColor = UnbarOrange
+            contentColor = MaterialTheme.colorScheme.primary
         )
         if (testing && showControls) {
             CompactOutlinedButton(
                 text = stringResource(R.string.stop_scan),
                 onClick = onStopScan,
-                contentColor = UnbarOrange
+                contentColor = MaterialTheme.colorScheme.primary
             )
             if (scanPaused) {
                 CompactOutlinedButton(
                     text = stringResource(R.string.resume_scan),
                     onClick = onResumeScan,
-                    contentColor = UnbarOrange
+                    contentColor = MaterialTheme.colorScheme.primary
                 )
             } else {
                 CompactOutlinedButton(
                     text = stringResource(R.string.pause_scan),
                     onClick = onPauseScan,
-                    contentColor = UnbarOrange
+                    contentColor = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -1586,10 +2061,11 @@ private fun ResolversHealthSection(
         )
     }
 
-// The box shows only after this tab's own scan finished,
-// so it is the saved pool alone (no live merge).
+// The box stays open after this tab's scan finishes (all
+// modes), and whenever a saved pool exists, so the user can
+// always see and check the resolvers. Saved pool alone.
 val boxEntries = sortedRemembered
-if (scanCompleted) {
+if (scanCompleted || boxEntries.isNotEmpty()) {
     Card(
         shape = RoundedCornerShape(InnerPanelRadius),
  // thin blue outline so the panel edge is visible.
@@ -1683,12 +2159,12 @@ private fun ScanCapsuleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        val stopBg = UnbarOrange.copy(alpha = 0.16f)
         Surface(
  // Same size as the resolver chips above (32dp, 8dp corners).
+ // Scan -> Stop changes only the word: same filled main colour,
+ // same shape, no border, same text colour in both states.
             shape = UnbarChipShape,
-            color = if (running) stopBg else UnbarOrange,
-            border = if (running) BorderStroke(1.dp, UnbarOrange.copy(alpha = 0.45f)) else null,
+            color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
                 .height(32.dp)
                 .alpha(if (enabled) 1f else 0.45f)
@@ -1698,14 +2174,25 @@ private fun ScanCapsuleRow(
                 modifier = Modifier.fillMaxHeight().padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = stringResource(if (running) R.string.scan_capsule_stop else R.string.scan_capsule_scan),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = if (running) UnbarOrange else onFill(UnbarOrange),
-                    maxLines = 1,
-                    softWrap = false
-                )
+ // Both labels are laid out, the inactive one invisible, so the
+ // button keeps the wider label's width (FA "اسکن ریزالورها" vs
+ // "توقف") and its size never changes between Scan and Stop.
+                listOf(R.string.scan_capsule_scan, R.string.scan_capsule_stop).forEach { label ->
+                    val current = (label == R.string.scan_capsule_stop) == running
+                    Text(
+                        text = stringResource(label),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = onFill(MaterialTheme.colorScheme.primary),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = if (current) {
+                            Modifier
+                        } else {
+                            Modifier.alpha(0f).clearAndSetSemantics {}
+                        }
+                    )
+                }
             }
         }
         if (running) {
@@ -1751,13 +2238,13 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
             val selected = value == udpTcp
             val bg = when {
                 !selected -> Color.Transparent
-                value -> UnbarOrange
+                value -> MaterialTheme.colorScheme.secondary
  // UDP: same blue and text as VPN mode (user, ).
                 else -> MaterialTheme.colorScheme.primary
             }
             val fg = when {
                 !selected -> MaterialTheme.colorScheme.onSurfaceVariant
-                value -> onFill(UnbarOrange)
+                value -> onFill(MaterialTheme.colorScheme.secondary)
                 else -> MaterialTheme.colorScheme.onPrimary
             }
             Box(
@@ -2129,7 +2616,7 @@ private fun PathDiagnosticsPanel(
 @Composable
 private fun PathDiagnosticsRow(p: CoreTunnelBridge.SoarPathStat) {
     val stateColor = when {
-        p.suspended || !p.verified -> UnbarOrange
+        p.suspended || !p.verified -> MaterialTheme.colorScheme.error
         p.healthy -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -2236,20 +2723,19 @@ internal fun SettingsCard(
 }
 
 @Composable internal fun SwitchRow(
+    accent: Boolean = false,
     label: String,
     subtitle: String? = null,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
- // Accent-role switches (TCP, SOCKS/share auth) turn accent when on;
- // every other switch-on is main.
-    accent: Boolean = false
+    onCheckedChange: (Boolean) -> Unit
 ) {
     val switchSource = remember { MutableInteractionSource() }
+    val stateText = stringResource(if (checked) R.string.switch_state_on else R.string.switch_state_off)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .semantics(mergeDescendants = true) {}
+            .semantics(mergeDescendants = true) { stateDescription = stateText }
             .toggleable(
                 value = checked,
                 onValueChange = onCheckedChange,
@@ -2279,12 +2765,12 @@ internal fun SettingsCard(
  // Fixed 21dp thumb in both states — the M3 Switch shrinks
  // its thumb when off, which read as a bug.
         UnbarSwitch(
+            accent = accent,
             checked = checked,
             onCheckedChange = null,
             modifier = Modifier.pressScale(switchSource, 0.95f),
             interactionSource = switchSource,
-            interactive = false,
-            onColor = if (accent) UnbarOrange else null
+            interactive = false
         )
     }
 }
@@ -2397,17 +2883,18 @@ private val RememberedRowHeight = 32.dp
     val t = transport.lowercase().replace(" ", "")
     val blue = MaterialTheme.colorScheme.primary
     val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+    val tcpColor = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface)
     val label = when (t) {
         "udp" -> buildAnnotatedString {
             withStyle(SpanStyle(color = blue)) { append("UDP") }
         }
         "tcp" -> buildAnnotatedString {
-            withStyle(SpanStyle(color = UnbarOrange)) { append("TCP") }
+            withStyle(SpanStyle(color = tcpColor)) { append("TCP") }
         }
         "udp+tcp", "tcp+udp" -> buildAnnotatedString {
             withStyle(SpanStyle(color = blue)) { append("UDP") }
             withStyle(SpanStyle(color = neutral)) { append("·") }
-            withStyle(SpanStyle(color = UnbarOrange)) { append("TCP") }
+            withStyle(SpanStyle(color = tcpColor)) { append("TCP") }
         }
         else -> return
     }

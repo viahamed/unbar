@@ -7,9 +7,9 @@ package com.breakthebarriers.unbar.data.datastore
 // Accepted in the file: single IPv4 addresses (with or without a
 // port), CIDR ranges, dash ranges ("a.b.c.d-a.b.c.e"), separated by
 // new lines, commas, semicolons, spaces or tabs (Persian separators
-// and digits too). Text around an address ("DNS: an older build.1") is
+// and digits too). Text around an address ("DNS: 1.1.1.1") is
 // ignored; "#" and "//" start a comment. Anything without a valid
-// IPv4 address (hostnames, IPv6, "300.an older build") is reported, not kept.
+// IPv4 address (hostnames, IPv6, "300.1.2.3") is reported, not kept.
 
 // Beyond the Custom field's per-entry cleaning, a file is also
 // de-duplicated, single :53 addresses already inside an imported
@@ -18,7 +18,6 @@ package com.breakthebarriers.unbar.data.datastore
 
 data class ResolverImportResult(
     val entries: List<String>,
-    val totalAddresses: Int,
     val cleaned: Int,
     val duplicates: Int,
     val insideRange: Int,
@@ -138,16 +137,10 @@ fun cleanResolverFile(text: String): ResolverImportResult {
     val result = (keptRanges + keptSingles)
         .sortedWith(compareBy({ it.start }, { it.prefix ?: 33 }, { it.port }))
 
-    var total = 0L
-    for (p in result) {
-        if (p.prefix == null) total += 1
-        else if (32 - p.prefix <= MAX_RANGE_HOST_BITS) total += 1L shl (32 - p.prefix)
-    }
     val oversize = result.filter { it.prefix != null && 32 - it.prefix > MAX_RANGE_HOST_BITS }.map { it.entry }
 
     return ResolverImportResult(
         entries = result.map { it.entry },
-        totalAddresses = total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
         cleaned = cleaned,
         duplicates = duplicates,
         insideRange = insideRange,

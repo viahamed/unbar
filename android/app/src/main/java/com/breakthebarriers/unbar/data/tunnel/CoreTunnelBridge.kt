@@ -142,6 +142,8 @@ class CoreTunnelBridge {
     fun ensureCreated(): Tunnel {
         return tunnel ?: Core.newTunnel().also { t ->
             geoDir?.let { runCatching { t.setGeoDir(it) } }
+            applyPsiphonTo(t, psiphonEnabled, psiphonRegion, psiphonDataDir)
+            runCatching { t.setDiagnosticLogging(diagnosticLogging) }
             tunnel = t
  // After the publish: pairs with setScreenOn (both fields
  // volatile), so a change racing this create is never lost.
@@ -274,28 +276,130 @@ class CoreTunnelBridge {
     }
 
  // Connection sharing over a hotspot / Wi-Fi (core/share.go).
- // Throws with the core's message, e.g. "port 8090 is already in use".
+ // Owner-tagged like the SOCKS session: [owner] is ShareManager's
+ // run generation, so a previous run's late stop (collectLatest
+ // cancellation finally) can never stop the share a newer run
+ // just started on the new tunnel. Throws with the core's
+ // message, e.g. "port 8090 is already in use".
+    private var shareOwner: Long = 0L // guarded by this
+
     @Synchronized
-    fun startShare(port: Int, user: String, pass: String, allowedLocalCsv: String) {
+    fun startShare(owner: Long, port: Int, user: String, pass: String, allowedLocalCsv: String) {
         val t = tunnel ?: throw IllegalStateException("tunnel not started")
+ // A stale share on this tunnel (previous run/config)
+ // goes first, atomically with the start under this monitor.
+        runCatching { t.stopShare() }
+        shareOwner = 0L
         t.startShare(port.toLong(), user, pass, allowedLocalCsv)
+        shareOwner = owner
     }
 
-    fun setShareAllowedLocal(allowedLocalCsv: String) {
+    @Synchronized
+    fun setShareAllowedLocal(owner: Long, allowedLocalCsv: String) {
+        if (shareOwner != owner) return
         tunnel?.setShareAllowedLocal(allowedLocalCsv)
     }
 
+ /** Stop only [owner]'s share; a newer run's share is untouched. */
     @Synchronized
-    fun stopShare() {
+    fun stopShare(owner: Long) {
+        if (shareOwner != owner) return
+        shareOwner = 0L
         runCatching { tunnel?.stopShare() }
     }
 
- /** Devices with a connection open now; -1 when sharing is off. */
-    fun shareClients(): Int = tunnel?.shareClients()?.toInt() ?: -1
+ /** Devices with a connection open now; -1 when [owner]'s share is off. */
+    @Synchronized
+    fun shareClients(owner: Long): Int =
+        if (shareOwner != owner) -1 else tunnel?.shareClients()?.toInt() ?: -1
 
     @Synchronized
     fun setBandwidthLimit(upBps: Long, downBps: Long) {
         tunnel?.setBandwidthLimit(upBps, downBps)
+    }
+
+ // Psiphon inside Unbar (1.1.0): the user's switch + exit country
+ // + app-private data dir. Applied to every tunnel object this
+ // bridge creates (like geoDir) so a reconnect keeps it, and live
+ // to the running tunnel: the Go core restarts its Psiphon
+ // controller on a toggle/country change while connected.
+    @Volatile
+    private var psiphonEnabled: Boolean = false
+    @Volatile
+    private var psiphonRegion: String = "" // "" = Auto (fastest)
+    @Volatile
+    private var psiphonDataDir: String = ""
+
+    // Bumped on every explicit setPsiphon. A caller applying a
+    // settings snapshot it read earlier (app startup, the connect
+    // path) captures this before the read and applies through
+    // setPsiphonIfUnchanged, so a user toggle that landed after
+    // the read is never overwritten by the older snapshot.
+    @Volatile
+    private var psiphonApplyGeneration: Long = 0
+
+    fun psiphonGeneration(): Long = psiphonApplyGeneration
+
+ // The Psiphon switch last applied (cached) here, for the stats
+ // loop's settings/core agreement check.
+    fun psiphonDesiredEnabled(): Boolean = psiphonEnabled
+
+    // Re-applies the cached choice to the live tunnel. The stats
+    // loop calls this when the core disagrees with the setting, so
+    // a failed setPsiphon is retried instead of leaving the pill
+    // claiming Psiphon while traffic exits elsewhere.
+    @Synchronized
+    fun reapplyPsiphon() {
+        val t = tunnel ?: return
+        applyPsiphonTo(t, psiphonEnabled, psiphonRegion, psiphonDataDir)
+    }
+
+ // Where bridge failures that must not pass silently are reported
+ // (the in-app log; set by AppContainer). Never given secrets.
+    @Volatile
+    var failureLog: ((String) -> Unit)? = null
+
+    @Synchronized
+    fun setPsiphon(enabled: Boolean, region: String, dataDir: String) {
+        psiphonApplyGeneration++
+        psiphonEnabled = enabled
+        psiphonRegion = region
+        psiphonDataDir = dataDir
+ // No Go tunnel yet (process start, tile/widget wake-up while
+ // disconnected): only cache. ensureCreated applies the cached
+ // values to the tunnel object when one is actually needed, so
+ // this setter no longer allocates a Go Tunnel by itself.
+        val t = tunnel ?: return
+        applyPsiphonTo(t, enabled, region, dataDir)
+    }
+
+ // Applies the Psiphon choice to [t]. A failure (a Go panic, or an
+ // older core without the method) is logged instead of swallowed:
+ // otherwise the UI says Psiphon while the core runs without it.
+    private fun applyPsiphonTo(t: Tunnel, enabled: Boolean, region: String, dataDir: String) {
+        runCatching { t.setPsiphon(enabled, region, dataDir) }
+            .onFailure { e ->
+                runCatching {
+                    failureLog?.invoke("setPsiphon failed (${e.javaClass.simpleName}); Psiphon may not match the setting")
+                }
+            }
+    }
+
+    // Applies only when no explicit setPsiphon (a user toggle, a
+    // restore, a live-settings snapshot) happened since
+    // [generation] was captured. False = skipped; the newer apply
+    // already carries the current choice, and ensureCreated
+    // re-applies the cached values to any new tunnel object.
+    @Synchronized
+    fun setPsiphonIfUnchanged(
+        generation: Long,
+        enabled: Boolean,
+        region: String,
+        dataDir: String
+    ): Boolean {
+        if (generation != psiphonApplyGeneration) return false
+        setPsiphon(enabled, region, dataDir)
+        return true
     }
 
     @Synchronized
@@ -319,12 +423,18 @@ class CoreTunnelBridge {
  // recordDialError keeps failed-dial destinations in Stats().
  // Off by default (Go zero value); the app sets it from its
  // Diagnostic logs setting before connecting and on every
- // toggle. ensureCreated() so it sticks before the first
- // connect, like setMaxAnswer. runCatching: a no-op against an
- // older .aar without the symbol (the Go default is off).
+ // toggle. Cached like setPsiphon: with no Go tunnel yet the
+ // value is applied by ensureCreated, so it sticks before the first
+ // connect without the startup apply creating a Go Tunnel just to
+ // store it. runCatching: a no-op against an older .aar without the
+ // symbol (the Go default is off).
+    @Volatile
+    private var diagnosticLogging: Boolean = false
+
     @Synchronized
     fun setDiagnosticLogging(enabled: Boolean) {
-        val t = runCatching { ensureCreated() }.getOrNull() ?: return
+        diagnosticLogging = enabled
+        val t = tunnel ?: return
         runCatching { t.setDiagnosticLogging(enabled) }
     }
 
@@ -897,6 +1007,17 @@ class CoreTunnelBridge {
  // fallback).
  // "" when unknown — missing on an older core.
                 serverCountry = strOf("serverCountry"),
+                psiphonEnabled = boolOf("psiphonEnabled"),
+                psiphonConnected = boolOf("psiphonConnected"),
+                psiphonRunning = boolOf("psiphonRunning"),
+                psiphonAttempts = intOf("psiphonAttempts"),
+                psiphonLastErr = strOf("psiphonLastErr"),
+                psiphonRegion = strOf("psiphonRegion"),
+                psiphonRegions = stringListOf("psiphonRegions"),
+                psiphonRegionsReported = boolOf("psiphonRegionsReported"),
+                psiphonExitIp = strOf("psiphonExitIP"),
+                psiphonExitCountry = strOf("psiphonExitCountry"),
+                psiphonProgress = strOf("psiphonProgress"),
                 dialErrors = dialErrorsOf(),
  // DIAGNOSTIC live tunnel stream count + cap.
  // Missing on an older core — intOf defaults to 0.

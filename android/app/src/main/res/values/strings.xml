@@ -110,10 +110,6 @@
     <string name="subscription_never_updated">Never updated</string>
     <string name="subscription_updating">Updating…</string>
     <string name="subscription_status_updated">Updated · %1$d servers from subscription</string>
-    <plurals name="subscription_status_pill">
-        <item quantity="one">Updated · %1$d server</item>
-        <item quantity="other">Updated · %1$d servers</item>
-    </plurals>
     <string name="subscription_status_updated_skipped">Updated · %1$d servers, %2$d skipped</string>
     <string name="subscription_auto_update">Auto-update when the app opens</string>
     <string name="subscription_last_updated">Last updated: %1$s</string>
@@ -170,7 +166,8 @@
     <string name="applies_on_reconnect">Connection changes apply on the next connect.</string>
     <string name="iran_geo_bypass">Iran geo bypass (Iranian sites &amp; IPs)</string>
     <string name="iran_geo_bypass_warning">Iranian sites open directly and faster; they can see your real IP.</string>
-    <string name="socks_password_needs_username">A password only works with a username — enter a username above, or clear the password. A password saved without a username is ignored and the proxy runs without authentication.</string>
+    <string name="socks_password_needs_username">A password only works with a username — enter a username above, or clear the password. A password without a username is not saved, and the proxy keeps its current login setting.</string>
+    <string name="socks_username_needs_password">A username only works with a password — enter a password above, or clear the username. A username without a password is not saved, and the proxy keeps its current login setting.</string>
     <string name="custom_bypass_list">Custom bypass list</string>
     <string name="per_app_routing">Per-app routing</string>
     <string name="per_app_routing_explanation">Choose which apps use the VPN.</string>
@@ -254,7 +251,7 @@
     <string name="tutorial_servers_import_title">Import a link or QR code</string>
     <string name="tutorial_servers_import_body">Easier than typing: import an unbar:// link, a subscription link or scan a QR code. Unbar shows each server\'s name, zone and key fingerprint first; check them and confirm. The server is added and selected (for a subscription, its first server), so you can tap Connect or scan right away; it does not connect by itself.</string>
     <string name="tutorial_servers_subscription_title">Subscription</string>
-    <string name="tutorial_servers_subscription_body">Add a subscription link and Unbar keeps its servers up to date from that link. Only HTTPS links are accepted. A new link is read first and nothing is saved yet: Unbar shows each server\'s name, zone and key fingerprint, and adds them only when you confirm; the first one is then selected. Scanning a QR code of a subscription link does the same. Those servers carry a Subscription label, and a pill beside the card\'s title shows its status, for example Updated · 8 servers. Updating a subscription you already added, by hand or when the app opens, needs no confirmation. Servers you added yourself are never touched.</string>
+    <string name="tutorial_servers_subscription_body">Add a subscription link and Unbar keeps its servers up to date from that link. Only HTTPS links are accepted. A new link is read first and nothing is saved yet: Unbar shows each server\'s name, zone and key fingerprint, and adds them only when you confirm; the first one is then selected. Scanning a QR code of a subscription link does the same. Those servers carry a Subscription label. Subscriptions sit in the collapsible Subscription card above the server cards; expand it to see every link. A pill beside the Subscription heading shows how many servers they hold in total, for example 8 servers, and each link shows its last update time and its own Refresh, Edit and Delete. Updating a subscription you already added, by hand or when the app opens, needs no confirmation. Servers you added yourself are never touched.</string>
     <string name="tutorial_servers_latency_title">Latency test and Fastest</string>
     <string name="tutorial_servers_latency_body">The latency test shows how fast each server answers, without changing your choice. With Fastest on (it is off by default), every connect first tests your servers and uses the quickest one; connecting takes a little longer. Turning it on while disconnected also picks the fastest server once, right away. With Fastest off, Unbar uses the server you chose; turning it off during a test cancels the automatic choice. Fastest and Auto switch sit side by side at the top of the list, above Subscription, with the orange + beside them, and work independently.</string>
     <string name="tutorial_servers_edit_title">Edit, delete and share</string>
@@ -263,6 +260,7 @@
     <!-- Settings Tutorial -->
     <string name="tutorial_settings_group_connection">Connection</string>
     <string name="tutorial_settings_group_resolvers">Resolvers</string>
+    <string name="tutorial_settings_group_psiphon">Psiphon</string>
     <string name="tutorial_settings_group_proxy">Proxy, sharing and speed limit</string>
     <string name="tutorial_settings_group_routing">What goes through the tunnel</string>
     <string name="tutorial_settings_group_system">System and troubleshooting</string>
@@ -291,11 +289,13 @@
     <string name="tutorial_settings_logs_title">Logs</string>
     <string name="tutorial_settings_logs_body">If something goes wrong, the log helps the developer find out why. View logs shows connections, errors and what you did; Show details adds the technical lines. To report a problem: turn on Diagnostic logs, reproduce the problem, tap Copy and send the text. While Diagnostic logs are on, a logs button also appears at the top of Home. The log keeps the latest 1000 lines, and its title shows how many it holds out of 1000. Turn Diagnostic logs off afterwards to save battery.</string>
     <string name="tutorial_home_status_title">Status card and connection</string>
-    <string name="tutorial_home_status_body">The big card at the top shows the server you use. Tap Connect at the bottom of the card to start; while it works it says Establishing DNS tunnel…. When the button reads Disconnect, you are connected; tap it to stop. If connecting fails, the card turns light orange. If you have no server yet, the card offers Add server instead.</string>
+    <string name="tutorial_home_status_body">The big card at the top shows the server you use. Tap Connect in the card to start; while it works it says Establishing DNS tunnel…. When it reads Disconnect, you are connected; tap it to stop. If connecting fails, the card turns light orange. If you have no server yet, a separate card under it offers Add server.</string>
     <string name="tutorial_home_server_ip_title">Server and IP</string>
-    <string name="tutorial_home_server_ip_body">While connected, a chip under the server\'s name shows the country\'s full name (for example Germany) and the server\'s IP beside it. This is where your traffic comes out on the internet; sites see this IP, not yours.</string>
+    <string name="tutorial_home_server_ip_body">While connected, a chip under the server\'s name shows the country\'s full name (for example Germany) and the server\'s IP beside it. This is where your traffic comes out on the internet; sites see this IP, not yours. With Psiphon on, it shows Psiphon\'s exit IP and country instead.</string>
     <string name="tutorial_home_mode_title">VPN or Proxy</string>
     <string name="tutorial_home_mode_body">VPN sends every app on the phone through Unbar; this is what most people want. Proxy only serves the apps you set up yourself to use Unbar\'s proxy. Switching while connected reconnects in the new mode, which takes about 10 seconds.</string>
+    <string name="tutorial_home_psiphon_title">Psiphon on Home</string>
+    <string name="tutorial_home_psiphon_body">The Psiphon row sits at the bottom of the connection card. Its switch and country work exactly as in Settings. While Psiphon connects, a small spinner replaces the arrow beside the country. Hide the row with Show on Home in Settings.</string>
     <string name="tutorial_home_download_upload_title">Download and upload</string>
     <string name="tutorial_home_download_upload_body">How fast data is moving through the tunnel right now. DNS tunnels are much slower than normal internet, so expect kilobytes per second rather than megabytes: fine for messaging and light browsing, slow for video.</string>
     <string name="tutorial_home_latency_title">Latency</string>
@@ -362,8 +362,8 @@
     <!-- (1.0.3) Resolver list trimmed by the core (ranges > /20 skipped, 5000 cap) -->
     <string name="resolver_list_trimmed_warning">Some ranges were too large (wider than /20) and were skipped, or the list was truncated to 5000 resolvers — %1$d addresses were not scanned.</string>
     <!-- (1.0.3) About redesign -->
-    <string name="about_chip_app">App %1$s</string>
-    <string name="about_chip_core">Soar %1$s</string>
+    <string name="about_chip_app_psiphon">App %1$s · Psiphon · GPL-3.0</string>
+    <string name="about_chip_soar">Soar %1$s · Apache-2.0</string>
     <string name="about_link_website">Website</string>
     <string name="about_link_telegram">Telegram channel</string>
     <string name="about_link_source">Source code</string>
@@ -390,7 +390,8 @@
     <string name="share_username_invalid">1 to 64 characters: English letters, digits, dot, dash or underscore.</string>
     <string name="share_password_invalid">At least %1$d characters, English letters, digits and symbols, no spaces.</string>
     <string name="share_require_auth">Require username &amp; password</string>
-    <string name="share_no_auth_warning">No password: anyone on your hotspot or Wi‑Fi can use your connection. Only turn this off on a network you trust.</string>
+    <string name="share_no_auth_warning_title">No password</string>
+    <string name="share_no_auth_warning">Anyone on your hotspot or Wi‑Fi can use your connection. Only turn this off on a network you trust.</string>
     <string name="share_show_qr">QR code</string>
     <string name="share_qr_title">Connect a device</string>
     <string name="share_qr_telegram">Telegram</string>
@@ -450,7 +451,7 @@
     <!-- (1.0.5) Network test -->
     <string name="network_test">Network test</string>
     <string name="network_test_explanation">Checks whether the DNS tunnel can get through on this network and suggests the best settings for it.</string>
-    <string name="network_test_intro">Checks what gets through on this network: plain DNS, DNS reaching your server, and a real tunnel handshake. It changes nothing and works connected or not.</string>
+    <string name="network_test_intro">Checks what gets through on this network: plain DNS and whether its answers are rewritten, direct internet, DNS reaching your server, and a real tunnel handshake. It changes nothing and works connected or not.</string>
     <string name="network_test_start">Start test</string>
     <string name="network_test_stop">Stop</string>
     <string name="network_test_stage_1">Checking plain DNS…</string>
@@ -462,6 +463,10 @@
     <string name="network_test_verdict_dns_blocked">DNS is blocked on this network.</string>
     <string name="network_test_verdict_no_server">Select a server to test the tunnel. Only plain DNS was checked.</string>
     <string name="network_test_counts">%1$d resolvers: plain DNS %2$d, reach server %3$d, tunnel %4$d</string>
+    <string name="network_test_poisoned">Rewritten DNS answers: %1$d of %2$d resolvers returned a different address for a known name. Either the network tampers with DNS, or the resolver rewrites names on purpose (e.g. an anti-sanction DNS).</string>
+    <string name="network_test_direct_ok">Direct internet without DNS works.</string>
+    <string name="network_test_direct_blocked">Direct internet without DNS is blocked (no known website or DNS endpoint answered).</string>
+    <string name="network_test_direct_unknown">Whether direct internet without DNS works is unknown.</string>
     <string name="network_test_only_aaaa">TXT answers are filtered here; the tunnel uses AAAA instead.</string>
     <string name="network_test_suggest">Suggested for this network: TCP %1$s, answer size %2$s</string>
     <string name="network_test_tcp_on">on</string>
@@ -488,7 +493,7 @@
     <string name="network_test_st_error">error</string>
     <string name="network_test_st_none">not checked</string>
     <string name="tutorial_settings_nettest_title">Network test</string>
-    <string name="tutorial_settings_nettest_body">Checks, step by step, what works on the network you are on right now: plain DNS, DNS reaching your server, and a real tunnel connection. It changes nothing by itself. If it suggests TCP mode or a DNS answer size, tap Use for this network and Unbar uses them whenever you are on this network; other networks keep your normal settings. Forget removes the saved settings for this network. Share report leaves out your server\'s address and key.</string>
+    <string name="tutorial_settings_nettest_body">Checks, step by step, what works on the network you are on right now: plain DNS and whether its answers are rewritten, direct internet without DNS, DNS reaching your server, and a real tunnel connection. It changes nothing by itself. If it suggests TCP mode or a DNS answer size, tap Use for this network and Unbar uses them whenever you are on this network; other networks keep your normal settings. Forget removes the saved settings for this network. Share report leaves out your server\'s address and key.</string>
     <!-- (1.0.5) guide: appearance, history, battery -->
     <string name="tutorial_settings_appearance_title">Appearance and language</string>
     <string name="tutorial_settings_appearance_body">Choose the language (System, English or فارسی) and theme (System, Light or Dark). System follows your phone. Under Colors, Unbar keeps the app\'s blue and orange; Custom lets you pick your own main and accent colors, which the app and the widget use in both light and dark themes. Persian uses Vazirmatn and English uses Inter automatically. Changes apply at once.</string>
@@ -529,6 +534,8 @@
     <string name="subscription_qr_note">Scanning this adds the whole subscription and keeps its servers up to date. Share it only with people you trust.</string>
     <string name="state_expanded">Expanded</string>
     <string name="state_collapsed">Collapsed</string>
+    <string name="switch_state_on">On</string>
+    <string name="switch_state_off">Off</string>
     <!-- (next) Settings > Backup: full backup and restore to a file. -->
     <string name="section_backup">Backup</string>
     <string name="backup_note">Save your servers, subscriptions, resolver lists and settings to a file, or bring them back from one.</string>
@@ -586,4 +593,18 @@
     <string name="color_hue">Hue</string>
     <string name="color_saturation">Saturation</string>
     <string name="color_lightness">Lightness</string>
+    <string name="psiphon_title">Psiphon</string>
+    <string name="psiphon_subtitle">Exit from another country, inside the Unbar tunnel.</string>
+    <string name="psiphon_exit_country">Exit country</string>
+    <string name="psiphon_auto">Auto (fastest)</string>
+    <string name="psiphon_regions_empty">The country list arrives after the first connection with Psiphon on.</string>
+    <string name="psiphon_status_connecting">Connecting to Psiphon (%1$s)…</string>
+    <string name="psiphon_status_connected">Connected to Psiphon (%1$s).</string>
+    <string name="psiphon_status_stopped">Psiphon is not connected yet.</string>
+    <string name="psiphon_status_retrying">Psiphon couldn\'t connect yet — retrying…</string>
+    <string name="psiphon_status_failed">Psiphon connection failed — still retrying…</string>
+    <string name="psiphon_status_unavailable">No reachable Psiphon servers in %1$s right now — still trying. You can choose another country.</string>
+    <string name="psiphon_show_on_home">Show on Home</string>
+    <string name="tutorial_settings_psiphon_title">Psiphon</string>
+    <string name="tutorial_settings_psiphon_body">With Psiphon on, traffic exits from Auto (fastest), the default, or the country you pick. The country list updates automatically. A country with no usable server is hidden until it gets one; if your chosen country disappears from the list, Psiphon returns to Auto. The Home card then shows Psiphon\'s exit IP and country. Until Psiphon connects, traffic is held and does not go out without it. Psiphon itself connects only inside the Unbar tunnel, so your operator still sees only DNS. Connecting takes longer and speed can drop. Off, Unbar works exactly as before. Iranian sites still open directly when that option is on. The switch and country also sit on Home; hide them with Show on Home in Settings.</string>
 </resources>

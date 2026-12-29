@@ -25,9 +25,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffBorderDark
 import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffBorderLight
 import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffTrackDark
@@ -37,7 +41,7 @@ import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffTrackLight
 // by every switch in the app. The M3 Switch shrinks its thumb when
 // unchecked (16dp vs 24dp checked) — that is Material default
 // behaviour, and it is exactly the "white circle gets small when
-// off" bug Hamed reported. This switch is drawn by hand to match
+// off" bug viahamed reported. This switch is drawn by hand to match
 // the approved model-2 preview exactly:
 // - 46x28 track; ON = brand-blue track, OFF = neutral grey track
 // (#E3E7EA) with a grey border (#C9D2DA), grey by design.
@@ -63,13 +67,18 @@ fun UnbarSwitch(
  // False when an ancestor row owns the toggle (SwitchRow): the
  // switch is then purely visual and adds no second semantics node.
     interactive: Boolean = true,
- // ON track colour: main by default; accent for the accent-role
- // switches (TCP mode, SOCKS/share auth). Null = main.
-    onColor: Color? = null
+    accent: Boolean = false
 ) {
     val fallbackSource = remember { MutableInteractionSource() }
     val source = interactionSource ?: fallbackSource
-    val blue = onColor ?: MaterialTheme.colorScheme.primary
+ // ON track: always the theme's MAIN colour (colorScheme.primary,
+ // the user's custom main when set). On/selected states are a main
+ // role everywhere; no per-switch accent override.
+    val blue = if (accent) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+ // Spoken state ("On"/"Off") for TalkBack, in the app language. The
+ // label is the caller's (contentDescription on [modifier] or the
+ // owning row); the switch never repeats a title of its own.
+    val stateText = stringResource(if (checked) R.string.switch_state_on else R.string.switch_state_off)
  // Animate the on/off progress, not the colours: a
  // light/dark switch changes primary, and an animated colour lagged
  // 200 ms behind the rest of the screen.
@@ -107,14 +116,16 @@ fun UnbarSwitch(
             .size(48.dp)
             .then(
                 if (interactive) {
-                    Modifier.toggleable(
-                        value = checked,
-                        onValueChange = { onCheckedChange?.invoke(it) },
-                        enabled = effectiveEnabled,
-                        role = Role.Switch,
-                        interactionSource = source,
-                        indication = null
-                    )
+                    Modifier
+                        .toggleable(
+                            value = checked,
+                            onValueChange = { onCheckedChange?.invoke(it) },
+                            enabled = effectiveEnabled,
+                            role = Role.Switch,
+                            interactionSource = source,
+                            indication = null
+                        )
+                        .semantics { stateDescription = stateText }
                 } else {
                     Modifier
                 }

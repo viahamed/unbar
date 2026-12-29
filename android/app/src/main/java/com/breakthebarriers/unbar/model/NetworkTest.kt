@@ -12,6 +12,7 @@ data class NetTestRow(
     val zoneUdp: String = "",
     val zoneTcp: String = "",
     val zoneAaaa: String = "",
+    val poisoned: Boolean = false,
     val rttMs: Long = 0,
     val verified: Boolean = false,
     val transport: String = "",
@@ -24,6 +25,9 @@ data class NetTestRow(
 data class NetTestSummary(
     val tested: Int = 0,
     val plainWorks: Int = 0,
+    val poisoned: Int = 0,
+    val directTcp: Boolean = false,
+    val directTcpState: String = "",
     val zoneReach: Int = 0,
     val zoneReachUdp: Int = 0,
     val zoneReachTcp: Int = 0,

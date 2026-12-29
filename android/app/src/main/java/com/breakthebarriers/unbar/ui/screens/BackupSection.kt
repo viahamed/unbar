@@ -46,12 +46,11 @@ import com.breakthebarriers.unbar.ui.components.AnimatedDialog
 import com.breakthebarriers.unbar.ui.components.CompactFilledButton
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.components.UnbarAlertDialog
-import com.breakthebarriers.unbar.ui.components.accentButtonColors
+import com.breakthebarriers.unbar.ui.components.primaryButtonColors
 import com.breakthebarriers.unbar.ui.components.neutralTextButtonColors
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.StateFlow
@@ -97,7 +96,7 @@ internal fun BackupSection(
             CompactFilledButton(
                 text = stringResource(R.string.backup_create),
                 icon = Icons.Rounded.Backup,
-                containerColor = UnbarOrange,
+                containerColor = MaterialTheme.colorScheme.primary,
                 enabled = !busy,
                 onClick = {
                     try {
@@ -110,7 +109,7 @@ internal fun BackupSection(
             CompactOutlinedButton(
                 text = stringResource(R.string.backup_restore),
                 icon = Icons.Rounded.Restore,
-                contentColor = UnbarOrange,
+                contentColor = MaterialTheme.colorScheme.primary,
                 enabled = !busy,
                 onClick = {
                     try {
@@ -123,7 +122,7 @@ internal fun BackupSection(
                 }
             )
             if (busy) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = UnbarOrange)
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
             }
         }
  // The "not in the file" note under the
@@ -270,7 +269,7 @@ private fun RestoreConfirmDialog(
             confirmButton = {
                 Button(
                     shape = UnbarButtonShape,
-                    colors = accentButtonColors(),
+                    colors = primaryButtonColors(),
                     onClick = { confirm { onConfirm() } },
                     interactionSource = confirmSource,
                     modifier = Modifier.pressScale(confirmSource, 0.95f)

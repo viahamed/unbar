@@ -75,12 +75,11 @@ import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import com.breakthebarriers.unbar.ui.components.ExportConfigDialog
 import com.breakthebarriers.unbar.ui.components.UnbarAlertDialog
 import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
-import com.breakthebarriers.unbar.ui.components.accentTextButtonColors
+import com.breakthebarriers.unbar.ui.components.destructiveTextButtonColors
 import com.breakthebarriers.unbar.ui.components.brandVectorResource
 import com.breakthebarriers.unbar.ui.components.neutralTextButtonColors
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.onFill
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -229,26 +228,17 @@ fun ServersScreen(
                     SubscriptionCard(
                         subscriptions = subscriptions,
                         subscriptionStatus = subscriptionStatus,
-                        isUpdating = updatingSubscriptionIds.isNotEmpty() ||
-                            subscriptionStatus is SubscriptionStatus.Updating,
+                        updatingSubscriptionIds = updatingSubscriptionIds,
                         autoUpdateSubscriptions = autoUpdateSubscriptions,
-                        onSetAutoUpdate = onSetAutoUpdateSubscriptions
-                    )
-                }
-
-                items(subscriptions, key = { "sub_${it.id}" }) { subscription ->
-                    SubscriptionRowCard(
-                        subscription = subscription,
-                        isUpdating = updatingSubscriptionIds.contains(subscription.id),
-                        onRefresh = { onRefreshSubscription(subscription) },
-                        onEdit = {
+                        onSetAutoUpdate = onSetAutoUpdateSubscriptions,
+                        onRefresh = onRefreshSubscription,
+                        onEdit = { subscription ->
                             subscriptionUrl = subscription.url
                             editingSubscriptionId = subscription.id
                             addSheetPage = AddSheetPage.Subscription
                             showAddSheet = true
                         },
-                        onDelete = { subscriptionPendingDelete = subscription },
-                        modifier = Modifier.animateItemPlacement(tween(250))
+                        onDelete = { subscription -> subscriptionPendingDelete = subscription }
                     )
                 }
             }
@@ -261,7 +251,7 @@ fun ServersScreen(
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(OuterCardRadius),
-                        border = BorderStroke(1.dp, UnbarOrange),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Row(
@@ -344,13 +334,13 @@ fun ServersScreen(
                                         if (server.subscriptionId != null) {
                                             Surface(
  // solid orange, white text.
-                                                color = UnbarOrange,
+                                                color = MaterialTheme.colorScheme.secondary,
                                                 shape = RoundedCornerShape(6.dp)
                                             ) {
                                                 Text(
                                                     text = stringResource(R.string.subscription_badge),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = onFill(UnbarOrange),
+                                                    color = onFill(MaterialTheme.colorScheme.secondary),
                                                     maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
@@ -375,7 +365,7 @@ fun ServersScreen(
                                         isTesting -> CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
-                                            color = UnbarOrange
+                                            color = MaterialTheme.colorScheme.primary
                                         )
                                         server.lastHealthy == true && server.lastLatencyMs != null -> {
                                             Surface(
@@ -403,7 +393,7 @@ fun ServersScreen(
                                         server.lastHealthy == false -> Text(
                                             text = stringResource(R.string.server_unreachable),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = UnbarOrange
+                                            color = MaterialTheme.colorScheme.error
                                         )
                                     }
                                 }
@@ -427,14 +417,14 @@ fun ServersScreen(
                                     interactionSource = testSource,
                                     modifier = Modifier.pressScale(testSource, 0.85f, enabled = !isTesting)
                                 ) {
-                                    Icon(Icons.Rounded.Speed, contentDescription = stringResource(R.string.test), tint = if (isTesting) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f) else UnbarOrange)
+                                    Icon(Icons.Rounded.Speed, contentDescription = stringResource(R.string.test), tint = if (isTesting) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f) else MaterialTheme.colorScheme.primary)
                                 }
                                 IconButton(
                                     onClick = { exportingServer = server },
                                     interactionSource = exportSource,
                                     modifier = Modifier.pressScale(exportSource, 0.85f)
                                 ) {
-                                    Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.export_config), tint = UnbarOrange)
+                                    Icon(Icons.Rounded.QrCode2, contentDescription = stringResource(R.string.export_config), tint = MaterialTheme.colorScheme.primary)
                                 }
                                 IconButton(
                                     onClick = {
@@ -444,7 +434,7 @@ fun ServersScreen(
                                     interactionSource = editSource,
                                     modifier = Modifier.pressScale(editSource, 0.85f)
                                 ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.edit), tint = UnbarOrange)
+                                    Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.edit), tint = MaterialTheme.colorScheme.primary)
                                 }
                                 IconButton(
                                     onClick = { serverPendingDelete = server },
@@ -454,7 +444,7 @@ fun ServersScreen(
                                     Icon(
                                         Icons.Rounded.Delete,
                                         contentDescription = stringResource(R.string.delete),
-                                        tint = UnbarOrange
+                                        tint = MaterialTheme.colorScheme.error
                                     )
                                 }
                             }
@@ -557,7 +547,7 @@ fun ServersScreen(
                         serverPendingDelete = null
                         onDeleteServer(server)
                     },
-                    colors = accentTextButtonColors(),
+                    colors = destructiveTextButtonColors(),
                     interactionSource = deleteConfirmSource,
                     modifier = Modifier.pressScale(deleteConfirmSource, 0.95f)
                 ) { Text(stringResource(R.string.delete)) }
@@ -603,7 +593,7 @@ fun ServersScreen(
                         subscriptionPendingDelete = null
                         onDeleteSubscription(subscription)
                     },
-                    colors = accentTextButtonColors(),
+                    colors = destructiveTextButtonColors(),
                     interactionSource = subDeleteConfirmSource,
                     modifier = Modifier.pressScale(subDeleteConfirmSource, 0.95f)
                 ) { Text(stringResource(R.string.delete)) }
@@ -705,7 +695,7 @@ internal fun ServerAutoToggleChips(
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                color = UnbarOrange,
+                color = MaterialTheme.colorScheme.primary,
                 shape = RoundedCornerShape(8.dp),
                 modifier = Modifier.size(width = 40.dp, height = 32.dp)
             ) {
@@ -713,7 +703,7 @@ internal fun ServerAutoToggleChips(
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = stringResource(R.string.add_server),
-                        tint = onFill(UnbarOrange),
+                        tint = onFill(MaterialTheme.colorScheme.primary),
                         modifier = Modifier.size(20.dp)
                     )
                 }

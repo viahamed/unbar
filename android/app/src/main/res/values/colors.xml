@@ -19,10 +19,10 @@
     <!-- (next) Launcher app-shortcut icons (long-press the app icon):
          one brand-blue line glyph on a soft circle. Night values in
          res/values-night/colors.xml. -->
-    <color name="shortcut_icon_bg">#EAF1FA</color>
+    <color name="shortcut_icon_bg">#E2ECF9</color>
     <color name="shortcut_icon_fg">#1A5BAA</color>
     <!-- Scan / QR shortcuts are accent-role (static launcher icons
          cannot follow custom colours; brand accent only). -->
-    <color name="shortcut_accent_bg">#FDEBDD</color>
+    <color name="shortcut_accent_bg">#FFEEDF</color>
     <color name="shortcut_accent_fg">#F7853A</color>
 </resources>

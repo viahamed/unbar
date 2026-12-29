@@ -157,6 +157,11 @@ object HevSocks5Tunnel {
             }
         }
 
+ // A tailer from a previous session must never
+ // survive into this one: with no log file this time it would
+ // keep polling (and feeding) the old file forever.
+        stopLogTailer()
+
  // Fresh bridge log file per session the bridge opens the file
  // O_APPEND and never truncates, so delete the old one first.
         if (logFilePath != null) {
@@ -219,6 +224,7 @@ object HevSocks5Tunnel {
  */
     fun stop() {
         if (!isLibraryLoaded) {
+            stopLogTailer()
             return
         }
 
@@ -233,7 +239,7 @@ object HevSocks5Tunnel {
             while (waitedMs < maxWaitMs) {
                 if (!isRunning()) {
                     Log.i(TAG, "Tunnel stopped after ${waitedMs}ms")
-                    return
+                    break
                 }
                 Thread.sleep(checkIntervalMs)
                 waitedMs += checkIntervalMs.toInt()
@@ -326,6 +332,10 @@ object HevSocks5Tunnel {
  /** Stop the bridge C-log tailer (up to 1s join). */
     private fun stopLogTailer() {
         if (!logTailRunning.getAndSet(false)) return
+        if (logTailThread === Thread.currentThread()) {
+            logTailThread = null
+            return
+        }
         logTailThread?.interrupt()
         try {
             logTailThread?.join(1000)

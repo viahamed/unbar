@@ -54,7 +54,7 @@ import com.breakthebarriers.unbar.ui.components.CompactFilledButton
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.components.WarningBox
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
+import com.breakthebarriers.unbar.ui.theme.legibleOn
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -157,7 +157,6 @@ internal fun ResolverImportBlock(
         )
         CompactFilledButton(
             text = stringResource(R.string.import_choose_file),
-            containerColor = UnbarOrange,
             onClick = pick,
             enabled = !reading
         )
@@ -175,7 +174,7 @@ internal fun ResolverImportBlock(
                 Icon(
                     imageVector = Icons.Rounded.Description,
                     contentDescription = null,
-                    tint = UnbarOrange,
+                    tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
                     modifier = Modifier.size(28.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -203,7 +202,7 @@ internal fun ResolverImportBlock(
                 text = stringResource(R.string.import_replace_file),
                 onClick = pick,
                 enabled = !reading,
-                contentColor = UnbarOrange
+                contentColor = MaterialTheme.colorScheme.primary
             )
             CompactOutlinedButton(
                 text = stringResource(if (showList) R.string.import_hide_list else R.string.import_view_list),
@@ -219,7 +218,7 @@ internal fun ResolverImportBlock(
                     onClear()
                 },
                 enabled = !reading,
-                contentColor = UnbarOrange
+                contentColor = MaterialTheme.colorScheme.error
             )
         }
         if (showList) {
@@ -268,7 +267,7 @@ internal fun ResolverImportBlock(
 
     if (reading) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = UnbarOrange)
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
             Text(stringResource(R.string.import_reading), style = MaterialTheme.typography.bodySmall)
         }
     }

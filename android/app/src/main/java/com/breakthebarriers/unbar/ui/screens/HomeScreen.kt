@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
@@ -56,6 +57,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -80,7 +82,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -88,6 +90,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -118,18 +123,18 @@ import com.breakthebarriers.unbar.model.tone
 import com.breakthebarriers.unbar.ui.LocalTopBarInset
 import com.breakthebarriers.unbar.ui.components.brandVectorResource
 import com.breakthebarriers.unbar.ui.components.formatBytes
+import com.breakthebarriers.unbar.ui.components.UnbarSwitch
 import com.breakthebarriers.unbar.ui.components.formatElapsed
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
+import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.components.pressObserver
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.components.scaleOnPress
 import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.StatCardRadius
-import com.breakthebarriers.unbar.ui.theme.UnbarBlue
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
+import com.breakthebarriers.unbar.ui.theme.legibleOn
 import com.breakthebarriers.unbar.ui.theme.onFill
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -156,7 +161,9 @@ fun HomeScreen(
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
     onSwitchMode: (ConnectionMode) -> Unit,
-    onNavigateToServers: () -> Unit
+    onNavigateToServers: () -> Unit,
+    onTogglePsiphonEnabled: () -> Unit = {},
+    onSetPsiphonRegion: (String) -> Unit = {}
 ) {
  // Stats tick every second. The frame of Home reads a
  // copy of the snapshot with the live counters stripped (only the
@@ -165,7 +172,16 @@ fun HomeScreen(
     val snapshot by remember {
         derivedStateOf(structuralEqualityPolicy()) {
             val full = snapshotState.value
-            full.copy(stats = TunnelStats(serverCountry = full.stats.serverCountry))
+            full.copy(
+                stats = TunnelStats(
+                    serverCountry = full.stats.serverCountry,
+                    psiphonEnabled = full.stats.psiphonEnabled,
+                    psiphonConnected = full.stats.psiphonConnected,
+                    psiphonRunning = full.stats.psiphonRunning,
+                    psiphonExitIp = full.stats.psiphonExitIp,
+                    psiphonExitCountry = full.stats.psiphonExitCountry
+                )
+            )
         }
     }
     val latchedError by latchedErrorFlow.collectAsStateWithLifecycle()
@@ -218,7 +234,7 @@ Column(
         label = "statusCardTint"
     )
     val surface = MaterialTheme.colorScheme.surface
-    val statusColor = lerp(surface, UnbarOrange.copy(alpha = 0.14f).compositeOver(surface), errorTint)
+    val statusColor = lerp(surface, MaterialTheme.colorScheme.errorContainer, errorTint)
     val cardColor = if (snapshot.status == TunnelStatus.CONNECTED ||
         snapshot.status == TunnelStatus.ERROR
     ) {
@@ -243,7 +259,7 @@ Column(
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
         Column(
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
  // No status line: the "You are
@@ -296,11 +312,29 @@ Column(
                                 StatusPill(displayStatus)
                             }
                         }
-                        if (isConnected && snapshot.connectedServerIp.isNotBlank()) {
+                        // Psiphon exit IP + country only while the
+                        // setting is on AND Psiphon is connected:
+                        // gating on the core's enabled flag alone
+                        // showed a stale exit after a drop, and
+                        // gating on the setting alone would show
+                        // it before Psiphon connects. While Psiphon
+                        // is on but not connected, no IP row (never
+                        // the Unbar server's — traffic is held, that
+                        // is not the exit). No Psiphon tag beside
+                        // the IP: the Psiphon row in this card says it.
+                        val psiphonOn = settings.psiphonEnabled &&
+                            snapshot.stats.psiphonConnected
+                        val exitIp = when {
+                            psiphonOn -> snapshot.stats.psiphonExitIp
+                            settings.psiphonEnabled -> ""
+                            else -> snapshot.connectedServerIp
+                        }
+                        if (isConnected && exitIp.isNotBlank()) {
  // one soft chip: the country's full
  // name in the app language, a dot, then the
  // IP muted (no monospace, no flag).
-                            val country = snapshot.stats.serverCountry
+                            val country = if (psiphonOn) snapshot.stats.psiphonExitCountry
+                                else snapshot.stats.serverCountry
                             val appLocale = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) LocalConfiguration.current.locales[0] else @Suppress("DEPRECATION") LocalConfiguration.current.locale
                             val countryName = remember(country, appLocale) {
                                 if (country.length == 2) {
@@ -338,7 +372,7 @@ Column(
  // IP stays left-to-right in Persian too.
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
-                                            text = snapshot.connectedServerIp,
+                                            text = exitIp,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -424,18 +458,22 @@ Column(
  // on the start side and the VPN/Proxy switch on the end side.
         val footerColor = when (snapshot.status) {
             TunnelStatus.ERROR -> MaterialTheme.colorScheme.onSurface
-            else -> UnbarOrange
+ // Connect/Disconnect is the card's primary action: MAIN (the
+ // custom main when set), kept readable as text on the card.
+            else -> legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
         }
         val footerDividerColor = MaterialTheme.colorScheme.surfaceVariant
         Divider(
             color = footerDividerColor,
             thickness = 1.dp,
-            modifier = Modifier.padding(top = 10.dp)
+            modifier = Modifier.padding(top = 8.dp)
         )
+ // Compact middle row: the Connect action keeps its 48dp touch
+ // height, so 4dp above/below is enough breathing room.
         FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -525,7 +563,7 @@ Column(
             Surface(
                 modifier = Modifier
                     .align(Alignment.CenterVertically)
-                    .pressScale(modeSwitchPress, 0.9f)
+                    .pressScale(modeSwitchPress, 0.95f)
                     .pressObserver(modeSwitchPress),
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
@@ -541,12 +579,31 @@ Column(
                     ModeSegment(
                         label = stringResource(R.string.mode_short_proxy),
                         active = settings.connectionMode == ConnectionMode.SOCKS,
-                        activeColor = UnbarOrange,
+                        activeColor = MaterialTheme.colorScheme.secondary,
                         isConnected = isConnected,
                         onClick = { onSwitchMode(ConnectionMode.SOCKS) }
                     )
                 }
             }
+        }
+        if (settings.psiphonShowOnHome) {
+            Divider(
+                color = footerDividerColor,
+                thickness = 1.dp
+            )
+            PsiphonHomeRow(
+                enabled = settings.psiphonEnabled,
+                region = settings.psiphonRegion,
+                knownRegions = settings.psiphonKnownRegions,
+ // Tunnel-side condition only: the row ANDs it
+ // with the switch's optimistic state, so the spinner
+ // follows the tap at once instead of waiting for the
+ // stored value to round-trip (and stops at once on off).
+                connecting = (isConnected || snapshot.status == TunnelStatus.CONNECTING) &&
+                    !snapshot.stats.psiphonConnected,
+                onToggleEnabled = onTogglePsiphonEnabled,
+                onSetRegion = onSetPsiphonRegion
+            )
         }
     }
 
@@ -561,7 +618,7 @@ Column(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(OuterCardRadius),
-            border = BorderStroke(1.dp, UnbarOrange),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface
@@ -575,8 +632,8 @@ Column(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = UnbarOrange,
-                        contentColor = onFill(UnbarOrange),
+                        color = MaterialTheme.colorScheme.secondary,
+                        contentColor = onFill(MaterialTheme.colorScheme.secondary),
                         modifier = Modifier.scaleOnPress(onClick = onNavigateToServers)
                     ) {
                         Row(
@@ -660,6 +717,150 @@ Column(
 
 }
 
+// Psiphon on Home (Hamed 2026-12-28, model 2 compact): one
+// 44dp-minimum row inside the connection card, under a divider, no
+// background strip. One side «سایفون»/Psiphon + switch,
+// opposite the country selector: the same soft chip + chevron
+// as Settings (PsiphonCountrySelector), no coloured/orange
+// frame; off = grey and disabled. While Psiphon connects,
+// a small spinner takes the chevron's place, so the row never grows. Hidden completely
+// when Show on Home is off in Settings. The switch is optimistic
+// (flips on the tap, before the stored value round-trips) and the
+// ViewModel toggles inside its mutex, so a rapid double-tap
+// turns it on and back off instead of sticking on.
+@Composable
+private fun PsiphonHomeRow(
+    enabled: Boolean,
+    region: String, // "" = Auto (fastest)
+    knownRegions: List<String>,
+    connecting: Boolean,
+    onToggleEnabled: () -> Unit,
+    onSetRegion: (String) -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    var optimisticEnabled by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(enabled, optimisticEnabled) {
+        if (optimisticEnabled == enabled) {
+            optimisticEnabled = null
+        } else if (optimisticEnabled != null) {
+ // The stored value never caught up (toggle
+ // superseded, restore landed meanwhile): do not let the
+ // optimistic state override the truth forever.
+            delay(2_000L)
+            optimisticEnabled = null
+        }
+    }
+    val shownEnabled = optimisticEnabled ?: enabled
+    val autoLabel = stringResource(R.string.psiphon_auto)
+    val title = stringResource(R.string.psiphon_title)
+    val regionLabel = if (region.isEmpty()) autoLabel else psiphonCountryName(region)
+    val selectorDescription =
+        stringResource(R.string.psiphon_exit_country) + ": " + regionLabel
+    val selectorState = stringResource(
+        if (menuOpen) R.string.state_expanded else R.string.state_collapsed
+    )
+ // The dropdown opens scrolled to the selected country (Auto is
+ // the first row), not always at the top of a 24-country list. The
+ // selected row reports its MEASURED top (rows grow with the font
+ // scale, so no fixed row height is assumed); the scroll clamps
+ // itself at the end of the list.
+    val menuScroll = rememberScrollState()
+    var selectedRowTop by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(menuOpen) {
+        if (!menuOpen) selectedRowTop = null
+    }
+    LaunchedEffect(menuOpen, selectedRowTop) {
+        val top = selectedRowTop
+        if (menuOpen && top != null) {
+            menuScroll.scrollTo(top)
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+ // The switch beside it carries the title as its label (with its
+ // on/off state); reading the title twice was noise for TalkBack.
+            modifier = Modifier.clearAndSetSemantics { }
+        )
+ // Compact row: the switch control scales 0.95 (texts
+ // never scale), its 48dp touch box centred in the row.
+        Box(
+            modifier = Modifier
+                .size(width = 46.dp, height = 44.dp)
+                .heightIn(min = 44.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val switchSource = remember { MutableInteractionSource() }
+            UnbarSwitch(
+                checked = shownEnabled,
+                onCheckedChange = {
+                    optimisticEnabled = it
+                    onToggleEnabled()
+                },
+                modifier = Modifier
+                    .requiredSize(48.dp)
+                    .graphicsLayer(scaleX = 0.95f, scaleY = 0.95f)
+                    .pressScale(switchSource, 0.95f)
+                    .semantics { contentDescription = title },
+                interactionSource = switchSource
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        Box {
+            val selectorPress = remember { mutableStateOf(false) }
+            PsiphonCountrySelector(
+                label = regionLabel,
+                enabled = shownEnabled,
+                expanded = menuOpen,
+                connecting = connecting && shownEnabled,
+                pressState = selectorPress,
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .semantics {
+                        contentDescription = selectorDescription
+                        stateDescription = selectorState
+                    }
+                    .plainClickable(
+                        enabled = shownEnabled,
+                        pressState = selectorPress
+                    ) { menuOpen = true }
+            )
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(280.dp)
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(menuScroll)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    PsiphonRegionList(
+                        region = region,
+                        knownRegions = knownRegions,
+                        onSetRegion = {
+                            menuOpen = false
+                            onSetRegion(it)
+                        },
+                        onSelectedRowTop = { selectedRowTop = it }
+                    )
+                }
+            }
+        }
+    }
+}
+
 // The stats rows in their own restartable scope: they
 // read the full snapshot State here, so the once-a-second stats tick
 // recomposes only these cards, not the whole Home screen. Emitted
@@ -690,7 +891,7 @@ private fun HomeStatsGrid(
         StatCard(
             modifier = Modifier.weight(1f),
             icon = Icons.Rounded.ArrowUpward,
-            iconTint = UnbarOrange,
+            iconTint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
             label = stringResource(R.string.speed_upload),
             value = formatSpeedBps(stats.speedUpBps)
         )
@@ -1108,22 +1309,36 @@ private fun ScanResolversCard(
             val scanPill: @Composable () -> Unit = {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = UnbarOrange,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.scaleOnPress(
                         onClick = if (running) onStopScan else onScanResolvers
                     )
                 ) {
-                    Text(
-                        text = stringResource(
-                            if (running) R.string.stop_scan else R.string.test_resolvers_button
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = onFill(UnbarOrange),
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                    )
+                    // Scan -> Stop changes only the word: same colour,
+                    // shape and size. Both labels are laid out, the
+                    // inactive one invisible, so the pill keeps the
+                    // wider label's width in both states.
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        listOf(R.string.test_resolvers_button, R.string.stop_scan).forEach { label ->
+                            val current = (label == R.string.stop_scan) == running
+                            Text(
+                                text = stringResource(label),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = onFill(MaterialTheme.colorScheme.primary),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = if (current) {
+                                    Modifier
+                                } else {
+                                    Modifier.alpha(0f).clearAndSetSemantics {}
+                                }
+                            )
+                        }
+                    }
                 }
             }
  // At large font / on a narrow phone the label and pill
@@ -1206,6 +1421,8 @@ private fun ScanResolversCard(
 // orange halo, done = filled orange with a white check.
 @Composable
 internal fun ScanStepNode(state: ScanStepState) {
+ // Scan progress follows the scan action: MAIN.
+    val stepColor = MaterialTheme.colorScheme.primary
     Box(
         modifier = Modifier.size(18.dp),
         contentAlignment = Alignment.Center
@@ -1215,13 +1432,13 @@ internal fun ScanStepNode(state: ScanStepState) {
                 modifier = Modifier
                     .size(16.dp)
                     .clip(CircleShape)
-                    .background(UnbarOrange),
+                    .background(stepColor),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = onFill(UnbarOrange),
+                    tint = onFill(stepColor),
                     modifier = Modifier.size(10.dp)
                 )
             }
@@ -1229,7 +1446,7 @@ internal fun ScanStepNode(state: ScanStepState) {
                 modifier = Modifier
                     .size(18.dp)
                     .clip(CircleShape)
-                    .background(UnbarOrange.copy(alpha = 0.18f)),
+                    .background(stepColor.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -1237,14 +1454,14 @@ internal fun ScanStepNode(state: ScanStepState) {
                         .size(13.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surface)
-                        .border(2.5.dp, UnbarOrange, CircleShape),
+                        .border(2.5.dp, stepColor, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .size(5.dp)
                             .clip(CircleShape)
-                            .background(UnbarOrange)
+                            .background(stepColor)
                     )
                 }
             }
@@ -1272,6 +1489,7 @@ internal fun ScanStepConnector(
     indeterminate: Boolean
 ) {
     val track = MaterialTheme.colorScheme.surfaceVariant
+    val fillColor = MaterialTheme.colorScheme.primary
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val slide = if (indeterminate) {
         val transition = rememberInfiniteTransition(label = "scanConnectorSlide")
@@ -1305,11 +1523,11 @@ internal fun ScanStepConnector(
                         cornerRadius = r
                     )
                 }
-                if (fill > 0f) seg(0f, w * fill, UnbarOrange)
+                if (fill > 0f) seg(0f, w * fill, fillColor)
                 if (indeterminate) {
                     val len = w * 0.35f
                     val start = -len + (w + len) * slide
-                    seg(start, start + len, UnbarOrange.copy(alpha = 0.45f))
+                    seg(start, start + len, fillColor.copy(alpha = 0.45f))
                 }
             }
     )
@@ -1415,11 +1633,13 @@ private fun ModeSegment(
 @Composable
 private fun StatusPill(displayStatus: DisplayStatus) {
     val (bgColor, textColor) = when (displayStatus.tone) {
- // Fixed brand colours (not theme tokens): the tag is the
- // app's own main/accent in both themes, white/black text —
- // the same treatment as the mode-switch segments.
-        DisplayStatusTone.BLUE -> UnbarBlue to onFill(UnbarBlue)
-        DisplayStatusTone.ORANGE -> UnbarOrange to UnbarOnOrange
+ // Theme tokens: the tag is the theme's main/accent (custom
+ // colours included), white/black text by onFill — the same
+ // treatment as the mode-switch segments.
+        DisplayStatusTone.BLUE -> MaterialTheme.colorScheme.primary to
+            onFill(MaterialTheme.colorScheme.primary)
+        DisplayStatusTone.ORANGE -> MaterialTheme.colorScheme.secondary to
+            onFill(MaterialTheme.colorScheme.secondary)
         DisplayStatusTone.GREY -> MaterialTheme.colorScheme.surfaceContainerHigh to
             MaterialTheme.colorScheme.onSurfaceVariant
     }

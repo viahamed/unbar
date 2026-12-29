@@ -49,7 +49,6 @@ import com.breakthebarriers.unbar.ui.components.ShareProxyDialog
 import com.breakthebarriers.unbar.ui.components.WarningBox
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -103,8 +102,7 @@ internal fun ShareSection(
             label = stringResource(R.string.share_enable),
             subtitle = stringResource(R.string.share_enable_sub),
             checked = state.enabled,
-            onCheckedChange = onSetEnabled,
-            accent = true
+            onCheckedChange = onSetEnabled
         )
         if (state.enabled) {
             val error = state.error
@@ -120,7 +118,7 @@ internal fun ShareSection(
  // its subtitle (the warning says it); a short warning in a
  // light orange box.
             val dotColor = when {
-                error != null -> UnbarOrange
+                error != null -> MaterialTheme.colorScheme.error
                 state.running && state.addresses.isNotEmpty() -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
@@ -141,7 +139,7 @@ internal fun ShareSection(
                     Text(
                         text = status,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (error != null) UnbarOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (state.running) {
@@ -166,7 +164,7 @@ internal fun ShareSection(
                             CompactOutlinedButton(
                                 text = stringResource(R.string.share_show_qr),
                                 onClick = { qrFor = a },
-                                contentColor = UnbarOrange
+                                contentColor = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -194,12 +192,14 @@ internal fun ShareSection(
             SwitchRow(
                 label = stringResource(R.string.share_require_auth),
                 checked = state.requireAuth,
-                onCheckedChange = onSetRequireAuth,
-                accent = true
+                onCheckedChange = onSetRequireAuth
             )
             if (!state.requireAuth) {
  // The app's warning style.
-                WarningBox(text = stringResource(R.string.share_no_auth_warning))
+                WarningBox(
+                    title = stringResource(R.string.share_no_auth_warning_title),
+                    text = stringResource(R.string.share_no_auth_warning)
+                )
             }
             if (state.requireAuth) {
                 OutlinedTextField(

@@ -49,6 +49,7 @@ import com.breakthebarriers.unbar.ui.theme.UnbarLightOnSurface
 import com.breakthebarriers.unbar.ui.theme.UnbarLightSurface
 import com.breakthebarriers.unbar.ui.theme.UnbarNeutralGrey
 import com.breakthebarriers.unbar.ui.theme.UnbarOrange
+import com.breakthebarriers.unbar.ui.theme.UnbarOrangeDark
 import com.breakthebarriers.unbar.ui.theme.onFill
 
 // Widget state keys (Glance Preferences state). Written by UnbarWidgetUpdater whenever the tunnel state or active server changes; read by provideGlance to draw the model B 4x1 pill.
@@ -107,7 +108,7 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
  // 2x1 pill with the status only.
         val powerBg = when {
             isConnected -> themed(theme, WidgetPowerOnLight, WidgetPowerOnDark)
-            isBusy -> ColorProvider(UnbarOrange)
+            isBusy -> themed(theme, UnbarOrange, UnbarOrangeDark)
             else -> themed(theme, WidgetPowerOffLight, WidgetPowerOffDark)
         }
  // The power glyph is white/black by the 0.179 luminance split
@@ -118,7 +119,7 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
                 onFill(WidgetPowerOnLight),
                 onFill(WidgetPowerOnDark)
             )
-            isBusy -> ColorProvider(onFill(UnbarOrange))
+            isBusy -> themed(theme, onFill(UnbarOrange), onFill(UnbarOrangeDark))
             else -> ColorProvider(Color.White)
         }
 

@@ -80,7 +80,7 @@ object AppUpdateChecker {
 
  /**
  * Fetches the latest release and compares it with [currentVersion]
- * (the installed version name, e.g. "an older build-debug"). One attempt,
+ * (the installed version name, e.g. "1.1.0-debug"). One attempt,
  * no retries: a failure is reported, not repeated.
  */
     suspend fun checkForUpdate(currentVersion: String): UpdateCheckResult =
@@ -143,10 +143,10 @@ object AppUpdateChecker {
     }
 
  /**
- * Compares dotted version numbers ("an older build" vs "v1.0.0"). A leading
+ * Compares dotted version numbers ("1.2.3" vs "v1.0.0"). A leading
  * "v" and build metadata ("+…") are ignored; a pre-release suffix
  * ("-debug", "-beta") ranks below the same plain version, and
- * missing parts count as zero ("1.0" == "an older build"). Non-numeric
+ * missing parts count as zero ("1.0" == "1.0.0"). Non-numeric
  * segments count as zero instead of crashing the compare. Returns
  * a negative number when [a] is older than [b], zero when equal,
  * a positive number when [a] is newer.

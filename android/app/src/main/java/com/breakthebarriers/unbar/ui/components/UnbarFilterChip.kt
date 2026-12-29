@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.components
 
+import androidx.compose.material3.MaterialTheme
+import com.breakthebarriers.unbar.ui.theme.onFill
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -7,19 +9,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import com.breakthebarriers.unbar.ui.theme.UnbarOnOrange
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
 /**
- * A FilterChip whose selected state uses the bold accent
- * (UnbarOrange) with white/black text by the 0.179 split —
+ * A FilterChip whose selected state uses the bold ACCENT colour
+ * (colorScheme.secondary, custom accent included) with white/black
+ * text by the 0.179 split —
  * instead of the pale secondaryContainer tint the Material default
  * uses. The unselected state is left at the Material default
  * (transparent with an outline).
  *
  * Used for every option pill in the app (connection mode, MTU,
  * resolvers, language, theme, per-app routing) so the selected
- * option reads as bold orange everywhere, in both themes.
+ * option reads as the bold accent everywhere, in both themes.
+ * Auto/System/default choices pass the main colour explicitly.
  */
 @Composable
 fun UnbarFilterChip(
@@ -29,8 +31,8 @@ fun UnbarFilterChip(
     label: @Composable () -> Unit,
     modifier: Modifier = Modifier,
  // The Servers-screen toggle chips fill blue when on.
-    selectedColor: Color = UnbarOrange,
-    selectedLabelColor: Color = UnbarOnOrange,
+    selectedColor: Color = MaterialTheme.colorScheme.secondary,
+    selectedLabelColor: Color = onFill(selectedColor),
  // Passed through so a call site can share the
  // press state with Modifier.pressScale on the chip.
     interactionSource: MutableInteractionSource? = null

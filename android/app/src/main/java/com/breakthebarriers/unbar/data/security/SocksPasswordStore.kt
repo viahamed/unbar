@@ -48,8 +48,6 @@ class SocksPasswordStore(private val context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    fun hasPassword(): Boolean = hasIn(PREF_CIPHERTEXT)
-
     fun savePassword(password: String) = saveIn(PREF_CIPHERTEXT, PREF_IV, password)
 
     fun getPassword(): String = getFrom(PREF_CIPHERTEXT, PREF_IV)
@@ -62,10 +60,6 @@ class SocksPasswordStore(private val context: Context) {
     fun getSharePassword(): String = getFrom(PREF_SHARE_CIPHERTEXT, PREF_SHARE_IV)
 
     fun clearSharePassword() = clearIn(PREF_SHARE_CIPHERTEXT, PREF_SHARE_IV)
-
-    private fun hasIn(ctKey: String): Boolean {
-        return !prefs.getString(ctKey, null).isNullOrEmpty()
-    }
 
     private fun saveIn(ctKey: String, ivKey: String, password: String) {
         if (password.isEmpty()) {

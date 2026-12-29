@@ -35,4 +35,23 @@ class PaletteOnFillTest {
         assertEquals(Color.Black, onFill(UnbarPalette.DefaultAccentLight))
         assertEquals(Color.Black, onFill(UnbarPalette.DefaultAccentDark))
     }
+
+    @Test
+    fun legibleOnReachesWcagAaAndKeepsGoodColours() {
+        val light = Color.White
+        val dark = Color(0xFF18212E)
+        val picks = listOf(
+            UnbarPalette.DefaultAccentLight, UnbarPalette.DefaultMainDark,
+            Color(0xFFFFF59D), Color(0xFF0D1B2A), Color(0xFF7F7F7F), Color(0xFF00FF00)
+        )
+        for (fg in picks) {
+            for (bg in listOf(light, dark)) {
+                val out = legibleOn(fg, bg)
+                assertTrue("$fg on $bg", UnbarPalette.contrast(out, bg) >= 4.5f)
+            }
+        }
+        // Already readable: returned unchanged.
+        assertEquals(UnbarPalette.DefaultMainLight, legibleOn(UnbarPalette.DefaultMainLight, light))
+        assertEquals(UnbarPalette.DefaultAccentDark, legibleOn(UnbarPalette.DefaultAccentDark, dark))
+    }
 }

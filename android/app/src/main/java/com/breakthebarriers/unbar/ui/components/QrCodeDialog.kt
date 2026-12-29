@@ -47,8 +47,8 @@ import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
+import com.breakthebarriers.unbar.ui.theme.legibleOn
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) // FilterChip on older Material3
 @Composable
@@ -128,14 +128,14 @@ fun ExportConfigDialog(
                             if (showSubscription) R.string.subscription_qr_note else R.string.export_security_note
                         ),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
+                        color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface)
                     )
                 }
             },
             confirmButton = {
                 Button(
                     shape = UnbarButtonShape,
-                    colors = accentButtonColors(),
+                    colors = primaryButtonColors(),
                     onClick = {
                         clipboard.setText(AnnotatedString(shownText))
                         copied = true
@@ -200,7 +200,7 @@ fun ImportConfigForm(
             OutlinedButton(
                 shape = UnbarButtonShape,
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = UnbarOrange
+                    contentColor = MaterialTheme.colorScheme.primary
                 ),
                 onClick = onScanQr,
                 interactionSource = scanSource,
@@ -217,7 +217,7 @@ fun ImportConfigForm(
             OutlinedButton(
                 shape = UnbarButtonShape,
                 colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = UnbarOrange
+                    contentColor = MaterialTheme.colorScheme.primary
                 ),
                 onClick = {
                     clipboard.getText()?.text?.let {
@@ -251,7 +251,7 @@ fun ImportConfigForm(
             Spacer(modifier = Modifier.width(8.dp))
             Button(
                 shape = UnbarButtonShape,
-                colors = accentButtonColors(),
+                colors = primaryButtonColors(),
                 onClick = {
                     val err = onImport(rawText)
                     if (err == null) onDismiss() else errorText = err

@@ -89,8 +89,7 @@ data class RestoreResult(
     val serversAdded: Int,
  // Already on this device (same zone + key) or not valid.
     val serversSkipped: Int,
-    val subscriptionsAdded: Int,
-    val subscriptionsSkipped: Int
+    val subscriptionsAdded: Int
 )
 
 /** One-shot message for the Backup card (shown as a toast). */
@@ -269,12 +268,10 @@ class BackupManager(
         val subIdByUrl = HashMap<String, Long>()
         val newSubs = HashMap<Long, SubscriptionEntity>()
         var subsAdded = 0
-        var subsSkipped = 0
         for (url in validSubscriptionUrls(backup)) {
             val existing = dao.getSubscriptionByUrl(url)
             if (existing != null) {
                 subIdByUrl[url] = existing.id
-                subsSkipped++
             } else {
                 val entity = SubscriptionEntity(
                     url = url,
@@ -341,8 +338,7 @@ class BackupManager(
         RestoreResult(
             serversAdded = added,
             serversSkipped = skipped,
-            subscriptionsAdded = subsAdded,
-            subscriptionsSkipped = subsSkipped
+            subscriptionsAdded = subsAdded
         )
     }
 }

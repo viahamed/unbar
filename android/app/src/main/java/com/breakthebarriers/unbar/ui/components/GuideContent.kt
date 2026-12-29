@@ -21,7 +21,8 @@ val homeGuideGroups: List<TutorialGroup> = listOf(
                     TutorialTopic(R.string.tutorial_home_status_title, R.string.tutorial_home_status_body),
                     TutorialTopic(R.string.tutorial_home_blocked_title, R.string.tutorial_home_blocked_body),
                     TutorialTopic(R.string.tutorial_home_server_ip_title, R.string.tutorial_home_server_ip_body),
-                    TutorialTopic(R.string.tutorial_home_mode_title, R.string.tutorial_home_mode_body)
+                    TutorialTopic(R.string.tutorial_home_mode_title, R.string.tutorial_home_mode_body),
+                    TutorialTopic(R.string.tutorial_home_psiphon_title, R.string.tutorial_home_psiphon_body)
                 )
             ),
             TutorialGroup(
@@ -78,10 +79,9 @@ val settingsGuideGroups: List<TutorialGroup> = listOf(
                         )
                     ),
                     TutorialGroup(
-                        R.string.tutorial_settings_group_protection,
+                        R.string.tutorial_settings_group_psiphon,
                         listOf(
-                            TutorialTopic(R.string.tutorial_settings_always_on_title, R.string.tutorial_settings_always_on_body),
-                            TutorialTopic(R.string.tutorial_settings_kill_switch_title, R.string.tutorial_settings_kill_switch_body)
+                            TutorialTopic(R.string.tutorial_settings_psiphon_title, R.string.tutorial_settings_psiphon_body)
                         )
                     ),
                     TutorialGroup(
@@ -90,6 +90,13 @@ val settingsGuideGroups: List<TutorialGroup> = listOf(
                             TutorialTopic(R.string.tutorial_settings_bypass_title, R.string.tutorial_settings_bypass_body),
                             TutorialTopic(R.string.tutorial_settings_bypass_list_title, R.string.tutorial_settings_bypass_list_body),
                             TutorialTopic(R.string.tutorial_settings_per_app_title, R.string.tutorial_settings_per_app_body)
+                        )
+                    ),
+                    TutorialGroup(
+                        R.string.tutorial_settings_group_protection,
+                        listOf(
+                            TutorialTopic(R.string.tutorial_settings_always_on_title, R.string.tutorial_settings_always_on_body),
+                            TutorialTopic(R.string.tutorial_settings_kill_switch_title, R.string.tutorial_settings_kill_switch_body)
                         )
                     ),
                     TutorialGroup(

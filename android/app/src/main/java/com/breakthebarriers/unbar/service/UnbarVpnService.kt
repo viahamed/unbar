@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.res.Configuration
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
@@ -42,6 +43,8 @@ import com.breakthebarriers.unbar.model.stringRes
 import com.breakthebarriers.unbar.tunnel.HevSocks5Tunnel
 import com.breakthebarriers.unbar.tunnel.HevStallCounter
 import com.breakthebarriers.unbar.ui.components.formatSpeedBps
+import com.breakthebarriers.unbar.ui.theme.UnbarPalette
+import androidx.compose.ui.graphics.toArgb
 import java.io.File
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -59,6 +62,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -153,6 +158,7 @@ class UnbarVpnService : VpnService() {
  // riding the old network's MTU/resolver pool/settings.
     @Volatile private var attemptNetwork: Network? = null
     private var watchdogJob: Job? = null
+    private var killSwitchWatchJob: Job? = null
     private var notificationJob: Job? = null
  // The connected server's display name, shown as the
  // notification title (speeds go on the line under it). Only the name
@@ -342,6 +348,7 @@ class UnbarVpnService : VpnService() {
         recomputeUnderlyingNetwork(trigger = null, lost = null, initial = true)
         registerNetworkCallback()
         registerScreenReceiver()
+        watchKillSwitchSetting()
     }
 
     private fun registerScreenReceiver() {
@@ -362,6 +369,37 @@ class UnbarVpnService : VpnService() {
         runCatching {
             ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             screenReceiver = receiver
+        }
+    }
+
+ // Kill switch turned OFF while traffic is held: release
+ // the blackhole and stop retrying at once. Without this the
+ // hold only re-read the setting at the next failure — and
+ // teardown counted the existing blackhole as "holding" either
+ // way — so turning the switch off while blocked never gave
+ // the internet back; only Disconnect did. Only a held state
+ // (HOLDING, or PAUSED_OFFLINE with the blackhole up) ends
+ // this way: a connected/connecting session is untouched (its
+ // next failure simply will not hold), and the initial flow
+ // emission on an idle service does nothing.
+    private fun watchKillSwitchSetting() {
+        killSwitchWatchJob?.cancel()
+        killSwitchWatchJob = serviceScope.launch {
+            container.settingsRepository.settingsFlow
+                .map { it.killSwitch }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (enabled || userRequestedStop) return@collect
+                    val held = killSwitchHolding ||
+                        lifecycleState == LifecycleState.HOLDING ||
+                        (lifecycleState == LifecycleState.PAUSED_OFFLINE && hasBlackhole())
+                    if (!held) return@collect
+                    container.logStore.info(
+                        TAG,
+                        "Kill switch turned off while traffic was blocked; releasing it"
+                    )
+                    disconnectAndStop(lastStartId)
+                }
         }
     }
 
@@ -460,6 +498,7 @@ class UnbarVpnService : VpnService() {
             goOwnerGeneration = 0L
         }
         watchdogJob?.cancel()
+        killSwitchWatchJob?.cancel()
         connectJob?.cancel()
         disconnectJob?.cancel()
         notificationJob?.cancel()
@@ -777,6 +816,22 @@ class UnbarVpnService : VpnService() {
  // logs setting — off means no dial destinations in
  // Stats() (see Tunnel.SetDiagnosticLogging).
                 bridge.setDiagnosticLogging(settings.diagnosticLogsEnabled)
+ // Psiphon choice before start(): the Go core launches
+ // Psiphon inside the tunnel when enabled (psiphon.go).
+ // Read fresh, not from the connect snapshot: a toggle
+ // during the connect (Fastest round, teardown) must win,
+ // and the generation guard skips this apply entirely
+ // when the toggle already applied after the read.
+                run {
+                    val psiphonGeneration = bridge.psiphonGeneration()
+                    val fresh = container.settingsRepository.current()
+                    bridge.setPsiphonIfUnchanged(
+                        psiphonGeneration,
+                        fresh.psiphonEnabled,
+                        fresh.psiphonRegion,
+                        File(filesDir, "psiphon").absolutePath
+                    )
+                }
                 if (!isCurrent(generation)) throw SupersededException()
  // 1. Start the tunnel core (owner-tagged: false when
  // this generation no longer owns the Go session).
@@ -880,8 +935,19 @@ class UnbarVpnService : VpnService() {
                     }
                     container.logStore.info(TAG, "Tunnel bridge started (SOCKS5 127.0.0.1:$hevPort, TUN fd=${pfd.fd})")
                 } else {
-                    val socksPass = container.settingsRepository.getSocksPassword()
-                    if (!bridge.startSocks(generation, settings.socksPort, settings.socksUsername, socksPass)) {
+                    var socksUser = settings.socksUsername
+                    var socksPass = container.settingsRepository.getSocksPassword()
+ // A stored half pair (username without password or the reverse)
+ // is refused by the core: repair it (clear the lone half) and
+ // run without a login, as Settings will then show, instead of
+ // failing every connect.
+                    if (socksUser.isBlank() != socksPass.isBlank()) {
+                        runCatching { container.settingsRepository.repairSocksHalfPair() }
+                        container.logStore.warn(TAG, "SOCKS login was incomplete (username or password missing); cleared it, proxy runs without a login")
+                        socksUser = ""
+                        socksPass = ""
+                    }
+                    if (!bridge.startSocks(generation, settings.socksPort, socksUser, socksPass)) {
                         throw SupersededException()
                     }
  // same fail-fast probe as VPN
@@ -905,6 +971,23 @@ class UnbarVpnService : VpnService() {
                 val serverIp = stats.serverIp
                 if (!isCurrent(generation)) throw SupersededException()
 
+ // Re-apply the newest Psiphon choice once more
+ // before the session is marked connected: a toggle that
+ // landed while the transport was starting applied to the
+ // bridge cache / running tunnel already, and the
+ // generation guard keeps this from overwriting it with
+ // anything older; with no toggle it simply re-states the
+ // fresh stored choice on this generation's tunnel.
+                run {
+                    val psiphonGeneration = bridge.psiphonGeneration()
+                    val fresh = container.settingsRepository.current()
+                    bridge.setPsiphonIfUnchanged(
+                        psiphonGeneration,
+                        fresh.psiphonEnabled,
+                        fresh.psiphonRegion,
+                        File(filesDir, "psiphon").absolutePath
+                    )
+                }
                 container.tunnelManager.markConnected(settings.connectionMode, server, serverIp)
                 protectionArmed = true
  // Kill switch: the real tunnel is up (in VPN
@@ -1132,6 +1215,16 @@ class UnbarVpnService : VpnService() {
         if (engageGeneration != null) {
             val required = killSwitchRequired(settings)
             holding = engageKillSwitch(engageGeneration, settings)
+ // Turned off (live) while a blackhole from an
+ // earlier hold is still up: release it here instead of
+ // letting the return below count it as holding forever.
+ // Owner-tagged, so a fresh session's blackhole is safe.
+            if (!holding && hasBlackhole()) {
+                val live = runCatching { container.settingsRepository.current() }.getOrNull()
+                if (live != null && !live.killSwitch) {
+                    closeBlackholeUpTo(engageGeneration)
+                }
+            }
             val staleTunUp = hasTunInterface() &&
                 (tunOwnerGeneration == 0L || tunOwnerGeneration < bound)
             if (required && !holding && staleTunUp) {
@@ -1429,11 +1522,24 @@ class UnbarVpnService : VpnService() {
                         "select at least one app, or switch to \"All except selected\""
                     )
                 }
+                var allowed = 0
                 settings.perAppPackages.forEach { pkg ->
                     if (pkg != packageName) {
                         runCatching { builder.addAllowedApplication(pkg) }
+                            .onSuccess { allowed++ }
                             .onFailure { container.logStore.warn(TAG, "Could not allow $pkg: ${it.message}") }
                     }
+                }
+ // Every selected app failed (uninstalled since it
+ // was picked, or only Unbar itself is selected): with no
+ // successful addAllowedApplication Android routes ALL apps
+ // through the TUN — the exact inversion of this mode.
+ // Refuse, like the empty selection above.
+                if (allowed == 0) {
+                    throw IllegalStateException(
+                        "None of the selected apps could be allowed for \"Only selected apps\" mode — " +
+                        "select at least one installed app, or switch to \"All except selected\""
+                    )
                 }
             }
         }
@@ -1532,6 +1638,31 @@ class UnbarVpnService : VpnService() {
  // generation.
     private suspend fun holdTrafficAndRetry(generation: Long, reason: String) {
         if (!isCurrent(generation)) return
+ // Turned off between the failure and the hold:
+ // never enter the hold (the watcher releases a hold that
+ // already started; this covers the gap before it).
+        val live = runCatching { container.settingsRepository.current() }.getOrNull()
+        if (live != null && !live.killSwitch) {
+            synchronized(lifecycleLock) {
+                if (!isCurrent(generation)) return
+                container.tunnelManager.markError(reason)
+ // The service is stopping on purpose: mark it like a user
+ // stop, so a network-return or pause job racing onDestroy
+ // does not start a reconnect for a session that is over.
+                userRequestedStop = true
+                killSwitchHolding = false
+                killSwitchWaiting = false
+                closeBlackholeUpTo(generation)
+                lifecycleState = LifecycleState.IDLE
+                stopForegroundCompat()
+                stopSelf(lastStartId)
+            }
+            networkReconnectJob?.cancel()
+            networkPauseJob?.cancel()
+            networkReconnectJob = null
+            networkPauseJob = null
+            return
+        }
         val step = killSwitchRetries
         killSwitchRetries = step + 1
         val waitMs = KILL_SWITCH_BACKOFF_MS[step.coerceAtMost(KILL_SWITCH_BACKOFF_MS.size - 1)]
@@ -1548,6 +1679,15 @@ class UnbarVpnService : VpnService() {
             if (isLatest(generation)) killSwitchWaiting = false
         }
         if (!isCurrent(generation)) return
+ // Turned off during the backoff sleep: the watcher
+ // normally ends the hold first (bumping the generation, so
+ // the check above returns); if it has not run yet, do not
+ // start another attempt that would re-block traffic.
+        val liveAfterWait = runCatching { container.settingsRepository.current() }.getOrNull()
+        if (liveAfterWait != null && !liveAfterWait.killSwitch) {
+            disconnectAndStop(lastStartId)
+            return
+        }
         if (networkPaused) {
             setLifecycleState(generation, LifecycleState.PAUSED_OFFLINE)
             return
@@ -2652,6 +2792,9 @@ class UnbarVpnService : VpnService() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_ub)
+ // Icon/action tint follows the app's MAIN colour (the custom main
+ // when set; loaded in UnbarApplication.onCreate, same process).
+            .setColor((if ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES) UnbarPalette.mainDark else UnbarPalette.mainLight).toArgb())
             .setContentTitle(notifServerName ?: getString(R.string.app_name))
             .setContentText(statusText)
             .setOngoing(true)

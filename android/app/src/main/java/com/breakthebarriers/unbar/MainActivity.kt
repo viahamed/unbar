@@ -440,7 +440,7 @@ class MainActivity : AppCompatActivity() {
         retry: (Int) -> Unit,
         remove: () -> Unit
     ) {
- // core-splashscreen an older build reads the platform icon view
+ // core-splashscreen 1.0.1 reads the platform icon view
  // with a non-null check: on Android 12+ phones whose system
  // splash has no icon view (some OEM launchers, launches from a
  // notification or a shortcut) the getter threw a

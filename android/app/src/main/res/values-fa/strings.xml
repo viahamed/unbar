@@ -47,7 +47,7 @@
     <!-- (1.0.7) local crash report (shown once after a crash) and log sharing -->
     <string name="crash_report_title">آنبار ناگهان بسته شد</string>
     <string name="crash_report_body">یک گزارش خطا روی همین گوشی ذخیره شد. هیچ چیزی خودکار ارسال نمی‌شود. برای کمک به رفع مشکل، گزارش را کپی یا به اشتراک بگذارید و برای ما بفرستید.</string>
-    <string name="share_logs">اشتراک</string>
+    <string name="share_logs">اشتراک‌گذاری</string>
 
     <!-- Delete confirmation (1.0.5-beta5, H5) -->
     <string name="delete_server_title">این سرور حذف شود؟</string>
@@ -110,10 +110,6 @@
     <string name="subscription_never_updated">هرگز به‌روزرسانی نشده</string>
     <string name="subscription_updating">در حال به‌روزرسانی…</string>
     <string name="subscription_status_updated">به‌روزرسانی شد · %1$d سرور از اشتراک</string>
-    <plurals name="subscription_status_pill">
-        <item quantity="one">به‌روزرسانی شد · %1$d سرور</item>
-        <item quantity="other">به‌روزرسانی شد · %1$d سرور</item>
-    </plurals>
     <string name="subscription_status_updated_skipped">به‌روزرسانی شد · %1$d سرور، %2$d مورد رد شد</string>
     <string name="subscription_auto_update">به‌روزرسانی خودکار هنگام باز شدن برنامه</string>
     <string name="subscription_last_updated">آخرین به‌روزرسانی: %1$s</string>
@@ -170,7 +166,8 @@
     <string name="applies_on_reconnect">تغییرات اتصال با اتصال بعدی اعمال می‌شوند.</string>
     <string name="iran_geo_bypass">عبور مستقیم ایران (سایت‌ها و IPهای ایران)</string>
     <string name="iran_geo_bypass_warning">سایت‌های ایرانی مستقیم و سریع‌تر باز می‌شوند؛ آی‌پی واقعی شما برایشان دیده می‌شود.</string>
-    <string name="socks_password_needs_username">رمز فقط با نام کاربری کار می‌کند — یک نام کاربری وارد کنید یا رمز را پاک کنید. رمزی که بدون نام کاربری ذخیره شده باشد نادیده گرفته می‌شود و پراکسی بدون احراز هویت کار می‌کند.</string>
+    <string name="socks_password_needs_username">رمز فقط همراه نام کاربری کار می‌کند — بالا یک نام کاربری وارد کنید یا رمز را پاک کنید. رمز بدون نام کاربری ذخیره نمی‌شود و پراکسی با همان تنظیم ورود فعلی کار می‌کند.</string>
+    <string name="socks_username_needs_password">نام کاربری فقط همراه رمز کار می‌کند — بالا یک رمز وارد کنید یا نام کاربری را پاک کنید. نام کاربری بدون رمز ذخیره نمی‌شود و پراکسی با همان تنظیم ورود فعلی کار می‌کند.</string>
     <string name="custom_bypass_list">لیست عبور سفارشی</string>
     <string name="per_app_routing">مسیریابی به‌ازای هر برنامه</string>
     <string name="per_app_routing_explanation">انتخاب برنامه‌هایی که از VPN استفاده می‌کنند.</string>
@@ -254,7 +251,7 @@
     <string name="tutorial_servers_import_title">وارد کردن لینک یا کد QR</string>
     <string name="tutorial_servers_import_body">راحت‌تر از تایپ: لینک unbar://‎، لینک اشتراک یا کد QR را وارد کنید. آنبار اول نام، زون و اثر انگشت کلید هر سرور را نشان می‌دهد؛ بررسی و تأیید کنید. سرور اضافه و انتخاب می‌شود (در اشتراک، اولین سرور) تا بلافاصله بتوانید وصل شوید یا اسکن کنید؛ خودش وصل نمی‌شود.</string>
     <string name="tutorial_servers_subscription_title">اشتراک</string>
-    <string name="tutorial_servers_subscription_body">یک لینک اشتراک اضافه کنید تا آنبار سرورهای آن را خودکار به‌روز نگه دارد. فقط لینک‌های HTTPS پذیرفته می‌شوند. لینک جدید اول خوانده می‌شود و هنوز چیزی ذخیره نمی‌شود: آنبار نام، زون و اثر انگشت کلید هر سرور را نشان می‌دهد و فقط بعد از تأیید شما اضافه‌شان می‌کند؛ بعد اولین سرور انتخاب می‌شود. اسکن کد QR یک لینک اشتراک هم همین کار را می‌کند. این سرورها برچسب «اشتراک» دارند و یک برچسب کنار عنوان کارت وضعیتش را نشان می‌دهد، مثلاً «به‌روزرسانی شد · ۸ سرور». به‌روزرسانی اشتراکی که قبلاً اضافه کرده‌اید، دستی یا هنگام باز شدن برنامه، تأیید نمی‌خواهد. به سرورهایی که خودتان اضافه کرده‌اید دست زده نمی‌شود.</string>
+    <string name="tutorial_servers_subscription_body">یک لینک اشتراک اضافه کنید تا آنبار سرورهای آن را خودکار به‌روز نگه دارد. فقط لینک‌های HTTPS پذیرفته می‌شوند. لینک جدید اول خوانده می‌شود و هنوز چیزی ذخیره نمی‌شود: آنبار نام، زون و اثر انگشت کلید هر سرور را نشان می‌دهد و فقط بعد از تأیید شما اضافه‌شان می‌کند؛ بعد اولین سرور انتخاب می‌شود. اسکن کد QR یک لینک اشتراک هم همین کار را می‌کند. این سرورها برچسب «اشتراک» دارند. اشتراک‌ها داخل کارت بازشوندهٔ «اشتراک» بالای کارت‌های سرور هستند؛ بازش کنید تا همهٔ لینک‌ها را ببینید. برچسب کنار عنوان «اشتراک» تعداد همهٔ سرورهایشان را نشان می‌دهد، مثلاً «۸ سرور»، و هر لینک زمان آخرین به‌روزرسانی و دکمه‌های تازه‌سازی، ویرایش و حذف خودش را دارد. به‌روزرسانی اشتراکی که قبلاً اضافه کرده‌اید، دستی یا هنگام باز شدن برنامه، تأیید نمی‌خواهد. به سرورهایی که خودتان اضافه کرده‌اید دست زده نمی‌شود.</string>
     <string name="tutorial_servers_latency_title">تست تأخیر و «سریع‌ترین»</string>
     <string name="tutorial_servers_latency_body">تست تأخیر نشان می‌دهد هر سرور با چه سرعتی جواب می‌دهد و انتخاب شما را عوض نمی‌کند. اگر «سریع‌ترین» (انتخاب سریع‌ترین سرور) را روشن کنید (به‌طور پیش‌فرض خاموش است)، هر بار قبل از اتصال سرورهایتان آزمایش می‌شوند و سریع‌ترین انتخاب می‌شود؛ در نتیجه، اتصال کمی بیشتر طول می‌کشد. اگر آن را وقتی قطع هستید روشن کنید، همان لحظه هم یک بار سریع‌ترین سرور انتخاب می‌شود. وقتی خاموش است، آنبار همان سروری را استفاده می‌کند که خودتان انتخاب کرده‌اید؛ خاموش کردنش وسط تست هم انتخاب خودکار را لغو می‌کند. «سریع‌ترین» و «تعویض خودکار» بالای فهرست و بالای «اشتراک» کنار هم هستند، + نارنجی کنارشان است و هر کدام جدا کار می‌کند.</string>
     <string name="tutorial_servers_edit_title">ویرایش، حذف و اشتراک‌گذاری</string>
@@ -263,7 +260,8 @@
     <!-- Settings Tutorial -->
     <string name="tutorial_settings_group_connection">اتصال</string>
     <string name="tutorial_settings_group_resolvers">ریزالورها</string>
-    <string name="tutorial_settings_group_proxy">پراکسی، اشتراک اتصال و محدودیت سرعت</string>
+    <string name="tutorial_settings_group_psiphon">سایفون</string>
+    <string name="tutorial_settings_group_proxy">پراکسی، اشتراک‌گذاری اتصال و محدودیت سرعت</string>
     <string name="tutorial_settings_group_routing">چه چیزی از تونل عبور کند</string>
     <string name="tutorial_settings_group_system">سیستم و عیب‌یابی</string>
     <string name="tutorial_settings_mode_title">حالت VPN یا حالت SOCKS</string>
@@ -291,11 +289,13 @@
     <string name="tutorial_settings_logs_title">لاگ‌ها</string>
     <string name="tutorial_settings_logs_body">اگر مشکلی پیش بیاید، لاگ به توسعه‌دهنده کمک می‌کند علتش را پیدا کند. «مشاهدهٔ لاگ‌ها» اتصال‌ها، خطاها و کارهایی را که انجام داده‌اید نشان می‌دهد و «نمایش جزئیات» خط‌های فنی را هم اضافه می‌کند. برای گزارش مشکل: «لاگ‌های عیب‌یابی» را روشن کنید، مشکل را دوباره ایجاد کنید، روی «کپی» بزنید و متن را بفرستید. تا وقتی «لاگ‌های عیب‌یابی» روشن است، دکمهٔ لاگ بالای صفحهٔ خانه هم دیده می‌شود. لاگ، ۱۰۰۰ خط آخر را نگه می‌دارد و عنوانش نشان می‌دهد چند خط از ۱۰۰۰ پر شده است. بعد از آن، برای صرفه‌جویی در باتری «لاگ‌های عیب‌یابی» را خاموش کنید.</string>
     <string name="tutorial_home_status_title">کارت وضعیت و اتصال</string>
-    <string name="tutorial_home_status_body">کارت بزرگ بالای صفحه، سروری را که استفاده می‌کنید نشان می‌دهد. برای شروع، روی «اتصال» در پایین کارت بزنید؛ در این مدت عبارت «در حال برقراری تونل DNS…» را می‌بینید. وقتی دکمه «قطع اتصال» شد، وصل هستید و با زدن آن، اتصال قطع می‌شود. اگر اتصال ناموفق باشد، کارت نارنجی کم‌رنگ می‌شود. اگر هنوز سروری ندارید، کارت به‌جای آن دکمهٔ «افزودن سرور» را نشان می‌دهد.</string>
+    <string name="tutorial_home_status_body">کارت بزرگ بالای صفحه، سروری را که استفاده می‌کنید نشان می‌دهد. برای شروع، روی «اتصال» در کارت بزنید؛ در این مدت عبارت «در حال برقراری تونل DNS…» را می‌بینید. وقتی «قطع اتصال» شد، وصل هستید و با زدن آن، اتصال قطع می‌شود. اگر اتصال ناموفق باشد، کارت نارنجی کم‌رنگ می‌شود. اگر هنوز سروری ندارید، کارت جداگانه‌ای زیر آن دکمهٔ «افزودن سرور» را نشان می‌دهد.</string>
     <string name="tutorial_home_server_ip_title">سرور و IP</string>
-    <string name="tutorial_home_server_ip_body">وقتی وصل هستید، زیر نام سرور یک برچسب نام کامل کشور (مثلاً آلمان) و کنارش IP سرور را نشان می‌دهد. ترافیک شما از همین‌جا وارد اینترنت می‌شود و سایت‌ها این IP را می‌بینند، نه IP شما را.</string>
+    <string name="tutorial_home_server_ip_body">وقتی وصل هستید، زیر نام سرور یک برچسب نام کامل کشور (مثلاً آلمان) و کنارش IP سرور را نشان می‌دهد. ترافیک شما از همین‌جا وارد اینترنت می‌شود و سایت‌ها این IP را می‌بینند، نه IP شما را. با سایفون روشن، به‌جای آن آی‌پی و کشور خروجی سایفون نشان داده می‌شود.</string>
     <string name="tutorial_home_mode_title">VPN یا پراکسی</string>
     <string name="tutorial_home_mode_body">در حالت VPN، همهٔ برنامه‌های گوشی از آنبار عبور می‌کنند؛ بیشتر کاربران همین را می‌خواهند. در حالت پراکسی، فقط برنامه‌هایی که خودتان روی پراکسی آنبار تنظیم کرده‌اید از آن استفاده می‌کنند. اگر وقتی وصل هستید حالت را عوض کنید، اتصال در حالت جدید دوباره برقرار می‌شود و حدود ۱۰ ثانیه طول می‌کشد.</string>
+    <string name="tutorial_home_psiphon_title">سایفون در صفحهٔ اصلی</string>
+    <string name="tutorial_home_psiphon_body">ردیف سایفون پایین کارت اتصال است. سوییچ و کشورش دقیقاً مثل تنظیمات کار می‌کنند. هنگام اتصال سایفون، چرخان کوچکی جای فلش کنار کشور می‌آید. با «نمایش در صفحهٔ اصلی» در تنظیمات می‌توانید این ردیف را پنهان کنید.</string>
     <string name="tutorial_home_download_upload_title">دانلود و آپلود</string>
     <string name="tutorial_home_download_upload_body">سرعت فعلی عبور داده از تونل. تونل DNS خیلی کندتر از اینترنت معمولی است، پس انتظار چند کیلوبایت تا چند ده کیلوبایت در ثانیه را داشته باشید، نه مگابایت. برای پیام‌رسان و وب‌گردی سبک مناسب است، اما برای ویدیو کند است.</string>
     <string name="tutorial_home_latency_title">تأخیر</string>
@@ -362,8 +362,8 @@
     <!-- (1.0.3) Resolver list trimmed by the core (ranges > /20 skipped, 5000 cap) -->
     <string name="resolver_list_trimmed_warning">برخی بازه‌ها بیش از حد بزرگ بودند (بزرگ‌تر از /20) و کنار گذاشته شدند، یا لیست به ۵۰۰۰ ریزالور کوتاه شد — %1$d آدرس اسکن نشد.</string>
     <!-- (1.0.3) About redesign -->
-    <string name="about_chip_app">برنامه %1$s</string>
-    <string name="about_chip_core">Soar %1$s</string>
+    <string name="about_chip_app_psiphon">برنامه %1$s · سایفون · GPL-3.0</string>
+    <string name="about_chip_soar">Soar %1$s · Apache-2.0</string>
     <string name="about_link_website">وب‌سایت</string>
     <string name="about_link_telegram">کانال تلگرام</string>
     <string name="about_link_source">کد منبع</string>
@@ -375,20 +375,21 @@
     <string name="tutorial_servers_failover_title">تعویض خودکار</string>
     <string name="tutorial_servers_failover_body">به‌طور پیش‌فرض خاموش است و فقط وقتی خودتان رویش بزنید روشن یا خاموش می‌شود. وقتی دو سرور یا بیشتر دارید به کار می‌آید. اگر سرور شما حدود ۴۵ ثانیه جواب ندهد، در حالی که اینترنت برقرار است، آنبار اول دوباره وصل می‌شود، بعد برای همان نشست به سرور سالم دیگری می‌رود و به سرور ازکارافتاده مدتی استراحت می‌دهد تا دوباره امتحانش کند. سروری که خودتان انتخاب کرده‌اید، همیشه اول امتحان می‌شود و روی آن چیزی نوشته نمی‌شود.</string>
     <string name="failover_switched">سرور پاسخ نمی‌دهد. به %1$s منتقل شد.</string>
-    <string name="share_section">اشتراک اتصال</string>
-    <string name="share_enable">اشتراک روی هات‌اسپات یا Wi‑Fi</string>
+    <string name="share_section">اشتراک‌گذاری اتصال</string>
+    <string name="share_enable">اشتراک‌گذاری روی هات‌اسپات یا Wi‑Fi</string>
     <string name="share_enable_sub">دستگاه‌های روی هات‌اسپات یا Wi‑Fi از آنبار استفاده می‌کنند.</string>
     <string name="share_waiting_connect">با وصل شدن آنبار شروع می‌شود.</string>
     <string name="share_no_lan">هات‌اسپات گوشی را روشن کنید یا به یک شبکهٔ Wi‑Fi وصل شوید.</string>
-    <string name="share_running">در حال اشتراک · %1$d دستگاه متصل</string>
-    <string name="share_error">اشتراک شروع نشد: %1$s</string>
+    <string name="share_running">در حال اشتراک‌گذاری · %1$d دستگاه متصل</string>
+    <string name="share_error">اشتراک‌گذاری شروع نشد: %1$s</string>
     <string name="share_port">پورت</string>
     <string name="share_username">نام کاربری</string>
     <string name="share_password">رمز</string>
     <string name="share_username_invalid">۱ تا ۶۴ نویسه: حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط.</string>
     <string name="share_password_invalid">دست‌کم %1$d نویسه از حروف انگلیسی، عدد و نماد، بدون فاصله.</string>
     <string name="share_require_auth">نام کاربری و رمز عبور لازم باشد</string>
-    <string name="share_no_auth_warning">بدون رمز: هر دستگاهی روی هات‌اسپات یا Wi‑Fi شما می‌تواند بدون رمز از اتصال شما استفاده کند. فقط در شبکه‌ای که به آن اعتماد دارید خاموش کنید.</string>
+    <string name="share_no_auth_warning_title">بدون رمز</string>
+    <string name="share_no_auth_warning">هر دستگاهی روی هات‌اسپات یا Wi‑Fi شما می‌تواند از اتصال شما استفاده کند. فقط در شبکه‌ای که به آن اعتماد دارید خاموش کنید.</string>
     <string name="share_show_qr">کد QR</string>
     <string name="share_qr_title">وصل کردن دستگاه</string>
     <string name="share_qr_telegram">تلگرام</string>
@@ -403,7 +404,7 @@
     <string name="share_kind_bluetooth">بلوتوث</string>
     <string name="share_kind_ethernet">اترنت</string>
     <string name="share_kind_other">شبکه</string>
-    <string name="tutorial_settings_share_title">اشتراک اتصال</string>
+    <string name="tutorial_settings_share_title">اشتراک‌گذاری اتصال</string>
     <string name="tutorial_settings_share_body">به لپ‌تاپ، تلویزیون یا گوشی دیگری که به هات‌اسپات یا وای‌فای شما وصل است اجازه می‌دهد از اتصال آنبار شما استفاده کند، بدون نیاز به روت. آن را روشن کنید و وصل شوید. روی دستگاه دیگر، کد QR را اسکن کنید (زبانهٔ تلگرام برای تلگرام و زبانهٔ SOCKS5 برای برنامه‌هایی مثل v2rayNG)، یا آدرس، پورت، نام کاربری و رمزی را که نمایش داده می‌شود وارد کنید. فقط دستگاه‌های روی هات‌اسپات یا وای‌فای شما به آن دسترسی دارند. رمز را روشن نگه دارید؛ بدون رمز، هر کسی که آنجا باشد می‌تواند از اتصال شما استفاده کند.</string>
     <string name="auto_select_short">سریع‌ترین</string>
     <string name="auto_failover_short">تعویض خودکار</string>
@@ -441,14 +442,14 @@
     <string name="geo_files_failed">آخرین به‌روزرسانی ناموفق بود: %1$s</string>
     <string name="geo_error_timeout">زمان تمام شد؛ اتصال کند است</string>
     <string name="geo_error_no_network">اینترنت در دسترس نیست</string>
-    <string name="geo_error_blocked">سرور فایل در دسترس نیست (شاید مسدود باشد)؛ اول وصل شو</string>
+    <string name="geo_error_blocked">سرور فایل در دسترس نیست (شاید مسدود باشد)؛ اول وصل شوید</string>
     <string name="geo_error_bad_file">فایل دریافتی ناقص یا نامعتبر بود</string>
     <string name="geo_error_storage">ذخیره روی گوشی نشد</string>
     <string name="geo_error_unknown">خطای ناشناخته؛ جزئیات در لاگ</string>
     <!-- (1.0.5) Network test -->
     <string name="network_test">تست شبکه</string>
     <string name="network_test_explanation">بررسی می‌کند تونل DNS روی این شبکه رد می‌شود یا نه و بهترین تنظیماتش را پیشنهاد می‌دهد.</string>
-    <string name="network_test_intro">بررسی می‌کند روی این شبکه چه چیزی رد می‌شود: DNS معمولی، رسیدن DNS به سرور شما، و یک دست‌دهی واقعی تونل. چیزی را تغییر نمی‌دهد و در حالت وصل و قطع کار می‌کند.</string>
+    <string name="network_test_intro">بررسی می‌کند روی این شبکه چه چیزی رد می‌شود: DNS معمولی و بازنویسی‌شدن جوابش، اینترنت مستقیم، رسیدن DNS به سرور شما، و یک دست‌دهی واقعی تونل. چیزی را تغییر نمی‌دهد و در حالت وصل و قطع کار می‌کند.</string>
     <string name="network_test_start">شروع تست</string>
     <string name="network_test_stop">توقف</string>
     <string name="network_test_stage_1">بررسی DNS معمولی…</string>
@@ -460,6 +461,10 @@
     <string name="network_test_verdict_dns_blocked">DNS روی این شبکه بسته است.</string>
     <string name="network_test_verdict_no_server">برای تست تونل یک سرور انتخاب کنید. فقط DNS معمولی بررسی شد.</string>
     <string name="network_test_counts">%1$d ریزالور: DNS معمولی %2$d، رسیدن به سرور %3$d، تونل %4$d</string>
+    <string name="network_test_poisoned">جواب DNS بازنویسی‌شده: %1$d از %2$d ریزالور برای یک نام شناخته‌شده آدرس دیگری دادند. یا این شبکه DNS را دست‌کاری می‌کند، یا خود ریزالور عمداً نام‌ها را بازنویسی می‌کند (مثل DNSهای ضدتحریم).</string>
+    <string name="network_test_direct_ok">اینترنت مستقیم بدون DNS کار می‌کند.</string>
+    <string name="network_test_direct_blocked">اینترنت مستقیم بدون DNS بسته است (هیچ سایت یا سرور DNS شناخته‌شده‌ای جواب نداد).</string>
+    <string name="network_test_direct_unknown">مشخص نیست اینترنت مستقیم بدون DNS کار می‌کند یا نه.</string>
     <string name="network_test_only_aaaa">پاسخ‌های TXT اینجا فیلتر می‌شوند؛ تونل به‌جایش از AAAA استفاده می‌کند.</string>
     <string name="network_test_suggest">پیشنهاد برای این شبکه: TCP %1$s، اندازهٔ پاسخ %2$s</string>
     <string name="network_test_tcp_on">روشن</string>
@@ -486,7 +491,7 @@
     <string name="network_test_st_error">خطا</string>
     <string name="network_test_st_none">بررسی نشد</string>
     <string name="tutorial_settings_nettest_title">تست شبکه</string>
-    <string name="tutorial_settings_nettest_body">قدم‌به‌قدم بررسی می‌کند چه چیزهایی روی شبکه‌ای که الان به آن وصل هستید کار می‌کند: DNS معمولی، رسیدن DNS به سرور شما و یک اتصال واقعی تونل. خودش چیزی را تغییر نمی‌دهد. اگر حالت TCP یا اندازهٔ پاسخ DNS را پیشنهاد دهد، با زدن «استفاده برای این شبکه»، آنبار هر وقت روی همین شبکه باشید از آن‌ها استفاده می‌کند و بقیهٔ شبکه‌ها تنظیمات معمول شما را نگه می‌دارند. «فراموش کردن» تنظیمات ذخیره‌شدهٔ این شبکه را حذف می‌کند. «اشتراک‌گذاری گزارش» آدرس و کلید سرور شما را حذف می‌کند.</string>
+    <string name="tutorial_settings_nettest_body">قدم‌به‌قدم بررسی می‌کند چه چیزهایی روی شبکه‌ای که الان به آن وصل هستید کار می‌کند: DNS معمولی و بازنویسی‌شدن جوابش، اینترنت مستقیم بدون DNS، رسیدن DNS به سرور شما و یک اتصال واقعی تونل. خودش چیزی را تغییر نمی‌دهد. اگر حالت TCP یا اندازهٔ پاسخ DNS را پیشنهاد دهد، با زدن «استفاده برای این شبکه»، آنبار هر وقت روی همین شبکه باشید از آن‌ها استفاده می‌کند و بقیهٔ شبکه‌ها تنظیمات معمول شما را نگه می‌دارند. «فراموش کردن» تنظیمات ذخیره‌شدهٔ این شبکه را حذف می‌کند. «اشتراک‌گذاری گزارش» آدرس و کلید سرور شما را حذف می‌کند.</string>
     <!-- (1.0.5) guide: appearance, history, battery -->
     <string name="tutorial_settings_appearance_title">ظاهر و زبان</string>
     <string name="tutorial_settings_appearance_body">زبان (سیستم، English یا فارسی) و پوسته (سیستم، روشن یا تیره) را انتخاب کنید. گزینهٔ «سیستم» از تنظیمات گوشی پیروی می‌کند. در بخش رنگ‌ها، «آنبار» همان آبی و نارنجی برنامه است و «سفارشی» اجازه می‌دهد رنگ اصلی و رنگ تأکید را خودتان انتخاب کنید؛ برنامه و ویجت در پوستهٔ روشن و تیره از آن‌ها استفاده می‌کنند. فارسی خودکار با وزیرمتن و انگلیسی با Inter نمایش داده می‌شود. تغییرات بلافاصله اعمال می‌شوند.</string>
@@ -527,6 +532,8 @@
     <string name="subscription_qr_note">با اسکن این کد کل اشتراک اضافه می‌شود و سرورهایش به‌روز می‌مانند. فقط با افراد مورد اعتماد به اشتراک بگذارید.</string>
     <string name="state_expanded">باز شده</string>
     <string name="state_collapsed">بسته شده</string>
+    <string name="switch_state_on">روشن</string>
+    <string name="switch_state_off">خاموش</string>
     <!-- (next) تنظیمات > پشتیبان‌گیری -->
     <string name="section_backup">پشتیبان‌گیری</string>
     <string name="backup_note">سرورها، اشتراک‌ها، فهرست‌های ریزالور و تنظیمات را در یک فایل ذخیره کنید، یا آن‌ها را از فایل برگردانید.</string>
@@ -584,4 +591,18 @@
     <string name="color_hue">رنگ‌مایه</string>
     <string name="color_saturation">اشباع</string>
     <string name="color_lightness">روشنی</string>
+    <string name="psiphon_title">سایفون</string>
+    <string name="psiphon_subtitle">خروجی از کشور دیگر، از داخل تونل آنبار.</string>
+    <string name="psiphon_exit_country">کشور خروجی</string>
+    <string name="psiphon_auto">خودکار (سریع‌ترین)</string>
+    <string name="psiphon_regions_empty">لیست کشورها بعد از اولین اتصال با سایفون روشن می‌رسد.</string>
+    <string name="psiphon_status_connecting">در حال اتصال به سایفون (%1$s)…</string>
+    <string name="psiphon_status_connected">به سایفون وصل است (%1$s).</string>
+    <string name="psiphon_status_stopped">سایفون هنوز وصل نشده است.</string>
+    <string name="psiphon_status_retrying">سایفون هنوز وصل نشده — در حال تلاش دوباره…</string>
+    <string name="psiphon_status_failed">اتصال سایفون ناموفق بود — همچنان در حال تلاش…</string>
+    <string name="psiphon_status_unavailable">فعلاً هیچ سرور سایفونِ در دسترسی در %1$s نیست — همچنان در حال تلاش. می‌توانید کشور دیگری انتخاب کنید.</string>
+    <string name="psiphon_show_on_home">نمایش در صفحهٔ اصلی</string>
+    <string name="tutorial_settings_psiphon_title">سایفون</string>
+    <string name="tutorial_settings_psiphon_body">با سایفون روشن، ترافیک از خودکار (سریع‌ترین) که پیش‌فرض است، یا کشوری که انتخاب می‌کنید بیرون می‌رود. لیست کشورها خودکار به‌روز می‌شود. کشوری که سرور قابل استفاده ندارد پنهان می‌ماند تا وقتی سرور بگیرد؛ اگر کشور انتخابی‌تان از لیست حذف شود، سایفون به خودکار برمی‌گردد. کارت صفحهٔ اصلی آن وقت آی‌پی و کشور خروجی سایفون را نشان می‌دهد. تا سایفون وصل نشود، ترافیک نگه داشته می‌شود و بدون آن بیرون نمی‌رود. خود سایفون فقط از داخل تونل آنبار وصل می‌شود، پس اپراتور همچنان فقط DNS می‌بیند. اتصال دیرتر برقرار می‌شود و سرعت می‌تواند کمتر شود. وقتی خاموش است، آنبار دقیقاً مثل قبل کار می‌کند. سایت‌های ایرانی با آن گزینهٔ روشن همچنان مستقیم باز می‌شوند. سوییچ و کشور در صفحهٔ اصلی هم هستند؛ با «نمایش در صفحهٔ اصلی» در تنظیمات پنهانشان کنید.</string>
 </resources>

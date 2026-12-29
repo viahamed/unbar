@@ -110,7 +110,6 @@ object UpgradeRunner {
 
  /** What [prepare] found about this start. */
     data class StartInfo(
-        val freshInstall: Boolean,
  /** The previous process start was another versionCode (an update). */
         val previousRunOtherVersion: Boolean
     )
@@ -132,7 +131,7 @@ object UpgradeRunner {
         if (fresh) editor.putInt(KEY_LAST_VERSION, current)
         editor.commit()
         val otherVersion = !fresh && lastStarted != current
-        return StartInfo(freshInstall = fresh, previousRunOtherVersion = otherVersion)
+        return StartInfo(previousRunOtherVersion = otherVersion)
     }
 
  /**

@@ -129,7 +129,8 @@ import com.breakthebarriers.unbar.ui.components.GuidePopover
 import com.breakthebarriers.unbar.ui.components.SupportPopover
 import com.breakthebarriers.unbar.ui.components.UnbarAlertDialog
 import com.breakthebarriers.unbar.ui.components.UnbarLogo
-import com.breakthebarriers.unbar.ui.components.accentButtonColors
+import com.breakthebarriers.unbar.ui.components.destructiveButtonColors
+import com.breakthebarriers.unbar.ui.components.primaryButtonColors
 import com.breakthebarriers.unbar.ui.components.homeGuideGroups
 import com.breakthebarriers.unbar.ui.components.neutralTextButtonColors
 import com.breakthebarriers.unbar.ui.components.serversGuideGroups
@@ -144,9 +145,9 @@ import com.breakthebarriers.unbar.ui.screens.QrScannerScreen
 import com.breakthebarriers.unbar.ui.screens.ServersScreen
 import com.breakthebarriers.unbar.ui.screens.SettingsScreen
 import com.breakthebarriers.unbar.ui.theme.TopBarBoxHeight
+import com.breakthebarriers.unbar.ui.theme.legibleOn
 import com.breakthebarriers.unbar.ui.theme.UnbarBarShape
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarTheme
 import java.util.Locale
 import kotlin.math.abs
@@ -409,7 +410,7 @@ UnbarTheme(
  // Home shows the approved logo
  // lockup (wordmark with "by Break The
  // Barriers" under it), the same image as
- // Splash and About — Hamed chose option B
+ // Splash and About — viahamed chose option B
  // over the tagline beside it.
                                 Routes.HOME -> UnbarLogo(
                                     modifier = Modifier
@@ -482,7 +483,7 @@ UnbarTheme(
                                     Icon(
                                         imageVector = Icons.Rounded.Favorite,
                                         contentDescription = null,
-                                        tint = UnbarOrange,
+                                        tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
@@ -526,7 +527,7 @@ UnbarTheme(
                                         Icon(
                                             imageVector = Icons.Rounded.MenuBook,
                                             contentDescription = stringResource(R.string.guide_title),
-                                            tint = UnbarOrange
+                                            tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f)
                                         )
                                     }
                                     if (onHome) {
@@ -697,7 +698,9 @@ UnbarTheme(
                                             pagerScope.launch {
                                                 pagerState.animateScrollToPage(1, animationSpec = tween(320, easing = FastOutSlowInEasing))
                                             }
-                                        }
+                                        },
+                                        onTogglePsiphonEnabled = viewModel::togglePsiphonEnabled,
+                                        onSetPsiphonRegion = viewModel::setPsiphonRegion
                                     )
                                 }
                                 1 -> {
@@ -779,6 +782,10 @@ UnbarTheme(
                                         onSetSocksConfig = viewModel::setSocksConfig,
                                         onSetBandwidthLimit = viewModel::setBandwidthLimit,
                                         onSetIranGeoBypass = viewModel::setIranGeoBypass,
+                                        onTogglePsiphonEnabled = viewModel::togglePsiphonEnabled,
+                                        onSetPsiphonRegion = viewModel::setPsiphonRegion,
+                                        onTogglePsiphonShowOnHome = viewModel::togglePsiphonShowOnHome,
+                                        tunnelSnapshotFlow = viewModel.tunnelSnapshot,
                                         geoFilesInfo = viewModel::geoFilesInfo,
                                         onUpdateGeoFiles = viewModel::updateGeoFiles,
                                         onSetCustomBypassList = viewModel::setCustomBypassList,
@@ -886,7 +893,7 @@ UnbarTheme(
                             title = { Text(stringResource(R.string.clear_logs_title)) },
                             text = { Text(stringResource(R.string.clear_logs_message)) },
                             confirmButton = {
-                                Button(shape = UnbarButtonShape, colors = accentButtonColors(), onClick = {
+                                Button(shape = UnbarButtonShape, colors = destructiveButtonColors(), onClick = {
                                     confirmClearLogs = false
                                     viewModel.clearLogs()
                                 }) {
@@ -1033,7 +1040,7 @@ UnbarTheme(
                         }
                     },
                     confirmButton = {
-                        Button(shape = UnbarButtonShape, colors = accentButtonColors(), onClick = { viewModel.confirmPendingImport() }) {
+                        Button(shape = UnbarButtonShape, colors = primaryButtonColors(), onClick = { viewModel.confirmPendingImport() }) {
                             Text(stringResource(R.string.import_confirm_add))
                         }
                     },
@@ -1114,7 +1121,7 @@ UnbarTheme(
                         }
                     },
                     confirmButton = {
-                        Button(shape = UnbarButtonShape, colors = accentButtonColors(), onClick = { viewModel.confirmPendingSubscription() }) {
+                        Button(shape = UnbarButtonShape, colors = primaryButtonColors(), onClick = { viewModel.confirmPendingSubscription() }) {
                             Text(stringResource(R.string.subscription_confirm_add))
                         }
                     },
@@ -1143,7 +1150,7 @@ UnbarTheme(
                     title = { Text(stringResource(R.string.crash_report_title)) },
                     text = { Text(stringResource(R.string.crash_report_body)) },
                     confirmButton = {
-                        Button(shape = UnbarButtonShape, colors = accentButtonColors(), onClick = {
+                        Button(shape = UnbarButtonShape, colors = primaryButtonColors(), onClick = {
                             val send = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_SUBJECT, "Unbar crash report")

@@ -11,8 +11,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.res.vectorResource
-import com.breakthebarriers.unbar.ui.theme.UnbarBlue
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.breakthebarriers.unbar.ui.theme.UnbarPalette
 
 // The two-tone icons (Home stat cards, the
@@ -34,15 +32,16 @@ private val DrawableOrange = Color(0xFFF7853A)
 @Composable
 fun brandVectorResource(@DrawableRes id: Int, themedMain: Boolean = false): ImageVector {
     val base = ImageVector.vectorResource(id)
-    val main = if (themedMain) MaterialTheme.colorScheme.primary else UnbarBlue
-    val accent = UnbarOrange
+ // Theme tokens: main = colorScheme.primary, accent =
+ // colorScheme.secondary (custom colours included).
+    val main = MaterialTheme.colorScheme.primary
+    val accent = MaterialTheme.colorScheme.secondary
     val custom = UnbarPalette.custom
     return remember(base, main, accent, custom, themedMain) {
  // Default palette: the icon exactly as drawn, in both themes
  // (the themed header logo's drawn blue already is the theme
  // main colour, so repainting it changes nothing by default).
-        if (!custom && !themedMain) base
-        else base.recolor { c ->
+        base.recolor { c ->
             when (c) {
                 DrawableBlue, DrawableBlueDark -> main
                 DrawableOrange -> accent

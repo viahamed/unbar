@@ -54,7 +54,6 @@ import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.components.BackIconButton
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -140,13 +139,14 @@ fun QrScannerScreen(
                 ) {
                     val frameSize = minOf(260.dp, maxWidth - 48.dp, maxHeight - 160.dp)
                         .coerceAtLeast(120.dp)
+                    val frameColor = MaterialTheme.colorScheme.secondary
                     Canvas(modifier = Modifier.size(frameSize)) {
                         val stroke = Stroke(
                             width = 6f,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(24f, 16f), 0f)
                         )
                         drawRoundRect(
-                            color = UnbarOrange,
+                            color = frameColor,
                             style = stroke,
                             cornerRadius = CornerRadius(48f, 48f)
                         )

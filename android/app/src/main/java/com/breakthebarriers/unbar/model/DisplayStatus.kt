@@ -17,11 +17,17 @@ import com.breakthebarriers.unbar.R
 // 5. CONNECTED, never authenticated, silent >= 30s -> BLOCKED (orange).
 // 6. CONNECTED, authenticated, silent >= 15s -> NOT_ANSWERING (orange),
 // immediate entry, no debounce.
-// 7. CONNECTED, authenticated, silent < 15s -> PROTECTED (VPN, blue)
+// 7. CONNECTED, authenticated, silent < 15s, but Psiphon enabled
+// and not yet connected -> CONNECTING, or BLOCKED once it has
+// been pending >= 30s (the rule-5 timeout): traffic is held
+// fail-closed until Psiphon connects, so the pill must never
+// read Protected/Proxy-ready in that stretch.
+// 8. CONNECTED, authenticated, silent < 15s -> PROTECTED (VPN, blue)
 // or PROXY_READY (Proxy, orange). Leaving NOT_ANSWERING needs
 // 2 consecutive stats ticks with silentMs < 10s (hysteresis:
 // enter at 15s, exit below 10s).
-// 8. Problem states (5, 6, hold) apply in BOTH VPN and Proxy modes;
+// 9. Problem states (5, 6, 7-blocked, hold) apply in BOTH VPN and
+// Proxy modes;
 // PROXY_READY only when the tunnel is healthy.
 // Failover still fires at 45s (core/failover.go silentLimitMs); the
 // 15s pill warns 30s before it acts.
@@ -94,6 +100,13 @@ class DisplayStatusTracker {
         const val NOT_ANSWERING_EXIT_TICKS = 2
     }
 
+ // Written by update() (stats loop, mark* transitions
+ // on service/UI threads) and read from any thread: volatile
+ // for the read, and update() is synchronized so the
+ // hysteresis counter and current move atomically — two
+ // racing ticks could otherwise both count as the second
+ // good tick, or lose a transition.
+    @Volatile
     var current: DisplayStatus = DisplayStatus.DISCONNECTED
         private set
 
@@ -101,6 +114,7 @@ class DisplayStatusTracker {
  // while current == NOT_ANSWERING. 0 otherwise.
     private var goodTicks = 0
 
+    @Synchronized
     fun update(
         status: TunnelStatus,
         stats: TunnelStats,
@@ -117,7 +131,14 @@ class DisplayStatusTracker {
             if (raw == DisplayStatus.NOT_ANSWERING) {
                 goodTicks = 0
                 DisplayStatus.NOT_ANSWERING
-            } else if (raw == DisplayStatus.PROTECTED || raw == DisplayStatus.PROXY_READY) {
+            } else if (raw == DisplayStatus.PROTECTED || raw == DisplayStatus.PROXY_READY ||
+                // Server answering again but Psiphon still pending
+                // (raw CONNECTING/BLOCKED from rule 7): same exit
+                // hysteresis, so the pill cannot flap between
+                // NOT_ANSWERING and the Psiphon state.
+                (stats.psiphonEnabled && !stats.psiphonConnected &&
+                    (raw == DisplayStatus.CONNECTING || raw == DisplayStatus.BLOCKED))
+            ) {
                 if (isStatsTick && stats.serverSilentMs < NOT_ANSWERING_EXIT_MS) {
                     goodTicks++
                 } else {
@@ -175,6 +196,17 @@ class DisplayStatusTracker {
         }
         if (stats.serverSilentMs >= NOT_ANSWERING_MS) {
             return DisplayStatus.NOT_ANSWERING
+        }
+ // Rule 7: Psiphon on but not connected yet — app traffic
+ // is held fail-closed, so this outranks Protected/Proxy-ready.
+ // Connecting first, Blocked after the same 30s the
+ // never-authenticated rule uses.
+        if (stats.psiphonEnabled && !stats.psiphonConnected) {
+            return if (stats.psiphonPendingMs >= BLOCKED_MS) {
+                DisplayStatus.BLOCKED
+            } else {
+                DisplayStatus.CONNECTING
+            }
         }
         return if (mode == ConnectionMode.SOCKS) {
             DisplayStatus.PROXY_READY

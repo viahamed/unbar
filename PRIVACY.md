@@ -1,6 +1,6 @@
 # Unbar privacy note
 
-This note describes Unbar **1.0.5**.
+This note describes Unbar **1.1.0**.
 
 Unbar is a DNS-tunnel VPN client. There is no account, no sign-up, no user
 ID, and no built-in server: you only connect to a server you added yourself.
@@ -32,6 +32,19 @@ you to someone else's server.
 On iOS, all DNS goes over HTTPS to the server's resolvers. No plain DNS
 is sent, so the operator cannot read the domains you visit from DNS
 traffic.
+
+## Psiphon (optional, off by default)
+
+Psiphon is **off unless you turn it on**. When it is on, your traffic
+exits through Psiphon's network from the country you chose (or the
+fastest, on Auto), so Psiphon's servers see the destinations of that
+traffic, like any VPN. Psiphon itself connects only inside the Unbar
+tunnel: your network operator still sees only DNS queries to your
+server's zone, and your Unbar server sees a connection to a Psiphon
+server, not your destinations. Until Psiphon connects, traffic is
+held rather than sent without it. Iranian sites still connect
+directly when Iran geo bypass is on. Psiphon keeps its server list
+and connection data in the app's private storage on your phone.
 
 ## Iran geo bypass
 

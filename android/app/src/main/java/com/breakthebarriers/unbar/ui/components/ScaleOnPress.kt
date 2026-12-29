@@ -33,6 +33,16 @@ import androidx.compose.ui.semantics.Role
 // observes the raw pointer events instead (see pressObserver). The
 // stiff spring is kept: it is what makes a quick tap visible.
 
+// One spring for every press in the app (Hamed 2026-12-28):
+// chips, switches and buttons shrink to 0.95, chevrons and
+// icon-only controls to 0.85, texts never scale. Every
+// pressScale/scaleOnPress shares this exact spec so the feel is
+// identical everywhere.
+internal val PressSpringSpec = spring<Float>(
+    stiffness = Spring.StiffnessHigh,
+    dampingRatio = 0.8f
+)
+
 // Observes the raw press state of this element and mirrors it into
 // [pressed]. It NEVER consumes a pointer event, so a clickable or
 // toggleable on the same element (or on a parent) still owns the tap:
@@ -49,7 +59,7 @@ internal fun Modifier.pressObserver(pressed: MutableState<Boolean>): Modifier =
                     if (change.changedToDown()) downCount++
  // Up-or-canceled, in this Compose version (UI 1.7):
  // neither changedToUpOrCanceled() nor isCanceled
- // exists here — verified against the UI an older build
+ // exists here — verified against the UI 1.7
  // sources. changedToUpIgnoreConsumed() is
  // previousPressed && !pressed, which covers both
  // a lift and a cancel, and the consumed check is
@@ -81,10 +91,7 @@ fun Modifier.scaleOnPress(
     val interactionSource = remember { MutableInteractionSource() }
     val scale by animateFloatAsState(
         targetValue = if (pressed.value && enabled) pressedScale else 1f,
-        animationSpec = spring(
-            stiffness = Spring.StiffnessHigh,
-            dampingRatio = 0.8f
-        ),
+        animationSpec = PressSpringSpec,
         label = "pressScale"
     )
     this
@@ -119,10 +126,7 @@ fun Modifier.pressScale(
     val pressed = pressedPointer.value || pressedSource
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = spring(
-            stiffness = Spring.StiffnessHigh,
-            dampingRatio = 0.8f
-        ),
+        animationSpec = PressSpringSpec,
         label = "pressScale"
     )
     this
@@ -148,10 +152,7 @@ fun Modifier.pressScale(
 ): Modifier = composed {
     val scale by animateFloatAsState(
         targetValue = if (pressState.value && enabled) pressedScale else 1f,
-        animationSpec = spring(
-            stiffness = Spring.StiffnessHigh,
-            dampingRatio = 0.8f
-        ),
+        animationSpec = PressSpringSpec,
         label = "pressScale"
     )
     graphicsLayer {

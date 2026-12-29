@@ -40,7 +40,7 @@ import com.breakthebarriers.unbar.ui.components.UnbarFilterChip
 import com.breakthebarriers.unbar.ui.components.WarningBox
 import com.breakthebarriers.unbar.ui.components.neutralTextButtonColors
 import com.breakthebarriers.unbar.ui.components.plainClickable
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
+import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.UnbarPalette
 
 // Colors, under Theme in
@@ -83,19 +83,19 @@ internal fun ColorsSubsection() {
         )
         ColorRow(
             label = stringResource(R.string.colors_accent),
-            color = UnbarOrange,
+            color = MaterialTheme.colorScheme.secondary,
             onClick = { editing = 1 }
         )
         val card = MaterialTheme.colorScheme.surface
         val low = UnbarPalette.contrast(MaterialTheme.colorScheme.primary, card) < 3f ||
-            UnbarPalette.contrast(UnbarOrange, card) < 3f
+            UnbarPalette.contrast(MaterialTheme.colorScheme.secondary, card) < 3f
         if (low) {
             WarningBox(text = stringResource(R.string.colors_low_contrast))
         }
         CompactOutlinedButton(
             text = stringResource(R.string.colors_reset),
             onClick = { UnbarPalette.reset(context) },
-            contentColor = UnbarOrange
+            contentColor = MaterialTheme.colorScheme.primary
         )
     }
 
@@ -120,12 +120,14 @@ private fun ColorRow(label: String, color: Color, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        val swatchPress = remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .size(32.dp)
+                .pressScale(swatchPress, 0.85f)
                 .background(color, CircleShape)
                 .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                .plainClickable(onClick = onClick)
+                .plainClickable(pressState = swatchPress, onClick = onClick)
         )
     }
 }

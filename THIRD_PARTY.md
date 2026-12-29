@@ -11,6 +11,15 @@ alongside its source — see the paths listed below.
 - Source: https://github.com/getlantern/soar
 - License: Apache License 2.0 (`third_party/soar/LICENSE`)
 
+## Psiphon — tunnel-core client library
+
+- Location: Go module dependency
+  `github.com/Psiphon-Labs/psiphon-tunnel-core` (see `core/go.mod`),
+  plus the vendored patched DTLS fork it pins at
+  `third_party/psiphon-dtls/`
+- Source: https://github.com/Psiphon-Labs/psiphon-tunnel-core
+- License: GNU General Public License v3.0 (GPL-3.0)
+
 ## hev-socks5-tunnel — TUN-to-SOCKS5 bridge
 
 - Location: `android/app/src/main/cpp/hev-socks5-tunnel-src/`

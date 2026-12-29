@@ -1,0 +1,1 @@
+New in 1.1.0: optional Psiphon inside the Unbar tunnel (off by default, Auto fastest or pick a country; traffic is held until it connects), 2,635 built-in resolvers ranked together, a 96-resolver pool, forged-DNS and direct-internet checks in Network test, faster connect, less screen-off battery use, scrubbed log sharing, and a collapsible Subscription card.

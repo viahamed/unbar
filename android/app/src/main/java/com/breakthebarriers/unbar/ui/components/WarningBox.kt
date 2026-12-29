@@ -2,10 +2,12 @@ package com.breakthebarriers.unbar.ui.components
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,38 +18,49 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
-import com.breakthebarriers.unbar.ui.components.brandVectorResource
-import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
-import com.breakthebarriers.unbar.ui.theme.UnbarOrange
 
 /**
- * The app's one warning style: the ic_warning
- * icon and the text, inside a box with an orange outline and no fill,
- * so it stands apart. Used for every warning and error message in the
- * app (the Share no-password warning was the model).
+ * The app's one warning style: the ic_warning icon aligned with the
+ * first line, an optional bold title, and the body below it, inside a
+ * box with an accent outline and no fill. Used for every warning and
+ * error message in the app (the Share no-password warning was the
+ * model).
  */
 @Composable
-fun WarningBox(text: String, modifier: Modifier = Modifier) {
+fun WarningBox(text: String, modifier: Modifier = Modifier, title: String? = null) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, UnbarOrange, UnbarChipShape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .border(1.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
         Icon(
             imageVector = brandVectorResource(R.drawable.ic_warning),
             contentDescription = null,
             tint = Color.Unspecified,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(24.dp)
         )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
-        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (title != null) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
