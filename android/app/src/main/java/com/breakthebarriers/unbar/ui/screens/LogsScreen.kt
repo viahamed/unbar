@@ -1,6 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.legibleOn
+import com.breakthebarriers.unbar.ui.theme.brandText
 import android.content.Intent
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -189,7 +189,7 @@ fun LogsScreen(
                         val levelColor = when (entry.level) {
                         LogLevel.ERROR -> MaterialTheme.colorScheme.error
                         LogLevel.WARN -> MaterialTheme.colorScheme.secondary
-                        LogLevel.INFO -> legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
+                        LogLevel.INFO -> brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
                     }
                     Card(
                         modifier = Modifier

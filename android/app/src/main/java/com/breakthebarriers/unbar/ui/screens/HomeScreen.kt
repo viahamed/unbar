@@ -134,7 +134,7 @@ import com.breakthebarriers.unbar.ui.theme.HeroCardRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.StatCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
-import com.breakthebarriers.unbar.ui.theme.legibleOn
+import com.breakthebarriers.unbar.ui.theme.brandText
 import com.breakthebarriers.unbar.ui.theme.onFill
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -460,7 +460,7 @@ Column(
             TunnelStatus.ERROR -> MaterialTheme.colorScheme.onSurface
  // Connect/Disconnect is the card's primary action: MAIN (the
  // custom main when set), kept readable as text on the card.
-            else -> legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
+            else -> brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
         }
         val footerDividerColor = MaterialTheme.colorScheme.surfaceVariant
         Divider(
@@ -1477,9 +1477,9 @@ internal fun ScanStepNode(state: ScanStepState) {
 }
 
 // The line between two nodes: a grey
-// track with an orange fill from the start side (mirrored in RTL),
-// or, while the step has no measurable progress, a soft orange
-// segment sliding along it. Drawn with drawBehind, not
+// track with a main-colour (logo blue) fill from the start side
+// (mirrored in RTL), or, while the step has no measurable progress,
+// a main-colour segment sliding along it. Drawn with drawBehind, not
 // BoxWithConstraints: this card sits in an IntrinsicSize.Max row
 // (see the an older build crash note above).
 @Composable
@@ -1527,7 +1527,8 @@ internal fun ScanStepConnector(
                 if (indeterminate) {
                     val len = w * 0.35f
                     val start = -len + (w + len) * slide
-                    seg(start, start + len, fillColor.copy(alpha = 0.45f))
+                    // Exact main colour (was 45% alpha: a washed-out blue).
+                    seg(start, start + len, fillColor)
                 }
             }
     )

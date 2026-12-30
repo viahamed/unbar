@@ -1,6 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.legibleOn
+import com.breakthebarriers.unbar.ui.theme.brandText
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -595,7 +595,7 @@ internal fun SubscriptionStatusTrailing(status: SubscriptionStatus, totalServers
                 Text(
                     text = stringResource(R.string.subscription_updating),
                     style = MaterialTheme.typography.bodySmall,
-                    color = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface),
+                    color = brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface),
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
                 )
@@ -668,7 +668,7 @@ internal fun SubscriptionStatusLine(status: SubscriptionStatus) {
                 Text(
                     text = stringResource(R.string.subscription_updating),
                     style = MaterialTheme.typography.bodySmall,
-                    color = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface),
+                    color = brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface),
                     fontWeight = FontWeight.Medium
                 )
             }

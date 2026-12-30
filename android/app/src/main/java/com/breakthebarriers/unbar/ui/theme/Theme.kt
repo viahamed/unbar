@@ -64,6 +64,15 @@ fun onFill(bg: Color): Color = UnbarPalette.readableOn(bg)
 fun legibleOn(fg: Color, bg: Color, minContrast: Float = 4.5f): Color =
     UnbarPalette.legibleOn(fg, bg, minContrast)
 
+/** A brand role colour (main or accent) used as TEXT or an icon on
+ * [bg]. Owner rule: with the default palette the app's colours are
+ * ONLY the exact logo blue and logo orange, so the role is returned
+ * untouched (never shifted to another shade). Only a custom palette,
+ * the user's own choice, is moved toward black/white by [legibleOn]
+ * when it would be unreadable. */
+fun brandText(fg: Color, bg: Color): Color =
+    if (UnbarPalette.custom) legibleOn(fg, bg) else fg
+
 object UnbarPalette {
     val DefaultMainLight = Color(0xFF1A5BAA)
     val DefaultMainDark = Color(0xFF6E9FDB)
@@ -209,7 +218,9 @@ private fun lightColors() = lightColorScheme(
     primary = UnbarBlue,
     onPrimary = UnbarPalette.onMainLight,
     primaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarBlue, 0.12f) else Color(0xFFE2ECF9),
-    onPrimaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarBlue, 0.45f) else Color(0xFF0B2E5A),
+    // Logo blue itself on the pale blue container (was navy #0B2E5A,
+    // a darkened blue — not a logo colour). #1A5BAA on #E2ECF9 ~5.6:1.
+    onPrimaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarBlue, 0.45f) else UnbarBlue,
     secondary = UnbarOrange,
     onSecondary = UnbarPalette.onAccentLight,
     secondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrange, 0.12f) else Color(0xFFFFEEDF),

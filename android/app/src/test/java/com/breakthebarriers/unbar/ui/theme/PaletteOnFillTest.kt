@@ -54,4 +54,18 @@ class PaletteOnFillTest {
         assertEquals(UnbarPalette.DefaultMainLight, legibleOn(UnbarPalette.DefaultMainLight, light))
         assertEquals(UnbarPalette.DefaultAccentDark, legibleOn(UnbarPalette.DefaultAccentDark, dark))
     }
+
+    @Test
+    fun defaultBrandTextIsExactLogoColour() {
+        // Owner rule: default palette = exact logo blue / logo orange,
+        // never shifted to another shade, whatever the background.
+        val light = Color.White
+        val dark = Color(0xFF18212E)
+        for (fg in listOf(
+            UnbarPalette.DefaultMainLight, UnbarPalette.DefaultMainDark,
+            UnbarPalette.DefaultAccentLight, UnbarPalette.DefaultAccentDark
+        )) {
+            for (bg in listOf(light, dark)) assertEquals(fg, brandText(fg, bg))
+        }
+    }
 }

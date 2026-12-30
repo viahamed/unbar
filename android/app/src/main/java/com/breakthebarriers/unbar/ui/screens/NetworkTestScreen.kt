@@ -1,6 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.legibleOn
+import com.breakthebarriers.unbar.ui.theme.brandText
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,7 +72,7 @@ fun NetworkTestScreen(
     var notStarted by remember { mutableStateOf(false) }
     var noNetwork by remember { mutableStateOf(false) }
     val running = result?.running == true
-    val blue = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
+    val blue = brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
     val orange = MaterialTheme.colorScheme.error
 
     Scaffold(
@@ -266,7 +266,7 @@ private fun NtCard(content: @Composable () -> Unit) {
 // app's direction, so in Persian it reads right to left like the rest.
 @Composable
 private fun NtRow(row: NetTestRow, noServer: Boolean) {
-    val blue = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
+    val blue = brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
     val orange = MaterialTheme.colorScheme.error
     Card(
         modifier = Modifier.fillMaxWidth(),

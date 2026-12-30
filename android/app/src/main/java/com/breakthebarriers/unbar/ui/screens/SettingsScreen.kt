@@ -2071,7 +2071,7 @@ if (scanCompleted || boxEntries.isNotEmpty()) {
     Card(
         shape = RoundedCornerShape(InnerPanelRadius),
  // thin blue outline so the panel edge is visible.
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         )
