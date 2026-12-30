@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.components
 
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.theme.hcOutline
 import androidx.annotation.StringRes
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
@@ -28,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -64,7 +67,9 @@ fun TutorialAccordion(
     val headerSource = remember { MutableInteractionSource() }
     val headerPress = remember { mutableStateOf(false) }
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius)),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
@@ -117,7 +122,7 @@ fun TutorialAccordion(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp).semantics { heading() }
                         )
                     }
                     for (topic in group.topics) {

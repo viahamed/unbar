@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.theme.hcOutline
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -162,6 +164,7 @@ internal fun ResolverImportBlock(
     } else {
         val addresses = resolverAddressCount(importedResolvers)
         Card(
+            modifier = Modifier.hcOutline(isHighContrast(), RoundedCornerShape(InnerPanelRadius), 1.dp),
             shape = RoundedCornerShape(InnerPanelRadius),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
         ) {
@@ -222,6 +225,7 @@ internal fun ResolverImportBlock(
         }
         if (showList) {
             Card(
+                modifier = Modifier.hcOutline(isHighContrast(), RoundedCornerShape(InnerPanelRadius), 1.dp),
                 shape = RoundedCornerShape(InnerPanelRadius),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)

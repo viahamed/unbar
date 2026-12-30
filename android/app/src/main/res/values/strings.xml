@@ -607,4 +607,32 @@
     <string name="psiphon_show_on_home">Show on Home</string>
     <string name="tutorial_settings_psiphon_title">Psiphon</string>
     <string name="tutorial_settings_psiphon_body">With Psiphon on, traffic exits from Fastest (the quickest exit), the default, or the country you pick. The country list updates automatically. A country with no usable server is hidden until it gets one; if your chosen country disappears from the list, Psiphon returns to Auto. The Home card then shows Psiphon\'s exit IP and country. Until Psiphon connects, traffic is held and does not go out without it. Psiphon itself connects only inside the Unbar tunnel, so your operator still sees only DNS. Connecting takes longer and speed can drop. Off, Unbar works exactly as before. Iranian sites still open directly when that option is on. The switch and country also sit on Home; hide them with Show on Home in Settings.</string>
+    <!-- Accessibility (screen readers only; never shown on screen) and the High contrast theme -->
+    <string name="theme_high_contrast">High contrast</string>
+    <string name="a11y_warning">Warning</string>
+    <string name="a11y_unit_bytes">%1$s bytes</string>
+    <string name="a11y_unit_kb">%1$s kilobytes</string>
+    <string name="a11y_unit_mb">%1$s megabytes</string>
+    <string name="a11y_unit_gb">%1$s gigabytes</string>
+    <string name="a11y_unit_tb">%1$s terabytes</string>
+    <string name="a11y_per_second">%1$s per second</string>
+    <string name="a11y_milliseconds">%1$s milliseconds</string>
+    <string name="a11y_duration">%1$d hours, %2$d minutes, %3$d seconds</string>
+    <string name="a11y_x_of_y">%1$s of %2$s</string>
+    <string name="a11y_no_value">Not available</string>
+    <string name="a11y_label_value">%1$s, %2$s</string>
+    <string name="a11y_quality_excellent">Excellent</string>
+    <string name="a11y_quality_good">Good</string>
+    <string name="a11y_quality_fair">Fair</string>
+    <string name="a11y_quality_poor">Poor</string>
+    <string name="a11y_quality_value">%1$s, %2$d of 5 bars</string>
+    <string name="a11y_tab_position">Tab %1$d of %2$d</string>
+    <string name="a11y_scan_progress">Scan progress</string>
+    <string name="a11y_scan_idle">Not started</string>
+    <string name="a11y_scan_testing">Step 1 of 3: testing resolvers</string>
+    <string name="a11y_scan_verifying">Step 2 of 3: verifying working resolvers</string>
+    <string name="a11y_scan_done">Scan finished</string>
+    <string name="a11y_ip_address">IP address %1$s</string>
+    <string name="a11y_upload_limit">Upload limit, kilobytes per second</string>
+    <string name="a11y_download_limit">Download limit, kilobytes per second</string>
 </resources>

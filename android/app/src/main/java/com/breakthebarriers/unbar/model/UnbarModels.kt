@@ -30,7 +30,12 @@ enum class DiscoveryMode {
 enum class AppThemeMode {
     SYSTEM,
     LIGHT,
-    DARK
+    DARK,
+    // High contrast (low-vision): a light-based theme with pure
+    // black text and borders. Always light, never follows the system
+    // dark mode. Appended last so stored names of the other modes and
+    // older backups keep their meaning.
+    HIGH_CONTRAST
 }
 
 enum class AppLanguage(val tag: String) {

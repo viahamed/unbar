@@ -1,5 +1,8 @@
 package com.breakthebarriers.unbar.ui.components
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -54,6 +57,8 @@ fun ShareProxyDialog(
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val announce = rememberAnnouncer()
+    val copiedText = stringResource(R.string.copied)
     var tab by remember { mutableStateOf(0) }
     val ip = address.ip
     val content = when (tab) {
@@ -145,11 +150,21 @@ fun ShareProxyDialog(
                         onClick = {
                             clipboard.setText(AnnotatedString(content))
                             copied = true
+                            announceCopiedIfNeeded(announce, copiedText)
                         },
                         interactionSource = copySource,
                         modifier = Modifier.pressScale(copySource, 0.95f)
                     ) {
-                        Text(if (copied) "✓ ${stringResource(R.string.copy)}" else stringResource(R.string.copy))
+                        val copyLabel = stringResource(R.string.copy)
+                        val copiedLabel = stringResource(R.string.copied)
+                        Text(
+                            if (copied) "✓ $copyLabel" else copyLabel,
+                            // TalkBack: "Copy" (+ "Copied" once done), never the tick glyph.
+                            modifier = Modifier.clearAndSetSemantics {
+                                contentDescription = copyLabel
+                                if (copied) stateDescription = copiedLabel
+                            }
+                        )
                     }
                 }
             },

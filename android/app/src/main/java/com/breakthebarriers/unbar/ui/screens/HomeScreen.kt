@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -89,9 +90,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -135,6 +140,10 @@ import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.StatCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.theme.brandText
+import com.breakthebarriers.unbar.ui.theme.hcAlpha
+import com.breakthebarriers.unbar.ui.theme.hcOutline
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.components.spokenValue
 import com.breakthebarriers.unbar.ui.theme.onFill
 import java.util.Locale
 import kotlinx.coroutines.delay
@@ -253,7 +262,9 @@ Column(
     )
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .hcOutline(isHighContrast(), RoundedCornerShape(HeroCardRadius)),
         shape = RoundedCornerShape(HeroCardRadius),
         colors = CardDefaults.cardColors(containerColor = cardColor, contentColor = cardContentColor),
         elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
@@ -288,7 +299,12 @@ Column(
  // below stays as it is.
                         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            // TalkBack reads the server name, then its
+                            // status, in both languages (in RTL the tag is
+                            // laid out first).
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { isTraversalGroup = true },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -344,9 +360,17 @@ Column(
                                         ?: country.uppercase()
                                 } else ""
                             }
+                            // One TalkBack phrase: "Germany, IP address 1.2.3.4".
+                            val ipSpoken = stringResource(R.string.a11y_ip_address, exitIp)
+                            val chipSpoken = if (countryName.isNotEmpty()) {
+                                stringResource(R.string.a11y_label_value, countryName, ipSpoken)
+                            } else {
+                                ipSpoken
+                            }
                             Surface(
                                 shape = UnbarChipShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.clearAndSetSemantics { contentDescription = chipSpoken }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -400,7 +424,10 @@ Column(
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth()
+                    // Read out as it appears, as one phrase.
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -445,7 +472,9 @@ Column(
                 Text(
                     text = error,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.error,
+                    // A connection error is read out as it appears.
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
         }
@@ -481,7 +510,9 @@ Column(
                 modifier = Modifier
                     .align(Alignment.CenterVertically)
                     .heightIn(min = 48.dp)
-                    .alpha(if (servers.isNotEmpty() || isConnected || isBusy) 1f else 0.4f)
+                    .alpha(if (servers.isNotEmpty() || isConnected || isBusy) 1f else hcAlpha(0.4f))
+                    // Connect -> Establishing… -> Disconnect is read out.
+                    .semantics { liveRegion = LiveRegionMode.Polite }
                     .scaleOnPress(
                     enabled = servers.isNotEmpty() || isConnected || isBusy,
                     onClick = {
@@ -568,7 +599,7 @@ Column(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Row(modifier = Modifier.padding(2.dp)) {
+                Row(modifier = Modifier.padding(2.dp).selectableGroup()) {
                     ModeSegment(
                         label = stringResource(R.string.mode_short_vpn),
                         active = settings.connectionMode == ConnectionMode.VPN,
@@ -674,7 +705,7 @@ Column(
                     ) {
                         Icon(
                             imageVector = brandVectorResource(R.drawable.ic_warning),
-                            contentDescription = null,
+                            contentDescription = stringResource(R.string.a11y_warning),
                             tint = Color.Unspecified,
                             modifier = Modifier.size(24.dp)
                         )
@@ -837,7 +868,8 @@ private fun PsiphonHomeRow(
             )
             DropdownMenu(
                 expanded = menuOpen,
-                onDismissRequest = { menuOpen = false }
+                onDismissRequest = { menuOpen = false },
+                modifier = Modifier.hcOutline(isHighContrast(), MaterialTheme.shapes.extraSmall)
             ) {
                 Column(
                     modifier = Modifier
@@ -1067,8 +1099,14 @@ private fun StatCard(
     label: String,
     value: String
 ) {
+    // TalkBack reads the tile as one phrase: "Upload, 0 bytes per
+    // second" (units spelled out), not "Upload", "0", "B/s".
+    val spoken = stringResource(R.string.a11y_label_value, label, spokenValue(value))
     Card(
-        modifier = modifier.height(statCardHeight()),
+        modifier = modifier
+            .height(statCardHeight())
+            .hcOutline(isHighContrast(), RoundedCornerShape(StatCardRadius))
+            .clearAndSetSemantics { contentDescription = spoken },
         shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -1147,8 +1185,29 @@ private fun QualityStatCard(
     isConnected: Boolean,
     qualityScore: Int
 ) {
+    val qualityLabel = stringResource(R.string.connection_quality_label)
+    val noQuality = !isConnected || qualityScore < 0
+    val litBars = if (noQuality) 0 else qualityBars(qualityScore)
+    val qualityWord = stringResource(
+        when (litBars) {
+            5 -> R.string.a11y_quality_excellent
+            4 -> R.string.a11y_quality_good
+            3 -> R.string.a11y_quality_fair
+            else -> R.string.a11y_quality_poor
+        }
+    )
+    val qualitySpoken = stringResource(
+        R.string.a11y_label_value,
+        qualityLabel,
+        if (noQuality) stringResource(R.string.a11y_no_value)
+        else stringResource(R.string.a11y_quality_value, qualityWord, litBars)
+    )
+    val hc = isHighContrast()
     Card(
-        modifier = modifier.height(statCardHeight()),
+        modifier = modifier
+            .height(statCardHeight())
+            .hcOutline(hc, RoundedCornerShape(StatCardRadius))
+            .clearAndSetSemantics { contentDescription = qualitySpoken },
         shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -1217,6 +1276,15 @@ private fun QualityStatCard(
                                 .background(
                                     if (index < lit) MaterialTheme.colorScheme.primary // quality/success = main
                                     else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                                // High contrast: unlit bars get a grey
+                                // outline so they stay visible (>= 3:1).
+                                .then(
+                                    if (hc && index >= lit) Modifier.border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant,
+                                        RoundedCornerShape(8.dp)
+                                    ) else Modifier
                                 )
                         )
                     }
@@ -1295,8 +1363,12 @@ private fun ScanResolversCard(
         animationSpec = tween(300),
         label = "scanConnector1"
     )
+    val scanStepSpoken = scanStageSpoken(stage1State, stage2State, stage3State)
+    val scanProgressLabel = stringResource(R.string.a11y_scan_progress)
     Card(
-        modifier = modifier.height(statCardHeight()),
+        modifier = modifier
+            .height(statCardHeight())
+            .hcOutline(isHighContrast(), RoundedCornerShape(StatCardRadius)),
         shape = RoundedCornerShape(StatCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
@@ -1394,7 +1466,16 @@ private fun ScanResolversCard(
  // space above the row, 1/4 below.
             Spacer(modifier = Modifier.weight(1.5f).heightIn(min = 6.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                // TalkBack: "Scan progress, Step 1 of 3: testing
+                // resolvers"; a new stage is
+                // read out as it starts.
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clearAndSetSemantics {
+                        contentDescription = scanProgressLabel
+                        stateDescription = scanStepSpoken
+                        liveRegion = LiveRegionMode.Polite
+                    },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ScanStepNode(stage1State)
@@ -1470,7 +1551,13 @@ internal fun ScanStepNode(state: ScanStepState) {
                     .size(16.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(2.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                    .border(
+                        2.dp,
+                        // High contrast: a visible grey ring (>= 3:1).
+                        if (isHighContrast()) MaterialTheme.colorScheme.outlineVariant
+                        else MaterialTheme.colorScheme.surfaceVariant,
+                        CircleShape
+                    )
             )
         }
     }
@@ -1488,7 +1575,8 @@ internal fun ScanStepConnector(
     fill: Float,
     indeterminate: Boolean
 ) {
-    val track = MaterialTheme.colorScheme.surfaceVariant
+    val track = if (isHighContrast()) MaterialTheme.colorScheme.outlineVariant
+        else MaterialTheme.colorScheme.surfaceVariant
     val fillColor = MaterialTheme.colorScheme.primary
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val slide = if (indeterminate) {
@@ -1639,14 +1727,25 @@ private fun StatusPill(displayStatus: DisplayStatus) {
  // treatment as the mode-switch segments.
         DisplayStatusTone.BLUE -> MaterialTheme.colorScheme.primary to
             onFill(MaterialTheme.colorScheme.primary)
-        DisplayStatusTone.ORANGE -> MaterialTheme.colorScheme.secondary to
-            onFill(MaterialTheme.colorScheme.secondary)
+        // High contrast: "attention" stays a logo-orange fill with black
+        // text (8.4:1); the accent role itself is black in that theme.
+        DisplayStatusTone.ORANGE -> if (isHighContrast()) {
+            MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        } else {
+            MaterialTheme.colorScheme.secondary to onFill(MaterialTheme.colorScheme.secondary)
+        }
         DisplayStatusTone.GREY -> MaterialTheme.colorScheme.surfaceContainerHigh to
             MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = bgColor
+        color = bgColor,
+        // Read after the server name (in RTL too); a status change
+        // (Connecting… -> Protected) is read out.
+        modifier = Modifier.semantics {
+            traversalIndex = 1f
+            liveRegion = LiveRegionMode.Polite
+        }
     ) {
         Text(
             text = stringResource(displayStatus.stringRes()),
@@ -1658,3 +1757,19 @@ private fun StatusPill(displayStatus: DisplayStatus) {
         )
     }
 }
+
+// The scan stepper as one spoken stage (TalkBack only).
+@Composable
+internal fun scanStageSpoken(
+    stage1: ScanStepState,
+    stage2: ScanStepState,
+    stage3: ScanStepState
+): String = stringResource(
+    when {
+        stage3 == ScanStepState.DONE -> R.string.a11y_scan_done
+        stage2 == ScanStepState.ACTIVE -> R.string.a11y_scan_verifying
+        stage1 == ScanStepState.ACTIVE -> R.string.a11y_scan_testing
+        stage1 == ScanStepState.DONE -> R.string.a11y_scan_verifying
+        else -> R.string.a11y_scan_idle
+    }
+)

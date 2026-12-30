@@ -22,6 +22,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -59,7 +61,11 @@ fun UnbarAlertDialog(
         ) {
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                 if (warningIcon || title != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+ // The dialog title is a heading (TalkBack heading navigation).
+                    Row(
+                        modifier = Modifier.semantics(mergeDescendants = true) { heading() },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (warningIcon) {
                             Icon(
                                 imageVector = brandVectorResource(R.drawable.ic_warning),

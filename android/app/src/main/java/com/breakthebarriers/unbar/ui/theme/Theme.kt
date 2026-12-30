@@ -15,10 +15,15 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.border
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -70,8 +75,48 @@ fun legibleOn(fg: Color, bg: Color, minContrast: Float = 4.5f): Color =
  * untouched (never shifted to another shade). Only a custom palette,
  * the user's own choice, is moved toward black/white by [legibleOn]
  * when it would be unreadable. */
-fun brandText(fg: Color, bg: Color): Color =
-    if (UnbarPalette.custom) legibleOn(fg, bg) else fg
+fun brandText(fg: Color, bg: Color): Color = when {
+    // High contrast: text never below 7:1 (WCAG AAA). The logo blue
+    // is 6.7:1 on white, so blue text turns pure black there; the
+    // palette stays logo blue/orange + neutrals only.
+    UnbarPalette.highContrast -> hcTextColor(fg, bg)
+    UnbarPalette.custom -> legibleOn(fg, bg)
+    else -> fg
+}
+
+/** High contrast only: [fg] as it is when it reaches 7:1 on [bg],
+ * else pure black or white (whichever reads on [bg]). */
+fun hcTextColor(fg: Color, bg: Color): Color =
+    if (UnbarPalette.contrast(fg, bg) >= 7f) fg else UnbarPalette.readableOn(bg)
+
+/** True inside UnbarTheme while the High contrast theme is on. */
+val LocalHighContrast = staticCompositionLocalOf { false }
+
+@Composable
+@ReadOnlyComposable
+fun isHighContrast(): Boolean = LocalHighContrast.current
+
+/** A role colour used as normal-size TEXT on the surface. Unchanged
+ * in every theme except High contrast, where anything under 7:1 on
+ * white (the logo blue, 6.7:1) becomes pure black. */
+@Composable
+@ReadOnlyComposable
+fun hcText(fg: Color): Color =
+    if (LocalHighContrast.current) hcTextColor(fg, Color.White) else fg
+
+/** Alpha for a dimmed/disabled foreground. Unchanged in every theme
+ * except High contrast, where it is raised so the dimmed element still
+ * reaches 3:1 (black at 0.62 on white is ~6:1). */
+@Composable
+@ReadOnlyComposable
+fun hcAlpha(alpha: Float): Float =
+    if (LocalHighContrast.current) maxOf(alpha, 0.62f) else alpha
+
+/** High contrast only: a visible near-black outline on a surface that
+ * otherwise has none (cards, capsules, tiles). A border draws inside
+ * the bounds, so no layout size changes. No-op in every other theme. */
+fun Modifier.hcOutline(highContrast: Boolean, shape: Shape, width: Dp = 1.5.dp): Modifier =
+    if (highContrast) this.border(width, Color.Black, shape) else this
 
 object UnbarPalette {
     val DefaultMainLight = Color(0xFF1A5BAA)
@@ -87,6 +132,11 @@ object UnbarPalette {
 
     var custom by mutableStateOf(false)
         private set
+ // High contrast theme active (set by UnbarTheme): custom colours
+ // are ignored there and text helpers aim for 7:1.
+    @Volatile
+    var highContrast: Boolean = false
+        internal set
  /** The colours the user picked (kept while Unbar is selected, so
  * choosing Custom again brings them back). */
     var pickedMain by mutableStateOf(DefaultMainLight)
@@ -100,10 +150,10 @@ object UnbarPalette {
  // light or very dark picks did not show as chosen). Text on filled
  // controls still picks white or dark by itself, and the low-contrast
  // warning tells the user when a pick is hard to read.
-    val mainLight: Color get() = if (custom) pickedMain else DefaultMainLight
-    val mainDark: Color get() = if (custom) pickedMain else DefaultMainDark
-    val accentLight: Color get() = if (custom) pickedAccent else DefaultAccentLight
-    val accentDark: Color get() = if (custom) pickedAccent else DefaultAccentDark
+    val mainLight: Color get() = if (custom && !highContrast) pickedMain else DefaultMainLight
+    val mainDark: Color get() = if (custom && !highContrast) pickedMain else DefaultMainDark
+    val accentLight: Color get() = if (custom && !highContrast) pickedAccent else DefaultAccentLight
+    val accentDark: Color get() = if (custom && !highContrast) pickedAccent else DefaultAccentDark
  // On-colours are white/black only, defaults included: main light
  // (L~0.106) -> white; main dark (L~0.332) and the default orange
  // (L~0.37) -> black. Custom picks follow the same rule.
@@ -300,6 +350,65 @@ private fun darkColors() = darkColorScheme(
     onErrorContainer = UnbarOrangeDark
 )
 
+// High contrast (low-vision), based on light: only the logo blue
+// #1A5BAA (and #6E9FDB as inversePrimary), the logo orange #F7853A and
+// pure neutrals. White background and surfaces, every text pure black
+// (secondary text too), near-black outlines (>= 3:1), blue for actions
+// and on/selected states (white on it). Orange is never a foreground
+// here: the accent/error foreground roles are black, and orange only
+// appears as a fill (containers) with black content. Custom colours
+// are ignored in this theme.
+private val HcBlue = Color(0xFF1A5BAA)
+private val HcBlueLight = Color(0xFF6E9FDB)
+private val HcOrange = Color(0xFFF7853A)
+private val HcGrey = Color(0xFFEBEBEB) // fills only; black on it ~18:1
+private val HcMidGrey = Color(0xFF767676) // 4.5:1 on white: dividers, off tracks
+
+private fun highContrastColors() = lightColorScheme(
+    primary = HcBlue,
+    onPrimary = Color.White,
+    primaryContainer = HcGrey,
+    onPrimaryContainer = Color.Black,
+    secondary = Color.Black,
+    onSecondary = Color.White,
+    secondaryContainer = HcOrange,
+    onSecondaryContainer = Color.Black,
+    tertiary = Color.Black,
+    onTertiary = Color.White,
+    tertiaryContainer = HcOrange,
+    onTertiaryContainer = Color.Black,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = HcGrey,
+    onSurfaceVariant = Color.Black,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = HcGrey,
+    surfaceContainerHighest = HcGrey,
+    surfaceDim = HcGrey,
+    surfaceBright = Color.White,
+    outline = Color.Black,
+    outlineVariant = HcMidGrey,
+    inverseSurface = Color.Black,
+    inverseOnSurface = Color.White,
+    inversePrimary = HcBlueLight,
+    scrim = Color.Black,
+ // White tint: no tonal colour cast on elevated surfaces.
+    surfaceTint = Color.White,
+    error = Color.Black,
+    onError = Color.White,
+    errorContainer = HcOrange,
+    onErrorContainer = Color.Black
+)
+
+/** High contrast switch neutrals: grey off track (4.5:1 against both
+ * the white card and the white thumb) with a black border. */
+val UnbarSwitchOffTrackHc = HcMidGrey
+val UnbarSwitchOffBorderHc = Color.Black
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UnbarTheme(
@@ -309,12 +418,18 @@ fun UnbarTheme(
 ) {
     val darkTheme = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-        AppThemeMode.LIGHT -> false
+        AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> false
         AppThemeMode.DARK -> true
     }
+    val highContrast = themeMode == AppThemeMode.HIGH_CONTRAST
+    UnbarPalette.highContrast = highContrast
 
  // Reads UnbarPalette's state, so picking a colour recomposes.
-    val scheme = if (darkTheme) darkColors() else lightColors()
+    val scheme = when {
+        highContrast -> highContrastColors()
+        darkTheme -> darkColors()
+        else -> lightColors()
+    }
     MaterialTheme(
         colorScheme = scheme,
         typography = if (persian) UnbarTypographyFa else UnbarTypographyEn,
@@ -328,6 +443,7 @@ fun UnbarTheme(
         CompositionLocalProvider(
             LocalRippleConfiguration provides null,
             LocalIndication provides NoIndication,
+            LocalHighContrast provides highContrast,
             content = content
         )
     }

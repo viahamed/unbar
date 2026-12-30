@@ -62,7 +62,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -81,6 +84,9 @@ import com.breakthebarriers.unbar.ui.components.neutralTextButtonColors
 import com.breakthebarriers.unbar.ui.components.pressScale
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.onFill
+import com.breakthebarriers.unbar.ui.theme.hcAlpha
+import com.breakthebarriers.unbar.ui.theme.hcText
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -260,7 +266,7 @@ fun ServersScreen(
                         ) {
                             Icon(
                                 imageVector = brandVectorResource(R.drawable.ic_warning),
-                                contentDescription = null,
+                                contentDescription = stringResource(R.string.a11y_warning),
                                 tint = Color.Unspecified,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -283,17 +289,39 @@ fun ServersScreen(
                 items(servers, key = { "srv_${it.id}" }) { server ->
                     val isSelected = server.id == activeServerId
                     val isTesting = testingServerIds.contains(server.id)
+                    // TalkBack: the card's own buttons are also offered
+                    // as actions on the card (swipe up/down), so a server
+                    // can be tested, shared, edited or deleted from it.
+                    val actionTest = stringResource(R.string.test)
+                    val actionExport = stringResource(R.string.export_config)
+                    val actionEdit = stringResource(R.string.edit)
+                    val actionDelete = stringResource(R.string.delete)
+                    val hc = isHighContrast()
 
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .animateItemPlacement(tween(250))
+                            .semantics {
+                                customActions = listOfNotNull(
+                                    if (!isTesting) CustomAccessibilityAction(actionTest) { onTestServer(server); true } else null,
+                                    CustomAccessibilityAction(actionExport) { exportingServer = server; true },
+                                    CustomAccessibilityAction(actionEdit) {
+                                        editingServer = server
+                                        showAddDialog = true
+                                        true
+                                    },
+                                    CustomAccessibilityAction(actionDelete) { serverPendingDelete = server; true }
+                                )
+                            }
                             .selectable(
                                 selected = isSelected,
                                 role = Role.RadioButton
                             ) { onSelectServer(server.id) },
                         shape = RoundedCornerShape(OuterCardRadius),
-                        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+                        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                            else if (hc) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline)
+                            else null,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
@@ -372,14 +400,14 @@ fun ServersScreen(
                                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
                                                 shape = RoundedCornerShape(12.dp)
                                             ) {
-                                                Text(
  // LRM prefix: "145 ms" must not flip to "ms 145" in the Persian RTL locale.
+                                                Text(
                                                     text = "\u200E${server.lastLatencyMs} ms",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1,
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                                    color = hcText(MaterialTheme.colorScheme.primary),
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                    maxLines = 1
                                                 )
                                             }
                                             if (server.lastLatencyProbe == "dial") {
@@ -417,7 +445,7 @@ fun ServersScreen(
                                     interactionSource = testSource,
                                     modifier = Modifier.pressScale(testSource, 0.85f, enabled = !isTesting)
                                 ) {
-                                    Icon(Icons.Rounded.Speed, contentDescription = stringResource(R.string.test), tint = if (isTesting) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f) else MaterialTheme.colorScheme.primary)
+                                    Icon(Icons.Rounded.Speed, contentDescription = stringResource(R.string.test), tint = if (isTesting) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = hcAlpha(0.38f)) else MaterialTheme.colorScheme.primary)
                                 }
                                 IconButton(
                                     onClick = { exportingServer = server },

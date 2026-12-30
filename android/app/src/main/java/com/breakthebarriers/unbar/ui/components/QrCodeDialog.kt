@@ -1,5 +1,8 @@
 package com.breakthebarriers.unbar.ui.components
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -62,6 +65,8 @@ fun ExportConfigDialog(
     onDismiss: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val announce = rememberAnnouncer()
+    val copiedText = stringResource(R.string.copied)
     var showSubscription by remember { mutableStateOf(false) }
     val shownText = if (showSubscription && subscriptionUrl != null) subscriptionUrl else exportUri
     val qrBitmap = remember(shownText) {
@@ -138,11 +143,21 @@ fun ExportConfigDialog(
                     onClick = {
                         clipboard.setText(AnnotatedString(shownText))
                         copied = true
+                        announceCopiedIfNeeded(announce, copiedText)
                     },
                     interactionSource = copySource,
                     modifier = Modifier.pressScale(copySource, 0.95f)
                 ) {
-                    Text(if (copied) "✓ ${stringResource(R.string.copy)}" else stringResource(R.string.copy))
+                    val copyLabel = stringResource(R.string.copy)
+                    val copiedLabel = stringResource(R.string.copied)
+                    Text(
+                        if (copied) "✓ $copyLabel" else copyLabel,
+                        // TalkBack: "Copy" (+ "Copied" once done), never the tick glyph.
+                        modifier = Modifier.clearAndSetSemantics {
+                            contentDescription = copyLabel
+                            if (copied) stateDescription = copiedLabel
+                        }
+                    )
                 }
             },
             dismissButton = {
@@ -232,7 +247,7 @@ fun ImportConfigForm(
         }
         if (errorText != null) {
             Spacer(modifier = Modifier.height(2.dp))
-            WarningBox(text = errorText!!)
+            WarningBox(text = errorText!!, live = true)
         }
         Row(
             modifier = Modifier.fillMaxWidth(),

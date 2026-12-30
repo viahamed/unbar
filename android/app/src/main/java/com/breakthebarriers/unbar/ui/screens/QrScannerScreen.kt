@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import android.Manifest
 import android.content.pm.PackageManager
 import android.util.Log
@@ -104,7 +106,7 @@ fun QrScannerScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.scan_qr_code)) },
+                title = { Text(stringResource(R.string.scan_qr_code), modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
                     BackIconButton(onBack)
                 },

@@ -1,5 +1,11 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.theme.hcText
+import com.breakthebarriers.unbar.ui.theme.hcOutline
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -119,7 +125,7 @@ private const val SOURCE_URL = "https://github.com/viahamed/unbar"
 fun AboutScreen(themeMode: AppThemeMode) {
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-        AppThemeMode.LIGHT -> false
+        AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> false
         AppThemeMode.DARK -> true
     }
     val context = LocalContext.current
@@ -188,6 +194,7 @@ private fun AboutHeroCard(context: Context, isDark: Boolean) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(HeroCardRadius))
             .background(MaterialTheme.colorScheme.surface)
+            .hcOutline(isHighContrast(), RoundedCornerShape(HeroCardRadius))
             .padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
  // Logo row keeps LTR order in RTL too (Unbar first, then BTB).
@@ -306,6 +313,7 @@ private fun AboutCard(modifier: Modifier = Modifier, content: @Composable () -> 
             .fillMaxWidth()
             .clip(RoundedCornerShape(OuterCardRadius))
             .background(MaterialTheme.colorScheme.surface)
+            .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius))
             .padding(16.dp)
     ) {
         content()
@@ -374,7 +382,7 @@ private fun AboutLinksCard(context: Context, isDark: Boolean) {
 @Composable
 private fun AboutUpdateRow(context: Context, isDark: Boolean) {
     val versionName = remember(context) { appVersionName(context) }
-    val okColor = MaterialTheme.colorScheme.primary
+    val okColor = hcText(MaterialTheme.colorScheme.primary)
 
  // Check-for-update state: whether a check is running, whether the
  // last check found this version up to date, the release an
@@ -569,7 +577,9 @@ private fun AboutUpdateRow(context: Context, isDark: Boolean) {
         subtitleColor = if (upToDate) okColor else null,
         enabled = !updateChecking,
         onClick = { startUpdateCheck() },
-        trailing = trailing
+        trailing = trailing,
+        // "You're on the latest version" is read out after a check.
+        liveUpdates = true
     )
 
  // A newer release is available: its version + notes, with
@@ -638,7 +648,8 @@ private fun AboutLinkRow(
     subtitleIsLatin: Boolean = true,
     subtitleColor: Color? = null,
     enabled: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    liveUpdates: Boolean = false
 ) {
     val linkSource = remember { MutableInteractionSource() }
     val linkPress = remember { mutableStateOf(false) }
@@ -647,6 +658,7 @@ private fun AboutLinkRow(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(InnerPanelRadius))
+            .then(if (liveUpdates) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
             .plainClickable(enabled = enabled, onClick = onClick, interactionSource = linkSource, pressState = linkPress),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)

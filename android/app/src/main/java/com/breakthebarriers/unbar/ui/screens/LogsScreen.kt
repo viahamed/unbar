@@ -1,5 +1,10 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.rememberAnnouncer
+import com.breakthebarriers.unbar.ui.components.announceCopiedIfNeeded
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.theme.hcOutline
+import androidx.compose.ui.semantics.heading
 import com.breakthebarriers.unbar.ui.theme.brandText
 import android.content.Intent
 import androidx.compose.animation.core.tween
@@ -66,6 +71,8 @@ fun LogsScreen(
     onBack: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
+    val announce = rememberAnnouncer()
+    val copiedText = stringResource(R.string.copied)
     val context = LocalContext.current
     val shareSource = remember { MutableInteractionSource() }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
@@ -86,7 +93,7 @@ fun LogsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/${LogStore.MAX_ENTRIES})", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text("${stringResource(R.string.view_logs)} (${logs.size}/${LogStore.MAX_ENTRIES})", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
                     BackIconButton(onBack)
                 },
@@ -109,7 +116,10 @@ fun LogsScreen(
                         Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.share_logs), tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(onExportText())) },
+                        onClick = {
+                            clipboard.setText(AnnotatedString(onExportText()))
+                            announceCopiedIfNeeded(announce, copiedText)
+                        },
                         interactionSource = copySource,
                         modifier = Modifier.pressScale(copySource, 0.85f)
                     ) {
@@ -192,9 +202,12 @@ fun LogsScreen(
                         LogLevel.INFO -> brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
                     }
                     Card(
+                        // One TalkBack stop per log entry.
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateItemPlacement(tween(250)),
+                            .animateItemPlacement(tween(250))
+                            .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius))
+                            .semantics(mergeDescendants = true) {},
                         shape = RoundedCornerShape(OuterCardRadius),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {

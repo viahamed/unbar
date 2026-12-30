@@ -42,10 +42,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
+import com.breakthebarriers.unbar.ui.theme.hcOutline
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
 
 // Guide popover (design C, user's choice ). The Guide no
 // longer sits as an accordion card at the top of Home, Servers and Settings;
@@ -82,7 +91,7 @@ fun GuidePopover(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp).semantics { heading() }
                 )
             }
             for (topic in group.topics) {
@@ -118,7 +127,16 @@ fun AnchoredPopover(
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } }
         )
     }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    // TalkBack: the open popover is read first (before the page
+    // behind it, which UnbarApp hides from TalkBack while it is open).
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .semantics {
+                isTraversalGroup = true
+                traversalIndex = -1f
+            }
+    ) {
         val density = LocalDensity.current
         val side = 16.dp
         val sidePx = with(density) { side.toPx() }
@@ -162,11 +180,23 @@ fun AnchoredPopover(
                     }
                     drawPath(p, surface)
                 }
+                val closeLabel = stringResource(R.string.close)
                 Surface(
                     shape = RoundedCornerShape(OuterCardRadius),
                     color = surface,
                     shadowElevation = 8.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius))
+ // TalkBack announces the popover by its title when it
+ // opens; Close is a custom action (the scrim tap and
+ // Back are not reachable by swipe navigation).
+                        .semantics {
+                            paneTitle = title
+                            customActions = listOf(
+                                CustomAccessibilityAction(closeLabel) { onDismiss(); true }
+                            )
+                        }
                 ) {
                     val scroll = rememberScrollState()
                     Column(
@@ -176,7 +206,9 @@ fun AnchoredPopover(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+                            modifier = Modifier
+                                .padding(top = 2.dp, bottom = 4.dp)
+                                .semantics(mergeDescendants = true) { heading() }
                         ) {
                             Icon(
                                 icon,
