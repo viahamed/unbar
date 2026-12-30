@@ -227,7 +227,7 @@ val UnbarChipShape = RoundedCornerShape(8.dp)
 val UnbarBarShape = RoundedCornerShape(16.dp)
 
 // Home top bars: logo box and actions box share one height.
-val TopBarBoxHeight = 52.dp
+val TopBarBoxHeight = 48.dp // design A (Hamed 2026-12-31): 52 -> 48, corners stay 16dp like the bottom capsule
 
 // Home stat tiles: 20dp corners (24dp read as capsules on
 // 70dp-tall tiles) and a 16dp content inset like the status card.

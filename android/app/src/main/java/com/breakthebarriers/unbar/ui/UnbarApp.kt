@@ -423,12 +423,12 @@ UnbarTheme(
                                         alpha = (if (currentRoute == Routes.HOME) splashTransition.headerLogoAlpha else 1f) * capsuleAlpha.value
                                     }
  // Every page: the title box is as tall
- // as the actions box beside it (52dp), both centred.
+ // as the actions box beside it (48dp), both centred.
                                     .height(TopBarBoxHeight)
                                     .clip(UnbarBarShape)
                                     .background(MaterialTheme.colorScheme.surface)
                                     .hcOutline(hc, UnbarBarShape)
-                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) {
                             // Home shows the approved logo lockup
@@ -466,7 +466,7 @@ UnbarTheme(
                                         },
                                     isDark = isDark,
                                     showTagline = true,
-                                    iconSize = 42.dp,
+                                    iconSize = 38.dp,
  // Header logo: theme two-layer
  // (main + accent, custom included).
                                     themed = true
