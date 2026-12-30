@@ -1235,15 +1235,20 @@ internal fun PsiphonCountrySelector(
         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     val chevronColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    // The caller's modifier (touch height, click, semantics) stays on
+    // an outer box, so the chip itself keeps its compact height.
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    Surface(
+        shape = UnbarChipShape,
+        color = chipColor,
+        modifier = Modifier.pressScale(pressState, 0.95f, enabled = enabled)
     ) {
-        Surface(
-            shape = UnbarChipShape,
-            color = chipColor,
-            modifier = Modifier.pressScale(pressState, 0.95f, enabled = enabled)
+        // Chevron (or the connecting spinner) sits inside the chip,
+        // after the name (Hamed 2026-12-30).
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = label,
@@ -1253,27 +1258,25 @@ internal fun PsiphonCountrySelector(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .widthIn(max = 170.dp)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                modifier = Modifier.widthIn(max = 150.dp)
             )
+            if (connecting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            } else {
+                Icon(
+                    if (expanded) Icons.Rounded.KeyboardArrowUp
+                    else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = chevronColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
-        if (connecting) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.secondary
-            )
-        } else {
-            Icon(
-                if (expanded) Icons.Rounded.KeyboardArrowUp
-                else Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = chevronColor,
-                modifier = Modifier.size(20.dp)
-                    .pressScale(pressState, 0.85f, enabled = enabled)
-            )
-        }
+    }
     }
 }
 
