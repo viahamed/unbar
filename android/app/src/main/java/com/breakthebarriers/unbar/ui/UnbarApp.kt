@@ -1312,7 +1312,7 @@ private fun FloatingTabBar(
         Density(density.density, density.fontScale.coerceAtMost(1.1f))
     }
  // Readable over content: the bar sits on a capsule
- // shaped like the old open capsule menu (260x56dp, 16dp corners), in
+ // shaped like the old open capsule menu (260x48dp, 16dp corners, same height as the top-bar capsules), in
  // the theme's surface colour (white in light, navy in dark) at 90%.
  // No filled pill: only the selected icon and label take the main colour.
     val capsuleColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
@@ -1322,7 +1322,7 @@ private fun FloatingTabBar(
         BoxWithConstraints(
             modifier = modifier
                 .width(260.dp)
-                .height(56.dp)
+                .height(TopBarBoxHeight) // same height as the top-bar capsules (Hamed 2026-12-31; was 56dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(capsuleColor)
                 .hcOutline(hc, RoundedCornerShape(16.dp))
