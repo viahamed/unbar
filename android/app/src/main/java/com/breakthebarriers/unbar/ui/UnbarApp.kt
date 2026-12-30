@@ -419,13 +419,14 @@ UnbarTheme(
                             Box(
                                 modifier = Modifier
                                     .graphicsLayer {
-                                        alpha = if (currentRoute == Routes.HOME) splashTransition.headerLogoAlpha else 1f
+                                        // Fades with the bottom capsule while the page scrolls (Hamed 2026-12-31).
+                                        alpha = (if (currentRoute == Routes.HOME) splashTransition.headerLogoAlpha else 1f) * capsuleAlpha.value
                                     }
  // Every page: the title box is as tall
  // as the actions box beside it (52dp), both centred.
                                     .height(TopBarBoxHeight)
                                     .clip(UnbarBarShape)
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)) // same 90% as the bottom capsule (Hamed 2026-12-31)
+                                    .background(MaterialTheme.colorScheme.surface)
                                     .hcOutline(hc, UnbarBarShape)
                                     .padding(horizontal = 14.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.CenterStart
@@ -508,9 +509,10 @@ UnbarTheme(
  // Absolute right: the bar is LTR now, while this
  // button keeps the app direction inside.
                                         .absolutePadding(right = 12.dp)
+                                        .graphicsLayer { alpha = capsuleAlpha.value }
                                         .height(TopBarBoxHeight)
                                         .clip(UnbarBarShape)
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
+                                        .background(MaterialTheme.colorScheme.surface)
                                         .hcOutline(hc, UnbarBarShape)
                                         .semantics { stateDescription = supportState }
                                         .clickable(role = Role.Button) { supportOpen = !supportOpen }
@@ -551,9 +553,10 @@ UnbarTheme(
  // 12dp + the bar's own 4dp: the
  // box's right edge lines up with the cards (16dp).
                                         .padding(end = 12.dp)
+                                        .graphicsLayer { alpha = capsuleAlpha.value }
                                         .height(TopBarBoxHeight)
                                         .clip(UnbarBarShape)
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
+                                        .background(MaterialTheme.colorScheme.surface)
                                         .hcOutline(hc, UnbarBarShape),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
