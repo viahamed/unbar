@@ -74,6 +74,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -411,7 +412,8 @@ UnbarTheme(
                                 )).togetherWith(fadeOut(animationSpec = tween(150)))
                             },
                             label = "topBarTitle"
-                        ) { _ ->
+                        ) { titleRoute ->
+                            key(titleRoute) { // uses the target state (lint UnusedContentLambdaTargetStateParameter)
  // the title sits in its own opaque
  // capsule, so it stays readable over the
  // see-through top. It fades in with the
@@ -472,6 +474,7 @@ UnbarTheme(
                                     themed = true
                                 )
                             }
+                            } // key(titleRoute)
                             } // title capsule
                         }
                     },
