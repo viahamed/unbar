@@ -425,7 +425,7 @@ UnbarTheme(
  // as the actions box beside it (52dp), both centred.
                                     .height(TopBarBoxHeight)
                                     .clip(UnbarBarShape)
-                                    .background(MaterialTheme.colorScheme.surface)
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)) // same 90% as the bottom capsule (Hamed 2026-12-31)
                                     .hcOutline(hc, UnbarBarShape)
                                     .padding(horizontal = 14.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.CenterStart
@@ -510,7 +510,7 @@ UnbarTheme(
                                         .absolutePadding(right = 12.dp)
                                         .height(TopBarBoxHeight)
                                         .clip(UnbarBarShape)
-                                        .background(MaterialTheme.colorScheme.surface)
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
                                         .hcOutline(hc, UnbarBarShape)
                                         .semantics { stateDescription = supportState }
                                         .clickable(role = Role.Button) { supportOpen = !supportOpen }
@@ -553,7 +553,7 @@ UnbarTheme(
                                         .padding(end = 12.dp)
                                         .height(TopBarBoxHeight)
                                         .clip(UnbarBarShape)
-                                        .background(MaterialTheme.colorScheme.surface)
+                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f))
                                         .hcOutline(hc, UnbarBarShape),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
