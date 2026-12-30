@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.components.plainClickable
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.legibleOn
 
 // One tutorial topic: a title row that expands to show one short paragraph.
 data class TutorialTopic(
@@ -90,7 +89,7 @@ fun TutorialAccordion(
                 Icon(
                     Icons.Rounded.MenuBook,
                     contentDescription = null,
-                    tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                    tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(modifier = Modifier.size(8.dp))
@@ -98,13 +97,13 @@ fun TutorialAccordion(
                     text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface),
+                    color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.weight(1f)
                 )
                 Icon(
                     if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                     contentDescription = null,
-                    tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                    tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.pressScale(headerPress, 0.85f)
                 )
             }
@@ -117,7 +116,7 @@ fun TutorialAccordion(
                             text = stringResource(groupTitleRes),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface),
+                            color = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
                         )
                     }

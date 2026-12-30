@@ -20,7 +20,7 @@ android {
         minSdk = 21
         targetSdk = 35
         versionCode = 135
-        versionName = "1.1.0"
+        versionName = "1.1.1-beta1"
 
         // F-Droid builds pass -Pfdroid: the in-app GitHub update check
         // is hidden there, since F-Droid delivers updates itself.

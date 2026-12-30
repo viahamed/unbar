@@ -393,7 +393,7 @@ Column(
  // red/green) while traffic is blocked and the service
  // retries; the last failure reason sits small under it.
  // Orange = the theme's error token (same as the latched
- // error line below; #F7853A light / #F7954A dark). Radius
+ // error line below; #F7853A, the logo orange, in both themes). Radius
  // Radius 10 = hero 30 - 20 card padding (nested-radius
  // rule, like the VPN/Proxy switch).
             if (killSwitchHolding && snapshot.status != TunnelStatus.CONNECTED) {
@@ -891,7 +891,7 @@ private fun HomeStatsGrid(
         StatCard(
             modifier = Modifier.weight(1f),
             icon = Icons.Rounded.ArrowUpward,
-            iconTint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+            iconTint = MaterialTheme.colorScheme.secondary,
             label = stringResource(R.string.speed_upload),
             value = formatSpeedBps(stats.speedUpBps)
         )

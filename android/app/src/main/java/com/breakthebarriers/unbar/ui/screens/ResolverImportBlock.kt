@@ -54,7 +54,6 @@ import com.breakthebarriers.unbar.ui.components.CompactFilledButton
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.components.WarningBox
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
-import com.breakthebarriers.unbar.ui.theme.legibleOn
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -174,7 +173,7 @@ internal fun ResolverImportBlock(
                 Icon(
                     imageVector = Icons.Rounded.Description,
                     contentDescription = null,
-                    tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                    tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(28.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {

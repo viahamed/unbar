@@ -254,7 +254,7 @@ internal fun AddSheetCard(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(24.dp)
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -475,7 +475,7 @@ internal fun SubscriptionCard(
                 Icon(
                     painterResource(R.drawable.ic_subscription),
                     contentDescription = null,
-                    tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                    tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(

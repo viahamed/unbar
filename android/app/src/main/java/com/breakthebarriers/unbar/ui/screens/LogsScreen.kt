@@ -188,7 +188,7 @@ fun LogsScreen(
                     items(displayedLogs.asReversed(), key = { it.id }) { entry ->
                         val levelColor = when (entry.level) {
                         LogLevel.ERROR -> MaterialTheme.colorScheme.error
-                        LogLevel.WARN -> legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface)
+                        LogLevel.WARN -> MaterialTheme.colorScheme.secondary
                         LogLevel.INFO -> legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
                     }
                     Card(

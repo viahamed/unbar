@@ -68,7 +68,8 @@ object UnbarPalette {
     val DefaultMainLight = Color(0xFF1A5BAA)
     val DefaultMainDark = Color(0xFF6E9FDB)
     val DefaultAccentLight = Color(0xFFF7853A)
-    val DefaultAccentDark = Color(0xFFF7954A)
+    // Logo orange in both themes (was #F7954A in the dark theme).
+    val DefaultAccentDark = Color(0xFFF7853A)
 
     private const val PREFS = "unbar_theme"
     private const val KEY_CUSTOM = "colors_custom"
@@ -95,8 +96,8 @@ object UnbarPalette {
     val accentLight: Color get() = if (custom) pickedAccent else DefaultAccentLight
     val accentDark: Color get() = if (custom) pickedAccent else DefaultAccentDark
  // On-colours are white/black only, defaults included: main light
- // (L~0.106) -> white; main dark (L~0.332) and both default oranges
- // (L~0.37/0.42) -> black. Custom picks follow the same rule.
+ // (L~0.106) -> white; main dark (L~0.332) and the default orange
+ // (L~0.37) -> black. Custom picks follow the same rule.
     val onMainLight: Color get() = readableOn(mainLight)
     val onMainDark: Color get() = readableOn(mainDark)
     val onAccentLight: Color get() = readableOn(accentLight)
@@ -212,7 +213,8 @@ private fun lightColors() = lightColorScheme(
     secondary = UnbarOrange,
     onSecondary = UnbarPalette.onAccentLight,
     secondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrange, 0.12f) else Color(0xFFFFEEDF),
-    onSecondaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarOrange, 0.45f) else Color(0xFF6E330A),
+    // Orange text/icons use the accent itself, never a darkened brown.
+    onSecondaryContainer = UnbarOrange,
     background = UnbarLightBg,
     onBackground = UnbarLightOnSurface,
     surface = UnbarLightSurface,
@@ -231,18 +233,18 @@ private fun lightColors() = lightColorScheme(
     tertiary = UnbarOrange,
     onTertiary = UnbarPalette.onAccentLight,
     tertiaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrange, 0.12f) else Color(0xFFFFEEDF),
-    onTertiaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarOrange, 0.45f) else Color(0xFF6E330A),
+    onTertiaryContainer = UnbarOrange,
     inverseSurface = UnbarDarkSurface,
     inverseOnSurface = UnbarDarkOnSurface,
     inversePrimary = UnbarPalette.mainDark,
     scrim = Color.Black,
     surfaceTint = UnbarBlue,
- // Error follows the ACCENT (default or custom), made legible as
- // text on the light surface; errors always pair it with an icon.
-    error = legibleOn(UnbarOrange, UnbarLightSurface),
-    onError = UnbarPalette.readableOn(legibleOn(UnbarOrange, UnbarLightSurface)),
+ // Error IS the accent (default or custom), used exactly as it is
+ // (no darkening toward brown); errors always pair it with an icon.
+    error = UnbarOrange,
+    onError = UnbarPalette.readableOn(UnbarOrange),
     errorContainer = lerp(UnbarLightSurface, UnbarOrange, 0.16f),
-    onErrorContainer = legibleOn(UnbarOrange, lerp(UnbarLightSurface, UnbarOrange, 0.16f))
+    onErrorContainer = UnbarOrange
 )
 
 private fun darkColors() = darkColorScheme(
@@ -255,7 +257,7 @@ private fun darkColors() = darkColorScheme(
     secondary = UnbarOrangeDark,
     onSecondary = UnbarPalette.onAccentDark,
     secondaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarOrangeDark, 0.25f) else Color(0xFF3B2716),
-    onSecondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrangeDark, 0.35f) else Color(0xFFFFD3B2),
+    onSecondaryContainer = UnbarOrangeDark,
     background = UnbarDarkBg,
     onBackground = UnbarDarkOnSurface,
     surface = UnbarDarkSurface,
@@ -274,17 +276,17 @@ private fun darkColors() = darkColorScheme(
     tertiary = UnbarOrangeDark,
     onTertiary = UnbarPalette.onAccentDark,
     tertiaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarOrangeDark, 0.25f) else Color(0xFF3B2716),
-    onTertiaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrangeDark, 0.35f) else Color(0xFFFFD3B2),
+    onTertiaryContainer = UnbarOrangeDark,
     inverseSurface = UnbarLightSurface,
     inverseOnSurface = UnbarLightOnSurface,
     inversePrimary = UnbarPalette.mainLight,
     scrim = Color.Black,
     surfaceTint = UnbarBlueLight,
- // Error follows the ACCENT (see the light scheme).
-    error = legibleOn(UnbarOrangeDark, UnbarDarkSurface),
-    onError = UnbarPalette.readableOn(legibleOn(UnbarOrangeDark, UnbarDarkSurface)),
+ // Error IS the accent, unchanged (see the light scheme).
+    error = UnbarOrangeDark,
+    onError = UnbarPalette.readableOn(UnbarOrangeDark),
     errorContainer = lerp(UnbarDarkSurface, UnbarOrangeDark, 0.22f),
-    onErrorContainer = legibleOn(UnbarOrangeDark, lerp(UnbarDarkSurface, UnbarOrangeDark, 0.22f))
+    onErrorContainer = UnbarOrangeDark
 )
 
 @OptIn(ExperimentalMaterial3Api::class)

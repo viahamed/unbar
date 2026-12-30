@@ -46,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
-import com.breakthebarriers.unbar.ui.theme.legibleOn
 
 // Guide popover (design C, user's choice ). The Guide no
 // longer sits as an accordion card at the top of Home, Servers and Settings;
@@ -82,7 +81,7 @@ fun GuidePopover(
                     text = stringResource(groupTitleRes),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface),
+                    color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
                 )
             }
@@ -182,7 +181,7 @@ fun AnchoredPopover(
                             Icon(
                                 icon,
                                 contentDescription = null,
-                                tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.size(8.dp))

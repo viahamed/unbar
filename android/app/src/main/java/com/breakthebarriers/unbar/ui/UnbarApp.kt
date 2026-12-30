@@ -145,7 +145,6 @@ import com.breakthebarriers.unbar.ui.screens.QrScannerScreen
 import com.breakthebarriers.unbar.ui.screens.ServersScreen
 import com.breakthebarriers.unbar.ui.screens.SettingsScreen
 import com.breakthebarriers.unbar.ui.theme.TopBarBoxHeight
-import com.breakthebarriers.unbar.ui.theme.legibleOn
 import com.breakthebarriers.unbar.ui.theme.UnbarBarShape
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.theme.UnbarTheme
@@ -483,7 +482,7 @@ UnbarTheme(
                                     Icon(
                                         imageVector = Icons.Rounded.Favorite,
                                         contentDescription = null,
-                                        tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                                        tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
@@ -527,7 +526,7 @@ UnbarTheme(
                                         Icon(
                                             imageVector = Icons.Rounded.MenuBook,
                                             contentDescription = stringResource(R.string.guide_title),
-                                            tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f)
+                                            tint = MaterialTheme.colorScheme.secondary
                                         )
                                     }
                                     if (onHome) {

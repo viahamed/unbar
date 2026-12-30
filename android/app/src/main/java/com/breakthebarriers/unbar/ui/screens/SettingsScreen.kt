@@ -1,6 +1,5 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.legibleOn
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -1263,7 +1262,7 @@ internal fun PsiphonCountrySelector(
             CircularProgressIndicator(
                 modifier = Modifier.size(16.dp),
                 strokeWidth = 2.dp,
-                color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f)
+                color = MaterialTheme.colorScheme.secondary
             )
         } else {
             Icon(
@@ -2883,7 +2882,7 @@ private val RememberedRowHeight = 32.dp
     val t = transport.lowercase().replace(" ", "")
     val blue = MaterialTheme.colorScheme.primary
     val neutral = MaterialTheme.colorScheme.onSurfaceVariant
-    val tcpColor = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface)
+    val tcpColor = MaterialTheme.colorScheme.secondary
     val label = when (t) {
         "udp" -> buildAnnotatedString {
             withStyle(SpanStyle(color = blue)) { append("UDP") }

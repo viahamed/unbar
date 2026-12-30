@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
 import com.breakthebarriers.unbar.data.config.ConfigShareCodec
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
-import com.breakthebarriers.unbar.ui.theme.legibleOn
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class) // FilterChip on older Material3
@@ -128,7 +127,7 @@ fun ExportConfigDialog(
                             if (showSubscription) R.string.subscription_qr_note else R.string.export_security_note
                         ),
                         style = MaterialTheme.typography.labelSmall,
-                        color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface)
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
             },
