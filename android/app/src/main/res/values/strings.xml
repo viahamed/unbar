@@ -596,7 +596,7 @@
     <string name="psiphon_title">Psiphon</string>
     <string name="psiphon_subtitle">Exit from another country, inside the Unbar tunnel.</string>
     <string name="psiphon_exit_country">Exit country</string>
-    <string name="psiphon_auto">Auto</string>
+    <string name="psiphon_auto">Fastest</string>
     <string name="psiphon_regions_empty">The country list arrives after the first connection with Psiphon on.</string>
     <string name="psiphon_status_connecting">Connecting to Psiphon (%1$s)…</string>
     <string name="psiphon_status_connected">Connected to Psiphon (%1$s).</string>
@@ -606,5 +606,5 @@
     <string name="psiphon_status_unavailable">No reachable Psiphon servers in %1$s right now — still trying. You can choose another country.</string>
     <string name="psiphon_show_on_home">Show on Home</string>
     <string name="tutorial_settings_psiphon_title">Psiphon</string>
-    <string name="tutorial_settings_psiphon_body">With Psiphon on, traffic exits from Auto (the fastest exit), the default, or the country you pick. The country list updates automatically. A country with no usable server is hidden until it gets one; if your chosen country disappears from the list, Psiphon returns to Auto. The Home card then shows Psiphon\'s exit IP and country. Until Psiphon connects, traffic is held and does not go out without it. Psiphon itself connects only inside the Unbar tunnel, so your operator still sees only DNS. Connecting takes longer and speed can drop. Off, Unbar works exactly as before. Iranian sites still open directly when that option is on. The switch and country also sit on Home; hide them with Show on Home in Settings.</string>
+    <string name="tutorial_settings_psiphon_body">With Psiphon on, traffic exits from Fastest (the quickest exit), the default, or the country you pick. The country list updates automatically. A country with no usable server is hidden until it gets one; if your chosen country disappears from the list, Psiphon returns to Auto. The Home card then shows Psiphon\'s exit IP and country. Until Psiphon connects, traffic is held and does not go out without it. Psiphon itself connects only inside the Unbar tunnel, so your operator still sees only DNS. Connecting takes longer and speed can drop. Off, Unbar works exactly as before. Iranian sites still open directly when that option is on. The switch and country also sit on Home; hide them with Show on Home in Settings.</string>
 </resources>
