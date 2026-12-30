@@ -138,7 +138,7 @@
 
     <string name="discovery_builtin">Built-in</string>
     <string name="discovery_custom">Custom</string>
-    <string name="discovery_builtin_note">Uses the built-in Iran IP ranges list.</string>
+    <string name="discovery_builtin_note">Uses the built-in lists of Iran IP ranges and public resolvers.</string>
     <string name="custom_resolvers_label">Custom resolvers</string>
     <string name="custom_resolvers_count">%1$d resolvers</string>
     <string name="custom_resolvers_ignored">Ignored (not an IPv4/IPv6 address or range): %1$s</string>

@@ -138,7 +138,7 @@
 
     <string name="discovery_builtin">داخلی</string>
     <string name="discovery_custom">سفارشی</string>
-    <string name="discovery_builtin_note">از لیست داخلی بازه‌های آی‌پی ایران استفاده می‌شود.</string>
+    <string name="discovery_builtin_note">از لیست داخلی بازه‌های آی‌پی ایران و ریزالورهای پابلیک استفاده می‌شود.</string>
     <string name="custom_resolvers_label">ریزالورهای سفارشی</string>
     <string name="custom_resolvers_count">%1$d ریزالور</string>
     <string name="custom_resolvers_ignored">نادیده گرفته شد (آدرس یا بازهٔ IPv4/IPv6 معتبر نیست): %1$s</string>
