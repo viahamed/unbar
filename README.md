@@ -85,7 +85,7 @@
 
 برای استفاده از آنبار به یک سرور نیاز دارید. سرور را می‌توانید خودتان راه بیندازید یا از کسی که سرور دارد، کانفیگ بگیرید.
 
-آنبار یک کلاینت VPN تونل DNS بر پایهٔ Soar است، از Break The Barriers. صفحهٔ «درباره»ٔ برنامه نسخهٔ برنامه و نسخهٔ هستهٔ Soar ‏(v0.2.6) را نشان می‌دهد.
+آنبار یک کلاینت VPN تونل DNS بر پایهٔ Soar است، از Break The Barriers. صفحهٔ «درباره»ٔ برنامه نسخهٔ برنامه و نسخهٔ هستهٔ Soar ‏(v0.2.7) را نشان می‌دهد.
 
 ## ویژگی‌ها
 
@@ -119,7 +119,7 @@
 - **سابقهٔ اتصال**؛ در اندروید: کاشی تنظیمات سریع، ویجت ۲×۱ صفحهٔ اصلی و میان‌برهای برنامه.
 - **فارسی و انگلیسی با فونت‌های وزیرمتن و Inter، تم روشن و تیره با آبی و نارنجی آنبار یا رنگ‌های دلخواه شما.**
 - **صفحهٔ شروع:** با تم انتخابی شما باز می‌شود و لوگو نرم به جای خودش در بالای صفحهٔ خانه می‌رود.
-- **صفحهٔ «درباره»:** کارتی با طراحی تازه که نسخهٔ برنامه و هستهٔ Soar ‏(v0.2.6) را نشان می‌دهد، لینک وب‌سایت، کانال تلگرام و کد منبع، و دکمهٔ «حمایت از آنبار» در بالای صفحه که کارتی با آدرس‌های کمک مالی باز می‌کند. نسخه و لایسنس در دو چیپ دیده می‌شود: «برنامه · سایفون · GPL-3.0» و «Soar · Apache-2.0».
+- **صفحهٔ «درباره»:** کارتی با طراحی تازه که نسخهٔ برنامه و هستهٔ Soar ‏(v0.2.7) را نشان می‌دهد، لینک وب‌سایت، کانال تلگرام و کد منبع، و دکمهٔ «حمایت از آنبار» در بالای صفحه که کارتی با آدرس‌های کمک مالی باز می‌کند. نسخه و لایسنس در دو چیپ دیده می‌شود: «برنامه · سایفون · GPL-3.0» و «Soar · Apache-2.0».
 - **لاگ و گزارش کرش:** لاگ‌های عیب‌یابی (پیش‌فرض خاموش) ۱۰۰۰ خط آخر را نگه می‌دارند و کپی و اشتراک‌گذاری می‌شوند؛ هنگام کپی و اشتراک‌گذاری، اعتبارها و لینک‌های اشتراک از لاگ پاک می‌شوند. اگر برنامه یا هسته‌اش کرش کند، گزارش روی گوشی ذخیره می‌شود و دفعهٔ بعد یک بار با دکمه‌های کپی و اشتراک‌گذاری نشان داده می‌شود؛ هیچ چیزی خودکار فرستاده نمی‌شود.
 - **بررسی به‌روزرسانی:** از صفحهٔ تنظیمات می‌توانید بررسی کنید نسخهٔ جدیدی منتشر شده یا نه. وقتی دانلود تمام شد، APK با هش SHA-256 منتشرشده بررسی می‌شود و نصب‌کنندهٔ اندروید خودش باز می‌شود؛ اگر هش منتشرشده نباشد یا با فایل نخواند، نصب رد می‌شود.
 - همهٔ تنظیمات به‌صورت خودکار ذخیره می‌شوند؛ دکمهٔ ذخیرهٔ جداگانه‌ای وجود ندارد.
@@ -375,7 +375,7 @@ Like any VPN, the server you connect to sees the destinations of your traffic, a
 
 Using Unbar requires a server. You can run your own, or get a config from someone who runs one.
 
-Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About screen shows the app version and the Soar core version (v0.2.6).
+Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About screen shows the app version and the Soar core version (v0.2.7).
 
 ## Features
 
@@ -409,7 +409,7 @@ Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About
 - **Connection history**; on Android: a Quick Settings tile, a 2×1 home-screen widget and app shortcuts.
 - **English and Persian with Inter and Vazirmatn fonts, light and dark themes in Unbar's blue and orange or your own colours.**
 - **Splash screen:** opens in your chosen theme, and the logo glides into place at the top of Home.
-- **About screen:** a redesigned card with the app and Soar core versions (Soar v0.2.6), links to the website, Telegram channel and source code, and a Support Unbar button at the top that opens a card with the donation addresses. Version and licences show in two chips: "App · Psiphon · GPL-3.0" and "Soar · Apache-2.0".
+- **About screen:** a redesigned card with the app and Soar core versions (Soar v0.2.7), links to the website, Telegram channel and source code, and a Support Unbar button at the top that opens a card with the donation addresses. Version and licences show in two chips: "App · Psiphon · GPL-3.0" and "Soar · Apache-2.0".
 - **Logs and crash report:** diagnostic logs (off by default) keep the latest 1000 lines, with Copy and Share; copying or sharing scrubs credentials and subscription links from the log. If the app or its core crashes, a report is saved on the phone and shown once on the next start, with Copy and Share; nothing is sent automatically.
 - **Check for update:** check for a newer release from the Settings page. When the download finishes, the APK is verified against its published SHA-256 and the Android installer opens by itself; a download with no published hash, or one whose hash does not match, is refused.
 - Every setting saves automatically; there is no separate Save button.

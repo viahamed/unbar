@@ -184,9 +184,9 @@ private fun appVersionName(context: Context): String {
 // hero lines in onSurface, the "refuse to be cut off" line muted.
 // - Two chips: "App <versionName> · Psiphon · GPL-3.0" (the app
 // and Psiphon share the licence, written once) and
-// "Soar v0.2.6 · Apache-2.0".
+// "Soar v0.2.7 · Apache-2.0".
 // Replaces the blue tagline band and the three-column facts strip.
-private const val SOAR_CORE_VERSION = "v0.2.6"
+private const val SOAR_CORE_VERSION = "v0.2.7"
 
 @Composable
 private fun AboutHeroCard(context: Context, isDark: Boolean) {

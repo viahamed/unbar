@@ -1,4 +1,4 @@
-Unbar carries your internet traffic inside DNS queries, through a server of your own, so you stay connected when direct internet access is cut but DNS still answers. It is built on the Soar tunnel (v0.2.6), by Break The Barriers.
+Unbar carries your internet traffic inside DNS queries, through a server of your own, so you stay connected when direct internet access is cut but DNS still answers. It is built on the Soar tunnel (v0.2.7), by Break The Barriers.
 
 Unbar ships with no built-in server. Add your own (zone and Ed25519 public key), or import a config from someone who runs one. Need a server? Use the open-source unbar-server script on a Linux VPS, or the @UnbarServerBot Telegram bot. Guide on the website.
 
