@@ -407,7 +407,12 @@ UnbarTheme(
                         AnimatedContent(
                             // All four tabs show the same logo now, so the
                             // title no longer cross-fades between tabs.
-                            targetState = if (currentRoute in topLevelRoutes) Routes.HOME else currentRoute,
+                            // About shows no logo capsule (its page has its own logo).
+                            targetState = when (currentRoute) {
+                                Routes.ABOUT -> Routes.ABOUT
+                                in topLevelRoutes -> Routes.HOME
+                                else -> currentRoute
+                            },
                             transitionSpec = {
                                 (fadeIn(animationSpec = tween(200)) + scaleIn(
                                     initialScale = 0.98f,
@@ -417,6 +422,7 @@ UnbarTheme(
                             label = "topBarTitle"
                         ) { titleRoute ->
                             key(titleRoute) { // uses the target state (lint UnusedContentLambdaTargetStateParameter)
+                            if (titleRoute != Routes.ABOUT) {
  // the title sits in its own opaque
  // capsule, so it stays readable over the
  // see-through top. It fades in with the
@@ -478,6 +484,7 @@ UnbarTheme(
                                 )
                             }
                             } // key(titleRoute)
+                            } // if not About
                             } // title capsule
                         }
                     },
