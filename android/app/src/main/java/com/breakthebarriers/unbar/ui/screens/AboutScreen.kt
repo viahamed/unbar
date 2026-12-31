@@ -594,8 +594,11 @@ private fun AboutUpdateRow(context: Context, isDark: Boolean) {
                 onDismissRequest = dismiss,
                 title = { Text(text = stringResource(R.string.update_available_title)) },
                 text = {
+                    // No verticalScroll here: UnbarAlertDialog already
+                    // scrolls its text (max 420dp). A second scroll inside
+                    // it is measured with an unbounded height and crashed
+                    // 1.1.0 as soon as an update was found.
                     Column(
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
