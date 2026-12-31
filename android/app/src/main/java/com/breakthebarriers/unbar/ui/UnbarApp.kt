@@ -71,6 +71,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -724,6 +725,7 @@ UnbarTheme(
                     LaunchedEffect(mainStarted, pagerState.settledPage) {
                         viewModel.setHomeVisible(mainStarted && pagerState.settledPage == 0)
                     }
+                    SideEffect { capsuleProbe.currentKey = { pagerState.currentPage } }
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
@@ -737,6 +739,7 @@ UnbarTheme(
                                     alpha = 1f - off.coerceIn(0f, 1f)
                                 }
                         ) {
+                            CompositionLocalProvider(LocalCapsulePageKey provides page) {
                             when (page) {
                                 0 -> {
                                     val servers by viewModel.servers.collectAsStateWithLifecycle()
@@ -892,6 +895,7 @@ UnbarTheme(
                                     AboutScreen(themeMode = themeMode)
                                 }
                             }
+                            } // LocalCapsulePageKey
                         }
                     }
                 }
