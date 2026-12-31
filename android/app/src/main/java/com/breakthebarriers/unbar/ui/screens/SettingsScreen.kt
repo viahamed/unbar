@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.breakthebarriers.unbar.ui.ReportCapsuleScroll
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -260,8 +262,11 @@ fun SettingsScreen(
         onConsumeMessage = onConsumeBackupMessage
     )
 
+    val settingsList = rememberLazyListState()
+    ReportCapsuleScroll(settingsList)
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = settingsList,
  // starts below the translucent top bar.
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp + LocalTopBarInset.current, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)

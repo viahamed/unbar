@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.ReportCapsuleScroll
 import android.os.Build
 
 import androidx.compose.animation.AnimatedContent
@@ -209,10 +210,12 @@ fun HomeScreen(
 val isConnected = snapshot.status == TunnelStatus.CONNECTED
 val isBusy = snapshot.status == TunnelStatus.CONNECTING || snapshot.status == TunnelStatus.DISCONNECTING
 
+val homeScroll = rememberScrollState()
+ReportCapsuleScroll(homeScroll)
 Column(
     modifier = Modifier
         .fillMaxSize()
-        .verticalScroll(rememberScrollState())
+        .verticalScroll(homeScroll)
  // starts below the translucent top bar.
         .padding(top = LocalTopBarInset.current)
         .padding(horizontal = 16.dp, vertical = 12.dp),

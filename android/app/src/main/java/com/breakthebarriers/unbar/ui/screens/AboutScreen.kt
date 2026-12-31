@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.ReportCapsuleScroll
 import com.breakthebarriers.unbar.ui.theme.isHighContrast
 import com.breakthebarriers.unbar.ui.theme.hcText
 import com.breakthebarriers.unbar.ui.theme.hcOutline
@@ -130,10 +131,12 @@ fun AboutScreen(themeMode: AppThemeMode) {
     }
     val context = LocalContext.current
 
+    val aboutScroll = rememberScrollState()
+    ReportCapsuleScroll(aboutScroll)
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(aboutScroll)
  // starts below the translucent top bar.
             .padding(top = LocalTopBarInset.current)
             .padding(horizontal = 16.dp, vertical = 16.dp),

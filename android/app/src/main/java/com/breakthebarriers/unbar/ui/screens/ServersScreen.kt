@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.breakthebarriers.unbar.ui.ReportCapsuleScroll
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -200,9 +202,12 @@ fun ServersScreen(
  // Scaffold's padding again double-counted the status bar
  // and pushed the first card ~24dp too low. The LazyColumn's
  // own contentPadding (12dp) is the top gap.
+        val serversList = rememberLazyListState()
+        ReportCapsuleScroll(serversList)
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize(),
+            state = serversList,
  // starts below the translucent top bar.
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp + LocalTopBarInset.current, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

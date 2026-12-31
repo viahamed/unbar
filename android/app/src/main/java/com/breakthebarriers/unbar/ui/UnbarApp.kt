@@ -282,6 +282,7 @@ UnbarTheme(
  // and only the capsule's graphicsLayer reads it (draw phase only).
     val capsuleScope = rememberCoroutineScope()
     val capsuleAlpha = remember { Animatable(1f) }
+    val capsuleProbe = remember { CapsuleScrollProbe() }
     val capsuleScroll = remember {
         object : NestedScrollConnection {
             var fadeJob: Job? = null
@@ -293,12 +294,10 @@ UnbarTheme(
                     capsuleAlpha.animateTo(target, tween(ms, easing = FastOutSlowInEasing))
                 }
             }
-            // Fade only when the content really moved: onPostScroll's
-            // `consumed` is what the scrolling list used. At the top or
-            // bottom edge (or on a screen that doesn't scroll) nothing is
-            // consumed, so the capsules stay opaque.
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (abs(consumed.y) > 0.5f) {
+            // Fade while scrolling, except on a screen whose content
+            // fits and can't scroll at all (probe from the screen).
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (abs(available.y) > 2f && capsuleProbe.canScroll()) {
                     if (!faded) {
                         faded = true
  // fade out a little quicker than it comes back; both eased
@@ -640,7 +639,8 @@ UnbarTheme(
  // translucent bar (like Telegram) and start their content
  // LocalTopBarInset down instead.
         CompositionLocalProvider(
-            LocalTopBarInset provides innerPadding.calculateTopPadding()
+            LocalTopBarInset provides innerPadding.calculateTopPadding(),
+            LocalCapsuleScrollProbe provides capsuleProbe
         ) {
         Box(
             modifier = Modifier
