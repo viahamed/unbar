@@ -489,7 +489,20 @@ UnbarTheme(
                                     themed = true
                                 )
                             }
-                            } // key(titleRoute)
+                            } // title box
+                            } else {
+                                // About shows no logo capsule, but TalkBack still
+                                // gets the screen name as its heading. 1dp,
+                                // draws nothing: no visual change.
+                                val aboutName = stringResource(R.string.about_title)
+                                Box(
+                                    modifier = Modifier
+                                        .size(1.dp)
+                                        .clearAndSetSemantics {
+                                            contentDescription = aboutName
+                                            heading()
+                                        }
+                                )
                             } // if not About
                             } // title capsule
                         }

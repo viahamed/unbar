@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -294,8 +295,16 @@ func TestPsiphonWatchRestartsStalledReestablish(t *testing.T) {
 	p.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Not t.TempDir(): the restarted controller can still write into
+	// the directory after the watch returns, and TempDir's strict
+	// cleanup then fails the test ("directory not empty").
+	dataDir, err := os.MkdirTemp("", "psiphon-watch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dataDir)
 	done := make(chan struct{})
-	go func() { tn.watchPsiphonEstablish(ctx, p, gen, nil, "DE", t.TempDir()); close(done) }()
+	go func() { tn.watchPsiphonEstablish(ctx, p, gen, nil, "DE", dataDir); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
