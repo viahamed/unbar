@@ -19,8 +19,8 @@ android {
         applicationId = "com.breakthebarriers.unbar"
         minSdk = 21
         targetSdk = 35
-        versionCode = 135
-        versionName = "1.1.1-beta2"
+        versionCode = 136
+        versionName = "1.1.1-beta3"
 
         // F-Droid builds pass -Pfdroid: the in-app GitHub update check
         // is hidden there, since F-Droid delivers updates itself.
