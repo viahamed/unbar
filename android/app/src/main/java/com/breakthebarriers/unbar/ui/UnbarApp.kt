@@ -293,8 +293,12 @@ UnbarTheme(
                     capsuleAlpha.animateTo(target, tween(ms, easing = FastOutSlowInEasing))
                 }
             }
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (abs(available.y) > 2f) {
+            // Fade only when the content really moved: onPostScroll's
+            // `consumed` is what the scrolling list used. At the top or
+            // bottom edge (or on a screen that doesn't scroll) nothing is
+            // consumed, so the capsules stay opaque.
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (abs(consumed.y) > 0.5f) {
                     if (!faded) {
                         faded = true
  // fade out a little quicker than it comes back; both eased
