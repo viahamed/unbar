@@ -1,6 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.legibleOn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.breakthebarriers.unbar.ui.ReportCapsuleScroll
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -84,9 +86,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -140,6 +145,13 @@ import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
 import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.theme.onFill
+import com.breakthebarriers.unbar.ui.theme.hcAlpha
+import com.breakthebarriers.unbar.ui.theme.hcOutline
+import com.breakthebarriers.unbar.ui.theme.hcText
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.components.announceCopiedIfNeeded
+import com.breakthebarriers.unbar.ui.components.rememberAnnouncer
+import com.breakthebarriers.unbar.ui.components.spokenValue
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -250,8 +262,11 @@ fun SettingsScreen(
         onConsumeMessage = onConsumeBackupMessage
     )
 
+    val settingsList = rememberLazyListState()
+    ReportCapsuleScroll(settingsList)
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = settingsList,
  // starts below the translucent top bar.
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp + LocalTopBarInset.current, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -532,7 +547,7 @@ private fun ConnectionSection(
                 Text(
                     text = stringResource(R.string.mtu_live, appliedToShow),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary
+                    color = hcText(MaterialTheme.colorScheme.primary)
                 )
             }
         }
@@ -803,6 +818,7 @@ private fun ResolversSection(
             }
             if (showCustomList && customEntries.isNotEmpty()) {
                 Card(
+                    modifier = Modifier.hcOutline(isHighContrast(), RoundedCornerShape(InnerPanelRadius), 1.dp),
                     shape = RoundedCornerShape(InnerPanelRadius),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -1017,7 +1033,8 @@ private fun ProxySection(
             CompactNumberBox(
                 value = socksPortText,
                 onValueChange = { socksPortText = it.filter(Char::isDigit).take(5) },
-                onFocusChanged = { socksFocused = it }
+                onFocusChanged = { socksFocused = it },
+                label = stringResource(R.string.socks_port_short)
             )
         }
  // Authentication is opt-in behind a switch. Off =
@@ -1142,14 +1159,16 @@ private fun BandwidthSection(
             Spacer(modifier = Modifier.width(8.dp))
             CompactNumberBox(
                 value = upLimitText,
-                onValueChange = { upLimitText = it.filter(Char::isDigit).take(6) }
+                onValueChange = { upLimitText = it.filter(Char::isDigit).take(6) },
+                label = stringResource(R.string.a11y_upload_limit)
             )
             Spacer(modifier = Modifier.weight(1f))
             Text(stringResource(R.string.speed_download), style = MaterialTheme.typography.bodyMedium)
             Spacer(modifier = Modifier.width(8.dp))
             CompactNumberBox(
                 value = downLimitText,
-                onValueChange = { downLimitText = it.filter(Char::isDigit).take(6) }
+                onValueChange = { downLimitText = it.filter(Char::isDigit).take(6) },
+                label = stringResource(R.string.a11y_download_limit)
             )
         }
         Text(
@@ -1166,7 +1185,10 @@ private fun BandwidthSection(
 internal fun CompactNumberBox(
     value: String,
     onValueChange: (String) -> Unit,
-    onFocusChanged: (Boolean) -> Unit = {}
+    onFocusChanged: (Boolean) -> Unit = {},
+    // TalkBack label for the field (it has no visible label of its
+    // own; the text beside it is a separate node).
+    label: String? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     BasicTextField(
@@ -1182,6 +1204,7 @@ internal fun CompactNumberBox(
         modifier = Modifier
             .width(80.dp)
             .height(40.dp)
+            .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier)
             .onFocusChanged { focused = it.isFocused; onFocusChanged(it.isFocused) },
         decorationBox = { inner ->
             Box(
@@ -1233,18 +1256,23 @@ internal fun PsiphonCountrySelector(
     val chipColor = if (enabled) MaterialTheme.colorScheme.surfaceVariant
         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
     val textColor = if (enabled) MaterialTheme.colorScheme.onSurface
-        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = hcAlpha(0.55f))
     val chevronColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
-        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = hcAlpha(0.55f))
+    // The caller's modifier (touch height, click, semantics) stays on
+    // an outer box, so the chip itself keeps its compact height.
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    Surface(
+        shape = UnbarChipShape,
+        color = chipColor,
+        modifier = Modifier.pressScale(pressState, 0.95f, enabled = enabled)
     ) {
-        Surface(
-            shape = UnbarChipShape,
-            color = chipColor,
-            modifier = Modifier.pressScale(pressState, 0.95f, enabled = enabled)
+        // Chevron (or the connecting spinner) sits inside the chip,
+        // after the name (Hamed 2026-12-30).
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = label,
@@ -1254,27 +1282,25 @@ internal fun PsiphonCountrySelector(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .widthIn(max = 170.dp)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                modifier = Modifier.widthIn(max = 150.dp)
             )
+            if (connecting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            } else {
+                Icon(
+                    if (expanded) Icons.Rounded.KeyboardArrowUp
+                    else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = chevronColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
-        if (connecting) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f)
-            )
-        } else {
-            Icon(
-                if (expanded) Icons.Rounded.KeyboardArrowUp
-                else Icons.Rounded.KeyboardArrowDown,
-                contentDescription = null,
-                tint = chevronColor,
-                modifier = Modifier.size(20.dp)
-                    .pressScale(pressState, 0.85f, enabled = enabled)
-            )
-        }
+    }
     }
 }
 
@@ -1482,7 +1508,9 @@ private fun PsiphonSection(
     @Composable fun regionLabel(code: String): String =
         if (code.isEmpty()) autoLabel else psiphonCountryName(code)
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius)),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
@@ -1546,7 +1574,9 @@ private fun PsiphonSection(
                         )
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    // Psiphon state changes are read out.
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
             if (shownEnabled) {
@@ -1659,6 +1689,8 @@ private fun RoutingSection(
 
         GeoFilesRow(geoFilesInfo = geoFilesInfo, onUpdateGeoFiles = onUpdateGeoFiles)
 
+        val customBypassLabel = stringResource(R.string.custom_bypass_list)
+
  // Slimmer: one line high when empty
  // (grows to 4 lines), same compact border as the number boxes,
  // the name as a placeholder and the hint as a small line below.
@@ -1670,6 +1702,9 @@ private fun RoutingSection(
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
             modifier = Modifier
                 .fillMaxWidth()
+                // Its placeholder disappears once typed in; keep the
+                // field labelled for TalkBack.
+                .semantics { contentDescription = customBypassLabel }
                 .onFocusChanged { customBypassFocused = it.isFocused },
             decorationBox = { inner ->
                 Box(
@@ -1781,7 +1816,10 @@ private fun ProtectionSection(
 @Composable
 private fun ProtectionStatusLine(label: String, on: Boolean) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        // One TalkBack phrase: "Always-on VPN, On".
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1795,7 +1833,7 @@ private fun ProtectionStatusLine(label: String, on: Boolean) {
             text = stringResource(if (on) R.string.protection_state_on else R.string.protection_state_off),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
-            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (on) hcText(MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -1853,6 +1891,13 @@ private fun AppearanceSection(
                 selected = themeMode == AppThemeMode.DARK,
                 onClick = { onSetThemeMode(AppThemeMode.DARK) },
                 label = { Text(stringResource(R.string.theme_dark), maxLines = 1, softWrap = false) }
+            )
+            // (approved) High contrast for low-vision users: last
+            // option, same chip style as the others.
+            UnbarFilterChip(
+                selected = themeMode == AppThemeMode.HIGH_CONTRAST,
+                onClick = { onSetThemeMode(AppThemeMode.HIGH_CONTRAST) },
+                label = { Text(stringResource(R.string.theme_high_contrast), maxLines = 1, softWrap = false) }
             )
         }
 
@@ -1949,6 +1994,8 @@ private fun ResolversHealthSection(
         )
     }
     val scanStatus by resolverScanStatusFlow.collectAsStateWithLifecycle()
+    val announce = rememberAnnouncer()
+    val copiedText = stringResource(R.string.copied)
     val remembered by healthStore.entriesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val sortedRemembered = remember(remembered) { remembered.sortedBy { ResolverHealthStore.qualityScoreMs(it.rttMs, it.loss ?: 0.0) } }
 
@@ -2069,7 +2116,7 @@ if (scanCompleted || boxEntries.isNotEmpty()) {
     Card(
         shape = RoundedCornerShape(InnerPanelRadius),
  // thin blue outline so the panel edge is visible.
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
         )
@@ -2086,7 +2133,9 @@ if (scanCompleted || boxEntries.isNotEmpty()) {
                 text = stringResource(R.string.remembered_resolvers_title),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() }
             )
             CompactOutlinedButton(
                 text = stringResource(R.string.copy_all_resolvers, boxEntries.size),
@@ -2094,6 +2143,7 @@ if (scanCompleted || boxEntries.isNotEmpty()) {
                     clipboard.setText(
                         AnnotatedString(boxEntries.joinToString(", ") { it.addr })
                     )
+                    announceCopiedIfNeeded(announce, copiedText)
                 },
                 enabled = boxEntries.isNotEmpty()
             )
@@ -2167,7 +2217,7 @@ private fun ScanCapsuleRow(
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
                 .height(32.dp)
-                .alpha(if (enabled) 1f else 0.45f)
+                .alpha(if (enabled) 1f else hcAlpha(0.45f))
                 .scaleOnPress(enabled = enabled, onClick = if (running) onStop else onScan)
         ) {
             Box(
@@ -2205,7 +2255,10 @@ private fun ScanCapsuleRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                // "Scanning over UDP…" is read out when the scan starts.
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
             )
         } else {
             Spacer(modifier = Modifier.weight(1f))
@@ -2232,7 +2285,10 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
             .height(32.dp)
             .clip(UnbarChipShape)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, UnbarChipShape)
-            .alpha(if (enabled) 1f else 0.45f)
+            .alpha(if (enabled) 1f else hcAlpha(0.45f))
+            // A two-option choice: TalkBack reads each half as a radio
+            // button with its selected state.
+            .selectableGroup()
     ) {
         listOf(false, true).forEach { value ->
             val selected = value == udpTcp
@@ -2250,12 +2306,16 @@ private fun TransportSegment(udpTcp: Boolean, enabled: Boolean, onSelect: (Boole
             Box(
                 modifier = Modifier
                     .background(bg)
+                    .semantics { this.selected = selected }
                     .clickable(
                         interactionSource = segSource,
                         indication = null,
-                        enabled = enabled && !selected,
-                        role = Role.Button,
-                        onClick = { onSelect(value) }
+                        // The selected half stays focusable for TalkBack
+                        // (announced "selected", not "disabled"); tapping
+                        // it does nothing, as before.
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onClick = { if (!selected) onSelect(value) }
                     )
                     .fillMaxHeight()
                     .padding(horizontal = 16.dp),
@@ -2306,8 +2366,21 @@ private fun ScanStepperRow(
         else -> 0f
     }
     val fill1 by animateFloatAsState(targetValue = fill1Target, animationSpec = tween(300), label = "settingsScanFill1")
+    val stepSpoken = scanStageSpoken(stage1, stage2, stage3)
+    val progressLabel = stringResource(R.string.a11y_scan_progress)
     Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // TalkBack: "Scan progress, Step 1 of 3: testing resolvers";
+        // a new stage is read out as it starts.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clearAndSetSemantics {
+                    contentDescription = progressLabel
+                    stateDescription = stepSpoken
+                    liveRegion = LiveRegionMode.Polite
+                },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             ScanStepNode(stage1)
             ScanStepConnector(modifier = Modifier.weight(1f), fill = fill1, indeterminate = false)
             ScanStepNode(stage2)
@@ -2334,7 +2407,12 @@ private fun ScanStepperRow(
 
 @Composable
 private fun ScanStepCount(label: Int, value: String, align: Alignment.Horizontal, modifier: Modifier) {
-    Column(modifier = modifier, horizontalAlignment = align) {
+    val spoken = stringResource(R.string.a11y_label_value, stringResource(label), spokenValue(value))
+    // One phrase: "Answering, 12".
+    Column(
+        modifier = modifier.clearAndSetSemantics { contentDescription = spoken },
+        horizontalAlignment = align
+    ) {
         Text(
             text = stringResource(label),
             style = MaterialTheme.typography.labelSmall,
@@ -2521,7 +2599,7 @@ internal fun LiveAnswerSizeNote(
         Text(
             text = stringResource(R.string.dns_answer_size_live, limit),
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary
+            color = hcText(MaterialTheme.colorScheme.primary)
         )
     }
 }
@@ -2549,14 +2627,18 @@ private fun PathDiagnosticsPanel(
             }
         }
     }
+ // No grey press box on expand headers;
+ // the chevron turning is the feedback.
+    val headerState = stringResource(
+        if (expanded) R.string.state_expanded else R.string.state_collapsed
+    )
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
+                .semantics { stateDescription = headerState }
                 .plainClickable(
- // No grey press box on expand headers;
- // the chevron turning is the feedback.
                     interactionSource = headerSource,
                     pressState = headerPress
                 ) { expanded = !expanded }
@@ -2617,11 +2699,15 @@ private fun PathDiagnosticsPanel(
 private fun PathDiagnosticsRow(p: CoreTunnelBridge.SoarPathStat) {
     val stateColor = when {
         p.suspended || !p.verified -> MaterialTheme.colorScheme.error
-        p.healthy -> MaterialTheme.colorScheme.primary
+        p.healthy -> hcText(MaterialTheme.colorScheme.primary)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        // One TalkBack stop per path.
+        modifier = Modifier
+            .fillMaxWidth()
+            .hcOutline(isHighContrast(), RoundedCornerShape(InnerPanelRadius), 1.dp)
+            .semantics(mergeDescendants = true) {},
         shape = RoundedCornerShape(InnerPanelRadius),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -2703,7 +2789,9 @@ internal fun SettingsCard(
  // nested-radius rule: outer = inner + padding.
  // 24dp card, 16dp padding -> 8dp panels and fields inside.
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius)),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
@@ -2715,7 +2803,9 @@ internal fun SettingsCard(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                color = hcText(MaterialTheme.colorScheme.primary),
+                // Section titles are headings (TalkBack heading navigation).
+                modifier = Modifier.semantics { heading() }
             )
             content()
         }
@@ -2822,6 +2912,10 @@ private val RememberedRowHeight = 32.dp
     val copySource = remember { MutableInteractionSource() }
     val ip = addr.substringBeforeLast(':')
     val port = addr.substringAfterLast(':', "")
+    val rttSpoken = spokenValue("$rttMs ms")
+    val rowSpoken = listOf(addr, transport.uppercase(), rttSpoken)
+        .filter { it.isNotBlank() }
+        .joinToString(", ")
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Row(
             modifier = Modifier.fillMaxWidth().height(RememberedRowHeight),
@@ -2830,7 +2924,10 @@ private val RememberedRowHeight = 32.dp
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                // One phrase: "1.2.3.4:53, UDP, 45 milliseconds".
+                modifier = Modifier
+                    .weight(1f)
+                    .clearAndSetSemantics { contentDescription = rowSpoken }
             ) {
                 Text(
                     text = ip,
@@ -2852,18 +2949,23 @@ private val RememberedRowHeight = 32.dp
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            val copyLabel = stringResource(R.string.a11y_label_value, stringResource(R.string.copy), addr)
+            val announce = rememberAnnouncer()
+            val copiedText = stringResource(R.string.copied)
             Box(
                 modifier = Modifier
                     .size(width = 40.dp, height = RememberedRowHeight)
                     .plainClickable(interactionSource = copySource) {
                         clipboard.setText(AnnotatedString(addr))
                         copied = true
+                        announceCopiedIfNeeded(announce, copiedText)
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = stringResource(R.string.copy),
+                    // "Copy, 1.2.3.4:53": each row's button says which.
+                    contentDescription = copyLabel,
                     tint = if (copied) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -2881,9 +2983,9 @@ private val RememberedRowHeight = 32.dp
 // background pill.
 @Composable private fun TransportTag(transport: String) {
     val t = transport.lowercase().replace(" ", "")
-    val blue = MaterialTheme.colorScheme.primary
+    val blue = hcText(MaterialTheme.colorScheme.primary)
     val neutral = MaterialTheme.colorScheme.onSurfaceVariant
-    val tcpColor = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface)
+    val tcpColor = MaterialTheme.colorScheme.secondary
     val label = when (t) {
         "udp" -> buildAnnotatedString {
             withStyle(SpanStyle(color = blue)) { append("UDP") }

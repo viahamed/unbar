@@ -176,7 +176,7 @@ class MainActivity : AppCompatActivity() {
  // before install, so background/logo never flip.
         val forcedDark = when (SettingsRepository.readThemeModeSync(this)) {
             AppThemeMode.SYSTEM -> isSystemDarkNow()
-            AppThemeMode.LIGHT -> false
+            AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> false
             AppThemeMode.DARK -> true
         }
         setTheme(
@@ -270,7 +270,7 @@ class MainActivity : AppCompatActivity() {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
             val appDark = when (themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-                AppThemeMode.LIGHT -> false
+                AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> false
                 AppThemeMode.DARK -> true
             }
  // The navigation bar's button colour follows the app's own

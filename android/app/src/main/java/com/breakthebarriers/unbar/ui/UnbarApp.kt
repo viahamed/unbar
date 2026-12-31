@@ -4,6 +4,7 @@ import kotlin.math.absoluteValue
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -21,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -70,9 +72,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,9 +105,12 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +136,11 @@ import com.breakthebarriers.unbar.ui.components.GuidePopover
 import com.breakthebarriers.unbar.ui.components.SupportPopover
 import com.breakthebarriers.unbar.ui.components.UnbarAlertDialog
 import com.breakthebarriers.unbar.ui.components.UnbarLogo
+import com.breakthebarriers.unbar.ui.components.announceCopiedIfNeeded
+import com.breakthebarriers.unbar.ui.components.rememberAnnouncer
+import com.breakthebarriers.unbar.ui.theme.hcOutline
+import com.breakthebarriers.unbar.ui.theme.hcText
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
 import com.breakthebarriers.unbar.ui.components.destructiveButtonColors
 import com.breakthebarriers.unbar.ui.components.primaryButtonColors
 import com.breakthebarriers.unbar.ui.components.homeGuideGroups
@@ -145,7 +157,6 @@ import com.breakthebarriers.unbar.ui.screens.QrScannerScreen
 import com.breakthebarriers.unbar.ui.screens.ServersScreen
 import com.breakthebarriers.unbar.ui.screens.SettingsScreen
 import com.breakthebarriers.unbar.ui.theme.TopBarBoxHeight
-import com.breakthebarriers.unbar.ui.theme.legibleOn
 import com.breakthebarriers.unbar.ui.theme.UnbarBarShape
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.theme.UnbarTheme
@@ -206,7 +217,7 @@ fun UnbarApp(
  // on it, so the lockup is never drawn twice.
     val isDark = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-        AppThemeMode.LIGHT -> false
+        AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> false
         AppThemeMode.DARK -> true
     }
 
@@ -273,6 +284,7 @@ UnbarTheme(
  // and only the capsule's graphicsLayer reads it (draw phase only).
     val capsuleScope = rememberCoroutineScope()
     val capsuleAlpha = remember { Animatable(1f) }
+    val capsuleProbe = remember { CapsuleScrollProbe() }
     val capsuleScroll = remember {
         object : NestedScrollConnection {
             var fadeJob: Job? = null
@@ -284,8 +296,10 @@ UnbarTheme(
                     capsuleAlpha.animateTo(target, tween(ms, easing = FastOutSlowInEasing))
                 }
             }
+            // Fade while scrolling, except on a screen whose content
+            // fits and can't scroll at all (probe from the screen).
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (abs(available.y) > 2f) {
+                if (abs(available.y) > 2f && capsuleProbe.canScroll()) {
                     if (!faded) {
                         faded = true
  // fade out a little quicker than it comes back; both eased
@@ -324,7 +338,13 @@ UnbarTheme(
 
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
-        modifier = Modifier.graphicsLayer { alpha = splashTransition.contentAlpha },
+        modifier = Modifier
+            .graphicsLayer { alpha = splashTransition.contentAlpha }
+ // TalkBack: while the Guide or Support popover is open, the page
+ // behind its scrim is hidden from the screen reader (as a modal
+ // would be); the popover is read first and closes with Back or its
+ // Close action. Semantics only.
+            .then(if (guideOpen || supportOpen) Modifier.clearAndSetSemantics { } else Modifier),
  // no bottom inset — the top-level screens run
  // behind the transparent navigation bar (the TopAppBar keeps
  // its own content below the status bar). Drill-down screens have
@@ -371,7 +391,14 @@ UnbarTheme(
  // mirror, so the logo stays left and the theme
  // toggle stays right. Other routes keep the ambient
  // direction, so their Persian titles stay right-aligned.
-                    val topBarDirection = if (currentRoute == Routes.HOME) LayoutDirection.Ltr else LocalLayoutDirection.current
+                    // (approved) Every tab now shows the Home logo in the
+                    // title capsule, so every tab bar stays LTR like
+                    // Home: the logo on the left, the actions on the
+                    // right, in both languages. The actions' own content
+                    // keeps the app direction (see ambientDirection).
+                    val ambientDirection = LocalLayoutDirection.current
+                    val topBarDirection = if (currentRoute in topLevelRoutes) LayoutDirection.Ltr else ambientDirection
+                    val hc = isHighContrast()
                     CompositionLocalProvider(LocalLayoutDirection provides topBarDirection) {
                     TopAppBar(
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -380,15 +407,28 @@ UnbarTheme(
                         ),
                         title = {
                         AnimatedContent(
-                            targetState = currentRoute,
+                            // All four tabs show the same logo now, so the
+                            // title no longer cross-fades between tabs.
+                            // About shows no logo capsule (its page has its own logo).
+                            targetState = when (currentRoute) {
+                                Routes.ABOUT -> Routes.ABOUT
+                                in topLevelRoutes -> Routes.HOME
+                                else -> currentRoute
+                            },
                             transitionSpec = {
                                 (fadeIn(animationSpec = tween(200)) + scaleIn(
                                     initialScale = 0.98f,
                                     animationSpec = tween(200)
                                 )).togetherWith(fadeOut(animationSpec = tween(150)))
+                                    // No clip: the default size transform cut the
+                                    // logo capsule into a dark box while it
+                                    // shrank (Settings <-> About).
+                                    .using(SizeTransform(clip = false))
                             },
                             label = "topBarTitle"
-                        ) { route ->
+                        ) { titleRoute ->
+                            key(titleRoute) { // uses the target state (lint UnusedContentLambdaTargetStateParameter)
+                            if (titleRoute != Routes.ABOUT) {
  // the title sits in its own opaque
  // capsule, so it stays readable over the
  // see-through top. It fades in with the
@@ -396,25 +436,42 @@ UnbarTheme(
                             Box(
                                 modifier = Modifier
                                     .graphicsLayer {
-                                        alpha = if (route == Routes.HOME) splashTransition.headerLogoAlpha else 1f
+                                        // Fades with the bottom capsule while the page scrolls (Hamed 2026-12-31).
+                                        alpha = (if (currentRoute == Routes.HOME) splashTransition.headerLogoAlpha else 1f) * capsuleAlpha.value
                                     }
  // Every page: the title box is as tall
- // as the actions box beside it (52dp), both centred.
+ // as the actions box beside it (48dp), both centred.
                                     .height(TopBarBoxHeight)
                                     .clip(UnbarBarShape)
                                     .background(MaterialTheme.colorScheme.surface)
-                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    .hcOutline(hc, UnbarBarShape)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                            when (route) {
- // Home shows the approved logo
- // lockup (wordmark with "by Break The
- // Barriers" under it), the same image as
- // Splash and About — viahamed chose option B
- // over the tagline beside it.
-                                Routes.HOME -> UnbarLogo(
+                            // Home shows the approved logo lockup
+                            // (wordmark with "by Break The Barriers" under
+                            // it), the same image as Splash and About —
+                            // viahamed chose option B over the tagline
+                            // beside it. (approved 2026-12-30) Servers,
+                            // Settings and About show the SAME logo in
+                            // place of their text title; the screen name
+                            // stays for TalkBack as the heading.
+                            val screenName = when (currentRoute) {
+                                Routes.SERVERS -> stringResource(R.string.servers_title)
+                                Routes.SETTINGS -> stringResource(R.string.settings_title)
+                                Routes.ABOUT -> stringResource(R.string.about_title)
+                                else -> stringResource(R.string.app_name)
+                            }
+                            Box(
+                                modifier = Modifier.clearAndSetSemantics {
+                                    contentDescription = screenName
+                                    heading()
+                                }
+                            ) {
+                                UnbarLogo(
                                     modifier = Modifier
                                         .onGloballyPositioned { coordinates ->
+                                            if (currentRoute != Routes.HOME) return@onGloballyPositioned
                                             val pos = coordinates.positionInWindow()
                                             splashTransition.headerLogoBounds =
                                                 Rect(
@@ -426,15 +483,27 @@ UnbarTheme(
                                         },
                                     isDark = isDark,
                                     showTagline = true,
-                                    iconSize = 42.dp,
+                                    iconSize = 38.dp,
  // Header logo: theme two-layer
  // (main + accent, custom included).
                                     themed = true
                                 )
-                                Routes.SERVERS -> Text(stringResource(R.string.servers_title))
-                                Routes.SETTINGS -> Text(stringResource(R.string.settings_title))
-                                Routes.ABOUT -> Text(stringResource(R.string.about_title))
                             }
+                            } // title box
+                            } else {
+                                // About shows no logo capsule, but TalkBack still
+                                // gets the screen name as its heading. 1dp,
+                                // draws nothing: no visual change.
+                                val aboutName = stringResource(R.string.about_title)
+                                Box(
+                                    modifier = Modifier
+                                        .size(1.dp)
+                                        .clearAndSetSemantics {
+                                            contentDescription = aboutName
+                                            heading()
+                                        }
+                                )
+                            } // if not About
                             } // title capsule
                         }
                     },
@@ -459,15 +528,26 @@ UnbarTheme(
                             if (key == 3) {
  // About: "Support Unbar" (orange heart +
  // label) in its own capsule, like the Guide icon.
+                                val supportState = stringResource(
+                                    if (supportOpen) R.string.state_expanded else R.string.state_collapsed
+                                )
+                                // The button's own content keeps the app
+                                // direction (heart + label as before).
+                                CompositionLocalProvider(LocalLayoutDirection provides ambientDirection) {
                                 Row(
                                     modifier = Modifier
  // 12dp + the bar's own 4dp: the
  // box's right edge lines up with the cards (16dp).
-                                        .padding(end = 12.dp)
+ // Absolute right: the bar is LTR now, while this
+ // button keeps the app direction inside.
+                                        .absolutePadding(right = 12.dp)
+                                        .graphicsLayer { alpha = capsuleAlpha.value }
                                         .height(TopBarBoxHeight)
                                         .clip(UnbarBarShape)
                                         .background(MaterialTheme.colorScheme.surface)
-                                        .clickable { supportOpen = !supportOpen }
+                                        .hcOutline(hc, UnbarBarShape)
+                                        .semantics { stateDescription = supportState }
+                                        .clickable(role = Role.Button) { supportOpen = !supportOpen }
                                         .onGloballyPositioned { c ->
                                             val pos = c.positionInRoot()
                                             supportAnchor = Offset(
@@ -483,7 +563,7 @@ UnbarTheme(
                                     Icon(
                                         imageVector = Icons.Rounded.Favorite,
                                         contentDescription = null,
-                                        tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                                        tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
@@ -494,6 +574,7 @@ UnbarTheme(
                                         maxLines = 1
                                     )
                                 }
+                                } // support button direction
                             } else if (key != 0) {
  // Debug shortcut opens the logs
  // screen, next to the theme toggle.
@@ -504,19 +585,26 @@ UnbarTheme(
  // 12dp + the bar's own 4dp: the
  // box's right edge lines up with the cards (16dp).
                                         .padding(end = 12.dp)
+                                        .graphicsLayer { alpha = capsuleAlpha.value }
                                         .height(TopBarBoxHeight)
                                         .clip(UnbarBarShape)
-                                        .background(MaterialTheme.colorScheme.surface),
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .hcOutline(hc, UnbarBarShape),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
  // Guide: opens the Guide popover
  // for this page (was a card on the page).
+                                    val guideState = stringResource(
+                                        if (guideOpen) R.string.state_expanded else R.string.state_collapsed
+                                    )
                                     IconButton(
                                         onClick = {
                                             guideRoute = currentRoute
                                             guideOpen = !guideOpen
                                         },
-                                        modifier = Modifier.onGloballyPositioned { c ->
+                                        modifier = Modifier
+                                            .semantics { stateDescription = guideState }
+                                            .onGloballyPositioned { c ->
                                             val pos = c.positionInRoot()
                                             guideAnchor = Offset(
                                                 pos.x + c.size.width / 2f,
@@ -527,7 +615,7 @@ UnbarTheme(
                                         Icon(
                                             imageVector = Icons.Rounded.MenuBook,
                                             contentDescription = stringResource(R.string.guide_title),
-                                            tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f)
+                                            tint = MaterialTheme.colorScheme.secondary
                                         )
                                     }
                                     if (onHome) {
@@ -577,7 +665,8 @@ UnbarTheme(
  // translucent bar (like Telegram) and start their content
  // LocalTopBarInset down instead.
         CompositionLocalProvider(
-            LocalTopBarInset provides innerPadding.calculateTopPadding()
+            LocalTopBarInset provides innerPadding.calculateTopPadding(),
+            LocalCapsuleScrollProbe provides capsuleProbe
         ) {
         Box(
             modifier = Modifier
@@ -654,6 +743,7 @@ UnbarTheme(
                     LaunchedEffect(mainStarted, pagerState.settledPage) {
                         viewModel.setHomeVisible(mainStarted && pagerState.settledPage == 0)
                     }
+                    SideEffect { capsuleProbe.currentKey = { pagerState.currentPage } }
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
@@ -667,6 +757,7 @@ UnbarTheme(
                                     alpha = 1f - off.coerceIn(0f, 1f)
                                 }
                         ) {
+                            CompositionLocalProvider(LocalCapsulePageKey provides page) {
                             when (page) {
                                 0 -> {
                                     val servers by viewModel.servers.collectAsStateWithLifecycle()
@@ -822,6 +913,7 @@ UnbarTheme(
                                     AboutScreen(themeMode = themeMode)
                                 }
                             }
+                            } // LocalCapsulePageKey
                         }
                     }
                 }
@@ -1138,6 +1230,8 @@ UnbarTheme(
  // automatically. Any button (or dismiss) deletes it.
             val crashContext = LocalContext.current
             val crashClipboard = LocalClipboardManager.current
+            val crashAnnounce = rememberAnnouncer()
+            val crashCopied = stringResource(R.string.copied)
             var crashReport by remember { mutableStateOf(CrashReporter.pending(crashContext)) }
             crashReport?.let { report ->
                 val done = {
@@ -1166,6 +1260,7 @@ UnbarTheme(
                         Row {
                             TextButton(onClick = {
                                 crashClipboard.setText(AnnotatedString(report))
+                                announceCopiedIfNeeded(crashAnnounce, crashCopied)
                                 done()
                             }) {
                                 Text(stringResource(R.string.copy))
@@ -1253,23 +1348,32 @@ private fun FloatingTabBar(
         Density(density.density, density.fontScale.coerceAtMost(1.1f))
     }
  // Readable over content: the bar sits on a capsule
- // shaped like the old open capsule menu (260x56dp, 16dp corners), in
+ // shaped like the old open capsule menu (240x48dp, 16dp corners, same height as the top-bar capsules), in
  // the theme's surface colour (white in light, navy in dark) at 90%.
  // No filled pill: only the selected icon and label take the main colour.
     val capsuleColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
     val idleColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val hc = isHighContrast()
     CompositionLocalProvider(LocalDensity provides barDensity) {
         BoxWithConstraints(
             modifier = modifier
-                .width(260.dp)
-                .height(56.dp)
+                .width(240.dp) // was 260dp (Hamed 2026-12-31)
+                .height(TopBarBoxHeight) // same height as the top-bar capsules (Hamed 2026-12-31; was 56dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(capsuleColor)
+                .hcOutline(hc, RoundedCornerShape(16.dp))
         ) {
             val tabWidth = maxWidth / items.size
             Row(modifier = Modifier.fillMaxSize()) {
                 items.forEachIndexed { index, (route, labelRes, icons) ->
                     val isSelected = index == selectedIndex
+                    // TalkBack: "Home, tab 1 of 4" (+ "selected" from the
+                    // selected state). Same order in both languages.
+                    val tabDescription = stringResource(
+                        R.string.a11y_label_value,
+                        stringResource(labelRes),
+                        stringResource(R.string.a11y_tab_position, index + 1, items.size)
+                    )
                     val near = (1f - abs(position - index)).coerceIn(0f, 1f)
                     val tint = androidx.compose.ui.graphics.lerp(idleColor, MaterialTheme.colorScheme.primary, near) // selected nav = main
                     Column(
@@ -1277,7 +1381,10 @@ private fun FloatingTabBar(
                             .width(tabWidth)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(16.dp))
-                            .semantics { selected = isSelected }
+                            .semantics {
+                                selected = isSelected
+                                contentDescription = tabDescription
+                            }
                             .clickable(role = Role.Tab) { onNavigate(route) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -1316,7 +1423,9 @@ private fun FloatingTabBar(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Visible,
-                            color = tint
+                            // High contrast: the label is black (AAA); the
+                            // icon keeps the blue. Other themes unchanged.
+                            color = hcText(tint)
                         )
                     }
                 }

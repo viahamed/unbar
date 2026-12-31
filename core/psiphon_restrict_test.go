@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -294,16 +295,45 @@ func TestPsiphonWatchRestartsStalledReestablish(t *testing.T) {
 	p.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Not t.TempDir(): the restarted controller can still write into
+	// the directory after the watch returns, and TempDir's strict
+	// cleanup then fails the test ("directory not empty").
+	dataDir, err := os.MkdirTemp("", "psiphon-watch-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dataDir)
 	done := make(chan struct{})
-	go func() { tn.watchPsiphonEstablish(ctx, p, gen, nil, "DE", t.TempDir()); close(done) }()
+	go func() { tn.watchPsiphonEstablish(ctx, p, gen, nil, "DE", dataDir); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("watch did not restart the stalled controller")
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.generation == gen {
+	restarted := p.generation != gen
+	tunnelDir := p.dataDir
+	p.mu.Unlock()
+	// The restart started a real supervisor loop that writes into the
+	// tunnel's own data dir (a t.TempDir from bootstrapTunnel). Turn
+	// Psiphon off and wait for that loop to exit, so nothing is still
+	// writing there when TempDir's cleanup runs ("directory not empty").
+	tn.SetPsiphon(false, "DE", tunnelDir)
+	tn.stopPsiphon()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		p.mu.Lock()
+		active := p.loopActive
+		p.mu.Unlock()
+		if !active {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor loop did not stop")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !restarted {
 		t.Fatal("generation unchanged: supervisor would not retry fresh")
 	}
 }

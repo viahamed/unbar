@@ -1,5 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.ui.semantics.heading
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -79,7 +80,7 @@ fun PerAppRoutingScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.per_app_routing)) },
+                title = { Text(stringResource(R.string.per_app_routing), modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
                     BackIconButton(onBack)
                 }

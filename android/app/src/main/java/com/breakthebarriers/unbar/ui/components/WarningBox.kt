@@ -15,6 +15,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.breakthebarriers.unbar.R
@@ -27,9 +32,24 @@ import com.breakthebarriers.unbar.R
  * model).
  */
 @Composable
-fun WarningBox(text: String, modifier: Modifier = Modifier, title: String? = null) {
+fun WarningBox(
+    text: String,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+ // Accessibility: true for a message that appears as the result of an
+ // action (a failed import, a save error), so TalkBack reads it out as
+ // it appears. Semantics only; nothing on screen changes.
+    live: Boolean = false
+) {
+    val warningWord = stringResource(R.string.a11y_warning)
+    val spoken = listOfNotNull(warningWord, title, text).joinToString(", ")
     Row(
         modifier = modifier
+ // One TalkBack stop: "Warning, <title>, <text>".
+            .clearAndSetSemantics {
+                contentDescription = spoken
+                if (live) liveRegion = LiveRegionMode.Polite
+            }
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),

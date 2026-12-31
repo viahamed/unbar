@@ -1,5 +1,10 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.rememberAnnouncer
+import com.breakthebarriers.unbar.ui.components.announceCopiedIfNeeded
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,6 +84,8 @@ internal fun ShareSection(
         }
     }
     val clipboard = LocalClipboardManager.current
+    val announce = rememberAnnouncer()
+    val copiedText = stringResource(R.string.copied)
     var passCopied by remember(passText) { mutableStateOf(false) }
     var portText by remember(state.port) { mutableStateOf(state.port.toString()) }
     var portFocused by remember { mutableStateOf(false) }
@@ -139,7 +146,10 @@ internal fun ShareSection(
                     Text(
                         text = status,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        // Share status changes (waiting, running, error)
+                        // are read out.
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                     )
                 }
                 if (state.running) {
@@ -182,6 +192,7 @@ internal fun ShareSection(
                 CompactNumberBox(
                     value = portText,
                     onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                    label = stringResource(R.string.share_port),
                     onFocusChanged = { portFocused = it }
                 )
             }
@@ -242,6 +253,7 @@ internal fun ShareSection(
                                 .plainClickable {
                                     clipboard.setText(AnnotatedString(passText))
                                     passCopied = true
+                                    announceCopiedIfNeeded(announce, copiedText)
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -343,7 +355,9 @@ internal fun GeoFilesRow(
                 Text(
                     text = line,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    // "Updating…" -> version/date is read out.
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
             }
             if (i != null && !i.updating && i.error.isNotEmpty()) {

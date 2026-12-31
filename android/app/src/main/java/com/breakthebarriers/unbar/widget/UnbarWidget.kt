@@ -78,9 +78,16 @@ private val WidgetPowerOffDark: Color get() = UnbarNeutralGrey
 // The app's main colour (custom colours included), light and dark.
 private val WidgetPowerOnLight: Color get() = UnbarBlue
 private val WidgetPowerOnDark: Color get() = UnbarBlueLight
+// High contrast widget: logo blue (white glyph, 6.7:1), logo orange
+// (black glyph, 8.4:1), near-black off (white glyph); never custom.
+private val WidgetHcBlue = Color(0xFF1A5BAA)
+private val WidgetHcOrange = Color(0xFFF7853A)
+private val WidgetHcOff = Color(0xFF1F1F1F)
 
 private fun themed(theme: String, light: Color, dark: Color): ColorProvider = when (theme) {
     "LIGHT" -> ColorProvider(light)
+    // High contrast is light-based; its own colours are picked below.
+    "HIGH_CONTRAST" -> ColorProvider(light)
     "DARK" -> ColorProvider(dark)
     else -> androidx.glance.color.ColorProvider(day = light, night = dark)
 }
@@ -106,7 +113,14 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
         }.getOrDefault(DisplayStatus.DISCONNECTED)
         val theme = prefs[WIDGET_THEME_KEY] ?: "SYSTEM"
  // 2x1 pill with the status only.
+        // High contrast (app theme): white pill, pure black text, the
+        // logo blue / orange / near-black power button. Custom colours
+        // are ignored there (default logo colours only).
+        val hc = theme == "HIGH_CONTRAST"
         val powerBg = when {
+            hc && isConnected -> ColorProvider(WidgetHcBlue)
+            hc && isBusy -> ColorProvider(WidgetHcOrange)
+            hc -> ColorProvider(WidgetHcOff)
             isConnected -> themed(theme, WidgetPowerOnLight, WidgetPowerOnDark)
             isBusy -> themed(theme, UnbarOrange, UnbarOrangeDark)
             else -> themed(theme, WidgetPowerOffLight, WidgetPowerOffDark)
@@ -114,6 +128,8 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
  // The power glyph is white/black by the 0.179 luminance split
  // (white on the default blue, black on the light blue/orange).
         val powerFg = when {
+            hc && isBusy -> ColorProvider(Color.Black)
+            hc -> ColorProvider(Color.White)
             isConnected -> themed(
                 theme,
                 onFill(WidgetPowerOnLight),
@@ -126,7 +142,7 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
         Row(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .background(themed(theme, WidgetBgLight, WidgetBgDark))
+                .background(if (hc) ColorProvider(Color.White) else themed(theme, WidgetBgLight, WidgetBgDark))
                 .cornerRadius(28.dp)
                 .clickable(actionStartActivity<MainActivity>(), rippleOverride = R.drawable.no_ripple)
                 .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
@@ -153,7 +169,7 @@ override suspend fun provideGlance(context: Context, id: GlanceId) {
             Text(
                 text = context.getString(displayStatus.stringRes()),
                 style = TextStyle(
-                    color = themed(theme, WidgetBodyLight, WidgetBodyDark),
+                    color = if (hc) ColorProvider(Color.Black) else themed(theme, WidgetBodyLight, WidgetBodyDark),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 ),

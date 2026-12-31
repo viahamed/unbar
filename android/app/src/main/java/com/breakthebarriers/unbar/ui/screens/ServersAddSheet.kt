@@ -1,6 +1,6 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.legibleOn
+import com.breakthebarriers.unbar.ui.theme.brandText
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -63,7 +63,14 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
@@ -97,6 +104,7 @@ import com.breakthebarriers.unbar.ui.theme.OuterCardRadius
 import com.breakthebarriers.unbar.ui.theme.UnbarButtonShape
 import com.breakthebarriers.unbar.ui.theme.UnbarChipShape
 import com.breakthebarriers.unbar.ui.theme.onFill
+import com.breakthebarriers.unbar.ui.theme.hcText
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -126,11 +134,14 @@ internal fun AddSheet(
             onDismissRequest = dismiss,
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            val sheetTitle = stringResource(R.string.add_sheet_title)
             Card(
                 modifier = Modifier
                     .widthIn(max = 400.dp)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 20.dp)
+                    // TalkBack names the dialog when it opens.
+                    .semantics { paneTitle = sheetTitle },
                 shape = RoundedCornerShape(OuterCardRadius),
                 border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -144,9 +155,10 @@ internal fun AddSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.add_sheet_title),
+                        text = sheetTitle,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
                     )
                     when (page) {
                         AddSheetPage.Cards -> {
@@ -228,7 +240,14 @@ internal fun AddSheetBackButton(onClick: () -> Unit) {
         interactionSource = backSource,
         modifier = Modifier.pressScale(backSource, 0.95f)
     ) {
-        Text(text = (if (LocalLayoutDirection.current == LayoutDirection.Rtl) "› " else "‹ ") + stringResource(R.string.back), maxLines = 1, softWrap = false)
+        // The arrow glyph is drawn only; TalkBack says just "Back".
+        val backLabel = stringResource(R.string.back)
+        Text(
+            text = (if (LocalLayoutDirection.current == LayoutDirection.Rtl) "› " else "‹ ") + backLabel,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.clearAndSetSemantics { contentDescription = backLabel }
+        )
     }
 }
 
@@ -254,7 +273,7 @@ internal fun AddSheetCard(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                tint = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.size(24.dp)
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -475,7 +494,7 @@ internal fun SubscriptionCard(
                 Icon(
                     painterResource(R.drawable.ic_subscription),
                     contentDescription = null,
-                    tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                    tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(22.dp)
                 )
                 Text(
@@ -595,7 +614,7 @@ internal fun SubscriptionStatusTrailing(status: SubscriptionStatus, totalServers
                 Text(
                     text = stringResource(R.string.subscription_updating),
                     style = MaterialTheme.typography.bodySmall,
-                    color = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface),
+                    color = brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface),
                     fontWeight = FontWeight.Medium,
                     maxLines = 1
                 )
@@ -647,6 +666,14 @@ internal fun subscriptionErrorMessage(status: SubscriptionStatus.Error): String 
 
 @Composable
 internal fun SubscriptionStatusLine(status: SubscriptionStatus) {
+    // Updating -> Updated / an error is read out as it happens.
+    Box(modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+    SubscriptionStatusLineContent(status)
+    }
+}
+
+@Composable
+private fun SubscriptionStatusLineContent(status: SubscriptionStatus) {
     when (status) {
         SubscriptionStatus.NeverUpdated -> {
             Text(
@@ -668,7 +695,7 @@ internal fun SubscriptionStatusLine(status: SubscriptionStatus) {
                 Text(
                     text = stringResource(R.string.subscription_updating),
                     style = MaterialTheme.typography.bodySmall,
-                    color = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface),
+                    color = brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface),
                     fontWeight = FontWeight.Medium
                 )
             }
@@ -686,13 +713,14 @@ internal fun SubscriptionStatusLine(status: SubscriptionStatus) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = hcText(MaterialTheme.colorScheme.primary),
                 fontWeight = FontWeight.Medium
             )
         }
         is SubscriptionStatus.Error -> {
             WarningBox(
-                text = subscriptionErrorMessage(status)
+                text = subscriptionErrorMessage(status),
+                live = true
             )
         }
     }
@@ -828,12 +856,20 @@ internal fun ServerEditorForm(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        // A validation error is attached to the fields for TalkBack
+        // ("error: ..."), without the red error styling (no visual change).
+        val fieldError = errorText
+        val errorSemantics = if (fieldError != null) {
+            Modifier.semantics { error(fieldError) }
+        } else {
+            Modifier
+        }
         OutlinedTextField(
             value = zone,
             onValueChange = { zone = it; errorText = null },
             label = { Text(stringResource(R.string.server_zone), maxLines = 1, softWrap = false) },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().then(errorSemantics)
         )
         OutlinedTextField(
             value = pubKey,
@@ -841,10 +877,10 @@ internal fun ServerEditorForm(
             label = { Text(stringResource(R.string.server_pubkey), maxLines = 1, softWrap = false) },
             minLines = 2,
             maxLines = 4,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().then(errorSemantics)
         )
         if (errorText != null) {
-            WarningBox(text = errorText!!)
+            WarningBox(text = errorText!!, live = true)
         }
         Row(
             modifier = Modifier.fillMaxWidth(),

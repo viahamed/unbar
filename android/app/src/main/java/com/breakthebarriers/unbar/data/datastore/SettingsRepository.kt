@@ -180,14 +180,14 @@ class SettingsRepository(
         internal fun applicationNightModeFor(themeMode: AppThemeMode): Int =
             when (themeMode) {
                 AppThemeMode.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
-                AppThemeMode.LIGHT -> UiModeManager.MODE_NIGHT_NO
+                AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> UiModeManager.MODE_NIGHT_NO
                 AppThemeMode.DARK -> UiModeManager.MODE_NIGHT_YES
             }
 
         internal fun appCompatNightModeFor(themeMode: AppThemeMode): Int =
             when (themeMode) {
                 AppThemeMode.SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-                AppThemeMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+                AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> AppCompatDelegate.MODE_NIGHT_NO
                 AppThemeMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
             }
 
@@ -207,7 +207,7 @@ class SettingsRepository(
             val configDark = (context.resources.configuration.uiMode and
                 Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val forcedMismatch = when (themeMode) {
-                AppThemeMode.LIGHT -> configDark
+                AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> configDark
                 AppThemeMode.DARK -> !configDark
                 AppThemeMode.SYSTEM -> false
             }
@@ -228,7 +228,7 @@ class SettingsRepository(
             val configDark = (context.resources.configuration.uiMode and
                 Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             val forcedMismatch = when (themeMode) {
-                AppThemeMode.LIGHT -> configDark
+                AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> configDark
                 AppThemeMode.DARK -> !configDark
                 AppThemeMode.SYSTEM -> false
             }

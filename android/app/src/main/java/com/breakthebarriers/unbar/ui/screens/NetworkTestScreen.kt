@@ -1,6 +1,12 @@
 package com.breakthebarriers.unbar.ui.screens
 
-import com.breakthebarriers.unbar.ui.theme.legibleOn
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.theme.hcOutline
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import com.breakthebarriers.unbar.ui.theme.brandText
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,13 +78,13 @@ fun NetworkTestScreen(
     var notStarted by remember { mutableStateOf(false) }
     var noNetwork by remember { mutableStateOf(false) }
     val running = result?.running == true
-    val blue = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
+    val blue = brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
     val orange = MaterialTheme.colorScheme.error
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.network_test)) },
+                title = { Text(stringResource(R.string.network_test), modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
                     BackIconButton(onBack)
                 }
@@ -119,7 +125,13 @@ fun NetworkTestScreen(
                             2 -> R.string.network_test_stage_2
                             else -> R.string.network_test_stage_3
                         }
-                        Text(stringResource(stage), style = MaterialTheme.typography.bodySmall, color = blue)
+                        // Each stage is read out as the test moves on.
+                        Text(
+                            stringResource(stage),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = blue,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        )
                     }
                     if (notStarted && !running) {
                         Text(stringResource(R.string.network_test_not_started), style = MaterialTheme.typography.bodySmall, color = orange)
@@ -138,11 +150,17 @@ fun NetworkTestScreen(
                             "dns_blocked" -> R.string.network_test_verdict_dns_blocked to false
                             else -> R.string.network_test_verdict_no_server to false
                         }
+                        // The verdict is a heading and is read out when the
+                        // test finishes.
                         Text(
                             text = stringResource(verdictRes),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (good) blue else orange
+                            color = if (good) blue else orange,
+                            modifier = Modifier.semantics {
+                                heading()
+                                liveRegion = LiveRegionMode.Polite
+                            }
                         )
                         Text(
                             text = stringResource(R.string.network_test_counts, s.tested, s.plainWorks, s.zoneReach, s.verified),
@@ -251,7 +269,9 @@ fun NetworkTestScreen(
 @Composable
 private fun NtCard(content: @Composable () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius)),
         shape = RoundedCornerShape(OuterCardRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
@@ -266,10 +286,14 @@ private fun NtCard(content: @Composable () -> Unit) {
 // app's direction, so in Persian it reads right to left like the rest.
 @Composable
 private fun NtRow(row: NetTestRow, noServer: Boolean) {
-    val blue = legibleOn(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
+    val blue = brandText(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surface)
     val orange = MaterialTheme.colorScheme.error
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        // One TalkBack stop per resolver row.
+        modifier = Modifier
+            .fillMaxWidth()
+            .hcOutline(isHighContrast(), RoundedCornerShape(InnerPanelRadius), 1.dp)
+            .semantics(mergeDescendants = true) {},
         shape = RoundedCornerShape(InnerPanelRadius),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {

@@ -36,6 +36,10 @@ import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffBorderDark
 import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffBorderLight
 import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffTrackDark
 import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffTrackLight
+import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffBorderHc
+import com.breakthebarriers.unbar.ui.theme.UnbarSwitchOffTrackHc
+import com.breakthebarriers.unbar.ui.theme.hcAlpha
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
 
 // Switch model 2 blue as a custom composable, shared
 // by every switch in the app. The M3 Switch shrinks its thumb when
@@ -89,10 +93,19 @@ fun UnbarSwitch(
     )
  // In-app theme (not the system one): read it off the surface colour.
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val offTrack = if (dark) UnbarSwitchOffTrackDark
-        else UnbarSwitchOffTrackLight
-    val offBorder = if (dark) UnbarSwitchOffBorderDark
-        else UnbarSwitchOffBorderLight
+ // High contrast: grey off track + black border (>= 3:1 against the
+ // white card and the white thumb). Other themes unchanged.
+    val hc = isHighContrast()
+    val offTrack = when {
+        hc -> UnbarSwitchOffTrackHc
+        dark -> UnbarSwitchOffTrackDark
+        else -> UnbarSwitchOffTrackLight
+    }
+    val offBorder = when {
+        hc -> UnbarSwitchOffBorderHc
+        dark -> UnbarSwitchOffBorderDark
+        else -> UnbarSwitchOffBorderLight
+    }
     val effectiveEnabled = enabled && (onCheckedChange != null || !interactive)
     val trackColor = lerp(offTrack, blue, onFraction)
     val borderColor = lerp(offBorder, blue, onFraction)
@@ -130,7 +143,7 @@ fun UnbarSwitch(
                     Modifier
                 }
             )
-            .alpha(if (effectiveEnabled) 1f else 0.45f),
+            .alpha(if (effectiveEnabled) 1f else hcAlpha(0.45f)),
         contentAlignment = Alignment.Center
     ) {
         Box(

@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -127,6 +129,8 @@ private fun ColorRow(label: String, color: Color, onClick: () -> Unit) {
                 .pressScale(swatchPress, 0.85f)
                 .background(color, CircleShape)
                 .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                // The swatch button is named after its row ("Main").
+                .semantics { contentDescription = label }
                 .plainClickable(pressState = swatchPress, onClick = onClick)
         )
     }
@@ -197,6 +201,8 @@ private fun SliderRow(
         value = value.coerceIn(range.start, range.endInclusive),
         onValueChange = onChange,
         valueRange = range,
+        // The label above is a separate node; name the slider itself.
+        modifier = Modifier.semantics { contentDescription = label },
         colors = SliderDefaults.colors(thumbColor = tint, activeTrackColor = tint)
     )
 }

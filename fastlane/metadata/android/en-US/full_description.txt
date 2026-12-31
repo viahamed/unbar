@@ -5,7 +5,7 @@ Unbar ships with no built-in server. Add your own (zone and Ed25519 public key),
 Features:
 
 * VPN mode for all traffic, or SOCKS proxy mode for selected apps
-* Psiphon inside the Unbar tunnel (off by default): exit from Auto (fastest) or a country you pick; traffic is held until it connects, and your operator still sees only DNS
+* Psiphon inside the Unbar tunnel (off by default): exit from Fastest (the default) or a country you pick; traffic is held until it connects, and your operator still sees only DNS
 * Home, Servers, Settings and About tabs, with a Guide (book icon)
 * Home: status tag (Protected, Connecting or Traffic blocked), country and IP, quality bars, connection time and streams
 * Four resolver modes: Built-in (2,635: 2,452 Iranian and 183 public, ranked together by loss and speed), Custom (CIDR supported), Import (a .txt list, cleaned for you) and Network (only your current network's DNS, IPv4 and IPv6, no fallback to Built-in)
@@ -23,9 +23,10 @@ Features:
 * Backup and restore in one file; usage counting every DNS byte (session, today, this month)
 * Notification with live speeds, Quick Settings tile, 2x1 widget, shortcuts, path diagnostics, connection history and logs (sharing logs scrubs credentials and subscription links)
 * Update check with SHA-256 verification, then the Android installer opens
-* English and Persian, light/dark themes, your own main and accent colours; About with Support Unbar
+* English and Persian; System, Light, Dark or High contrast theme; the logo's blue and orange, or your own main and accent colours
+* Full TalkBack support: every button, switch and card is read with its name and state
 
-New in 1.1.0: optional Psiphon inside the tunnel, 2,635 built-in resolvers ranked together with a 96-resolver pool, forged-DNS and direct-internet checks in Network test, faster connect, less screen-off battery use, scrubbed log sharing, and a collapsible Subscription card. ARM only.
+New in 1.1.1: full TalkBack support, a High contrast theme, the top-bar logo, see-through bars while scrolling, and Psiphon's Fastest exit chip. ARM only.
 
 Privacy: no account, no analytics, no ads. With Psiphon on, Psiphon's servers see your destinations; your operator still sees only DNS queries to your server's zone, and your Unbar server sees a connection to Psiphon, not your destinations. Logs stay on your phone; crash reports leave it only if you share them. While connected, the app's own checks and downloads go through the tunnel. Networks are stored only as keyed hashes; nothing goes into Android backups.
 

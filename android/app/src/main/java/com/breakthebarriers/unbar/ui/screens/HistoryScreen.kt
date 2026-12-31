@@ -1,5 +1,12 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.components.spokenValue
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.theme.hcOutline
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.text.format.DateFormat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -66,7 +73,7 @@ fun HistoryScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.history_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(stringResource(R.string.history_title), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
                 navigationIcon = {
                     BackIconButton(onBack)
                 }
@@ -82,8 +89,17 @@ fun HistoryScreen(
         ) {
  // Monthly total (B4): the usage already recorded in
  // usage_daily, summed for this month.
+            // "Monthly usage, 1.2 gigabytes" as one phrase.
+            val monthlySpoken = stringResource(
+                R.string.a11y_label_value,
+                stringResource(R.string.usage_monthly),
+                spokenValue(formatBytes(monthlyUsageBytes))
+            )
             Card(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius))
+                    .clearAndSetSemantics { contentDescription = monthlySpoken },
                 shape = RoundedCornerShape(OuterCardRadius),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
@@ -145,10 +161,25 @@ fun HistoryScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(sessions, key = { it.id }) { session ->
+                        // One phrase per session: server, date, zone,
+                        // duration and data in words.
+                        val durationSpoken = spokenValue(
+                            formatElapsed(session.startedAtMs, session.startedAtMs + session.durationMs)
+                        )
+                        val bytesSpoken = spokenValue(formatBytes(session.bytesUp + session.bytesDown))
+                        val sessionSpoken = listOf(
+                            session.serverName,
+                            dateFmt.format(Date(session.startedAtMs)),
+                            session.serverZone,
+                            durationSpoken,
+                            bytesSpoken
+                        ).filter { it.isNotBlank() }.joinToString(", ")
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItemPlacement(tween(250)),
+                                .animateItemPlacement(tween(250))
+                                .hcOutline(isHighContrast(), RoundedCornerShape(OuterCardRadius))
+                                .clearAndSetSemantics { contentDescription = sessionSpoken },
                             shape = RoundedCornerShape(OuterCardRadius),
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                         ) {

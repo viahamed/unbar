@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.components
 
 import androidx.compose.material3.MaterialTheme
 import com.breakthebarriers.unbar.ui.theme.onFill
+import com.breakthebarriers.unbar.ui.theme.hcAlpha
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -61,7 +62,7 @@ fun UnbarFilterChip(
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = selectedColor,
             selectedLabelColor = selectedLabelColor,
-            disabledSelectedContainerColor = selectedColor.copy(alpha = 0.38f)
+            disabledSelectedContainerColor = selectedColor.copy(alpha = hcAlpha(0.38f))
         ),
         interactionSource = source
     )

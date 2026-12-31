@@ -1,5 +1,7 @@
 package com.breakthebarriers.unbar.ui.screens
 
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
+import com.breakthebarriers.unbar.ui.theme.hcOutline
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -54,7 +56,6 @@ import com.breakthebarriers.unbar.ui.components.CompactFilledButton
 import com.breakthebarriers.unbar.ui.components.CompactOutlinedButton
 import com.breakthebarriers.unbar.ui.components.WarningBox
 import com.breakthebarriers.unbar.ui.theme.InnerPanelRadius
-import com.breakthebarriers.unbar.ui.theme.legibleOn
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -163,6 +164,7 @@ internal fun ResolverImportBlock(
     } else {
         val addresses = resolverAddressCount(importedResolvers)
         Card(
+            modifier = Modifier.hcOutline(isHighContrast(), RoundedCornerShape(InnerPanelRadius), 1.dp),
             shape = RoundedCornerShape(InnerPanelRadius),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
         ) {
@@ -174,7 +176,7 @@ internal fun ResolverImportBlock(
                 Icon(
                     imageVector = Icons.Rounded.Description,
                     contentDescription = null,
-                    tint = legibleOn(MaterialTheme.colorScheme.secondary, MaterialTheme.colorScheme.surface, 3f),
+                    tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(28.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -223,6 +225,7 @@ internal fun ResolverImportBlock(
         }
         if (showList) {
             Card(
+                modifier = Modifier.hcOutline(isHighContrast(), RoundedCornerShape(InnerPanelRadius), 1.dp),
                 shape = RoundedCornerShape(InnerPanelRadius),
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)

@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.res.vectorResource
 import com.breakthebarriers.unbar.ui.theme.UnbarPalette
+import com.breakthebarriers.unbar.ui.theme.isHighContrast
 
 // The two-tone icons (Home stat cards, the
 // warning icon, the quality and scan icons) are drawn in the app's blue
@@ -35,7 +36,12 @@ fun brandVectorResource(@DrawableRes id: Int, themedMain: Boolean = false): Imag
  // Theme tokens: main = colorScheme.primary, accent =
  // colorScheme.secondary (custom colours included).
     val main = MaterialTheme.colorScheme.primary
-    val accent = MaterialTheme.colorScheme.secondary
+ // High contrast: the accent role is black there (orange is never a
+ // thin foreground on white), so two-tone icons draw their orange
+ // layer black. The themed header LOGO keeps the logo orange (a logo
+ // is brand art, exempt from text contrast).
+    val accent = if (themedMain && isHighContrast()) DrawableOrange
+        else MaterialTheme.colorScheme.secondary
     val custom = UnbarPalette.custom
     return remember(base, main, accent, custom, themedMain) {
  // Default palette: the icon exactly as drawn, in both themes

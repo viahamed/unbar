@@ -15,10 +15,15 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.border
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -64,11 +69,61 @@ fun onFill(bg: Color): Color = UnbarPalette.readableOn(bg)
 fun legibleOn(fg: Color, bg: Color, minContrast: Float = 4.5f): Color =
     UnbarPalette.legibleOn(fg, bg, minContrast)
 
+/** A brand role colour (main or accent) used as TEXT or an icon on
+ * [bg]. Owner rule: with the default palette the app's colours are
+ * ONLY the exact logo blue and logo orange, so the role is returned
+ * untouched (never shifted to another shade). Only a custom palette,
+ * the user's own choice, is moved toward black/white by [legibleOn]
+ * when it would be unreadable. */
+fun brandText(fg: Color, bg: Color): Color = when {
+    // High contrast: text never below 7:1 (WCAG AAA). The logo blue
+    // is 6.7:1 on white, so blue text turns pure black there; the
+    // palette stays logo blue/orange + neutrals only.
+    UnbarPalette.highContrast -> hcTextColor(fg, bg)
+    UnbarPalette.custom -> legibleOn(fg, bg)
+    else -> fg
+}
+
+/** High contrast only: [fg] as it is when it reaches 7:1 on [bg],
+ * else pure black or white (whichever reads on [bg]). */
+fun hcTextColor(fg: Color, bg: Color): Color =
+    if (UnbarPalette.contrast(fg, bg) >= 7f) fg else UnbarPalette.readableOn(bg)
+
+/** True inside UnbarTheme while the High contrast theme is on. */
+val LocalHighContrast = staticCompositionLocalOf { false }
+
+@Composable
+@ReadOnlyComposable
+fun isHighContrast(): Boolean = LocalHighContrast.current
+
+/** A role colour used as normal-size TEXT on the surface. Unchanged
+ * in every theme except High contrast, where anything under 7:1 on
+ * white (the logo blue, 6.7:1) becomes pure black. */
+@Composable
+@ReadOnlyComposable
+fun hcText(fg: Color): Color =
+    if (LocalHighContrast.current) hcTextColor(fg, Color.White) else fg
+
+/** Alpha for a dimmed/disabled foreground. Unchanged in every theme
+ * except High contrast, where it is raised so the dimmed element still
+ * reaches 3:1 (black at 0.62 on white is ~6:1). */
+@Composable
+@ReadOnlyComposable
+fun hcAlpha(alpha: Float): Float =
+    if (LocalHighContrast.current) maxOf(alpha, 0.62f) else alpha
+
+/** High contrast only: a visible near-black outline on a surface that
+ * otherwise has none (cards, capsules, tiles). A border draws inside
+ * the bounds, so no layout size changes. No-op in every other theme. */
+fun Modifier.hcOutline(highContrast: Boolean, shape: Shape, width: Dp = 1.5.dp): Modifier =
+    if (highContrast) this.border(width, Color.Black, shape) else this
+
 object UnbarPalette {
     val DefaultMainLight = Color(0xFF1A5BAA)
     val DefaultMainDark = Color(0xFF6E9FDB)
     val DefaultAccentLight = Color(0xFFF7853A)
-    val DefaultAccentDark = Color(0xFFF7954A)
+    // Logo orange in both themes (was #F7954A in the dark theme).
+    val DefaultAccentDark = Color(0xFFF7853A)
 
     private const val PREFS = "unbar_theme"
     private const val KEY_CUSTOM = "colors_custom"
@@ -77,6 +132,11 @@ object UnbarPalette {
 
     var custom by mutableStateOf(false)
         private set
+ // High contrast theme active (set by UnbarTheme): custom colours
+ // are ignored there and text helpers aim for 7:1.
+    @Volatile
+    var highContrast: Boolean = false
+        internal set
  /** The colours the user picked (kept while Unbar is selected, so
  * choosing Custom again brings them back). */
     var pickedMain by mutableStateOf(DefaultMainLight)
@@ -90,13 +150,13 @@ object UnbarPalette {
  // light or very dark picks did not show as chosen). Text on filled
  // controls still picks white or dark by itself, and the low-contrast
  // warning tells the user when a pick is hard to read.
-    val mainLight: Color get() = if (custom) pickedMain else DefaultMainLight
-    val mainDark: Color get() = if (custom) pickedMain else DefaultMainDark
-    val accentLight: Color get() = if (custom) pickedAccent else DefaultAccentLight
-    val accentDark: Color get() = if (custom) pickedAccent else DefaultAccentDark
+    val mainLight: Color get() = if (custom && !highContrast) pickedMain else DefaultMainLight
+    val mainDark: Color get() = if (custom && !highContrast) pickedMain else DefaultMainDark
+    val accentLight: Color get() = if (custom && !highContrast) pickedAccent else DefaultAccentLight
+    val accentDark: Color get() = if (custom && !highContrast) pickedAccent else DefaultAccentDark
  // On-colours are white/black only, defaults included: main light
- // (L~0.106) -> white; main dark (L~0.332) and both default oranges
- // (L~0.37/0.42) -> black. Custom picks follow the same rule.
+ // (L~0.106) -> white; main dark (L~0.332) and the default orange
+ // (L~0.37) -> black. Custom picks follow the same rule.
     val onMainLight: Color get() = readableOn(mainLight)
     val onMainDark: Color get() = readableOn(mainDark)
     val onAccentLight: Color get() = readableOn(accentLight)
@@ -167,7 +227,7 @@ val UnbarChipShape = RoundedCornerShape(8.dp)
 val UnbarBarShape = RoundedCornerShape(16.dp)
 
 // Home top bars: logo box and actions box share one height.
-val TopBarBoxHeight = 52.dp
+val TopBarBoxHeight = 48.dp // design A (Hamed 2026-12-31): 52 -> 48, corners stay 16dp like the bottom capsule
 
 // Home stat tiles: 20dp corners (24dp read as capsules on
 // 70dp-tall tiles) and a 16dp content inset like the status card.
@@ -208,11 +268,14 @@ private fun lightColors() = lightColorScheme(
     primary = UnbarBlue,
     onPrimary = UnbarPalette.onMainLight,
     primaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarBlue, 0.12f) else Color(0xFFE2ECF9),
-    onPrimaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarBlue, 0.45f) else Color(0xFF0B2E5A),
+    // Logo blue itself on the pale blue container (was navy #0B2E5A,
+    // a darkened blue — not a logo colour). #1A5BAA on #E2ECF9 ~5.6:1.
+    onPrimaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarBlue, 0.45f) else UnbarBlue,
     secondary = UnbarOrange,
     onSecondary = UnbarPalette.onAccentLight,
     secondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrange, 0.12f) else Color(0xFFFFEEDF),
-    onSecondaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarOrange, 0.45f) else Color(0xFF6E330A),
+    // Orange text/icons use the accent itself, never a darkened brown.
+    onSecondaryContainer = UnbarOrange,
     background = UnbarLightBg,
     onBackground = UnbarLightOnSurface,
     surface = UnbarLightSurface,
@@ -231,18 +294,18 @@ private fun lightColors() = lightColorScheme(
     tertiary = UnbarOrange,
     onTertiary = UnbarPalette.onAccentLight,
     tertiaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrange, 0.12f) else Color(0xFFFFEEDF),
-    onTertiaryContainer = if (UnbarPalette.custom) lerp(Color.Black, UnbarOrange, 0.45f) else Color(0xFF6E330A),
+    onTertiaryContainer = UnbarOrange,
     inverseSurface = UnbarDarkSurface,
     inverseOnSurface = UnbarDarkOnSurface,
     inversePrimary = UnbarPalette.mainDark,
     scrim = Color.Black,
     surfaceTint = UnbarBlue,
- // Error follows the ACCENT (default or custom), made legible as
- // text on the light surface; errors always pair it with an icon.
-    error = legibleOn(UnbarOrange, UnbarLightSurface),
-    onError = UnbarPalette.readableOn(legibleOn(UnbarOrange, UnbarLightSurface)),
+ // Error IS the accent (default or custom), used exactly as it is
+ // (no darkening toward brown); errors always pair it with an icon.
+    error = UnbarOrange,
+    onError = UnbarPalette.readableOn(UnbarOrange),
     errorContainer = lerp(UnbarLightSurface, UnbarOrange, 0.16f),
-    onErrorContainer = legibleOn(UnbarOrange, lerp(UnbarLightSurface, UnbarOrange, 0.16f))
+    onErrorContainer = UnbarOrange
 )
 
 private fun darkColors() = darkColorScheme(
@@ -255,7 +318,7 @@ private fun darkColors() = darkColorScheme(
     secondary = UnbarOrangeDark,
     onSecondary = UnbarPalette.onAccentDark,
     secondaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarOrangeDark, 0.25f) else Color(0xFF3B2716),
-    onSecondaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrangeDark, 0.35f) else Color(0xFFFFD3B2),
+    onSecondaryContainer = UnbarOrangeDark,
     background = UnbarDarkBg,
     onBackground = UnbarDarkOnSurface,
     surface = UnbarDarkSurface,
@@ -274,18 +337,77 @@ private fun darkColors() = darkColorScheme(
     tertiary = UnbarOrangeDark,
     onTertiary = UnbarPalette.onAccentDark,
     tertiaryContainer = if (UnbarPalette.custom) lerp(UnbarDarkSurface, UnbarOrangeDark, 0.25f) else Color(0xFF3B2716),
-    onTertiaryContainer = if (UnbarPalette.custom) lerp(Color.White, UnbarOrangeDark, 0.35f) else Color(0xFFFFD3B2),
+    onTertiaryContainer = UnbarOrangeDark,
     inverseSurface = UnbarLightSurface,
     inverseOnSurface = UnbarLightOnSurface,
     inversePrimary = UnbarPalette.mainLight,
     scrim = Color.Black,
     surfaceTint = UnbarBlueLight,
- // Error follows the ACCENT (see the light scheme).
-    error = legibleOn(UnbarOrangeDark, UnbarDarkSurface),
-    onError = UnbarPalette.readableOn(legibleOn(UnbarOrangeDark, UnbarDarkSurface)),
+ // Error IS the accent, unchanged (see the light scheme).
+    error = UnbarOrangeDark,
+    onError = UnbarPalette.readableOn(UnbarOrangeDark),
     errorContainer = lerp(UnbarDarkSurface, UnbarOrangeDark, 0.22f),
-    onErrorContainer = legibleOn(UnbarOrangeDark, lerp(UnbarDarkSurface, UnbarOrangeDark, 0.22f))
+    onErrorContainer = UnbarOrangeDark
 )
+
+// High contrast (low-vision), based on light: only the logo blue
+// #1A5BAA (and #6E9FDB as inversePrimary), the logo orange #F7853A and
+// pure neutrals. White background and surfaces, every text pure black
+// (secondary text too), near-black outlines (>= 3:1), blue for actions
+// and on/selected states (white on it). Orange is never a foreground
+// here: the accent/error foreground roles are black, and orange only
+// appears as a fill (containers) with black content. Custom colours
+// are ignored in this theme.
+private val HcBlue = Color(0xFF1A5BAA)
+private val HcBlueLight = Color(0xFF6E9FDB)
+private val HcOrange = Color(0xFFF7853A)
+private val HcGrey = Color(0xFFEBEBEB) // fills only; black on it ~18:1
+private val HcMidGrey = Color(0xFF767676) // 4.5:1 on white: dividers, off tracks
+
+private fun highContrastColors() = lightColorScheme(
+    primary = HcBlue,
+    onPrimary = Color.White,
+    primaryContainer = HcGrey,
+    onPrimaryContainer = Color.Black,
+    secondary = Color.Black,
+    onSecondary = Color.White,
+    secondaryContainer = HcOrange,
+    onSecondaryContainer = Color.Black,
+    tertiary = Color.Black,
+    onTertiary = Color.White,
+    tertiaryContainer = HcOrange,
+    onTertiaryContainer = Color.Black,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = HcGrey,
+    onSurfaceVariant = Color.Black,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = HcGrey,
+    surfaceContainerHighest = HcGrey,
+    surfaceDim = HcGrey,
+    surfaceBright = Color.White,
+    outline = Color.Black,
+    outlineVariant = HcMidGrey,
+    inverseSurface = Color.Black,
+    inverseOnSurface = Color.White,
+    inversePrimary = HcBlueLight,
+    scrim = Color.Black,
+ // White tint: no tonal colour cast on elevated surfaces.
+    surfaceTint = Color.White,
+    error = Color.Black,
+    onError = Color.White,
+    errorContainer = HcOrange,
+    onErrorContainer = Color.Black
+)
+
+/** High contrast switch neutrals: grey off track (4.5:1 against both
+ * the white card and the white thumb) with a black border. */
+val UnbarSwitchOffTrackHc = HcMidGrey
+val UnbarSwitchOffBorderHc = Color.Black
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -296,12 +418,18 @@ fun UnbarTheme(
 ) {
     val darkTheme = when (themeMode) {
         AppThemeMode.SYSTEM -> isSystemInDarkTheme()
-        AppThemeMode.LIGHT -> false
+        AppThemeMode.LIGHT, AppThemeMode.HIGH_CONTRAST -> false
         AppThemeMode.DARK -> true
     }
+    val highContrast = themeMode == AppThemeMode.HIGH_CONTRAST
+    UnbarPalette.highContrast = highContrast
 
  // Reads UnbarPalette's state, so picking a colour recomposes.
-    val scheme = if (darkTheme) darkColors() else lightColors()
+    val scheme = when {
+        highContrast -> highContrastColors()
+        darkTheme -> darkColors()
+        else -> lightColors()
+    }
     MaterialTheme(
         colorScheme = scheme,
         typography = if (persian) UnbarTypographyFa else UnbarTypographyEn,
@@ -315,6 +443,7 @@ fun UnbarTheme(
         CompositionLocalProvider(
             LocalRippleConfiguration provides null,
             LocalIndication provides NoIndication,
+            LocalHighContrast provides highContrast,
             content = content
         )
     }

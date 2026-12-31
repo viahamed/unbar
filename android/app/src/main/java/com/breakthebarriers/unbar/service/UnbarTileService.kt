@@ -132,6 +132,13 @@ class UnbarTileService : TileService() {
                 }
             }
         }
+        // Accessibility (Android 11+): TalkBack reads the tile's state as
+        // the same status words the Home card shows (Protected,
+        // Connecting…, Disconnected), not only "on"/"off". Nothing
+        // visible changes.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            tile.stateDescription = getString(display.stringRes())
+        }
         tile.updateTile()
     }
 

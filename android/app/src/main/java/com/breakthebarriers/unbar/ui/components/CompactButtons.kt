@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.breakthebarriers.unbar.ui.theme.hcAlpha
 import com.breakthebarriers.unbar.ui.theme.onFill
 
 // Approved compact action buttons content-fit width,
@@ -55,10 +56,10 @@ fun CompactOutlinedButton(
         enabled = enabled,
         icon = icon,
         contentColor = if (enabled) color
-        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = hcAlpha(0.38f)),
         containerColor = Color.Transparent,
         borderColor = if (enabled) border
-        else border.copy(alpha = 0.12f)
+        else border.copy(alpha = hcAlpha(0.12f))
     )
 }
 
@@ -85,7 +86,7 @@ fun CompactFilledButton(
         enabled = enabled,
         icon = icon,
         contentColor = if (enabled) content
-        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = hcAlpha(0.38f)),
         containerColor = if (enabled) container
         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
         borderColor = Color.Transparent
@@ -109,7 +110,7 @@ fun CompactTextButton(
         enabled = enabled,
         icon = icon,
         contentColor = if (enabled) color
-        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        else MaterialTheme.colorScheme.onSurface.copy(alpha = hcAlpha(0.38f)),
         containerColor = Color.Transparent,
         borderColor = Color.Transparent
     )
