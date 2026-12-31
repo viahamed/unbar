@@ -31,8 +31,13 @@
 
 - وب‌سایت: [unbar.cc](https://unbar.cc).
 - کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp).
-- نسخهٔ فعلی: **1.1.1** (اندروید).
+- نسخهٔ فعلی: **1.1.2** (اندروید).
 - این ریپو فقط نسخهٔ اندروید است. ریپوهای دیگر آنبار: [ویندوز](https://github.com/viahamed/unbar-windows)، [iOS](https://github.com/viahamed/unbar-ios)، [داشبورد لینوکس](https://github.com/viahamed/Unbar-dashboard) و [راه‌اندازی سرور](https://github.com/viahamed/unbar-server).
+
+### تازه‌های 1.1.2
+
+- **هستهٔ Soar ‏v0.2.7:** پایداری بیشتر سمت سرور؛ سرورهای شلوغ اتصال‌های تازه را سریع‌تر می‌پذیرند. پروتکل تغییری نکرده و ۱٫۱٫۲ با سرورهای فعلی‌تان کار می‌کند.
+- **رفع کرش:** اپ دیگر با باز شدن پنجرهٔ «به‌روزرسانی موجود است» در صفحهٔ درباره یا پنجرهٔ بازیابی در پشتیبان‌گیری بسته نمی‌شود (همان رفع ۱٫۱٫۱ که در این نسخه هم هست).
 
 ### تازه‌های 1.1.1
 
@@ -98,7 +103,7 @@
 
 برای استفاده از آنبار به یک سرور نیاز دارید. سرور را می‌توانید خودتان راه بیندازید یا از کسی که سرور دارد، کانفیگ بگیرید.
 
-آنبار یک کلاینت VPN تونل DNS بر پایهٔ Soar است، از Break The Barriers. صفحهٔ «درباره»ٔ برنامه نسخهٔ برنامه و نسخهٔ هستهٔ Soar ‏(v0.2.6) را نشان می‌دهد.
+آنبار یک کلاینت VPN تونل DNS بر پایهٔ Soar است، از Break The Barriers. صفحهٔ «درباره»ٔ برنامه نسخهٔ برنامه و نسخهٔ هستهٔ Soar ‏(v0.2.7) را نشان می‌دهد.
 
 ## ویژگی‌ها
 
@@ -133,7 +138,7 @@
 - **فارسی و انگلیسی با فونت‌های وزیرمتن و Inter؛ پوستهٔ روشن، تیره یا کنتراست بالا با آبی و نارنجی لوگو یا رنگ‌های دلخواه شما.**
 - **دسترس‌پذیری:** پشتیبانی کامل از TalkBack؛ هر دکمه، سوییچ و کارت با نام و وضعیتش خوانده می‌شود.
 - **صفحهٔ شروع:** با تم انتخابی شما باز می‌شود و لوگو نرم به جای خودش در بالای صفحهٔ خانه می‌رود.
-- **صفحهٔ «درباره»:** کارتی با طراحی تازه که نسخهٔ برنامه و هستهٔ Soar ‏(v0.2.6) را نشان می‌دهد، لینک وب‌سایت، کانال تلگرام و کد منبع، و دکمهٔ «حمایت از آنبار» در بالای صفحه که کارتی با آدرس‌های کمک مالی باز می‌کند. نسخه و لایسنس در دو چیپ دیده می‌شود: «برنامه · سایفون · GPL-3.0» و «Soar · Apache-2.0».
+- **صفحهٔ «درباره»:** کارتی با طراحی تازه که نسخهٔ برنامه و هستهٔ Soar ‏(v0.2.7) را نشان می‌دهد، لینک وب‌سایت، کانال تلگرام و کد منبع، و دکمهٔ «حمایت از آنبار» در بالای صفحه که کارتی با آدرس‌های کمک مالی باز می‌کند. نسخه و لایسنس در دو چیپ دیده می‌شود: «برنامه · سایفون · GPL-3.0» و «Soar · Apache-2.0».
 - **لاگ و گزارش کرش:** لاگ‌های عیب‌یابی (پیش‌فرض خاموش) ۱۰۰۰ خط آخر را نگه می‌دارند و کپی و اشتراک‌گذاری می‌شوند؛ هنگام کپی و اشتراک‌گذاری، اعتبارها و لینک‌های اشتراک از لاگ پاک می‌شوند. اگر برنامه یا هسته‌اش کرش کند، گزارش روی گوشی ذخیره می‌شود و دفعهٔ بعد یک بار با دکمه‌های کپی و اشتراک‌گذاری نشان داده می‌شود؛ هیچ چیزی خودکار فرستاده نمی‌شود.
 - **بررسی به‌روزرسانی:** از صفحهٔ تنظیمات می‌توانید بررسی کنید نسخهٔ جدیدی منتشر شده یا نه. وقتی دانلود تمام شد، APK با هش SHA-256 منتشرشده بررسی می‌شود و نصب‌کنندهٔ اندروید خودش باز می‌شود؛ اگر هش منتشرشده نباشد یا با فایل نخواند، نصب رد می‌شود.
 - همهٔ تنظیمات به‌صورت خودکار ذخیره می‌شوند؛ دکمهٔ ذخیرهٔ جداگانه‌ای وجود ندارد.
@@ -149,15 +154,15 @@
 2. آن را روی گوشی نصب کنید. آنبار به اندروید ۵٫۰ یا جدیدتر نیاز دارد.
 3. یک سرور اضافه کنید (بخش بعد) و وصل شوید.
 
-فایل‌های نسخهٔ 1.1.1 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.1.1)):
+فایل‌های نسخهٔ 1.1.2 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.1.2)):
 
 | فایل | مناسب برای | حجم (بایت) | SHA-256 |
 |---|---|---:|---|
-| `Unbar-1.1.1-universal.apk` | نمی‌دانید کدام؟ همین را بگیرید | 23,927,585 | `1a32f4873cdace47f2ae071574da8980f20d2adafb2ce14d676f80c3aca1e41e` |
-| `Unbar-1.1.1-arm64-v8a.apk` | بیشتر گوشی‌های جدید | 14,279,102 | `a8070e583454ba8b99907dfd7875efa302c24131185786d5fb0866e74e49ce6f` |
-| `Unbar-1.1.1-armeabi-v7a.apk` | گوشی‌های قدیمی‌تر ۳۲ بیتی | 14,752,030 | `ee570a5be4a70d2f25f17e1d6e672682341309d67999b3762de8f8a0c6d97201` |
+| `Unbar-1.1.2-universal.apk` | نمی‌دانید کدام؟ همین را بگیرید | 23,927,607 | `4f74a34d52a8006373f5212c99290102263d480c6e2f59cb05622cc51859d0da` |
+| `Unbar-1.1.2-arm64-v8a.apk` | بیشتر گوشی‌های جدید | 14,279,120 | `371cfdb4abb08924ff941513ab984670f57aca9f442f0d889d26d7f6eec773c3` |
+| `Unbar-1.1.2-armeabi-v7a.apk` | گوشی‌های قدیمی‌تر ۳۲ بیتی | 14,752,025 | `a22bd6bcd714a8253ad0974efe94bb91af2daadeb8ad0fd32f91364d4d50f35b` |
 
-هش SHA-256 هر فایل در صفحهٔ ریلیز منتشر می‌شود. از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.1.1 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
+هش SHA-256 هر فایل در صفحهٔ ریلیز منتشر می‌شود. از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.1.2 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
 
 نسخه‌های منتشرشده با کلید ریلیز پروژه امضا می‌شوند. نسخهٔ F-Droid با کلید F-Droid امضا می‌شود، پس نسخهٔ گیت‌هاب و F-Droid روی هم نصب نمی‌شوند؛ یکی را انتخاب کنید و به‌روزرسانی را از همان منبع بگیرید.
 
@@ -335,8 +340,13 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 
 - Website: [unbar.cc](https://unbar.cc).
 - Telegram channel: [@Unbarapp](https://t.me/Unbarapp).
-- Current version: **1.1.1** (Android).
+- Current version: **1.1.2** (Android).
 - This repository is the Android app only. Other Unbar repositories: [Windows](https://github.com/viahamed/unbar-windows), [iOS](https://github.com/viahamed/unbar-ios), [Linux dashboard](https://github.com/viahamed/Unbar-dashboard) and [server setup](https://github.com/viahamed/unbar-server).
+
+### What's new in 1.1.2
+
+- **Soar core v0.2.7:** server-side robustness; busy servers accept new connections faster. The protocol is unchanged, so 1.1.2 works with your existing servers.
+- **Crash fix:** the app no longer closes when the update-available window in About or the restore window in Backup opens (the fix from 1.1.1, included here).
 
 ### What's new in 1.1.1
 
@@ -402,7 +412,7 @@ Like any VPN, the server you connect to sees the destinations of your traffic, a
 
 Using Unbar requires a server. You can run your own, or get a config from someone who runs one.
 
-Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About screen shows the app version and the Soar core version (v0.2.6).
+Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About screen shows the app version and the Soar core version (v0.2.7).
 
 ## Features
 
@@ -437,7 +447,7 @@ Unbar is a DNS-tunnel VPN client based on Soar, by Break The Barriers. The About
 - **English and Persian with Inter and Vazirmatn fonts; Light, Dark or High contrast theme in the logo's blue and orange, or your own colours.**
 - **Accessibility:** full TalkBack support; every button, switch and card is read with its name and state.
 - **Splash screen:** opens in your chosen theme, and the logo glides into place at the top of Home.
-- **About screen:** a redesigned card with the app and Soar core versions (Soar v0.2.6), links to the website, Telegram channel and source code, and a Support Unbar button at the top that opens a card with the donation addresses. Version and licences show in two chips: "App · Psiphon · GPL-3.0" and "Soar · Apache-2.0".
+- **About screen:** a redesigned card with the app and Soar core versions (Soar v0.2.7), links to the website, Telegram channel and source code, and a Support Unbar button at the top that opens a card with the donation addresses. Version and licences show in two chips: "App · Psiphon · GPL-3.0" and "Soar · Apache-2.0".
 - **Logs and crash report:** diagnostic logs (off by default) keep the latest 1000 lines, with Copy and Share; copying or sharing scrubs credentials and subscription links from the log. If the app or its core crashes, a report is saved on the phone and shown once on the next start, with Copy and Share; nothing is sent automatically.
 - **Check for update:** check for a newer release from the Settings page. When the download finishes, the APK is verified against its published SHA-256 and the Android installer opens by itself; a download with no published hash, or one whose hash does not match, is refused.
 - Every setting saves automatically; there is no separate Save button.
@@ -453,15 +463,15 @@ Unbar is available on [F-Droid](https://f-droid.org/packages/com.breakthebarrier
 2. Install it on your phone. Unbar requires Android 5.0 or newer.
 3. Add a server (next section) and connect.
 
-Release 1.1.1 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.1.1)):
+Release 1.1.2 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.1.2)):
 
 | File | For | Size (bytes) | SHA-256 |
 |---|---|---:|---|
-| `Unbar-1.1.1-universal.apk` | not sure? take this one | 23,927,585 | `1a32f4873cdace47f2ae071574da8980f20d2adafb2ce14d676f80c3aca1e41e` |
-| `Unbar-1.1.1-arm64-v8a.apk` | most newer phones | 14,279,102 | `a8070e583454ba8b99907dfd7875efa302c24131185786d5fb0866e74e49ce6f` |
-| `Unbar-1.1.1-armeabi-v7a.apk` | older 32-bit phones | 14,752,030 | `ee570a5be4a70d2f25f17e1d6e672682341309d67999b3762de8f8a0c6d97201` |
+| `Unbar-1.1.2-universal.apk` | not sure? take this one | 23,927,607 | `4f74a34d52a8006373f5212c99290102263d480c6e2f59cb05622cc51859d0da` |
+| `Unbar-1.1.2-arm64-v8a.apk` | most newer phones | 14,279,120 | `371cfdb4abb08924ff941513ab984670f57aca9f442f0d889d26d7f6eec773c3` |
+| `Unbar-1.1.2-armeabi-v7a.apk` | older 32-bit phones | 14,752,025 | `a22bd6bcd714a8253ad0974efe94bb91af2daadeb8ad0fd32f91364d4d50f35b` |
 
-The SHA-256 hash of each file is published on the release page. From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.1.1 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
+The SHA-256 hash of each file is published on the release page. From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.1.2 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
 
 Published releases are signed with the project's release key. The F-Droid build is signed with F-Droid's key, so GitHub and F-Droid installs can't update each other; pick one and keep updating from the same source.
 

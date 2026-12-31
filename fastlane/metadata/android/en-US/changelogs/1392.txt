@@ -1,0 +1,1 @@
+Soar core updated to v0.2.7 (server-side robustness: busy servers accept new connections faster; protocol unchanged). Includes the 1.1.1 crash fix for the update and restore windows.
