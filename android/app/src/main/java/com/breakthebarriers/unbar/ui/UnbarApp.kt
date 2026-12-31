@@ -4,6 +4,7 @@ import kotlin.math.absoluteValue
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -419,6 +420,10 @@ UnbarTheme(
                                     initialScale = 0.98f,
                                     animationSpec = tween(200)
                                 )).togetherWith(fadeOut(animationSpec = tween(150)))
+                                    // No clip: the default size transform cut the
+                                    // logo capsule into a dark box while it
+                                    // shrank (Settings <-> About).
+                                    .using(SizeTransform(clip = false))
                             },
                             label = "topBarTitle"
                         ) { titleRoute ->
