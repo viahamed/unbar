@@ -384,6 +384,9 @@ class MainActivity : AppCompatActivity() {
         val overlay = FrameLayout(this).apply {
             setBackgroundColor((if (dark) UnbarDarkBg else UnbarLightSplashBg).toArgb())
             isClickable = true
+ // 1.1.3: decoration only; TalkBack must never land on it,
+ // even for the few hundred ms it is on screen.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
         val logo = ImageView(this).apply {
             setImageResource(if (dark) R.drawable.unbar_logo_dark else R.drawable.unbar_logo_light)

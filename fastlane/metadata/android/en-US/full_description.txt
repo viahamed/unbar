@@ -26,7 +26,7 @@ Features:
 * English and Persian; System, Light, Dark or High contrast theme; the logo's blue and orange, or your own main and accent colours
 * Full TalkBack support: every button, switch and card is read with its name and state
 
-New in 1.1.2: Soar core v0.2.7 and a crash fix. 1.1.1 added full TalkBack support, a High contrast theme, the top-bar logo and see-through bars. ARM only.
+New in 1.1.3: TalkBack works again. 1.1.2: Soar v0.2.7, crash fix. 1.1.1: full TalkBack support, High contrast theme, top-bar logo, see-through bars. ARM only.
 
 Privacy: no account, no analytics, no ads. With Psiphon on, Psiphon's servers see your destinations; your operator still sees only DNS queries to your server's zone, and your Unbar server sees a connection to Psiphon, not your destinations. Logs stay on your phone; crash reports leave it only if you share them. While connected, the app's own checks and downloads go through the tunnel. Networks are stored only as keyed hashes; nothing goes into Android backups.
 

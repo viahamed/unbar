@@ -1,0 +1,1 @@
+TalkBack and other screen readers work again: since 1.1.1 the app's screen looked empty to them, because the closed guide popover still covered the whole app for accessibility. The splash fade layer is also removed once the app opens. Adds a test so this cannot come back unnoticed.

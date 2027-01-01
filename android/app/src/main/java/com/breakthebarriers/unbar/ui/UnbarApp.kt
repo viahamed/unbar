@@ -339,7 +339,12 @@ UnbarTheme(
     Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier
-            .graphicsLayer { alpha = splashTransition.contentAlpha }
+            // 1.1.3: the fade layer is dropped once the splash is done, so
+            // nothing at alpha 0 can ever hide the app from TalkBack.
+            .then(
+                if (splashTransition.finished) Modifier
+                else Modifier.graphicsLayer { alpha = splashTransition.contentAlpha }
+            )
  // TalkBack: while the Guide or Support popover is open, the page
  // behind its scrim is hidden from the screen reader (as a modal
  // would be); the popover is read first and closes with Back or its

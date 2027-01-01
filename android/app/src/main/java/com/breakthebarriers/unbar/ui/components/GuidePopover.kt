@@ -2,6 +2,7 @@ package com.breakthebarriers.unbar.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -127,6 +129,16 @@ fun AnchoredPopover(
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } }
         )
     }
+    // One transition state drives the card; the full-screen box below
+    // exists only while the card is open or still animating out.
+    // 1.1.3: it used to stay composed while closed. Its semantics
+    // (isTraversalGroup/traversalIndex) count as important for
+    // accessibility, so Compose treated this empty full-screen box as
+    // covering everything under it and pruned the whole app from
+    // TalkBack and uiautomator (empty tree on 1.1.1/1.1.2).
+    val cardState = remember { MutableTransitionState(false) }
+    cardState.targetState = visible
+    if (!cardState.currentState && !cardState.targetState) return
     // TalkBack: the open popover is read first (before the page
     // behind it, which UnbarApp hides from TalkBack while it is open).
     BoxWithConstraints(
@@ -148,7 +160,7 @@ fun AnchoredPopover(
         val bottomDp = with(density) { (constraints.maxHeight - limit).coerceAtLeast(0f).toDp() } + 10.dp
         val origin = TransformOrigin(pivotX, 0f)
         AnimatedVisibility(
-            visible = visible,
+            visibleState = cardState,
             enter = fadeIn(tween(220)) + scaleIn(
                 initialScale = 0.6f,
                 transformOrigin = origin,

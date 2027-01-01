@@ -31,8 +31,14 @@
 
 - وب‌سایت: [unbar.cc](https://unbar.cc).
 - کانال تلگرام: [@Unbarapp](https://t.me/Unbarapp).
-- نسخهٔ فعلی: **1.1.2** (اندروید).
+- نسخهٔ فعلی: **1.1.3** (اندروید).
 - این ریپو فقط نسخهٔ اندروید است. ریپوهای دیگر آنبار: [ویندوز](https://github.com/viahamed/unbar-windows)، [iOS](https://github.com/viahamed/unbar-ios)، [داشبورد لینوکس](https://github.com/viahamed/Unbar-dashboard) و [راه‌اندازی سرور](https://github.com/viahamed/unbar-server).
+
+### تازه‌های 1.1.3
+
+- **TalkBack دوباره کار می‌کند:** از ۱٫۱٫۱ صفحهٔ برنامه برای TalkBack و صفحه‌خوان‌های دیگر خالی دیده می‌شد، چون راهنمای بسته‌شده هنوز از دید دسترس‌پذیری کل برنامه را می‌پوشاند. حالا همه‌چیز دوباره خوانده می‌شود و یک تست اضافه شد تا این مشکل بی‌صدا برنگردد.
+- **صفحهٔ شروع:** لایهٔ محوشدن صفحهٔ شروع بعد از باز شدن برنامه برداشته می‌شود.
+- هستهٔ Soar همان v0.2.7 است و با سرورهای فعلی‌تان کار می‌کند.
 
 ### تازه‌های 1.1.2
 
@@ -154,15 +160,15 @@
 2. آن را روی گوشی نصب کنید. آنبار به اندروید ۵٫۰ یا جدیدتر نیاز دارد.
 3. یک سرور اضافه کنید (بخش بعد) و وصل شوید.
 
-فایل‌های نسخهٔ 1.1.2 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.1.2)):
+فایل‌های نسخهٔ 1.1.3 ‏([صفحهٔ ریلیز](https://github.com/viahamed/unbar/releases/tag/v1.1.3)):
 
 | فایل | مناسب برای | حجم (بایت) | SHA-256 |
 |---|---|---:|---|
-| `Unbar-1.1.2-universal.apk` | نمی‌دانید کدام؟ همین را بگیرید | 23,927,607 | `4f74a34d52a8006373f5212c99290102263d480c6e2f59cb05622cc51859d0da` |
-| `Unbar-1.1.2-arm64-v8a.apk` | بیشتر گوشی‌های جدید | 14,279,120 | `371cfdb4abb08924ff941513ab984670f57aca9f442f0d889d26d7f6eec773c3` |
-| `Unbar-1.1.2-armeabi-v7a.apk` | گوشی‌های قدیمی‌تر ۳۲ بیتی | 14,752,025 | `a22bd6bcd714a8253ad0974efe94bb91af2daadeb8ad0fd32f91364d4d50f35b` |
+| `Unbar-1.1.3-universal.apk` | نمی‌دانید کدام؟ همین را بگیرید | 23,929,653 | `d2c344582405dd6f69d35aa65f49dfa578659f6aa1c8890e6162f7cdb6040f4e` |
+| `Unbar-1.1.3-arm64-v8a.apk` | بیشتر گوشی‌های جدید | 14,281,181 | `a1790d288aba25e51bf0f5aeedbb9874e2ea902994eef84bfd0cde5dcda22daf` |
+| `Unbar-1.1.3-armeabi-v7a.apk` | گوشی‌های قدیمی‌تر ۳۲ بیتی | 14,754,089 | `2f7e3cf7569fc6a5e9b319e49ea6ca6493bb90580bbc81e3ff3f9c986a6783ae` |
 
-هش SHA-256 هر فایل در صفحهٔ ریلیز منتشر می‌شود. از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.1.2 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
+هش SHA-256 هر فایل در صفحهٔ ریلیز منتشر می‌شود. از نسخهٔ 1.0.7 فایل x86_64 منتشر نمی‌شود؛ روی شبیه‌ساز x86 همان نسخهٔ 1.0.6 را نگه دارید. نسخهٔ 1.1.3 با همان کلید نسخه‌های قبلی امضا شده و مستقیم روی آن‌ها نصب می‌شود؛ تنظیمات و سرورهایتان سر جایشان می‌مانند.
 
 نسخه‌های منتشرشده با کلید ریلیز پروژه امضا می‌شوند. نسخهٔ F-Droid با کلید F-Droid امضا می‌شود، پس نسخهٔ گیت‌هاب و F-Droid روی هم نصب نمی‌شوند؛ یکی را انتخاب کنید و به‌روزرسانی را از همان منبع بگیرید.
 
@@ -340,8 +346,14 @@ Unbar carries your internet traffic inside DNS queries, through a server of your
 
 - Website: [unbar.cc](https://unbar.cc).
 - Telegram channel: [@Unbarapp](https://t.me/Unbarapp).
-- Current version: **1.1.2** (Android).
+- Current version: **1.1.3** (Android).
 - This repository is the Android app only. Other Unbar repositories: [Windows](https://github.com/viahamed/unbar-windows), [iOS](https://github.com/viahamed/unbar-ios), [Linux dashboard](https://github.com/viahamed/Unbar-dashboard) and [server setup](https://github.com/viahamed/unbar-server).
+
+### What's new in 1.1.3
+
+- **TalkBack works again:** since 1.1.1 the app's screen looked empty to TalkBack and other screen readers, because the closed guide popover still covered the whole app for accessibility. Everything is read again, and a test now makes sure this cannot come back unnoticed.
+- **Splash screen:** the splash fade layer is removed once the app opens.
+- The Soar core is still v0.2.7 and works with your existing servers.
 
 ### What's new in 1.1.2
 
@@ -463,15 +475,15 @@ Unbar is available on [F-Droid](https://f-droid.org/packages/com.breakthebarrier
 2. Install it on your phone. Unbar requires Android 5.0 or newer.
 3. Add a server (next section) and connect.
 
-Release 1.1.2 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.1.2)):
+Release 1.1.3 files ([release page](https://github.com/viahamed/unbar/releases/tag/v1.1.3)):
 
 | File | For | Size (bytes) | SHA-256 |
 |---|---|---:|---|
-| `Unbar-1.1.2-universal.apk` | not sure? take this one | 23,927,607 | `4f74a34d52a8006373f5212c99290102263d480c6e2f59cb05622cc51859d0da` |
-| `Unbar-1.1.2-arm64-v8a.apk` | most newer phones | 14,279,120 | `371cfdb4abb08924ff941513ab984670f57aca9f442f0d889d26d7f6eec773c3` |
-| `Unbar-1.1.2-armeabi-v7a.apk` | older 32-bit phones | 14,752,025 | `a22bd6bcd714a8253ad0974efe94bb91af2daadeb8ad0fd32f91364d4d50f35b` |
+| `Unbar-1.1.3-universal.apk` | not sure? take this one | 23,929,653 | `d2c344582405dd6f69d35aa65f49dfa578659f6aa1c8890e6162f7cdb6040f4e` |
+| `Unbar-1.1.3-arm64-v8a.apk` | most newer phones | 14,281,181 | `a1790d288aba25e51bf0f5aeedbb9874e2ea902994eef84bfd0cde5dcda22daf` |
+| `Unbar-1.1.3-armeabi-v7a.apk` | older 32-bit phones | 14,754,089 | `2f7e3cf7569fc6a5e9b319e49ea6ca6493bb90580bbc81e3ff3f9c986a6783ae` |
 
-The SHA-256 hash of each file is published on the release page. From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.1.2 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
+The SHA-256 hash of each file is published on the release page. From 1.0.7 there is no x86_64 build; on an x86 emulator, keep using the 1.0.6 build. 1.1.3 is signed with the same key as earlier releases and installs over them, keeping your settings and servers.
 
 Published releases are signed with the project's release key. The F-Droid build is signed with F-Droid's key, so GitHub and F-Droid installs can't update each other; pick one and keep updating from the same source.
 
